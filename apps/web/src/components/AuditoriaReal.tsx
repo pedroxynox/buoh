@@ -14,7 +14,7 @@ type State =
   | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
   | { readonly kind: 'ready'; readonly events: readonly AuditEvent[] };
 
-const ACTOR: Readonly<Record<AuditActor, string>> = {
+export const ACTOR: Readonly<Record<AuditActor, string>> = {
   account: 'Propietario',
   operator: 'Consola (operador)',
   system: 'Sistema',

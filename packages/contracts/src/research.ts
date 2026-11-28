@@ -78,6 +78,28 @@ export const RESEARCH_UPDATE_CODES = [
   'tests_failed',
 ] as const;
 
+/**
+ * La clase de cada código del actualizador: un rechazo es un commit que no admite, tras el que no
+ * vuelve a actualizarse solo, y un fallo, una versión que no armó o una comprobación que no pudo
+ * hacer (ADR-0023 §9).
+ */
+const UPDATE_KIND: Readonly<Record<(typeof RESEARCH_UPDATE_CODES)[number], 'failed' | 'rejected'>> =
+  {
+    build_failed: 'failed',
+    checks_not_passed: 'rejected',
+    github_unavailable: 'failed',
+    not_first_parent_descendant: 'rejected',
+    not_merged_by_owner: 'rejected',
+    tests_failed: 'failed',
+  };
+/** El código que lleva cada resultado: ninguno, o uno de su clase. */
+const UPDATE_RESULT = {
+  failed: 'failed',
+  installed: null,
+  rejected: 'rejected',
+  unchanged: null,
+} as const;
+
 /** Los errores del motor que cuenta su estado, por su código (ADR-0023 §10). */
 export const RESEARCH_ENGINE_ERRORS = [
   'api_rejected',
@@ -986,10 +1008,10 @@ export const researchEngineStatusSchema = researchEngineStatusStructuralSchema.s
     ) {
       issue('Solo una versión instalada lleva su commit.', ['last_update', 'commit']);
     }
+    const update = status.last_update;
     if (
-      status.last_update !== null &&
-      (status.last_update.result === 'rejected' || status.last_update.result === 'failed') !==
-        (status.last_update.code !== null)
+      update !== null &&
+      UPDATE_RESULT[update.result] !== (update.code === null ? null : UPDATE_KIND[update.code])
     ) {
       issue('Un rechazo o un fallo del actualizador lleva su código, y nada más.', [
         'last_update',
@@ -1041,6 +1063,7 @@ export const researchWeeklyReportStructuralSchema = z
       .array(
         z.strictObject({
           search_id: prefixedSha256Schema,
+          engine_version: semverSchema,
           symbol: z.enum(STRATEGY_SYMBOLS),
           data: z.enum(['ticks', 'deriv_candles']),
           status: z.enum(['running', 'completed', 'interrupted']),
@@ -1071,7 +1094,7 @@ export const researchWeeklyReportStructuralSchema = z
      * Si una diferencia de paridad con `apps/backtest` detiene las congelaciones de la versión de
      * `controls` (ADR-0024 §9).
      */
-    parity_mismatch: z.boolean(),
+    parity_mismatch_versions: z.array(semverSchema).max(16),
     /** Las búsquedas de la familia que la API marcó inconsistentes (ADR-0025 §3), en orden. */
     inconsistent_searches: z.array(prefixedSha256Schema).max(500),
     /** Los patrones del estudio, medidos en la ventana de entrenamiento; no son evidencia. */
@@ -1129,6 +1152,14 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
     if (!isSortedUnique(report.searches.map((item) => item.search_id))) {
       issue('searches va por search_id, sin repetirla.', ['searches']);
     }
+    const versions = [
+      ...report.searches.map((item) => item.engine_version),
+      ...report.parity_mismatch_versions,
+      report.controls.engine_version,
+    ];
+    if (versions.some((version) => !report.engine_versions.includes(version))) {
+      issue('Cada versión que nombra el informe es de engine_versions.', ['engine_versions']);
+    }
     report.searches.forEach((item, index) => {
       if ((item.status === 'running') !== (item.summary_sha256 === null)) {
         issue('Solo una búsqueda terminada lleva su resumen.', [
@@ -1153,13 +1184,22 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
         'controls',
       ]);
     }
-    // Con un control que falla o una diferencia de paridad, el motor no propone nada (ADR-0023 §6;
-    // ADR-0024 §9).
-    if ((controls.failing || report.parity_mismatch) && report.proposals.length > 0) {
-      issue('Con los controles fallando o una diferencia de paridad, no hay propuestas.', [
-        'proposals',
-      ]);
+    if (!isSortedUnique(report.parity_mismatch_versions)) {
+      issue('parity_mismatch_versions va en orden, sin repetir.', ['parity_mismatch_versions']);
     }
+    // No se propone nada de una búsqueda inconsistente, de una versión con una diferencia de paridad
+    // ni, con los controles fallando, de su versión (ADR-0023 §6; ADR-0024 §9; ADR-0025 §3 y §4).
+    const versionOf = new Map(report.searches.map((item) => [item.search_id, item.engine_version]));
+    report.proposals.forEach((item, index) => {
+      const version = versionOf.get(item.search_id);
+      if (
+        report.inconsistent_searches.includes(item.search_id) ||
+        (version !== undefined && report.parity_mismatch_versions.includes(version)) ||
+        (controls.failing && version === controls.engine_version)
+      ) {
+        issue('Esa búsqueda no puede proponer nada.', ['proposals', index]);
+      }
+    });
     if (!isSortedUnique(report.inconsistent_searches)) {
       issue('inconsistent_searches va en orden, sin repetir.', ['inconsistent_searches']);
     }

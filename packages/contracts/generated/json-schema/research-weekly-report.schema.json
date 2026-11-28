@@ -48,6 +48,10 @@
                 "type": "string",
                 "pattern": "^sha256:[0-9a-f]{64}$"
               },
+              "engine_version": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
               "symbol": {
                 "type": "string",
                 "enum": [
@@ -129,6 +133,7 @@
             },
             "required": [
               "search_id",
+              "engine_version",
               "symbol",
               "data",
               "status",
@@ -174,8 +179,13 @@
           ],
           "additionalProperties": false
         },
-        "parity_mismatch": {
-          "type": "boolean"
+        "parity_mismatch_versions": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+          }
         },
         "inconsistent_searches": {
           "maxItems": 500,
@@ -386,7 +396,7 @@
         "searches",
         "candidates_evaluated",
         "controls",
-        "parity_mismatch",
+        "parity_mismatch_versions",
         "inconsistent_searches",
         "patterns",
         "proposals",

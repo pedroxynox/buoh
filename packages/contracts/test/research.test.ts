@@ -561,6 +561,31 @@ describe('ResearchEngineStatus', () => {
     expect(rejected(researchEngineStatusSchema, update({ code: 'not_merged_by_owner' }))).toEqual([
       'last_update.code',
     ]);
+    // Cada resultado, con un código de su clase (ADR-0023 §9).
+    expect(
+      researchEngineStatusSchema.safeParse(
+        update({ result: 'rejected', code: 'not_merged_by_owner' }),
+      ).success,
+    ).toBe(true);
+    expect(
+      researchEngineStatusSchema.safeParse(update({ result: 'failed', code: 'tests_failed' }))
+        .success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchEngineStatusSchema,
+        update({ result: 'rejected', code: 'github_unavailable' }),
+      ),
+    ).toEqual(['last_update.code']);
+    expect(
+      rejected(
+        researchEngineStatusSchema,
+        update({ result: 'failed', code: 'not_merged_by_owner' }),
+      ),
+    ).toEqual(['last_update.code']);
+    expect(
+      rejected(researchEngineStatusSchema, update({ result: 'failed', code: 'disk_full' })),
+    ).toEqual(['last_update.code']);
     expect(
       rejected(researchEngineStatusSchema, status({ disk: { used_bytes: 2, total_bytes: 1 } })),
     ).toEqual(['disk']);
@@ -688,19 +713,39 @@ describe('los códigos y los papeles, de listas cerradas', () => {
 
   it('el informe no propone nada con los controles fallando o una diferencia de paridad', () => {
     const report = clone(fixtures.report);
-    expect(rejected(researchWeeklyReportSchema, { ...report, parity_mismatch: true })).toEqual([
-      'proposals',
-    ]);
+    expect(
+      rejected(researchWeeklyReportSchema, { ...report, parity_mismatch_versions: ['1.0.0'] }),
+    ).toEqual(['proposals.0']);
     expect(
       rejected(researchWeeklyReportSchema, {
         ...report,
         controls: { engine_version: '1.0.0', considered: 20, approved: 4, failing: true },
       }),
-    ).toEqual(['proposals']);
+    ).toEqual(['proposals.0']);
     expect(
-      researchWeeklyReportSchema.safeParse({ ...report, parity_mismatch: true, proposals: [] })
-        .success,
+      rejected(researchWeeklyReportSchema, {
+        ...report,
+        inconsistent_searches: [fixtures.search_id],
+      }),
+    ).toEqual(['proposals.0']);
+    expect(
+      researchWeeklyReportSchema.safeParse({
+        ...report,
+        parity_mismatch_versions: ['1.0.0'],
+        proposals: [],
+      }).success,
     ).toBe(true);
+    // Una diferencia de paridad de otra versión no detiene las de esta.
+    expect(
+      researchWeeklyReportSchema.safeParse({
+        ...report,
+        engine_versions: ['0.9.0', '1.0.0'],
+        parity_mismatch_versions: ['0.9.0'],
+      }).success,
+    ).toBe(true);
+    expect(
+      rejected(researchWeeklyReportSchema, { ...report, parity_mismatch_versions: ['2.0.0'] }),
+    ).toEqual(['engine_versions']);
     const ids = [`sha256:${'2'.repeat(64)}`, `sha256:${'1'.repeat(64)}`];
     expect(rejected(researchWeeklyReportSchema, { ...report, inconsistent_searches: ids })).toEqual(
       ['inconsistent_searches'],

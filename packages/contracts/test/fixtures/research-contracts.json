@@ -444,6 +444,7 @@
     "searches": [
       {
         "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+        "engine_version": "1.0.0",
         "symbol": "frxXAUUSD",
         "data": "ticks",
         "status": "completed",
@@ -463,6 +464,7 @@
       },
       {
         "search_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "engine_version": "1.0.0",
         "symbol": "frxEURUSD",
         "data": "deriv_candles",
         "status": "running",
@@ -484,7 +486,7 @@
       "approved": 0,
       "failing": false
     },
-    "parity_mismatch": false,
+    "parity_mismatch_versions": [],
     "inconsistent_searches": [],
     "patterns": [
       {
