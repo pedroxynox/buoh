@@ -422,11 +422,6 @@ describe('ResearchSearchSummary', () => {
       ),
     ).toEqual(['series.0.statistics.validation']);
     expect(
-      summary(
-        (value) => (at(value.series, 0).statistics.validation.sum_squares_micros = '1012500000'),
-      ),
-    ).toBeDefined();
-    expect(
       researchSearchSummarySchema.safeParse(
         summary(
           (value) => (at(value.series, 0).statistics.validation.sum_squares_micros = '1012500000'),
@@ -518,17 +513,14 @@ describe('ResearchSearchSummary', () => {
         summary((value) => (value.search_id = `sha256:${'0'.repeat(64)}`)),
       ),
     ).toEqual(['El resumen es de otra búsqueda.']);
+    // Medir más de lo registrado no es un error: la familia cuenta el mayor (ADR-0025 §3).
+    const fewer = spec((value) => (at(value.series, 1).validation_finalists = 1));
     expect(
       researchSummaryMismatches(
-        spec((value) => (at(value.series, 1).validation_finalists = 1)),
-        summary(
-          (value) =>
-            (value.search_id = deriveResearchSearchId(
-              spec((item) => (at(item.series, 1).validation_finalists = 1)),
-            )),
-        ),
+        fewer,
+        summary((value) => (value.search_id = deriveResearchSearchId(fewer))),
       ),
-    ).toEqual(['La serie shuffled mide en validación más de lo registrado.']);
+    ).toEqual([]);
     expect(
       researchSummaryMismatches(
         fixtures.spec,
@@ -615,8 +607,12 @@ describe('ResearchWeeklyReport', () => {
   });
 
   it('cuenta los controles con la regla de 4 de 20 (ADR-0025 §4)', () => {
+    // Sin propuestas, que no puede haber con los controles fallando.
     const controls = (approved: number, failing: boolean) =>
-      report({ controls: { engine_version: '1.0.0', considered: 20, approved, failing } });
+      report({
+        controls: { engine_version: '1.0.0', considered: 20, approved, failing },
+        proposals: [],
+      });
     expect(researchWeeklyReportSchema.safeParse(controls(3, false)).success).toBe(true);
     expect(researchWeeklyReportSchema.safeParse(controls(4, true)).success).toBe(true);
     expect(rejected(researchWeeklyReportSchema, controls(4, false))).toEqual(['controls']);
@@ -642,5 +638,72 @@ describe('ResearchWeeklyReport', () => {
     expect(rejected(researchWeeklyReportSchema, report({ patterns }))).toEqual([
       'patterns.1.other_symbol',
     ]);
+  });
+});
+
+describe('los códigos y los papeles, de listas cerradas', () => {
+  it('el estado solo admite los códigos de sus listas', () => {
+    const status = clone(fixtures.status);
+    const withError = (code: string) => ({
+      ...status,
+      errors: [{ code, count: 1, last_at_utc: '2026-11-24T03:10:00.000Z' }],
+    });
+    expect(rejected(researchEngineStatusSchema, withError('disk_full'))).toEqual(['errors.0.code']);
+    expect(
+      rejected(researchEngineStatusSchema, {
+        ...status,
+        excluded_datasets: [{ dataset_id: `sha256:${'1'.repeat(64)}`, code: 'something_else' }],
+      }),
+    ).toEqual(['excluded_datasets.0.code']);
+  });
+
+  it('cada serie y cada lista llevan el símbolo de su papel, y un control aprueba lo medido', () => {
+    expect(
+      rejected(
+        researchSearchSummarySchema,
+        summary((value) => (at(value.series, 1).symbol = 'R_100')),
+      ),
+    ).toEqual(['series.1.symbol']);
+    expect(
+      rejected(
+        researchSearchSummarySchema,
+        summary((value) => (at(value.series, 2).symbol = 'frxXAUUSD')),
+      ),
+    ).toEqual(['series.2.symbol']);
+    expect(
+      rejected(
+        researchSearchSummarySchema,
+        summary((value) => {
+          const control = at(value.series, 1);
+          control.control = 'approved';
+          control.validation_measurements = 0;
+          control.statistics.validation = { count: 0, sum_micros: '0', sum_squares_micros: '0' };
+        }),
+      ),
+    ).toEqual(['series.1.control']);
+    expect(rejected(researchCandidateListSchema, { ...fixtures.list, role: 'r_100' })).toEqual([
+      'symbol',
+    ]);
+  });
+
+  it('el informe no propone nada con los controles fallando o una diferencia de paridad', () => {
+    const report = clone(fixtures.report);
+    expect(rejected(researchWeeklyReportSchema, { ...report, parity_mismatch: true })).toEqual([
+      'proposals',
+    ]);
+    expect(
+      rejected(researchWeeklyReportSchema, {
+        ...report,
+        controls: { engine_version: '1.0.0', considered: 20, approved: 4, failing: true },
+      }),
+    ).toEqual(['proposals']);
+    expect(
+      researchWeeklyReportSchema.safeParse({ ...report, parity_mismatch: true, proposals: [] })
+        .success,
+    ).toBe(true);
+    const ids = [`sha256:${'2'.repeat(64)}`, `sha256:${'1'.repeat(64)}`];
+    expect(rejected(researchWeeklyReportSchema, { ...report, inconsistent_searches: ids })).toEqual(
+      ['inconsistent_searches'],
+    );
   });
 });

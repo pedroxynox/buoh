@@ -122,7 +122,14 @@
                   "anyOf": [
                     {
                       "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                      "enum": [
+                        "build_failed",
+                        "checks_not_passed",
+                        "github_unavailable",
+                        "not_first_parent_descendant",
+                        "not_merged_by_owner",
+                        "tests_failed"
+                      ]
                     },
                     {
                       "type": "null"
@@ -195,7 +202,13 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                "enum": [
+                  "manifest_hash_mismatch",
+                  "object_hash_mismatch",
+                  "object_missing",
+                  "object_too_large",
+                  "record_invalid"
+                ]
               }
             },
             "required": [
@@ -213,7 +226,16 @@
             "properties": {
               "code": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                "enum": [
+                  "api_rejected",
+                  "api_unavailable",
+                  "checkpoint_failed",
+                  "dataset_excluded",
+                  "internal",
+                  "out_of_memory",
+                  "storage_rejected",
+                  "storage_unavailable"
+                ]
               },
               "count": {
                 "type": "integer",

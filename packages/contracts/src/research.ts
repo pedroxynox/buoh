@@ -4,10 +4,11 @@
  * antes de empezar (`ResearchSearchSpec`), el conjunto de datasets que le da la API
  * (`ResearchDatasetSet`), la lista de sus candidatas (`ResearchCandidateList`, con sus filas,
  * `ResearchCandidateRow`), su resumen (`ResearchSearchSummary`), el estado de cada hora
- * (`ResearchEngineStatus`) y el informe semanal (`ResearchWeeklyReport`). Lo escribe el VPS, así que
- * todo es dato no confiable (ADR-0023 §5): solo códigos de listas cerradas, números, fechas UTC y
- * hashes, y ningún texto libre salvo las versiones y la CPU del entorno, con su patrón. Las cifras
- * de la métrica van en millonésimas enteras, y sus sumas, en texto, porque pasan de 2^53.
+ * (`ResearchEngineStatus`) y el informe semanal (`ResearchWeeklyReport`). Salvo el conjunto de
+ * datasets, que compone la API, los escribe el VPS, así que son dato no confiable (ADR-0023 §5):
+ * solo códigos de listas cerradas, números, fechas UTC y hashes, y ningún texto libre salvo las
+ * versiones, los nombres de los paquetes y la CPU del entorno, con su patrón. Las cifras de la
+ * métrica van en millonésimas enteras, y sus sumas, en texto, porque pasan de 2^53.
  */
 import { z } from 'zod';
 
@@ -56,6 +57,37 @@ export const RESEARCH_PATTERNS = [
   'day_of_week',
   'hour_of_day',
   'volatility_regime',
+] as const;
+
+/** Por qué el motor deja fuera un dataset (ADR-0023 §4). */
+export const RESEARCH_DATASET_EXCLUSIONS = [
+  'manifest_hash_mismatch',
+  'object_hash_mismatch',
+  'object_missing',
+  'object_too_large',
+  'record_invalid',
+] as const;
+
+/** Por qué el actualizador no instala una versión (ADR-0023 §9). */
+export const RESEARCH_UPDATE_CODES = [
+  'build_failed',
+  'checks_not_passed',
+  'github_unavailable',
+  'not_first_parent_descendant',
+  'not_merged_by_owner',
+  'tests_failed',
+] as const;
+
+/** Los errores del motor que cuenta su estado, por su código (ADR-0023 §10). */
+export const RESEARCH_ENGINE_ERRORS = [
+  'api_rejected',
+  'api_unavailable',
+  'checkpoint_failed',
+  'dataset_excluded',
+  'internal',
+  'out_of_memory',
+  'storage_rejected',
+  'storage_unavailable',
 ] as const;
 
 /** Las filas de una parte de una lista, salvo la última, que tiene de 1 a esas (ADR-0023 §7). */
@@ -110,8 +142,6 @@ const BOUNDED: Partial<Record<IndicatorName, readonly [number, number]>> = {
 const prefixedSha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
 /** Una secuencia de `dataset_log_ranges`, como en `BacktestSpec`. */
 const sequenceSchema = z.string().regex(/^[A-Za-z0-9_]{1,64}$/u);
-/** Un código de una lista que fija la versión del motor, como en los mensajes de la API. */
-const codeSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u);
 const semverSchema = z
   .string()
   .regex(/^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/u);
@@ -652,6 +682,9 @@ export const researchCandidateListStructuralSchema = z
 export const researchCandidateListSchema = researchCandidateListStructuralSchema.superRefine(
   (list, context) => {
     const issue = issuer(context);
+    if (list.role === 'r_100' && list.symbol !== 'R_100') {
+      issue('El control de R_100 es de R_100.', ['symbol']);
+    }
     let rows = 0;
     list.parts.forEach((part, index) => {
       if (part.part_index !== index) {
@@ -830,6 +863,13 @@ export const researchSearchSummarySchema = researchSearchSummaryStructuralSchema
       if ((item.role === 'market') !== (item.control === null)) {
         issue('Solo un control lleva su resultado.', path('control'));
       }
+      if (item.control === 'approved' && item.validation_measurements === 0) {
+        issue('Un control solo aprueba una finalista medida en validación.', path('control'));
+      }
+      const symbol = item.role === 'r_100' ? 'R_100' : summary.series[0]?.symbol;
+      if (item.symbol !== symbol) {
+        issue('El símbolo de la serie es el de su papel.', path('symbol'));
+      }
     });
     const numbers = summary.finalists.map((item) => item.candidate_number);
     if (numbers.some((value, index) => index > 0 && value <= (numbers[index - 1] ?? -1))) {
@@ -853,9 +893,9 @@ export const researchSearchSummarySchema = researchSearchSummaryStructuralSchema
 
 /**
  * Las reglas entre una especificación y su resumen (ADR-0023 §6): la misma búsqueda, las mismas
- * series en el mismo orden, y no menos mediciones en validación de las que registró
- * (`validation_finalists` cuenta aunque mida menos, ADR-0025 §3, así que medir más es otra cosa: un
- * resumen no puede pasar de lo registrado). Devuelve los mensajes de lo que no cumple, en orden.
+ * series en el mismo orden y la misma versión del motor. Medir en validación menos o más de lo
+ * registrado no es un error: la familia cuenta el mayor de los dos (ADR-0025 §3). Devuelve los
+ * mensajes de lo que no cumple, en orden.
  */
 export function researchSummaryMismatches(
   spec: ResearchSearchSpec,
@@ -869,13 +909,6 @@ export function researchSummaryMismatches(
   const actual = summary.series.map((item) => `${item.role}:${item.symbol}`).join();
   if (expected !== actual) {
     mismatches.push('El resumen no tiene las series de su especificación.');
-  } else {
-    summary.series.forEach((item, index) => {
-      const registered = spec.series[index]?.validation_finalists ?? 0;
-      if (item.validation_measurements > registered) {
-        mismatches.push(`La serie ${item.role} mide en validación más de lo registrado.`);
-      }
-    });
   }
   if (summary.started_at_utc > summary.finished_at_utc) {
     mismatches.push('La búsqueda no termina antes de empezar.');
@@ -916,7 +949,7 @@ export const researchEngineStatusStructuralSchema = z
           .regex(/^[0-9a-f]{40}$/u)
           .nullable(),
         result: z.enum(['installed', 'unchanged', 'rejected', 'failed']),
-        code: codeSchema.nullable(),
+        code: z.enum(RESEARCH_UPDATE_CODES).nullable(),
       })
       .nullable(),
     disk: z.strictObject({ used_bytes: countSchema, total_bytes: countSchema }),
@@ -924,13 +957,15 @@ export const researchEngineStatusStructuralSchema = z
     memory: z.strictObject({ anon_bytes: countSchema, max_bytes: countSchema }),
     /** Los datasets que dejó fuera, con su código, como un hash que no coincide (ADR-0023 §4). */
     excluded_datasets: z
-      .array(z.strictObject({ dataset_id: datasetIdSchema, code: codeSchema }))
+      .array(
+        z.strictObject({ dataset_id: datasetIdSchema, code: z.enum(RESEARCH_DATASET_EXCLUSIONS) }),
+      )
       .max(1000),
     /** Los errores desde el estado anterior, por su código, en orden. */
     errors: z
       .array(
         z.strictObject({
-          code: codeSchema,
+          code: z.enum(RESEARCH_ENGINE_ERRORS),
           count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
           last_at_utc: utcTimestampMsSchema,
         }),
@@ -1032,6 +1067,13 @@ export const researchWeeklyReportStructuralSchema = z
       approved: z.number().int().min(0).max(20),
       failing: z.boolean(),
     }),
+    /**
+     * Si una diferencia de paridad con `apps/backtest` detiene las congelaciones de la versión de
+     * `controls` (ADR-0024 §9).
+     */
+    parity_mismatch: z.boolean(),
+    /** Las búsquedas de la familia que la API marcó inconsistentes (ADR-0025 §3), en orden. */
+    inconsistent_searches: z.array(prefixedSha256Schema).max(500),
     /** Los patrones del estudio, medidos en la ventana de entrenamiento; no son evidencia. */
     patterns: z
       .array(
@@ -1110,6 +1152,16 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
       issue('Los controles fallan con 4 o más aprobados de los últimos 20 (ADR-0025 §4).', [
         'controls',
       ]);
+    }
+    // Con un control que falla o una diferencia de paridad, el motor no propone nada (ADR-0023 §6;
+    // ADR-0024 §9).
+    if ((controls.failing || report.parity_mismatch) && report.proposals.length > 0) {
+      issue('Con los controles fallando o una diferencia de paridad, no hay propuestas.', [
+        'proposals',
+      ]);
+    }
+    if (!isSortedUnique(report.inconsistent_searches)) {
+      issue('inconsistent_searches va en orden, sin repetir.', ['inconsistent_searches']);
     }
     report.patterns.forEach((item, index) => {
       if ((item.pattern === 'cross_market') !== (item.other_symbol !== null)) {

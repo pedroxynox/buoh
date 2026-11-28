@@ -34,7 +34,7 @@ const RESEARCH_REJECTION: Readonly<
 };
 
 /** Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5). */
-function eventLabel(event: AuditEvent): string {
+export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
     case 'account_enrolled':
       return 'Cuenta dada de alta';

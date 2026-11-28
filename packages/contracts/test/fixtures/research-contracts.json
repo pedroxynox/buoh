@@ -437,8 +437,8 @@
   "report": {
     "schema_version": "1.0.0",
     "week": {
-      "from_utc": "2026-11-16T00:00:00.000Z",
-      "to_utc": "2026-11-23T00:00:00.000Z"
+      "from_utc": "2026-11-23T00:00:00.000Z",
+      "to_utc": "2026-11-30T00:00:00.000Z"
     },
     "engine_versions": ["1.0.0"],
     "searches": [
@@ -484,6 +484,8 @@
       "approved": 0,
       "failing": false
     },
+    "parity_mismatch": false,
+    "inconsistent_searches": [],
     "patterns": [
       {
         "pattern": "cross_market",

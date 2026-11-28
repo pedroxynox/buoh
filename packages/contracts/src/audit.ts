@@ -364,8 +364,9 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  *   petición cuando lo pide la orden `cuenta`;
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
- * - las acciones, los autores y las clases de objeto del motor, solo en la versión 1.1.0; cada acción
- *   del motor, con la cuenta y exactamente sus objetos (`RESEARCH_OBJECTS`), y en
+ * - las acciones, los autores y las clases de objeto del motor, solo en la versión 1.1.0, y esas
+ *   clases, solo en sus acciones; cada acción del motor, con la cuenta y exactamente sus objetos
+ *   (`RESEARCH_OBJECTS`), y en
  *   `research_requests_rejected`, sin cuenta ni objetos solo con `unknown_credential`, y la ventana
  *   como la de `login_failures`.
  */
@@ -421,6 +422,8 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   }
   if (RESEARCH_ACTIONS.includes(event.action)) {
     checkResearchObjects(event, issue);
+  } else if (event.objects.some((object) => object.kind.startsWith('research_'))) {
+    issue('objects', 'Solo una acción del motor nombra sus objetos.');
   }
 });
 

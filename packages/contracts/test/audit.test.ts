@@ -418,13 +418,17 @@ describe('AuditEvent', () => {
     for (const reason of ['unknown_username', 'rate_limited']) {
       for (const kind of auditObjectKindSchema.options) {
         expect(
-          rejectedPaths(
-            entry('login_failures', {
-              objects: [{ id: ids[kind], kind }],
-              reason,
-              schema_version: '1.1.0',
-            }),
-          ),
+          [
+            ...new Set(
+              rejectedPaths(
+                entry('login_failures', {
+                  objects: [{ id: ids[kind], kind }],
+                  reason,
+                  schema_version: '1.1.0',
+                }),
+              ),
+            ),
+          ],
           `${reason} ${kind}`,
         ).toEqual(['objects']);
       }
@@ -499,7 +503,14 @@ describe('AuditEvent', () => {
       { id: CREDENTIAL, kind: 'credential' },
       { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
     ];
-    expect(rejectedPaths(entry('login_failed', { objects }))).toEqual(['schema_version']);
+    expect(rejectedPaths(entry('login_failed', { objects }))).toEqual([
+      'schema_version',
+      'objects',
+    ]);
+    // Ni en una 1.1.0: sus clases solo van en sus acciones.
+    expect(rejectedPaths(entry('login_failed', { objects, schema_version: '1.1.0' }))).toEqual([
+      'objects',
+    ]);
   });
 
   it('cada acción del motor nombra la cuenta y exactamente sus objetos', () => {
