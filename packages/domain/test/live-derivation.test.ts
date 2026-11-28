@@ -320,7 +320,7 @@ describe('derivación en pliegue del estado vivo (ADR-0017)', () => {
   it(
     '450 logs aleatorios del dominio de §3, con los tres perfiles: igual en cada límite',
     {
-      // Unos 30 s en el runner de CI; el 2026-11-28, en el push de dos fusiones a main, pasó de 60.
+      // Unos 30 s en un runner rápido de CI y algo más de 60 en uno lento, que tocó 3 de 6 veces.
       timeout: 240_000,
     },
     () => {
