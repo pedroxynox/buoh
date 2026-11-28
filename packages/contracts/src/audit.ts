@@ -11,26 +11,59 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
 
 /**
  * Versiones de `AuditEvent` con lector. Cada incremento que suma acciones sube el minor (plan de
- * Fase 2, §9); la 1.0.0 trae las de F2.3. Otra versión se rechaza.
+ * Fase 2, §9); la 1.0.0 trae las de F2.3, y la 1.1.0, las del motor de investigación (ADR-0023 §5),
+ * que solo existen en ella. Otra versión se rechaza.
  */
-export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0'] as const;
+export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0'] as const;
 
 /**
  * El autor de una entrada: la cuenta de la sesión (`account`), la orden `cuenta` desde la consola
- * de Render (`operator`), la propia API (`system`) o quien todavía no tiene sesión (`anonymous`).
+ * de Render (`operator`), la propia API (`system`), quien todavía no tiene sesión (`anonymous`) o,
+ * desde la 1.1.0, el motor de investigación con su credencial (`research_engine`).
  */
-export const auditActorSchema = z.enum(['account', 'operator', 'system', 'anonymous']);
+export const auditActorSchema = z.enum([
+  'account',
+  'operator',
+  'system',
+  'anonymous',
+  'research_engine',
+]);
 
-/** Las clases de los objetos que afecta una entrada, cada uno con su identificador UUIDv7. */
-export const auditObjectKindSchema = z.enum(['account', 'credential', 'link', 'session']);
+/** Las clases de objeto con un identificador UUIDv7: las de F2.3 y la credencial del motor. */
+const UUID_OBJECT_KINDS = [
+  'account',
+  'credential',
+  'link',
+  'research_credential',
+  'session',
+] as const;
+/**
+ * Las de la investigación que se nombran por su hash (ADR-0023 §5), `sha256:` y el SHA-256 de su
+ * JCS: el conjunto de datasets, la búsqueda, cuyo identificador es el de su especificación, y su
+ * resumen.
+ */
+const HASH_OBJECT_KINDS = [
+  'research_dataset_set',
+  'research_search',
+  'research_search_summary',
+] as const;
 
-/** Un objeto afectado. Nunca un token, un hash con clave ni un nombre: solo su identificador. */
-export const auditObjectSchema = z.strictObject({
-  kind: auditObjectKindSchema,
-  id: uuidV7Schema,
-});
+/** Las clases de los objetos que afecta una entrada. */
+export const auditObjectKindSchema = z.enum([...UUID_OBJECT_KINDS, ...HASH_OBJECT_KINDS]);
 
-/** Las acciones de la versión 1.0.0, las de F2.3 (ADR-0019 §5), en orden alfabético. */
+/**
+ * Un objeto afectado. Nunca un token, un hash con clave ni un nombre: su identificador, o el hash de
+ * su contenido, que no tiene clave y no revela nada que la cuenta no vea ya.
+ */
+export const auditObjectSchema = z.union([
+  z.strictObject({ kind: z.enum(UUID_OBJECT_KINDS), id: uuidV7Schema }),
+  z.strictObject({
+    kind: z.enum(HASH_OBJECT_KINDS),
+    id: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+  }),
+]);
+
+/** Las acciones de la versión 1.1.0: las de F2.3 (ADR-0019 §5) y las del motor, en orden. */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
   'credential_disabled',
@@ -39,10 +72,20 @@ export const AUDIT_ACTIONS = [
   'link_used',
   'login_failed',
   'login_failures',
+  'research_credential_created',
+  'research_credential_revoked',
+  'research_requests_rejected',
+  'research_search_registered',
+  'research_search_summarized',
   'session_closed',
   'session_started',
   'sessions_closed',
 ] as const;
+
+/** Las acciones del motor de investigación (ADR-0023 §5), que solo admite la versión 1.1.0. */
+const RESEARCH_ACTIONS: readonly string[] = AUDIT_ACTIONS.filter((action) =>
+  action.startsWith('research_'),
+);
 
 const schemaVersion = z.enum(AUDIT_EVENT_SCHEMA_VERSIONS);
 /** El identificador de la petición que causó la entrada: el UUID de `ApiError` (ADR-0019 §6). */
@@ -190,6 +233,87 @@ const sessionsClosedSchema = z.strictObject({
   request_id: requestId.nullable(),
 });
 
+/**
+ * `cuenta motor crear` creó la credencial del motor de la cuenta (`created`) o la creó y anuló la
+ * anterior (`replaced`), que también nombra (ADR-0023 §5).
+ */
+const researchCredentialCreatedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('operator'),
+  action: z.literal('research_credential_created'),
+  reason: z.enum(['created', 'replaced']),
+  objects,
+  request_id: z.null(),
+});
+
+/** `cuenta motor revocar` anuló la credencial del motor de la cuenta. */
+const researchCredentialRevokedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('operator'),
+  action: z.literal('research_credential_revoked'),
+  reason: z.literal('revoked'),
+  objects,
+  request_id: z.null(),
+});
+
+/** El motor registró una búsqueda, con su conjunto de datasets (ADR-0023 §6). */
+const researchSearchRegisteredSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_search_registered'),
+  reason: z.literal('registered'),
+  objects,
+  request_id: requestId,
+});
+
+/** El motor registró el resumen de una búsqueda, terminada o interrumpida (ADR-0023 §6). */
+const researchSearchSummarizedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_search_summarized'),
+  reason: z.enum(['completed', 'interrupted']),
+  objects,
+  request_id: requestId,
+});
+
+/**
+ * Las peticiones de las rutas del motor que rechazó la credencial o un límite en una ventana de 5
+ * minutos, agrupadas por motivo y por credencial, como `login_failures` (ADR-0023 §5). Con un token
+ * que existe, también revocado, lleva su cuenta y su credencial; con uno que no existe
+ * (`unknown_credential`), ninguna.
+ */
+const researchRequestsRejectedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema.nullable(),
+  actor: z.literal('anonymous'),
+  action: z.literal('research_requests_rejected'),
+  reason: z.enum([
+    'address_not_allowed',
+    'limit_reached',
+    'rate_limited',
+    'revoked_credential',
+    'unknown_credential',
+  ]),
+  objects,
+  request_id: z.null(),
+  failure_count: failureCount,
+  window_started_at_utc: utcTimestampMsSchema,
+});
+
 export const auditEventStructuralSchema = z
   .discriminatedUnion('action', [
     accountEnrolledSchema,
@@ -199,6 +323,11 @@ export const auditEventStructuralSchema = z
     linkUsedSchema,
     loginFailedSchema,
     loginFailuresSchema,
+    researchCredentialCreatedSchema,
+    researchCredentialRevokedSchema,
+    researchRequestsRejectedSchema,
+    researchSearchRegisteredSchema,
+    researchSearchSummarizedSchema,
     sessionClosedSchema,
     sessionStartedSchema,
     sessionsClosedSchema,
@@ -214,6 +343,19 @@ const SESSIONS_CLOSED_ACTOR = {
 } as const;
 
 /**
+ * Los objetos de cada acción del motor, además de la cuenta: cuántos de cada clase (ADR-0023 §5).
+ * `research_requests_rejected` los lleva solo con cuenta.
+ */
+const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  research_credential_created: { research_credential: 1 },
+  research_credential_replaced: { research_credential: 2 },
+  research_credential_revoked: { research_credential: 1 },
+  research_requests_rejected: { research_credential: 1 },
+  research_search_registered: { research_dataset_set: 1, research_search: 1 },
+  research_search_summarized: { research_search: 1, research_search_summary: 1 },
+};
+
+/**
  * El esquema runtime: la forma, y además:
  * - los objetos, únicos y en orden por `kind` y después por `id`, y al menos uno salvo en
  *   `login_failures`. Una entrada sin cuenta, que ninguna cuenta ve (ADR-0019 §4), no nombra
@@ -221,7 +363,11 @@ const SESSIONS_CLOSED_ACTOR = {
  * - en `session_closed` y `sessions_closed`, cada motivo con su autor. `sessions_closed` solo va sin
  *   petición cuando lo pide la orden `cuenta`;
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
- *   tiene; y la ventana no empieza después de la entrada.
+ *   tiene; y la ventana no empieza después de la entrada;
+ * - las acciones, los autores y las clases de objeto del motor, solo en la versión 1.1.0; cada acción
+ *   del motor, con la cuenta y exactamente sus objetos (`RESEARCH_OBJECTS`), y en
+ *   `research_requests_rejected`, sin cuenta ni objetos solo con `unknown_credential`, y la ventana
+ *   como la de `login_failures`.
  */
 export const auditEventSchema = auditEventStructuralSchema.superRefine((event, context) => {
   const issue = (path: string, message: string): void => {
@@ -230,7 +376,11 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   if (!isSortedUnique(event.objects.map((object) => `${object.kind}:${object.id}`))) {
     issue('objects', 'objects debe ser único y estar ordenado por kind e id.');
   }
-  if (event.action !== 'login_failures' && event.objects.length === 0) {
+  if (
+    event.action !== 'login_failures' &&
+    event.action !== 'research_requests_rejected' &&
+    event.objects.length === 0
+  ) {
     issue('objects', 'Una entrada que no agrupa intentos nombra al menos un objeto.');
   }
   if (event.account_id === null && event.objects.length > 0) {
@@ -262,7 +412,48 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
       issue('window_started_at_utc', 'La ventana no puede empezar después de la entrada.');
     }
   }
+  const research =
+    RESEARCH_ACTIONS.includes(event.action) ||
+    event.actor === 'research_engine' ||
+    event.objects.some((object) => object.kind.startsWith('research_'));
+  if (research && event.schema_version !== '1.1.0') {
+    issue('schema_version', 'Lo del motor de investigación solo existe desde la versión 1.1.0.');
+  }
+  if (RESEARCH_ACTIONS.includes(event.action)) {
+    checkResearchObjects(event, issue);
+  }
 });
+
+/** Los objetos de una acción del motor: la cuenta y exactamente los de `RESEARCH_OBJECTS`. */
+function checkResearchObjects(
+  event: z.infer<typeof auditEventStructuralSchema>,
+  issue: (path: string, message: string) => void,
+): void {
+  if (event.action === 'research_requests_rejected') {
+    if ((event.reason === 'unknown_credential') !== (event.account_id === null)) {
+      issue('account_id', 'Solo un token que no existe va sin cuenta.');
+    }
+    if (compareUtc(event.window_started_at_utc, event.occurred_at_utc) > 0) {
+      issue('window_started_at_utc', 'La ventana no puede empezar después de la entrada.');
+    }
+    if (event.account_id === null) {
+      return;
+    }
+  }
+  const key =
+    event.action === 'research_credential_created' && event.reason === 'replaced'
+      ? 'research_credential_replaced'
+      : event.action;
+  const expected: Record<string, number> = { account: 1, ...RESEARCH_OBJECTS[key] };
+  const actual: Record<string, number> = {};
+  for (const object of event.objects) {
+    actual[object.kind] = (actual[object.kind] ?? 0) + 1;
+  }
+  const kinds = new Set([...Object.keys(expected), ...Object.keys(actual)]);
+  if ([...kinds].some((kind) => expected[kind] !== actual[kind])) {
+    issue('objects', 'Los objetos no son los de su acción.');
+  }
+}
 
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 export type AuditAction = AuditEvent['action'];

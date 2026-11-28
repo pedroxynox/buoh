@@ -1,0 +1,528 @@
+{
+  "spec": {
+    "schema_version": "1.0.0",
+    "market": {
+      "source": "deriv_options",
+      "symbol": "frxXAUUSD",
+      "data": "ticks",
+      "quality_profile_id": "deriv_options-v1-frxxauusd",
+      "quality_profile_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "grammar": {
+      "strategy_schema_version": "1.0.0",
+      "indicator_library_version": "1.0.0",
+      "timeframes": ["tick", "1m", "5m"],
+      "indicators": [
+        {
+          "indicator": "bollinger_pct",
+          "n": {
+            "min": 10,
+            "max": 50
+          },
+          "k": ["1.5", "2"]
+        },
+        {
+          "indicator": "hour_utc",
+          "n": null,
+          "k": null
+        },
+        {
+          "indicator": "price",
+          "n": null,
+          "k": null
+        },
+        {
+          "indicator": "rsi",
+          "n": {
+            "min": 2,
+            "max": 30
+          },
+          "k": null
+        },
+        {
+          "indicator": "sma",
+          "n": {
+            "min": 5,
+            "max": 200
+          },
+          "k": null
+        }
+      ],
+      "max_indicators": 4,
+      "operators": ["crosses_above", "crosses_below", "gt", "lt"],
+      "max_groups": 2,
+      "max_conditions_per_group": 3,
+      "constants": [
+        {
+          "indicator": "bollinger_pct",
+          "min": "-0.5",
+          "max": "1.5"
+        },
+        {
+          "indicator": "hour_utc",
+          "min": "0",
+          "max": "23"
+        },
+        {
+          "indicator": "rsi",
+          "min": "10",
+          "max": "90"
+        }
+      ],
+      "sides": ["down", "up"],
+      "entry_hours": true,
+      "entry_weekdays": false,
+      "multiplier": {
+        "multipliers": [50, 100, 500],
+        "stop_loss": {
+          "min": "1",
+          "max": "9.5"
+        },
+        "take_profit": null,
+        "max_duration_ms": {
+          "min": 60000,
+          "max": 3600000
+        },
+        "exit_rules": true
+      },
+      "callput": {
+        "durations": [
+          {
+            "duration": 5,
+            "duration_unit": "m"
+          },
+          {
+            "duration": 60,
+            "duration_unit": "m"
+          }
+        ]
+      },
+      "max_drawdown_percent": "50",
+      "signal_expiry_ms": {
+        "min": 1000,
+        "max": 5000
+      },
+      "min_seconds_between_entries": {
+        "min": 0,
+        "max": 3600
+      },
+      "max_entries_per_day": {
+        "min": 1,
+        "max": 50
+      },
+      "max_data_age_ms": {
+        "min": 2000,
+        "max": 10000
+      }
+    },
+    "period": {
+      "from_utc": "2025-12-01T00:00:00.000Z",
+      "to_utc": "2026-11-23T00:00:00.000Z"
+    },
+    "windows": {
+      "train": {
+        "from_utc": "2025-12-08T00:00:00.000Z",
+        "to_utc": "2026-08-03T00:00:00.000Z"
+      },
+      "validation": {
+        "from_utc": "2026-08-03T00:00:00.000Z",
+        "to_utc": "2026-11-23T00:00:00.000Z"
+      }
+    },
+    "series": [
+      {
+        "role": "market",
+        "symbol": "frxXAUUSD",
+        "sequences": [
+          "frxXAUUSD",
+          "lotes_cotizaciones",
+          "lotes_historia_frxxauusd",
+          "lotes_horarios"
+        ],
+        "validation_finalists": 40
+      },
+      {
+        "role": "shuffled",
+        "symbol": "frxXAUUSD",
+        "sequences": [
+          "frxXAUUSD",
+          "lotes_cotizaciones",
+          "lotes_historia_frxxauusd",
+          "lotes_horarios"
+        ],
+        "validation_finalists": 40
+      },
+      {
+        "role": "r_100",
+        "symbol": "R_100",
+        "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+        "validation_finalists": 40
+      }
+    ],
+    "primary_metric": "daily_sharpe",
+    "methods": {
+      "random": {
+        "candidates": 500000
+      },
+      "evolutionary": {
+        "generations": 200,
+        "population": 1000,
+        "tournament_size": 4,
+        "crossover_rate": "0.700000",
+        "mutation_rate": "0.100000"
+      },
+      "optuna": {
+        "sampler": "nsga2",
+        "objectives": ["daily_sharpe", "max_drawdown"],
+        "structures": 50,
+        "trials_per_structure": 2000,
+        "batch_size": 32
+      }
+    },
+    "seed": "18446744073709551615",
+    "execution": {
+      "latency_ms": 1000,
+      "cost_scale": "1",
+      "before_first_quote": "first_quote_backwards"
+    },
+    "versions": {
+      "engine": "1.0.0",
+      "evaluator": "1.0.0"
+    }
+  },
+  "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+  "dataset_set": {
+    "schema_version": "1.0.0",
+    "series": [
+      {
+        "sequence": "R_100",
+        "dataset_ids": [
+          "sha256:82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+          "sha256:db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4"
+        ]
+      },
+      {
+        "sequence": "frxXAUUSD",
+        "dataset_ids": ["sha256:711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"]
+      },
+      {
+        "sequence": "lotes_cotizaciones",
+        "dataset_ids": ["sha256:c75de8c1b7c3ae5252091267a736a9bf57001d80e82668b3cb3cd09e2f6a43cb"]
+      }
+    ]
+  },
+  "dataset_set_id": "sha256:cdbf007dab89ef411dc44776da7e58e75b8d8e4d51ded49515c3b339fe1e78e5",
+  "rows": [
+    {
+      "candidate_number": 7,
+      "stage": "evolutionary",
+      "genome": [3, 0, 12, 7],
+      "duplicate_of": null,
+      "train": {
+        "metric_micros": -12345,
+        "trade_count": 88
+      },
+      "validation": {
+        "metric_micros": 45678,
+        "trade_count": 31
+      }
+    },
+    {
+      "candidate_number": 8,
+      "stage": "evolutionary",
+      "genome": [3, 0, 12, 7],
+      "duplicate_of": 7,
+      "train": null,
+      "validation": null
+    }
+  ],
+  "list": {
+    "schema_version": "1.0.0",
+    "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+    "role": "market",
+    "symbol": "frxXAUUSD",
+    "row_count": 50003,
+    "parts": [
+      {
+        "part_index": 0,
+        "row_count": 50000,
+        "object_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "object_bytes": 1800000,
+        "logical_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "logical_bytes": 6000000
+      },
+      {
+        "part_index": 1,
+        "row_count": 3,
+        "object_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "object_bytes": 300,
+        "logical_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "logical_bytes": 420
+      }
+    ]
+  },
+  "list_sha256": "3c7ac86a455bbb8f7071e06004a25bd8258ecbdbd3d19d8b53fb78eb2108bc91",
+  "summary": {
+    "schema_version": "1.0.0",
+    "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+    "outcome": "completed",
+    "started_at_utc": "2026-11-23T01:00:00.000Z",
+    "finished_at_utc": "2026-11-24T20:30:00.000Z",
+    "series": [
+      {
+        "role": "market",
+        "symbol": "frxXAUUSD",
+        "evaluated": {
+          "random": 50000,
+          "evolutionary": 2,
+          "optuna": 0
+        },
+        "duplicates": 1,
+        "validation_measurements": 2,
+        "filters": [
+          {
+            "filter": "deflated_sharpe",
+            "passed": 1
+          },
+          {
+            "filter": "min_sample",
+            "passed": 2
+          }
+        ],
+        "control": null,
+        "list": {
+          "manifest_sha256": "3c7ac86a455bbb8f7071e06004a25bd8258ecbdbd3d19d8b53fb78eb2108bc91",
+          "row_count": 50003,
+          "location": "permanente"
+        },
+        "statistics": {
+          "train": {
+            "count": 50002,
+            "sum_micros": "-1234567890",
+            "sum_squares_micros": "98765432109876543210"
+          },
+          "validation": {
+            "count": 2,
+            "sum_micros": "45000",
+            "sum_squares_micros": "1700000000"
+          }
+        }
+      },
+      {
+        "role": "shuffled",
+        "symbol": "frxXAUUSD",
+        "evaluated": {
+          "random": 50000,
+          "evolutionary": 2,
+          "optuna": 0
+        },
+        "duplicates": 1,
+        "validation_measurements": 2,
+        "filters": [],
+        "control": "not_approved",
+        "list": {
+          "manifest_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+          "row_count": 50003,
+          "location": "permanente"
+        },
+        "statistics": {
+          "train": {
+            "count": 50002,
+            "sum_micros": "-1234567890",
+            "sum_squares_micros": "98765432109876543210"
+          },
+          "validation": {
+            "count": 2,
+            "sum_micros": "45000",
+            "sum_squares_micros": "1700000000"
+          }
+        }
+      },
+      {
+        "role": "r_100",
+        "symbol": "R_100",
+        "evaluated": {
+          "random": 50000,
+          "evolutionary": 2,
+          "optuna": 0
+        },
+        "duplicates": 1,
+        "validation_measurements": 2,
+        "filters": [],
+        "control": "not_approved",
+        "list": {
+          "manifest_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+          "row_count": 50003,
+          "location": "permanente"
+        },
+        "statistics": {
+          "train": {
+            "count": 50002,
+            "sum_micros": "-1234567890",
+            "sum_squares_micros": "98765432109876543210"
+          },
+          "validation": {
+            "count": 2,
+            "sum_micros": "45000",
+            "sum_squares_micros": "1700000000"
+          }
+        }
+      }
+    ],
+    "finalists": [
+      {
+        "candidate_number": 7,
+        "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+    ],
+    "pbo": "0.312500",
+    "environment": {
+      "python_version": "3.14.10",
+      "engine_version": "1.0.0",
+      "cpu_model": "AMD EPYC-Milan Processor",
+      "packages": [
+        {
+          "name": "numba",
+          "version": "0.68.1"
+        },
+        {
+          "name": "numpy",
+          "version": "2.5.5"
+        }
+      ]
+    }
+  },
+  "summary_sha256": "afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1",
+  "status": {
+    "schema_version": "1.0.0",
+    "written_at_utc": "2026-11-24T12:00:00.000Z",
+    "engine_version": "1.0.0",
+    "search": {
+      "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+      "started_at_utc": "2026-11-23T01:00:00.000Z",
+      "stage": "optuna",
+      "role": "market",
+      "candidates_evaluated": 41000
+    },
+    "candidates_per_hour": 52000,
+    "last_checkpoint_utc": "2026-11-24T11:55:00.000Z",
+    "last_update": {
+      "checked_at_utc": "2026-11-24T11:45:00.000Z",
+      "commit": null,
+      "result": "unchanged",
+      "code": null
+    },
+    "disk": {
+      "used_bytes": 21000000000,
+      "total_bytes": 75000000000
+    },
+    "memory": {
+      "anon_bytes": 3200000000,
+      "max_bytes": 6442450944
+    },
+    "excluded_datasets": [
+      {
+        "dataset_id": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "code": "manifest_hash_mismatch"
+      }
+    ],
+    "errors": [
+      {
+        "code": "api_unavailable",
+        "count": 2,
+        "last_at_utc": "2026-11-24T03:10:00.000Z"
+      }
+    ]
+  },
+  "report": {
+    "schema_version": "1.0.0",
+    "week": {
+      "from_utc": "2026-11-16T00:00:00.000Z",
+      "to_utc": "2026-11-23T00:00:00.000Z"
+    },
+    "engine_versions": ["1.0.0"],
+    "searches": [
+      {
+        "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+        "symbol": "frxXAUUSD",
+        "data": "ticks",
+        "status": "completed",
+        "summary_sha256": "afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1",
+        "candidates_evaluated": 50002,
+        "finalists": 1,
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          },
+          {
+            "role": "r_100",
+            "result": "not_approved"
+          }
+        ]
+      },
+      {
+        "search_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "symbol": "frxEURUSD",
+        "data": "deriv_candles",
+        "status": "running",
+        "summary_sha256": null,
+        "candidates_evaluated": 1000,
+        "finalists": 0,
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_computed"
+          }
+        ]
+      }
+    ],
+    "candidates_evaluated": 51002,
+    "controls": {
+      "engine_version": "1.0.0",
+      "considered": 2,
+      "approved": 0,
+      "failing": false
+    },
+    "patterns": [
+      {
+        "pattern": "cross_market",
+        "symbol": "frxXAUUSD",
+        "other_symbol": "frxXAGUSD",
+        "bucket": null,
+        "window": {
+          "from_utc": "2025-12-08T00:00:00.000Z",
+          "to_utc": "2026-08-03T00:00:00.000Z"
+        },
+        "value": "0.812345",
+        "sample": 5000
+      },
+      {
+        "pattern": "hour_of_day",
+        "symbol": "frxXAUUSD",
+        "other_symbol": null,
+        "bucket": 14,
+        "window": {
+          "from_utc": "2025-12-08T00:00:00.000Z",
+          "to_utc": "2026-08-03T00:00:00.000Z"
+        },
+        "value": "-0.000120",
+        "sample": 240
+      }
+    ],
+    "proposals": [
+      {
+        "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+        "candidate_number": 7,
+        "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+    ],
+    "not_live_findings": [],
+    "not_found": [
+      {
+        "symbol": "frxEURUSD",
+        "data": "deriv_candles"
+      }
+    ]
+  }
+}

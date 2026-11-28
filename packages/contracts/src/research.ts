@@ -1,0 +1,1163 @@
+/**
+ * Los contratos del motor de investigación (ADR-0023 §5, §6 y §10, con lo que les suma ADR-0025 §2 y
+ * §3; contratos de dominio, «Investigación»), todos en su versión 1.0.0: lo que registra una búsqueda
+ * antes de empezar (`ResearchSearchSpec`), el conjunto de datasets que le da la API
+ * (`ResearchDatasetSet`), la lista de sus candidatas (`ResearchCandidateList`, con sus filas,
+ * `ResearchCandidateRow`), su resumen (`ResearchSearchSummary`), el estado de cada hora
+ * (`ResearchEngineStatus`) y el informe semanal (`ResearchWeeklyReport`). Lo escribe el VPS, así que
+ * todo es dato no confiable (ADR-0023 §5): solo códigos de listas cerradas, números, fechas UTC y
+ * hashes, y ningún texto libre salvo las versiones y la CPU del entorno, con su patrón. Las cifras
+ * de la métrica van en millonésimas enteras, y sus sumas, en texto, porque pasan de 2^53.
+ */
+import { z } from 'zod';
+
+import { canonicalJson, sha256Hex, type JsonValue } from './identity.js';
+import {
+  datasetIdSchema,
+  isSortedUnique,
+  nonNegativeIntegerSchema,
+  sha256HexSchema,
+  utcTimestampMsSchema,
+} from './scalars.js';
+import {
+  INDICATOR_LIBRARY_VERSION,
+  qualityProfileIdSchema,
+  STRATEGY_CANDLE_TIMEFRAMES,
+  STRATEGY_MARKETS,
+  STRATEGY_SCHEMA_VERSION,
+  STRATEGY_SYMBOLS,
+  STRATEGY_TIMEFRAMES,
+} from './strategy-definition.js';
+
+export const RESEARCH_SCHEMA_VERSION = '1.0.0';
+
+/** Las métricas principales de una búsqueda 1.0.0 (ADR-0025 §2). */
+export const RESEARCH_PRIMARY_METRICS = ['daily_sharpe'] as const;
+
+/** Los papeles de una serie (ADR-0023 §6): la del mercado y sus dos controles negativos. */
+export const RESEARCH_SERIES_ROLES = ['market', 'shuffled', 'r_100'] as const;
+
+/** Las tres etapas de la búsqueda (ADR-0023 §6). */
+export const RESEARCH_STAGES = ['random', 'evolutionary', 'optuna'] as const;
+
+/** Los filtros de ADR-0025 §4 que cuenta un resumen, de los que solo dependen de la candidata. */
+export const RESEARCH_FILTERS = [
+  'costs_and_latency',
+  'deflated_sharpe',
+  'min_sample',
+  'neighbors',
+  'subwindows',
+] as const;
+
+/** Los patrones descriptivos del estudio (ADR-0023 §1, paso 2; ADR-0025 §5, «el mecanismo»). */
+export const RESEARCH_PATTERNS = [
+  'autocorrelation',
+  'cross_market',
+  'day_of_week',
+  'hour_of_day',
+  'volatility_regime',
+] as const;
+
+/** Las filas de una parte de una lista, salvo la última, que tiene de 1 a esas (ADR-0023 §7). */
+export const RESEARCH_PART_ROWS = 50_000;
+/** Un estado, un informe o un manifiesto en JCS no pasa de 1 MiB (ADR-0023 §7). */
+export const RESEARCH_DOCUMENT_MAX_BYTES = 1024 * 1024;
+const MIB = 1024 * 1024;
+const OPERATORS = ['crosses_above', 'crosses_below', 'gt', 'gte', 'lt', 'lte'] as const;
+const INDICATOR_NAMES = [
+  'atr',
+  'bollinger_pct',
+  'ema',
+  'highest',
+  'hour_utc',
+  'lowest',
+  'price',
+  'return',
+  'rsi',
+  'sma',
+  'volatility',
+  'weekday_utc',
+  'zscore',
+] as const;
+const BOLLINGER_K = ['1', '1.5', '2', '2.5', '3'] as const;
+type IndicatorName = (typeof INDICATOR_NAMES)[number];
+
+/** Los indicadores sin parámetro y el rango de `n` de los demás (ADR-0022 §3). */
+const N_LIMITS: Readonly<Record<IndicatorName, readonly [number, number] | null>> = {
+  atr: [2, 100],
+  bollinger_pct: [2, 500],
+  ema: [2, 500],
+  highest: [2, 500],
+  hour_utc: null,
+  lowest: [2, 500],
+  price: null,
+  return: [1, 500],
+  rsi: [2, 100],
+  sma: [2, 500],
+  volatility: [2, 500],
+  weekday_utc: null,
+  zscore: [2, 500],
+};
+/** Un nivel de precio no se compara con una constante (ADR-0022 §4). */
+const PRICE_LEVELS: readonly IndicatorName[] = ['ema', 'highest', 'lowest', 'price', 'sma'];
+/** El rango de los indicadores acotados, para sus constantes (ADR-0022 §4). */
+const BOUNDED: Partial<Record<IndicatorName, readonly [number, number]>> = {
+  hour_utc: [0, 23],
+  rsi: [0, 100],
+  weekday_utc: [0, 6],
+};
+
+const prefixedSha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
+/** Una secuencia de `dataset_log_ranges`, como en `BacktestSpec`. */
+const sequenceSchema = z.string().regex(/^[A-Za-z0-9_]{1,64}$/u);
+/** Un código de una lista que fija la versión del motor, como en los mensajes de la API. */
+const codeSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u);
+const semverSchema = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/u);
+/** Un decimal canónico de una constante, como en `StrategyDefinition`. */
+const constantSchema = z
+  .string()
+  .max(40)
+  .regex(/^(?:-?(?:[1-9][0-9]*(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9])|0)$/u);
+/** Un importe de 0,01 a 999 999,99, como `Amount` en `StrategyDefinition`. */
+const amountSchema = z
+  .string()
+  .regex(/^(?:[1-9][0-9]{0,5}(?:\.[0-9]?[1-9])?|0\.(?:0[1-9]|[1-9][1-9]?))$/u);
+/** Una fracción de 0 a 1 con 6 decimales exactos, como `Fixed6` en el backtest. */
+const unitFractionSchema = z.string().regex(/^(?:0\.[0-9]{6}|1\.000000)$/u);
+/** Con signo, sin `-0.000000`, como `SignedFixed6` en el backtest. */
+const signedFixed6Schema = z
+  .string()
+  .regex(
+    /^(?:(?:0|[1-9][0-9]{0,14})\.[0-9]{6}|-[1-9][0-9]{0,14}\.[0-9]{6}|-0\.(?:[1-9][0-9]{5}|0[1-9][0-9]{4}|00[1-9][0-9]{3}|000[1-9][0-9]{2}|0000[1-9][0-9]|00000[1-9]))$/u,
+  );
+/** Un entero exacto en texto, sin ceros delante ni `-0`: las sumas pasan de 2^53. */
+const bigIntegerSchema = z.string().regex(/^(?:0|-?[1-9][0-9]{0,39})$/u);
+const nonNegativeBigIntegerSchema = z.string().regex(/^(?:0|[1-9][0-9]{0,39})$/u);
+/** Una millonésima de la métrica, que cabe en un entero seguro. */
+const microsSchema = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
+const countSchema = nonNegativeIntegerSchema;
+const printableSchema = (maximum: number) =>
+  z.string().regex(new RegExp(`^[\\x20-\\x7E]{1,${String(maximum)}}$`, 'u'));
+const intervalSchema = z.strictObject({
+  from_utc: utcTimestampMsSchema,
+  to_utc: utcTimestampMsSchema,
+});
+const intRange = (minimum: number, maximum: number) =>
+  z.strictObject({
+    min: z.number().int().min(minimum).max(maximum),
+    max: z.number().int().min(minimum).max(maximum),
+  });
+
+const searchIndicatorSchema = z.strictObject({
+  indicator: z.enum(INDICATOR_NAMES),
+  /** El rango de `n`, dentro del de la biblioteca; `null` en los que no lo tienen. */
+  n: intRange(1, 500).nullable(),
+  /** Las `k` de `bollinger_pct`, en orden; `null` en los demás. */
+  k: z.array(z.enum(BOLLINGER_K)).min(1).max(5).nullable(),
+});
+
+const multiplierSearchSchema = z.strictObject({
+  /** De los que acepta el mercado (`STRATEGY_MARKETS`), en orden. */
+  multipliers: z.array(z.number().int().min(1).max(10_000)).min(1).max(5),
+  stop_loss: z.strictObject({ min: amountSchema, max: amountSchema }).nullable(),
+  take_profit: z.strictObject({ min: amountSchema, max: amountSchema }).nullable(),
+  max_duration_ms: intRange(1000, 86_400_000),
+  /** Si la búsqueda prueba condiciones de salida (`exit`). */
+  exit_rules: z.boolean(),
+});
+
+const callputSearchSchema = z.strictObject({
+  /** De las del mercado, en su orden. */
+  durations: z
+    .array(
+      z.strictObject({
+        duration: z.number().int().min(1).max(240),
+        duration_unit: z.enum(['t', 's', 'm']),
+      }),
+    )
+    .min(1)
+    .max(7),
+});
+
+/** La parte de la gramática de ADR-0022 que recorre una búsqueda, con el rango de cada parámetro. */
+const grammarSchema = z.strictObject({
+  strategy_schema_version: z.literal(STRATEGY_SCHEMA_VERSION),
+  indicator_library_version: z.literal(INDICATOR_LIBRARY_VERSION),
+  /** En el orden de `StrategyDefinition`: `tick`, `5s`, `15s`, `1m`, `5m`, `15m` y `60m`. */
+  timeframes: z.array(z.enum(STRATEGY_TIMEFRAMES)).min(1).max(7),
+  /** Por su nombre, sin repetirlo. */
+  indicators: z.array(searchIndicatorSchema).min(1).max(13),
+  max_indicators: z.number().int().min(1).max(6),
+  operators: z.array(z.enum(OPERATORS)).min(1).max(6),
+  max_groups: z.number().int().min(1).max(2),
+  max_conditions_per_group: z.number().int().min(1).max(3),
+  /** El rango de las constantes con que se compara cada indicador, por su nombre. */
+  constants: z
+    .array(
+      z.strictObject({
+        indicator: z.enum(INDICATOR_NAMES),
+        min: constantSchema,
+        max: constantSchema,
+      }),
+    )
+    .max(13),
+  sides: z
+    .array(z.enum(['down', 'up']))
+    .min(1)
+    .max(2),
+  /** Si prueba las horas y los días de la entrada (`hours_utc` y `weekdays_utc`). */
+  entry_hours: z.boolean(),
+  entry_weekdays: z.boolean(),
+  multiplier: multiplierSearchSchema.nullable(),
+  callput: callputSearchSchema.nullable(),
+  /** El tope de la caída máxima de cada candidata, como mucho el 50 % (`F2-RESEARCH-001`). */
+  max_drawdown_percent: amountSchema,
+  signal_expiry_ms: intRange(1000, 60_000),
+  min_seconds_between_entries: intRange(0, 86_400),
+  max_entries_per_day: intRange(1, 500),
+  max_data_age_ms: intRange(1000, 60_000),
+});
+
+const seriesSpecSchema = z.strictObject({
+  role: z.enum(RESEARCH_SERIES_ROLES),
+  symbol: z.enum(STRATEGY_SYMBOLS),
+  /** Las de `dataset_log_ranges` que usa, en orden y sin repetir. */
+  sequences: z.array(sequenceSchema).min(1).max(8),
+  /** Cuántas finalistas medirá en validación (ADR-0025 §3). */
+  validation_finalists: z.number().int().min(1).max(1000),
+});
+
+/**
+ * `ResearchSearchSpec` 1.0.0 (ADR-0023 §6; ADR-0025 §2 y §3): lo que puede probar una búsqueda, que
+ * registra antes de mirar ningún resultado. Su identidad, `deriveResearchSearchId`, es la `search_id`
+ * del origen de sus candidatas (`StrategyDefinition`): cambiar cualquier campo es otra búsqueda.
+ */
+export const researchSearchSpecStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    market: z.strictObject({
+      source: z.literal('deriv_options'),
+      symbol: z.enum(STRATEGY_SYMBOLS),
+      data: z.enum(['ticks', 'deriv_candles']),
+      quality_profile_id: qualityProfileIdSchema,
+      quality_profile_sha256: sha256HexSchema,
+    }),
+    grammar: grammarSchema,
+    /** La serie entera: empieza en el arranque de los indicadores (ADR-0023 §3). */
+    period: intervalSchema,
+    windows: z.strictObject({ train: intervalSchema, validation: intervalSchema }),
+    /** La del mercado y después sus controles, en el orden de `RESEARCH_SERIES_ROLES`. */
+    series: z.array(seriesSpecSchema).min(2).max(3),
+    primary_metric: z.enum(RESEARCH_PRIMARY_METRICS),
+    methods: z.strictObject({
+      random: z.strictObject({ candidates: z.number().int().min(1).max(100_000_000) }),
+      evolutionary: z.strictObject({
+        generations: z.number().int().min(0).max(100_000),
+        population: z.number().int().min(2).max(100_000),
+        tournament_size: z.number().int().min(2).max(64),
+        crossover_rate: unitFractionSchema,
+        mutation_rate: unitFractionSchema,
+      }),
+      optuna: z.strictObject({
+        sampler: z.enum(['nsga2', 'tpe']),
+        /** Con TPE, solo la métrica principal; con NSGA-II, también la caída máxima. */
+        objectives: z
+          .array(z.enum(['daily_sharpe', 'max_drawdown']))
+          .min(1)
+          .max(2),
+        structures: z.number().int().min(0).max(1000),
+        trials_per_structure: z.number().int().min(1).max(100_000),
+        batch_size: z.number().int().min(1).max(1024),
+      }),
+    }),
+    /** Un entero de 0 a 2^64 − 1, en texto: la del `Generator` PCG64 y la de Optuna. */
+    seed: z.string().regex(/^(?:0|[1-9][0-9]{0,19})$/u),
+    /** Los supuestos de ejecución y de costos (ADR-0022 §5; ADR-0024 §6). */
+    execution: z.strictObject({
+      latency_ms: z.number().int().min(0).max(5000),
+      cost_scale: z.literal('1'),
+      before_first_quote: z.literal('first_quote_backwards'),
+    }),
+    versions: z.strictObject({ engine: semverSchema, evaluator: semverSchema }),
+  })
+  .meta({ id: 'ResearchSearchSpec', title: 'ResearchSearchSpec' });
+
+export type ResearchSearchSpec = z.infer<typeof researchSearchSpecStructuralSchema>;
+
+type Issue = (message: string, path: (number | string)[]) => void;
+
+/**
+ * Las reglas entre campos solo se comprueban con la forma correcta: así un texto que no es un entero
+ * nunca llega a `BigInt`, y un documento del VPS mal formado da sus errores de forma, no una
+ * excepción.
+ */
+const WHEN_VALID = { when: (payload: z.core.ParsePayload) => payload.issues.length === 0 };
+
+function issuer(context: z.core.$RefinementCtx): Issue {
+  return (message, path) => {
+    context.addIssue({ code: 'custom', message, path });
+  };
+}
+
+/** Compara dos decimales canónicos de verdad, sin pasarlos a binario64. */
+function compareDecimal(left: string, right: string): number {
+  const scale = Math.max(left.split('.')[1]?.length ?? 0, right.split('.')[1]?.length ?? 0);
+  const scaled = (value: string): bigint => {
+    const negative = value.startsWith('-');
+    const [integer = '0', fraction = ''] = (negative ? value.slice(1) : value).split('.');
+    const magnitude = BigInt(`${integer}${fraction.padEnd(scale, '0')}`);
+    return negative ? -magnitude : magnitude;
+  };
+  const difference = scaled(left) - scaled(right);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
+function checkRange(
+  range: { min: number; max: number } | { min: string; max: string },
+  path: (number | string)[],
+  issue: Issue,
+): void {
+  const ordered =
+    typeof range.min === 'number'
+      ? range.min <= (range.max as number)
+      : compareDecimal(range.min, range.max as string) <= 0;
+  if (!ordered) {
+    issue('min no puede pasar de max.', path);
+  }
+}
+
+function checkInterval(
+  interval: { from_utc: string; to_utc: string },
+  path: (number | string)[],
+  issue: Issue,
+): void {
+  if (!(interval.from_utc < interval.to_utc)) {
+    issue('El intervalo [from_utc, to_utc) no puede estar vacío.', path);
+  }
+}
+
+function checkGrammar(spec: ResearchSearchSpec, issue: Issue): void {
+  const { grammar, market } = spec;
+  const place = STRATEGY_MARKETS[market.symbol];
+  const path = (...rest: (number | string)[]) => ['grammar', ...rest];
+
+  const order = grammar.timeframes.map((timeframe) => STRATEGY_TIMEFRAMES.indexOf(timeframe));
+  if (order.some((value, index) => index > 0 && value <= (order[index - 1] ?? -1))) {
+    issue('timeframes va en el orden de StrategyDefinition, sin repetir.', path('timeframes'));
+  }
+  if (
+    market.data === 'deriv_candles' &&
+    grammar.timeframes.some((timeframe) => !STRATEGY_CANDLE_TIMEFRAMES.includes(timeframe))
+  ) {
+    issue('Con velas de Deriv, las temporalidades empiezan en 1 minuto.', path('timeframes'));
+  }
+
+  if (!isSortedUnique(grammar.indicators.map((item) => item.indicator))) {
+    issue('indicators va por su nombre, sin repetirlo.', path('indicators'));
+  }
+  grammar.indicators.forEach((item, index) => {
+    const limits = N_LIMITS[item.indicator];
+    if ((limits === null) !== (item.n === null)) {
+      issue('Solo los indicadores con n llevan su rango.', path('indicators', index, 'n'));
+    } else if (limits !== null && item.n !== null) {
+      checkRange(item.n, path('indicators', index, 'n'), issue);
+      if (item.n.min < limits[0] || item.n.max > limits[1]) {
+        issue('El rango de n cae fuera del de la biblioteca.', path('indicators', index, 'n'));
+      }
+    }
+    if ((item.indicator === 'bollinger_pct') !== (item.k !== null)) {
+      issue('Solo bollinger_pct lleva sus k.', path('indicators', index, 'k'));
+    } else if (item.k !== null) {
+      const ks = item.k.map((value) => BOLLINGER_K.indexOf(value));
+      if (ks.some((value, position) => position > 0 && value <= (ks[position - 1] ?? -1))) {
+        issue('k va en orden, sin repetir.', path('indicators', index, 'k'));
+      }
+    }
+  });
+  if (!isSortedUnique(grammar.operators)) {
+    issue('operators va en orden, sin repetir.', path('operators'));
+  }
+
+  const searched = new Set(grammar.indicators.map((item) => item.indicator));
+  if (!isSortedUnique(grammar.constants.map((item) => item.indicator))) {
+    issue('constants va por su indicador, sin repetirlo.', path('constants'));
+  }
+  grammar.constants.forEach((item, index) => {
+    checkRange(item, path('constants', index), issue);
+    if (!searched.has(item.indicator)) {
+      issue('Una constante es de un indicador de la búsqueda.', path('constants', index));
+    }
+    if (PRICE_LEVELS.includes(item.indicator)) {
+      issue('Un nivel de precio no se compara con una constante.', path('constants', index));
+    }
+    const bounds = BOUNDED[item.indicator];
+    if (
+      bounds !== undefined &&
+      (compareDecimal(item.min, String(bounds[0])) < 0 ||
+        compareDecimal(item.max, String(bounds[1])) > 0)
+    ) {
+      issue('El rango de la constante cae fuera del del indicador.', path('constants', index));
+    }
+  });
+
+  if (!isSortedUnique(grammar.sides)) {
+    issue('sides va en orden, sin repetir.', path('sides'));
+  }
+  if (grammar.multiplier === null && grammar.callput === null) {
+    issue('La búsqueda prueba multiplicadores, sube/baja o los dos.', path('multiplier'));
+  }
+  if (grammar.multiplier !== null) {
+    const { multiplier } = grammar;
+    const accepted = place.multipliers;
+    const positions = multiplier.multipliers.map((value) => accepted.indexOf(value));
+    if (
+      positions.some(
+        (value, index) => value < 0 || (index > 0 && value <= (positions[index - 1] ?? -1)),
+      )
+    ) {
+      issue(
+        'Los multiplicadores son los del mercado, en orden.',
+        path('multiplier', 'multipliers'),
+      );
+    }
+    checkRange(multiplier.max_duration_ms, path('multiplier', 'max_duration_ms'), issue);
+    for (const name of ['stop_loss', 'take_profit'] as const) {
+      const range = multiplier[name];
+      if (range !== null) {
+        checkRange(range, path('multiplier', name), issue);
+      }
+    }
+    // El stop loss es menor que la apuesta de 10 USD (ADR-0022 §5).
+    if (multiplier.stop_loss !== null && compareDecimal(multiplier.stop_loss.max, '10') >= 0) {
+      issue('El stop loss es menor que la apuesta.', path('multiplier', 'stop_loss'));
+    }
+  }
+  if (grammar.callput !== null) {
+    const durations = place.durations.map(([duration, unit]) => `${String(duration)}${unit}`);
+    const positions = grammar.callput.durations.map((item) =>
+      durations.indexOf(`${String(item.duration)}${item.duration_unit}`),
+    );
+    if (
+      positions.some(
+        (value, index) => value < 0 || (index > 0 && value <= (positions[index - 1] ?? -1)),
+      )
+    ) {
+      issue('Las duraciones son las del mercado, en su orden.', path('callput', 'durations'));
+    }
+  }
+  if (compareDecimal(grammar.max_drawdown_percent, '50') > 0) {
+    issue('La caída máxima es como mucho del 50 %.', path('max_drawdown_percent'));
+  }
+  for (const name of [
+    'signal_expiry_ms',
+    'min_seconds_between_entries',
+    'max_entries_per_day',
+    'max_data_age_ms',
+  ] as const) {
+    checkRange(grammar[name], path(name), issue);
+  }
+}
+
+export const researchSearchSpecSchema = researchSearchSpecStructuralSchema.superRefine(
+  (spec, context) => {
+    const issue = issuer(context);
+    const place = STRATEGY_MARKETS[spec.market.symbol];
+    if (spec.market.data === 'ticks' ? !place.ticks : !place.candles) {
+      issue('El mercado no tiene esos datos (ADR-0022 §2).', ['market', 'data']);
+    }
+    checkGrammar(spec, issue);
+
+    // La serie, y dentro de ella las dos ventanas, en orden y sin solaparse (ADR-0023 §6).
+    const { period, windows } = spec;
+    checkInterval(period, ['period'], issue);
+    checkInterval(windows.train, ['windows', 'train'], issue);
+    checkInterval(windows.validation, ['windows', 'validation'], issue);
+    if (
+      windows.train.from_utc < period.from_utc ||
+      windows.validation.from_utc < windows.train.to_utc ||
+      windows.validation.to_utc > period.to_utc
+    ) {
+      issue('Las ventanas van en orden, sin solaparse y dentro de la serie.', ['windows']);
+    }
+
+    // La del mercado, la barajada y, en una búsqueda de ticks del oro, la de R_100 (ADR-0023 §6).
+    const withR100 = spec.market.data === 'ticks' && spec.market.symbol === 'frxXAUUSD';
+    const roles = spec.series.map((item) => item.role);
+    const expected = withR100 ? ['market', 'shuffled', 'r_100'] : ['market', 'shuffled'];
+    if (roles.join() !== expected.join()) {
+      issue(`series lleva ${expected.join(', ')}, en ese orden.`, ['series']);
+    }
+    const [market, shuffled] = spec.series;
+    spec.series.forEach((item, index) => {
+      if (!isSortedUnique(item.sequences)) {
+        issue('sequences va en orden, sin repetir.', ['series', index, 'sequences']);
+      }
+      const symbol = item.role === 'r_100' ? 'R_100' : spec.market.symbol;
+      if (item.symbol !== symbol) {
+        issue('El símbolo de la serie es el de su papel.', ['series', index, 'symbol']);
+      }
+    });
+    if (
+      market !== undefined &&
+      shuffled !== undefined &&
+      shuffled.sequences.join() !== market.sequences.join()
+    ) {
+      issue('La serie barajada usa las secuencias del mercado.', ['series', 1, 'sequences']);
+    }
+
+    const { optuna } = spec.methods;
+    const objectives = optuna.objectives.join();
+    if (
+      optuna.sampler === 'tpe'
+        ? objectives !== 'daily_sharpe'
+        : objectives !== 'daily_sharpe,max_drawdown'
+    ) {
+      issue('TPE optimiza la métrica principal; NSGA-II, también la caída máxima.', [
+        'methods',
+        'optuna',
+        'objectives',
+      ]);
+    }
+    if (BigInt(spec.seed) >= 2n ** 64n) {
+      issue('La semilla es un entero de 64 bits sin signo.', ['seed']);
+    }
+  },
+  WHEN_VALID,
+);
+
+/** La identidad de una búsqueda: `sha256:` y el SHA-256 del JCS de su especificación. */
+export function deriveResearchSearchId(spec: ResearchSearchSpec): `sha256:${string}` {
+  return `sha256:${sha256Hex(canonicalJson(spec))}`;
+}
+
+/**
+ * `ResearchDatasetSet` 1.0.0 (ADR-0023 §6; ADR-0024 §4): los datasets que registra la API para una
+ * búsqueda, por secuencia, cada uno con sus datasets en su orden, con la forma de `series` en
+ * `BacktestSpec`. Se guarda una vez, por su identidad (`deriveResearchDatasetSetId`).
+ */
+export const researchDatasetSetStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    series: z
+      .array(
+        z.strictObject({
+          sequence: sequenceSchema,
+          dataset_ids: z.array(datasetIdSchema).min(1).max(10_000),
+        }),
+      )
+      .min(1)
+      .max(8),
+  })
+  .meta({ id: 'ResearchDatasetSet', title: 'ResearchDatasetSet' });
+
+export const researchDatasetSetSchema = researchDatasetSetStructuralSchema.superRefine(
+  (set, context) => {
+    const issue = issuer(context);
+    if (!isSortedUnique(set.series.map((item) => item.sequence))) {
+      issue('series va en orden de sequence, sin repetirla.', ['series']);
+    }
+    const ids = set.series.flatMap((item) => item.dataset_ids);
+    if (ids.length > 10_000) {
+      issue('El conjunto tiene como mucho 10 000 datasets.', ['series']);
+    }
+    if (new Set(ids).size !== ids.length) {
+      issue('Un dataset aparece una sola vez en el conjunto.', ['series']);
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchDatasetSet = z.infer<typeof researchDatasetSetStructuralSchema>;
+
+export function deriveResearchDatasetSetId(set: ResearchDatasetSet): `sha256:${string}` {
+  return `sha256:${sha256Hex(canonicalJson(set))}`;
+}
+
+const measurementSchema = z.strictObject({ metric_micros: microsSchema, trade_count: countSchema });
+
+/**
+ * `ResearchCandidateRow` 1.0.0 (ADR-0023 §6): una línea de una parte de una lista, una candidata,
+ * también descartada o repetida. No lleva `schema_version`: la de su manifiesto vale para todas.
+ */
+export const researchCandidateRowStructuralSchema = z
+  .strictObject({
+    candidate_number: nonNegativeIntegerSchema,
+    stage: z.enum(RESEARCH_STAGES),
+    /** Las elecciones de la gramática que la definen, en la codificación de la versión del motor. */
+    genome: z.array(z.number().int().min(0).max(2_147_483_647)).min(1).max(256),
+    /** La candidata anterior igual: una repetida no se vuelve a evaluar. */
+    duplicate_of: nonNegativeIntegerSchema.nullable(),
+    /** Su métrica principal en millonésimas y sus operaciones en entrenamiento. */
+    train: measurementSchema.nullable(),
+    /** Lo mismo en validación, solo si fue una finalista medida. */
+    validation: measurementSchema.nullable(),
+  })
+  .meta({ id: 'ResearchCandidateRow', title: 'ResearchCandidateRow' });
+
+export const researchCandidateRowSchema = researchCandidateRowStructuralSchema.superRefine(
+  (row, context) => {
+    const issue = issuer(context);
+    if (row.duplicate_of !== null) {
+      if (row.train !== null || row.validation !== null) {
+        issue('Una candidata repetida no tiene mediciones.', ['duplicate_of']);
+      }
+      if (row.duplicate_of >= row.candidate_number) {
+        issue('Una repetida lo es de una anterior.', ['duplicate_of']);
+      }
+    } else if (row.train === null) {
+      issue('Una candidata evaluada tiene su medición en entrenamiento.', ['train']);
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchCandidateRow = z.infer<typeof researchCandidateRowStructuralSchema>;
+
+const listPartSchema = z.strictObject({
+  part_index: z.number().int().min(0).max(4095),
+  row_count: z.number().int().min(1).max(RESEARCH_PART_ROWS),
+  /** El SHA-256 del objeto en gzip, que es su nombre (ADR-0023 §7). */
+  object_sha256: sha256HexSchema,
+  object_bytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(16 * MIB),
+  /** El SHA-256 de su NDJSON, una fila en JCS por línea. */
+  logical_sha256: sha256HexSchema,
+  logical_bytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(64 * MIB),
+});
+
+/**
+ * `ResearchCandidateList` 1.0.0 (ADR-0023 §6 y §7): el manifiesto de la lista de una serie, en JCS y
+ * de 1 MiB como mucho, nombrado por su SHA-256, con sus partes.
+ */
+export const researchCandidateListStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    search_id: prefixedSha256Schema,
+    role: z.enum(RESEARCH_SERIES_ROLES),
+    symbol: z.enum(STRATEGY_SYMBOLS),
+    row_count: countSchema,
+    parts: z.array(listPartSchema).max(4096),
+  })
+  .meta({ id: 'ResearchCandidateList', title: 'ResearchCandidateList' });
+
+export const researchCandidateListSchema = researchCandidateListStructuralSchema.superRefine(
+  (list, context) => {
+    const issue = issuer(context);
+    let rows = 0;
+    list.parts.forEach((part, index) => {
+      if (part.part_index !== index) {
+        issue('Las partes van por su índice, desde 0.', ['parts', index]);
+      }
+      if (index < list.parts.length - 1 && part.row_count !== RESEARCH_PART_ROWS) {
+        issue('Solo la última parte tiene menos de 50 000 filas.', ['parts', index]);
+      }
+      rows += part.row_count;
+    });
+    if (rows !== list.row_count) {
+      issue('Las partes suman row_count.', ['row_count']);
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchCandidateList = z.infer<typeof researchCandidateListStructuralSchema>;
+
+/** El SHA-256 de un manifiesto, de su JCS, que es su nombre en `buoh-investigacion`. */
+export function researchDocumentSha256(document: JsonValue): string {
+  return sha256Hex(canonicalJson(document));
+}
+
+/** Los estadísticos suficientes de la métrica en una ventana (ADR-0025 §3), en millonésimas. */
+const statisticsSchema = z.strictObject({
+  count: countSchema,
+  sum_micros: bigIntegerSchema,
+  sum_squares_micros: nonNegativeBigIntegerSchema,
+});
+
+const summarySeriesSchema = z.strictObject({
+  role: z.enum(RESEARCH_SERIES_ROLES),
+  symbol: z.enum(STRATEGY_SYMBOLS),
+  /** Las candidatas evaluadas en entrenamiento, por etapa, sin las repetidas. */
+  evaluated: z.strictObject({
+    random: countSchema,
+    evolutionary: countSchema,
+    optuna: countSchema,
+  }),
+  duplicates: countSchema,
+  /** Cuántas veces se miró la validación: cada finalista medida es una prueba. */
+  validation_measurements: countSchema,
+  /** Cuántas finalistas pasaron cada filtro, en orden; vacía si no se calcularon. */
+  filters: z
+    .array(z.strictObject({ filter: z.enum(RESEARCH_FILTERS), passed: countSchema }))
+    .max(5),
+  /** En un control, si aprobó alguna; `null` en la del mercado. */
+  control: z.enum(['approved', 'not_approved', 'not_computed']).nullable(),
+  list: z.strictObject({
+    manifest_sha256: sha256HexSchema,
+    row_count: countSchema,
+    /** El prefijo de `buoh-investigacion` donde está (ADR-0023 §7). */
+    location: z.enum(['permanente', 'temporal']),
+  }),
+  statistics: z.strictObject({ train: statisticsSchema, validation: statisticsSchema }),
+});
+
+const packagesSchema = z
+  .array(
+    z.strictObject({
+      name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u),
+      version: z.string().regex(/^[0-9A-Za-z.+!-]{1,64}$/u),
+    }),
+  )
+  .min(1)
+  .max(64);
+
+/** Dónde y con qué corrió el motor: fuera de la comparación, como en `F2-BACKTEST-001`. */
+const engineEnvironmentSchema = z.strictObject({
+  python_version: z.string().regex(/^3\.[0-9]{1,3}\.[0-9]{1,3}$/u),
+  engine_version: semverSchema,
+  cpu_model: printableSchema(256),
+  /** En orden de `name`. */
+  packages: packagesSchema,
+});
+
+/**
+ * `ResearchSearchSummary` 1.0.0 (ADR-0023 §6; ADR-0025 §3 y §4): lo que dejó una búsqueda, por
+ * serie, con sus estadísticos suficientes, la PBO y sus finalistas. Su identidad es
+ * `researchDocumentSha256`.
+ */
+export const researchSearchSummaryStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    search_id: prefixedSha256Schema,
+    /** `interrupted` solo al llegar al tope de 48 horas (ADR-0023 §6). */
+    outcome: z.enum(['completed', 'interrupted']),
+    started_at_utc: utcTimestampMsSchema,
+    finished_at_utc: utcTimestampMsSchema,
+    /** Las de su especificación, en su orden. */
+    series: z.array(summarySeriesSchema).min(2).max(3),
+    /** Las de la serie del mercado, por su número, con `deriveStrategyVersionId`. */
+    finalists: z
+      .array(
+        z.strictObject({
+          candidate_number: nonNegativeIntegerSchema,
+          strategy_version_id: prefixedSha256Schema,
+        }),
+      )
+      .max(1000),
+    /** La probabilidad de sobreajuste de la búsqueda (ADR-0025 §4), o `null` si no se calculó. */
+    pbo: unitFractionSchema.nullable(),
+    environment: engineEnvironmentSchema,
+  })
+  .meta({ id: 'ResearchSearchSummary', title: 'ResearchSearchSummary' });
+
+export type ResearchSearchSummary = z.infer<typeof researchSearchSummaryStructuralSchema>;
+
+const HOURS_48_MS = 48 * 3_600_000;
+
+function checkStatistics(
+  statistics: z.infer<typeof statisticsSchema>,
+  path: (number | string)[],
+  issue: Issue,
+): void {
+  const sum = BigInt(statistics.sum_micros);
+  const squares = BigInt(statistics.sum_squares_micros);
+  if (
+    statistics.count === 0
+      ? sum !== 0n || squares !== 0n
+      : BigInt(statistics.count) * squares < sum * sum
+  ) {
+    issue('Los estadísticos no pueden salir de esas mediciones.', path);
+  }
+}
+
+export const researchSearchSummarySchema = researchSearchSummaryStructuralSchema.superRefine(
+  (summary, context) => {
+    const issue = issuer(context);
+    if (summary.finished_at_utc < summary.started_at_utc) {
+      issue('La búsqueda no termina antes de empezar.', ['finished_at_utc']);
+    }
+    const duration = Date.parse(summary.finished_at_utc) - Date.parse(summary.started_at_utc);
+    if (duration > HOURS_48_MS) {
+      issue('Una búsqueda dura como mucho 48 horas.', ['finished_at_utc']);
+    }
+    const roles = summary.series.map((item) => item.role);
+    if (
+      roles[0] !== 'market' ||
+      roles[1] !== 'shuffled' ||
+      (roles.length === 3 && roles[2] !== 'r_100')
+    ) {
+      issue('series lleva la del mercado y después sus controles, en orden.', ['series']);
+    }
+    const locations = new Set(summary.series.map((item) => item.list.location));
+    if (locations.size > 1) {
+      issue('Las listas de una búsqueda están todas en el mismo prefijo.', ['series']);
+    }
+    summary.series.forEach((item, index) => {
+      const path = (...rest: (number | string)[]) => ['series', index, ...rest];
+      const evaluated = item.evaluated.random + item.evaluated.evolutionary + item.evaluated.optuna;
+      if (item.list.row_count !== evaluated + item.duplicates) {
+        issue(
+          'La lista tiene una fila por candidata, también las repetidas.',
+          path('list', 'row_count'),
+        );
+      }
+      if (item.statistics.train.count !== evaluated) {
+        issue('En entrenamiento se mide cada candidata evaluada.', path('statistics', 'train'));
+      }
+      if (item.statistics.validation.count !== item.validation_measurements) {
+        issue('En validación se mide cada finalista.', path('statistics', 'validation'));
+      }
+      if (item.validation_measurements > evaluated) {
+        issue('Solo se mide en validación lo evaluado.', path('validation_measurements'));
+      }
+      checkStatistics(item.statistics.train, path('statistics', 'train'), issue);
+      checkStatistics(item.statistics.validation, path('statistics', 'validation'), issue);
+      if (!isSortedUnique(item.filters.map((filter) => filter.filter))) {
+        issue('filters va en orden, sin repetir.', path('filters'));
+      }
+      if (item.filters.some((filter) => filter.passed > item.validation_measurements)) {
+        issue('Un filtro no pasa más finalistas de las medidas.', path('filters'));
+      }
+      if ((item.role === 'market') !== (item.control === null)) {
+        issue('Solo un control lleva su resultado.', path('control'));
+      }
+    });
+    const numbers = summary.finalists.map((item) => item.candidate_number);
+    if (numbers.some((value, index) => index > 0 && value <= (numbers[index - 1] ?? -1))) {
+      issue('finalists va por su número, sin repetirlo.', ['finalists']);
+    }
+    const market = summary.series[0];
+    if (market !== undefined) {
+      if (summary.finalists.length > market.validation_measurements) {
+        issue('Una finalista es una candidata medida en validación.', ['finalists']);
+      }
+      if (numbers.some((value) => value >= market.list.row_count)) {
+        issue('Una finalista es una candidata de la lista del mercado.', ['finalists']);
+      }
+    }
+    if (!isSortedUnique(summary.environment.packages.map((item) => item.name))) {
+      issue('packages va en orden de name, sin repetirlo.', ['environment', 'packages']);
+    }
+  },
+  WHEN_VALID,
+);
+
+/**
+ * Las reglas entre una especificación y su resumen (ADR-0023 §6): la misma búsqueda, las mismas
+ * series en el mismo orden, y no menos mediciones en validación de las que registró
+ * (`validation_finalists` cuenta aunque mida menos, ADR-0025 §3, así que medir más es otra cosa: un
+ * resumen no puede pasar de lo registrado). Devuelve los mensajes de lo que no cumple, en orden.
+ */
+export function researchSummaryMismatches(
+  spec: ResearchSearchSpec,
+  summary: ResearchSearchSummary,
+): string[] {
+  const mismatches: string[] = [];
+  if (summary.search_id !== deriveResearchSearchId(spec)) {
+    mismatches.push('El resumen es de otra búsqueda.');
+  }
+  const expected = spec.series.map((item) => `${item.role}:${item.symbol}`).join();
+  const actual = summary.series.map((item) => `${item.role}:${item.symbol}`).join();
+  if (expected !== actual) {
+    mismatches.push('El resumen no tiene las series de su especificación.');
+  } else {
+    summary.series.forEach((item, index) => {
+      const registered = spec.series[index]?.validation_finalists ?? 0;
+      if (item.validation_measurements > registered) {
+        mismatches.push(`La serie ${item.role} mide en validación más de lo registrado.`);
+      }
+    });
+  }
+  if (summary.started_at_utc > summary.finished_at_utc) {
+    mismatches.push('La búsqueda no termina antes de empezar.');
+  }
+  if (summary.environment.engine_version !== spec.versions.engine) {
+    mismatches.push('El resumen es de otra versión del motor.');
+  }
+  return mismatches;
+}
+
+/**
+ * `ResearchEngineStatus` 1.0.0 (ADR-0023 §10): el estado de cada hora, en `estado/`. Los errores van
+ * por su código, nunca con un mensaje, una variable del entorno, una dirección ni una credencial.
+ */
+export const researchEngineStatusStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    written_at_utc: utcTimestampMsSchema,
+    engine_version: semverSchema,
+    search: z
+      .strictObject({
+        search_id: prefixedSha256Schema,
+        started_at_utc: utcTimestampMsSchema,
+        stage: z.enum(['study', ...RESEARCH_STAGES, 'validation', 'summary']),
+        role: z.enum(RESEARCH_SERIES_ROLES),
+        candidates_evaluated: countSchema,
+      })
+      .nullable(),
+    /** Las candidatas evaluadas en la última hora. */
+    candidates_per_hour: countSchema,
+    last_checkpoint_utc: utcTimestampMsSchema.nullable(),
+    /** La última comprobación del actualizador (ADR-0023 §9). */
+    last_update: z
+      .strictObject({
+        checked_at_utc: utcTimestampMsSchema,
+        commit: z
+          .string()
+          .regex(/^[0-9a-f]{40}$/u)
+          .nullable(),
+        result: z.enum(['installed', 'unchanged', 'rejected', 'failed']),
+        code: codeSchema.nullable(),
+      })
+      .nullable(),
+    disk: z.strictObject({ used_bytes: countSchema, total_bytes: countSchema }),
+    /** La memoria anónima del servicio y su tope (ADR-0023 §11). */
+    memory: z.strictObject({ anon_bytes: countSchema, max_bytes: countSchema }),
+    /** Los datasets que dejó fuera, con su código, como un hash que no coincide (ADR-0023 §4). */
+    excluded_datasets: z
+      .array(z.strictObject({ dataset_id: datasetIdSchema, code: codeSchema }))
+      .max(1000),
+    /** Los errores desde el estado anterior, por su código, en orden. */
+    errors: z
+      .array(
+        z.strictObject({
+          code: codeSchema,
+          count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+          last_at_utc: utcTimestampMsSchema,
+        }),
+      )
+      .max(100),
+  })
+  .meta({ id: 'ResearchEngineStatus', title: 'ResearchEngineStatus' });
+
+export const researchEngineStatusSchema = researchEngineStatusStructuralSchema.superRefine(
+  (status, context) => {
+    const issue = issuer(context);
+    if (status.disk.used_bytes > status.disk.total_bytes) {
+      issue('El disco usado no pasa del total.', ['disk']);
+    }
+    if (
+      status.last_update !== null &&
+      (status.last_update.result === 'installed') !== (status.last_update.commit !== null)
+    ) {
+      issue('Solo una versión instalada lleva su commit.', ['last_update', 'commit']);
+    }
+    if (
+      status.last_update !== null &&
+      (status.last_update.result === 'rejected' || status.last_update.result === 'failed') !==
+        (status.last_update.code !== null)
+    ) {
+      issue('Un rechazo o un fallo del actualizador lleva su código, y nada más.', [
+        'last_update',
+        'code',
+      ]);
+    }
+    if (!isSortedUnique(status.excluded_datasets.map((item) => item.dataset_id))) {
+      issue('excluded_datasets va por dataset_id, sin repetirlo.', ['excluded_datasets']);
+    }
+    if (!isSortedUnique(status.errors.map((item) => item.code))) {
+      issue('errors va por su código, sin repetirlo.', ['errors']);
+    }
+    for (const [name, value] of [
+      ['search', status.search?.started_at_utc],
+      ['last_checkpoint_utc', status.last_checkpoint_utc],
+      ['last_update', status.last_update?.checked_at_utc],
+    ] as const) {
+      if (value !== undefined && value !== null && value > status.written_at_utc) {
+        issue('El estado no cuenta nada posterior a su hora.', [name]);
+      }
+    }
+    if (status.errors.some((item) => item.last_at_utc > status.written_at_utc)) {
+      issue('El estado no cuenta nada posterior a su hora.', ['errors']);
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchEngineStatus = z.infer<typeof researchEngineStatusStructuralSchema>;
+
+const proposalSchema = z.strictObject({
+  search_id: prefixedSha256Schema,
+  candidate_number: nonNegativeIntegerSchema,
+  strategy_version_id: prefixedSha256Schema,
+});
+
+/**
+ * `ResearchWeeklyReport` 1.0.0 (ADR-0023 §10): el informe de cada lunes a las 00:00 UTC, en
+ * `permanente/`, de la semana que termina. Un resultado negativo se muestra entero.
+ */
+export const researchWeeklyReportStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    /** De un lunes a las 00:00 UTC al siguiente. */
+    week: intervalSchema,
+    engine_versions: z.array(semverSchema).min(1).max(16),
+    /** Las búsquedas que corrieron en la semana, por su identidad. */
+    searches: z
+      .array(
+        z.strictObject({
+          search_id: prefixedSha256Schema,
+          symbol: z.enum(STRATEGY_SYMBOLS),
+          data: z.enum(['ticks', 'deriv_candles']),
+          status: z.enum(['running', 'completed', 'interrupted']),
+          /** El de su resumen, o `null` si sigue en curso. */
+          summary_sha256: sha256HexSchema.nullable(),
+          candidates_evaluated: countSchema,
+          finalists: countSchema,
+          controls: z
+            .array(
+              z.strictObject({
+                role: z.enum(['shuffled', 'r_100']),
+                result: z.enum(['approved', 'not_approved', 'not_computed']),
+              }),
+            )
+            .max(2),
+        }),
+      )
+      .max(500),
+    candidates_evaluated: countSchema,
+    /** Los últimos 20 controles de la versión en uso, o los que haya (ADR-0025 §4). */
+    controls: z.strictObject({
+      engine_version: semverSchema,
+      considered: z.number().int().min(0).max(20),
+      approved: z.number().int().min(0).max(20),
+      failing: z.boolean(),
+    }),
+    /** Los patrones del estudio, medidos en la ventana de entrenamiento; no son evidencia. */
+    patterns: z
+      .array(
+        z.strictObject({
+          pattern: z.enum(RESEARCH_PATTERNS),
+          symbol: z.enum(STRATEGY_SYMBOLS),
+          /** El otro mercado de `cross_market`; `null` en los demás. */
+          other_symbol: z.enum(STRATEGY_SYMBOLS).nullable(),
+          /** La hora, el día, el retardo o el régimen; `null` si el patrón no los tiene. */
+          bucket: z.number().int().min(0).max(1000).nullable(),
+          window: intervalSchema,
+          value: signedFixed6Schema,
+          sample: countSchema,
+        }),
+      )
+      .max(2000),
+    /** Lo que propone para congelar, de los mercados que se capturan en vivo. */
+    proposals: z.array(proposalSchema).max(100),
+    /** Lo que encontró en los mercados que no se capturan en vivo, que no se congela. */
+    not_live_findings: z.array(proposalSchema).max(100),
+    /** Los mercados y datos que estudió sin ninguna finalista. */
+    not_found: z
+      .array(
+        z.strictObject({
+          symbol: z.enum(STRATEGY_SYMBOLS),
+          data: z.enum(['ticks', 'deriv_candles']),
+        }),
+      )
+      .max(16),
+  })
+  .meta({ id: 'ResearchWeeklyReport', title: 'ResearchWeeklyReport' });
+
+const WEEK_MS = 7 * 86_400_000;
+
+export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.superRefine(
+  (report, context) => {
+    const issue = issuer(context);
+    const from = new Date(report.week.from_utc);
+    if (
+      from.getUTCDay() !== 1 ||
+      from.getUTCHours() +
+        from.getUTCMinutes() +
+        from.getUTCSeconds() +
+        from.getUTCMilliseconds() !==
+        0 ||
+      Date.parse(report.week.to_utc) - from.valueOf() !== WEEK_MS
+    ) {
+      issue('La semana va de un lunes a las 00:00 UTC al siguiente.', ['week']);
+    }
+    if (!isSortedUnique(report.engine_versions)) {
+      issue('engine_versions va en orden, sin repetir.', ['engine_versions']);
+    }
+    if (!isSortedUnique(report.searches.map((item) => item.search_id))) {
+      issue('searches va por search_id, sin repetirla.', ['searches']);
+    }
+    report.searches.forEach((item, index) => {
+      if ((item.status === 'running') !== (item.summary_sha256 === null)) {
+        issue('Solo una búsqueda terminada lleva su resumen.', [
+          'searches',
+          index,
+          'summary_sha256',
+        ]);
+      }
+      const expected =
+        item.data === 'ticks' && item.symbol === 'frxXAUUSD' ? 'shuffled,r_100' : 'shuffled';
+      if (item.controls.map((control) => control.role).join() !== expected) {
+        issue('Los controles son los de su búsqueda, en orden.', ['searches', index, 'controls']);
+      }
+    });
+    const total = report.searches.reduce((sum, item) => sum + item.candidates_evaluated, 0);
+    if (total !== report.candidates_evaluated) {
+      issue('candidates_evaluated suma las de sus búsquedas.', ['candidates_evaluated']);
+    }
+    const { controls } = report;
+    if (controls.approved > controls.considered || controls.failing !== controls.approved >= 4) {
+      issue('Los controles fallan con 4 o más aprobados de los últimos 20 (ADR-0025 §4).', [
+        'controls',
+      ]);
+    }
+    report.patterns.forEach((item, index) => {
+      if ((item.pattern === 'cross_market') !== (item.other_symbol !== null)) {
+        issue('Solo cross_market lleva el otro mercado.', ['patterns', index, 'other_symbol']);
+      }
+      if (item.window.from_utc >= item.window.to_utc) {
+        issue('El intervalo [from_utc, to_utc) no puede estar vacío.', [
+          'patterns',
+          index,
+          'window',
+        ]);
+      }
+    });
+    // Solo se propone de un mercado que se captura en vivo, en ticks (ADR-0022 §2); de los demás,
+    // se informa.
+    const live = new Map(
+      report.searches.map((item) => [
+        item.search_id,
+        item.data === 'ticks' && (item.symbol === 'R_100' || item.symbol === 'frxXAUUSD'),
+      ]),
+    );
+    for (const [name, expected] of [
+      ['proposals', true],
+      ['not_live_findings', false],
+    ] as const) {
+      const keys = report[name].map(
+        (item) => `${item.search_id}:${String(item.candidate_number).padStart(16, '0')}`,
+      );
+      if (!isSortedUnique(keys)) {
+        issue(`${name} va por búsqueda y número, sin repetir.`, [name]);
+      }
+      report[name].forEach((item, index) => {
+        if (live.get(item.search_id) !== expected) {
+          issue(
+            expected
+              ? 'Una propuesta es de una búsqueda de la semana sobre ticks de R_100 o del oro.'
+              : 'Un hallazgo es de una búsqueda de la semana sobre otro mercado o sobre velas.',
+            [name, index],
+          );
+        }
+      });
+    }
+    const markets = report.not_found.map((item) => `${item.symbol}:${item.data}`);
+    if (!isSortedUnique(markets)) {
+      issue('not_found va por mercado y datos, sin repetir.', ['not_found']);
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchWeeklyReport = z.infer<typeof researchWeeklyReportStructuralSchema>;

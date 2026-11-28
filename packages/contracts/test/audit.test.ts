@@ -15,7 +15,8 @@ import {
 } from '../src/index.js';
 
 // `AuditEvent` (ADR-0019 §5 y §6; contratos de dominio, «AuditEvent»): la entrada de la auditoría
-// de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición.
+// de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición. La 1.1.0
+// suma las del motor de investigación (ADR-0023 §5).
 
 const require = createRequire(import.meta.url);
 const addFormats = require('ajv-formats') as FormatsPlugin;
@@ -26,13 +27,18 @@ const CREDENTIAL = '01900000-0000-7000-8000-000000000003';
 const LINK = '01900000-0000-7000-8000-000000000004';
 const SESSION_A = '01900000-0000-7000-8000-000000000005';
 const SESSION_B = '01900000-0000-7000-8000-000000000006';
+const RESEARCH_CREDENTIAL = '01900000-0000-7000-8000-000000000007';
+const OLD_RESEARCH_CREDENTIAL = '01900000-0000-7000-8000-000000000008';
+const SEARCH = `sha256:${'a'.repeat(64)}`;
+const DATASET_SET = `sha256:${'b'.repeat(64)}`;
+const SUMMARY = `sha256:${'c'.repeat(64)}`;
 const EVENT = '01900000-0000-7000-8000-0000000000aa';
 const REQUEST = '00000000-0000-4000-8000-000000000001';
 const AT = '2026-11-03T10:00:00.000Z';
 
 type Entry = Record<string, unknown>;
 
-/** Una entrada de cada acción de F2.3, válida, con las claves en orden alfabético. */
+/** Una entrada de cada acción, válida, con las claves en orden alfabético. */
 const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
   account_enrolled: {
     account_id: ACCOUNT,
@@ -120,6 +126,77 @@ const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
     schema_version: '1.0.0',
     window_started_at_utc: '2026-11-03T09:55:00.000Z',
   },
+  research_credential_created: {
+    account_id: ACCOUNT,
+    action: 'research_credential_created',
+    actor: 'operator',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'created',
+    request_id: null,
+    schema_version: '1.1.0',
+  },
+  research_credential_revoked: {
+    account_id: ACCOUNT,
+    action: 'research_credential_revoked',
+    actor: 'operator',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'revoked',
+    request_id: null,
+    schema_version: '1.1.0',
+  },
+  research_requests_rejected: {
+    account_id: null,
+    action: 'research_requests_rejected',
+    actor: 'anonymous',
+    audit_event_id: EVENT,
+    failure_count: 3,
+    objects: [],
+    occurred_at_utc: AT,
+    reason: 'unknown_credential',
+    request_id: null,
+    schema_version: '1.1.0',
+    window_started_at_utc: '2026-11-03T09:55:00.000Z',
+  },
+  research_search_registered: {
+    account_id: ACCOUNT,
+    action: 'research_search_registered',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: DATASET_SET, kind: 'research_dataset_set' },
+      { id: SEARCH, kind: 'research_search' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'registered',
+    request_id: REQUEST,
+    schema_version: '1.1.0',
+  },
+  research_search_summarized: {
+    account_id: ACCOUNT,
+    action: 'research_search_summarized',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SEARCH, kind: 'research_search' },
+      { id: SUMMARY, kind: 'research_search_summary' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'interrupted',
+    request_id: REQUEST,
+    schema_version: '1.1.0',
+  },
   session_closed: {
     account_id: ACCOUNT,
     action: 'session_closed',
@@ -175,7 +252,7 @@ function rejectedPaths(value: unknown): string[] {
 }
 
 describe('AuditEvent', () => {
-  it('cierra la lista de acciones de F2.3, sus autores, las clases de objetos y las versiones', () => {
+  it('cierra la lista de acciones, sus autores, las clases de objetos y las versiones', () => {
     expect(AUDIT_ACTIONS).toEqual([
       'account_enrolled',
       'credential_disabled',
@@ -184,13 +261,33 @@ describe('AuditEvent', () => {
       'link_used',
       'login_failed',
       'login_failures',
+      'research_credential_created',
+      'research_credential_revoked',
+      'research_requests_rejected',
+      'research_search_registered',
+      'research_search_summarized',
       'session_closed',
       'session_started',
       'sessions_closed',
     ]);
-    expect(auditActorSchema.options).toEqual(['account', 'operator', 'system', 'anonymous']);
-    expect(auditObjectKindSchema.options).toEqual(['account', 'credential', 'link', 'session']);
-    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0']);
+    expect(auditActorSchema.options).toEqual([
+      'account',
+      'operator',
+      'system',
+      'anonymous',
+      'research_engine',
+    ]);
+    expect(auditObjectKindSchema.options).toEqual([
+      'account',
+      'credential',
+      'link',
+      'research_credential',
+      'session',
+      'research_dataset_set',
+      'research_search',
+      'research_search_summary',
+    ]);
+    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0']);
     expect(Object.keys(ENTRIES).sort()).toEqual([...AUDIT_ACTIONS]);
   });
 
@@ -236,7 +333,8 @@ describe('AuditEvent', () => {
     expect(accepts(entry('login_failed', { objects: [{ id: LINK, kind: 'username' }] }))).toBe(
       false,
     );
-    expect(accepts(entry('session_started', { schema_version: '1.1.0' }))).toBe(false);
+    expect(accepts(entry('session_started', { schema_version: '1.1.0' }))).toBe(true);
+    expect(accepts(entry('session_started', { schema_version: '1.2.0' }))).toBe(false);
     expect(accepts(entry('session_started', { audit_event_id: REQUEST }))).toBe(false);
     expect(accepts(entry('session_started', { occurred_at_utc: '2026-11-03T10:00:00Z' }))).toBe(
       false,
@@ -245,7 +343,8 @@ describe('AuditEvent', () => {
 
   it('solo una entrada de intentos agrupados puede no ser de ninguna cuenta', () => {
     // Lo rechaza la forma de cada acción, antes que la regla de los objetos sin cuenta.
-    for (const action of AUDIT_ACTIONS.filter((name) => name !== 'login_failures')) {
+    const grouped = ['login_failures', 'research_requests_rejected'];
+    for (const action of AUDIT_ACTIONS.filter((name) => !grouped.includes(name))) {
       expect(rejectedPaths(entry(action, { account_id: null })), action).toEqual(['account_id']);
     }
     expect(accepts(ENTRIES.login_failures)).toBe(true);
@@ -306,11 +405,26 @@ describe('AuditEvent', () => {
   });
 
   it('una entrada sin cuenta no nombra ningún objeto, con cualquier motivo, porque ninguna cuenta la ve', () => {
-    const ids = { account: ACCOUNT, credential: CREDENTIAL, link: LINK, session: SESSION_A };
+    const ids = {
+      account: ACCOUNT,
+      credential: CREDENTIAL,
+      link: LINK,
+      research_credential: RESEARCH_CREDENTIAL,
+      research_dataset_set: DATASET_SET,
+      research_search: SEARCH,
+      research_search_summary: SUMMARY,
+      session: SESSION_A,
+    };
     for (const reason of ['unknown_username', 'rate_limited']) {
       for (const kind of auditObjectKindSchema.options) {
         expect(
-          rejectedPaths(entry('login_failures', { objects: [{ id: ids[kind], kind }], reason })),
+          rejectedPaths(
+            entry('login_failures', {
+              objects: [{ id: ids[kind], kind }],
+              reason,
+              schema_version: '1.1.0',
+            }),
+          ),
           `${reason} ${kind}`,
         ).toEqual(['objects']);
       }
@@ -372,6 +486,110 @@ describe('AuditEvent', () => {
       expect(accepts(grouped({ failure_count })), String(failure_count)).toBe(false);
     }
     expect(accepts({ ...ENTRIES.login_failed, failure_count: 1 })).toBe(false);
+  });
+
+  it('lo del motor de investigación solo existe en la 1.1.0', () => {
+    for (const action of AUDIT_ACTIONS.filter((name) => name.startsWith('research_'))) {
+      expect(rejectedPaths(entry(action, { schema_version: '1.0.0' })), action).toEqual([
+        'schema_version',
+      ]);
+    }
+    // Un objeto del motor tampoco cabe en una entrada 1.0.0 de otra acción.
+    const objects = [
+      { id: CREDENTIAL, kind: 'credential' },
+      { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
+    ];
+    expect(rejectedPaths(entry('login_failed', { objects }))).toEqual(['schema_version']);
+  });
+
+  it('cada acción del motor nombra la cuenta y exactamente sus objetos', () => {
+    const credentials = [
+      { id: ACCOUNT, kind: 'account' },
+      { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
+      { id: OLD_RESEARCH_CREDENTIAL, kind: 'research_credential' },
+    ];
+    expect(
+      accepts(entry('research_credential_created', { objects: credentials, reason: 'replaced' })),
+    ).toBe(true);
+    expect(rejectedPaths(entry('research_credential_created', { objects: credentials }))).toEqual([
+      'objects',
+    ]);
+    expect(rejectedPaths(entry('research_credential_created', { reason: 'replaced' }))).toEqual([
+      'objects',
+    ]);
+    expect(
+      rejectedPaths(entry('research_credential_revoked', { objects: credentials.slice(1, 2) })),
+    ).toEqual(['objects']);
+    const registered = ENTRIES.research_search_registered['objects'] as Entry[];
+    expect(
+      rejectedPaths(entry('research_search_registered', { objects: registered.slice(0, 2) })),
+    ).toEqual(['objects']);
+    expect(
+      rejectedPaths(
+        entry('research_search_summarized', {
+          objects: [...registered.slice(0, 1), { id: SEARCH, kind: 'research_search' }],
+        }),
+      ),
+    ).toEqual(['objects']);
+    // Un objeto con hash no lleva un UUID, ni al revés.
+    expect(
+      accepts(
+        entry('research_search_registered', {
+          objects: [registered[0], { id: SESSION_A, kind: 'research_dataset_set' }, registered[2]],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      accepts(
+        entry('research_credential_revoked', {
+          objects: [credentials[0], { id: SEARCH, kind: 'research_credential' }],
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it('el motor lleva su petición y la orden cuenta no', () => {
+    for (const action of ['research_search_registered', 'research_search_summarized'] as const) {
+      expect(accepts(entry(action, { request_id: null })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'account' })), action).toBe(false);
+    }
+    for (const action of ['research_credential_created', 'research_credential_revoked'] as const) {
+      expect(accepts(entry(action, { request_id: REQUEST })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'research_engine' })), action).toBe(false);
+    }
+  });
+
+  it('agrupa los rechazos del motor, sin cuenta solo con un token que no existe', () => {
+    const rejected = (changes: Entry) => entry('research_requests_rejected', changes);
+    const withCredential = {
+      account_id: ACCOUNT,
+      objects: [
+        { id: ACCOUNT, kind: 'account' },
+        { id: RESEARCH_CREDENTIAL, kind: 'research_credential' },
+      ],
+    };
+    for (const reason of [
+      'address_not_allowed',
+      'limit_reached',
+      'rate_limited',
+      'revoked_credential',
+    ]) {
+      expect(accepts(rejected({ ...withCredential, reason })), reason).toBe(true);
+      expect(rejectedPaths(rejected({ reason })), reason).toEqual(['account_id']);
+      expect(
+        rejectedPaths(
+          rejected({ ...withCredential, objects: withCredential.objects.slice(0, 1), reason }),
+        ),
+        reason,
+      ).toEqual(['objects']);
+    }
+    expect(rejectedPaths(rejected(withCredential))).toEqual(['account_id']);
+    expect(rejectedPaths(rejected({ window_started_at_utc: '2026-11-03T10:00:00.001Z' }))).toEqual([
+      'window_started_at_utc',
+    ]);
+    expect(accepts(rejected({ request_id: REQUEST }))).toBe(false);
+    expect(accepts(rejected({ failure_count: 0 }))).toBe(false);
+    expect(accepts(rejected({ reason: 'unknown_username' }))).toBe(false);
   });
 
   it('su JSON Schema exportado acepta lo que acepta el runtime, y el esquema estructural no es público', () => {

@@ -24,6 +24,15 @@ import { healthReportStructuralSchema } from '../src/health.js';
 import { liveDerivationCheckpointStructuralSchema } from '../src/live-checkpoint.js';
 import { marketCandleStructuralSchema } from '../src/market-candle.js';
 import { marketTickStructuralSchema } from '../src/market-tick.js';
+import {
+  researchCandidateListStructuralSchema,
+  researchCandidateRowStructuralSchema,
+  researchDatasetSetStructuralSchema,
+  researchEngineStatusStructuralSchema,
+  researchSearchSpecStructuralSchema,
+  researchSearchSummaryStructuralSchema,
+  researchWeeklyReportStructuralSchema,
+} from '../src/research.js';
 import { sourceCatalogSnapshotStructuralSchema } from '../src/source-catalog.js';
 import { ingestionCursorSchema, sourceEventStructuralSchema } from '../src/source-events.js';
 import { strategyDefinitionStructuralSchema } from '../src/strategy-definition.js';
@@ -51,6 +60,13 @@ const schemas = [
   ['market-tick.schema.json', marketTickStructuralSchema],
   ['operational-condition-event.schema.json', operationalConditionEventStructuralSchema],
   ['published-manifest-record.schema.json', publishedManifestRecordStructuralSchema],
+  ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
+  ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
+  ['research-dataset-set.schema.json', researchDatasetSetStructuralSchema],
+  ['research-engine-status.schema.json', researchEngineStatusStructuralSchema],
+  ['research-search-spec.schema.json', researchSearchSpecStructuralSchema],
+  ['research-search-summary.schema.json', researchSearchSummaryStructuralSchema],
+  ['research-weekly-report.schema.json', researchWeeklyReportStructuralSchema],
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],
   ['strategy-definition.schema.json', strategyDefinitionStructuralSchema],
