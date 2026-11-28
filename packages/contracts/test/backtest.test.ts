@@ -452,6 +452,17 @@ describe('BacktestResult 1.0.0 (ADR-0024 §7 y §10)', () => {
         }),
       ],
       [
+        'pago medio sin operaciones',
+        edit(fixtures.failed, (copy) => {
+          Object.assign(copy, {
+            status: 'completed',
+            error_code: null,
+            assumptions: [],
+            metrics: { ...result.metrics, ...zeroTrades, mean_quoted_payout_cents: 1950 },
+          });
+        }),
+      ],
+      [
         'caída sin máximo',
         metrics({
           max_drawdown: {
