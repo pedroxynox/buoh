@@ -912,6 +912,7 @@ describe('la vista de cada instante (ADR-0024 §2)', () => {
     expectEquivalent(log.events, v3, 'fin del log');
   });
 
+  // Unos 3 s en el runner de CI; el 2026-11-28, en el push de dos fusiones a main, pasó de 5.
   it(`el techo: retiene ${String(DATA_VIEW_RETENTION_LIMIT)} ticks y no usa la historia del hueco`, () => {
     const log = new Log().tick(A, 0, '100.100').closed(A, at(0, 500)).opened(B, A, at(0, 600));
     for (let second = 5; second < 5 + DATA_VIEW_RETENTION_LIMIT + 1; second += 1) {
@@ -964,7 +965,7 @@ describe('la vista de cada instante (ADR-0024 §2)', () => {
         .filter((item): item is DataViewHealth => item.kind === 'health')
         .map((item) => item.report.service_health),
     ).toEqual(['recovering', 'recovering']);
-  });
+  }, 60_000);
 
   it('rechaza un estado de otra versión y un log que no se deriva', () => {
     expect(
