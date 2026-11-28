@@ -7,6 +7,7 @@
  */
 import {
   dataEventsSchema,
+  type AuditEvent,
   type DataEvent,
   type DataEvents,
   type DataEventsSequence,
@@ -20,7 +21,7 @@ import {
 } from '../src/components/auditoria/EventosDeDatos';
 import { dataEventDetail, dataEventTitle, spanishList } from '../src/components/auditoria/eventos';
 import { DATA_EVENTS_LIMIT, readDataEvents } from '../src/components/auditoria/respuesta';
-import { AuditoriaReal } from '../src/components/AuditoriaReal';
+import { ACTOR, AuditoriaReal, eventLabel } from '../src/components/AuditoriaReal';
 import { api } from '../src/components/auth/api';
 
 const hex = (digit: string) => digit.repeat(64);
@@ -519,5 +520,121 @@ describe('la lectura de los eventos de datos, sin el token CSRF', () => {
     await expect(api.dataEvents()).rejects.toMatchObject({
       failure: { code: 'unauthenticated' },
     });
+  });
+});
+
+describe('las frases de las entradas del motor de investigación (ADR-0023 §5)', () => {
+  const base = {
+    audit_event_id: '01900000-0000-7000-8000-0000000000aa',
+    occurred_at_utc: '2026-11-28T10:00:00.000Z',
+    schema_version: '1.1.0',
+  } as const;
+  const account = '01900000-0000-7000-8000-000000000001';
+
+  it('dicen qué pasó, con el número de los rechazos agrupados', () => {
+    expect(
+      eventLabel({
+        ...base,
+        account_id: account,
+        action: 'research_credential_created',
+        actor: 'operator',
+        objects: [],
+        reason: 'replaced',
+        request_id: null,
+      }),
+    ).toBe('Credencial del motor creada; la anterior quedó anulada');
+    expect(
+      eventLabel({
+        ...base,
+        account_id: account,
+        action: 'research_search_summarized',
+        actor: 'research_engine',
+        objects: [],
+        reason: 'interrupted',
+        request_id: '00000000-0000-4000-8000-000000000001',
+      }),
+    ).toBe('Resumen de una búsqueda interrumpida a las 48 horas');
+    expect(
+      eventLabel({
+        ...base,
+        account_id: account,
+        action: 'research_requests_rejected',
+        actor: 'anonymous',
+        failure_count: 3,
+        objects: [],
+        reason: 'address_not_allowed',
+        request_id: null,
+        window_started_at_utc: '2026-11-28T09:55:00.000Z',
+      }),
+    ).toBe('Peticiones del motor desde una dirección que no es la del VPS (3)');
+  });
+
+  it('cubren cada acción y cada motivo, y el autor del motor', () => {
+    const request = '00000000-0000-4000-8000-000000000001';
+    const engine = {
+      ...base,
+      account_id: account,
+      actor: 'research_engine',
+      objects: [] as AuditEvent['objects'],
+    } as const;
+    const operator = {
+      ...base,
+      account_id: account,
+      actor: 'operator',
+      objects: [] as AuditEvent['objects'],
+    } as const;
+    expect(ACTOR.research_engine).toBe('Motor de investigación');
+    expect(
+      eventLabel({
+        ...operator,
+        action: 'research_credential_created',
+        reason: 'created',
+        request_id: null,
+      }),
+    ).toBe('Credencial del motor creada');
+    expect(
+      eventLabel({
+        ...operator,
+        action: 'research_credential_revoked',
+        reason: 'revoked',
+        request_id: null,
+      }),
+    ).toBe('Credencial del motor anulada');
+    expect(
+      eventLabel({
+        ...engine,
+        action: 'research_search_registered',
+        reason: 'registered',
+        request_id: request,
+      }),
+    ).toBe('Búsqueda del motor registrada');
+    expect(
+      eventLabel({
+        ...engine,
+        action: 'research_search_summarized',
+        reason: 'completed',
+        request_id: request,
+      }),
+    ).toBe('Resumen de una búsqueda terminada');
+    const rejected = {
+      ...base,
+      account_id: null,
+      action: 'research_requests_rejected',
+      actor: 'anonymous',
+      failure_count: 1,
+      objects: [] as AuditEvent['objects'],
+      request_id: null,
+      window_started_at_utc: '2026-11-28T09:55:00.000Z',
+    } as const;
+    expect(
+      (['limit_reached', 'rate_limited', 'revoked_credential', 'unknown_credential'] as const).map(
+        (reason) => eventLabel({ ...rejected, reason }),
+      ),
+    ).toEqual([
+      'Peticiones del motor sobre su límite diario o semanal (1)',
+      'Peticiones del motor sobre su límite por minuto (1)',
+      'Peticiones con una credencial del motor anulada (1)',
+      'Peticiones con una credencial del motor que no existe (1)',
+    ]);
   });
 });

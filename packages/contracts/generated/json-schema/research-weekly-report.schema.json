@@ -1,0 +1,410 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ResearchWeeklyReport",
+  "$defs": {
+    "ResearchWeeklyReport": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "week": {
+          "type": "object",
+          "properties": {
+            "from_utc": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+            },
+            "to_utc": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+            }
+          },
+          "required": [
+            "from_utc",
+            "to_utc"
+          ],
+          "additionalProperties": false
+        },
+        "engine_versions": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+          }
+        },
+        "searches": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "search_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "engine_version": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "R_100",
+                  "cryBTCUSD",
+                  "cryETHUSD",
+                  "frxEURUSD",
+                  "frxGBPUSD",
+                  "frxUSDJPY",
+                  "frxXAGUSD",
+                  "frxXAUUSD"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "enum": [
+                  "ticks",
+                  "deriv_candles"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "completed",
+                  "interrupted"
+                ]
+              },
+              "summary_sha256": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "candidates_evaluated": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "finalists": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "controls": {
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "shuffled",
+                        "r_100"
+                      ]
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "approved",
+                        "not_approved",
+                        "not_computed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "search_id",
+              "engine_version",
+              "symbol",
+              "data",
+              "status",
+              "summary_sha256",
+              "candidates_evaluated",
+              "finalists",
+              "controls"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "candidates_evaluated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "controls": {
+          "type": "object",
+          "properties": {
+            "engine_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+            },
+            "considered": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "approved": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "failing": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "engine_version",
+            "considered",
+            "approved",
+            "failing"
+          ],
+          "additionalProperties": false
+        },
+        "parity_mismatch_versions": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+          }
+        },
+        "inconsistent_searches": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "patterns": {
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "enum": [
+                  "autocorrelation",
+                  "cross_market",
+                  "day_of_week",
+                  "hour_of_day",
+                  "volatility_regime"
+                ]
+              },
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "R_100",
+                  "cryBTCUSD",
+                  "cryETHUSD",
+                  "frxEURUSD",
+                  "frxGBPUSD",
+                  "frxUSDJPY",
+                  "frxXAGUSD",
+                  "frxXAUUSD"
+                ]
+              },
+              "other_symbol": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "R_100",
+                      "cryBTCUSD",
+                      "cryETHUSD",
+                      "frxEURUSD",
+                      "frxGBPUSD",
+                      "frxUSDJPY",
+                      "frxXAGUSD",
+                      "frxXAUUSD"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bucket": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "window": {
+                "type": "object",
+                "properties": {
+                  "from_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  },
+                  "to_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  }
+                },
+                "required": [
+                  "from_utc",
+                  "to_utc"
+                ],
+                "additionalProperties": false
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(?:(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}|-[1-9][0-9]{0,14}\\.[0-9]{6}|-0\\.(?:[1-9][0-9]{5}|0[1-9][0-9]{4}|00[1-9][0-9]{3}|000[1-9][0-9]{2}|0000[1-9][0-9]|00000[1-9]))$"
+              },
+              "sample": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "pattern",
+              "symbol",
+              "other_symbol",
+              "bucket",
+              "window",
+              "value",
+              "sample"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "proposals": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "search_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "candidate_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "search_id",
+              "candidate_number",
+              "strategy_version_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not_live_findings": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "search_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "candidate_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "search_id",
+              "candidate_number",
+              "strategy_version_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not_found": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "R_100",
+                  "cryBTCUSD",
+                  "cryETHUSD",
+                  "frxEURUSD",
+                  "frxGBPUSD",
+                  "frxUSDJPY",
+                  "frxXAGUSD",
+                  "frxXAUUSD"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "enum": [
+                  "ticks",
+                  "deriv_candles"
+                ]
+              }
+            },
+            "required": [
+              "symbol",
+              "data"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "week",
+        "engine_versions",
+        "searches",
+        "candidates_evaluated",
+        "controls",
+        "parity_mismatch_versions",
+        "inconsistent_searches",
+        "patterns",
+        "proposals",
+        "not_live_findings",
+        "not_found"
+      ],
+      "additionalProperties": false,
+      "title": "ResearchWeeklyReport"
+    }
+  }
+}

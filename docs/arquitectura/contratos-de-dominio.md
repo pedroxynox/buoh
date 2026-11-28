@@ -6,7 +6,7 @@ Desde F1.1, [`packages/contracts`](../../packages/contracts/) es canónico para 
 
 Las validaciones que JSON Schema no expresa —hashes derivados, orden, cardinalidad entre artifacts y relaciones entre campos— permanecen en los esquemas runtime y sus pruebas. Un consumidor no debe sustituir la validación runtime por validar únicamente el JSON Schema. Las invariantes entre artefactos de un dataset (conteos, orden canónico, unión tick→raw, referencias de incidencias, procedencia y extremos temporales) están en `validateDatasetConsistency`, que usan el verificador de vectores y `data:replay` en ambos modos.
 
-Fase 1 implementa `SourceEvent`, `MarketTick`, `DataQualityIncident`, `OperationalConditionEvent`, `IngestionCursor`, `DatasetManifest`, `PublishedManifestRecord` y `HealthReport`. F1.4b añade `SourceCatalogSnapshot` ([ADR-0012](adr/0012-catalogo-y-adaptador-publico-de-deriv.md)); F2.1, `LiveDerivationCheckpoint` ([ADR-0017](adr/0017-punto-de-control-de-la-derivacion-en-vivo.md)); F2.3, los mensajes de la API y `AuditEvent` ([ADR-0019](adr/0019-api-cuentas-y-auditoria.md)); y F2.5b, los [registros de los lotes](#registros-de-los-lotes) y `MarketTick` 1.1.0 ([ADR-0021](adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §4); F2.6, [`StrategyDefinition`](#strategydefinition) ([ADR-0022](adr/0022-modelo-de-estrategia.md)). Señales y ejecución permanecen conceptuales.
+Fase 1 implementa `SourceEvent`, `MarketTick`, `DataQualityIncident`, `OperationalConditionEvent`, `IngestionCursor`, `DatasetManifest`, `PublishedManifestRecord` y `HealthReport`. F1.4b añade `SourceCatalogSnapshot` ([ADR-0012](adr/0012-catalogo-y-adaptador-publico-de-deriv.md)); F2.1, `LiveDerivationCheckpoint` ([ADR-0017](adr/0017-punto-de-control-de-la-derivacion-en-vivo.md)); F2.3, los mensajes de la API y `AuditEvent` ([ADR-0019](adr/0019-api-cuentas-y-auditoria.md)); y F2.5b, los [registros de los lotes](#registros-de-los-lotes) y `MarketTick` 1.1.0 ([ADR-0021](adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §4); F2.6, [`StrategyDefinition`](#strategydefinition) ([ADR-0022](adr/0022-modelo-de-estrategia.md)); y F2.6b, los de la [investigación](#investigación) y `AuditEvent` 1.1.0 ([ADR-0023](adr/0023-motor-de-investigacion.md)). Señales y ejecución permanecen conceptuales.
 
 ## Evidencia de F1.1
 
@@ -1010,23 +1010,25 @@ LinkToken = 32 bytes en base64url sin relleno: 43 caracteres, con una sola escri
 
 ## `AuditEvent`
 
-Decidido en [ADR-0019](adr/0019-api-cuentas-y-auditoria.md) §5 (F2.3). Desde el PR 3 de su §14 está en `packages/contracts/src/audit.ts`, con su JSON Schema generado (`audit-event`), y cada entrada se guarda en JCS en `buoh_api.audit_events`, que nadie modifica ni borra. Es una entrada de la auditoría: quién hizo qué, cuándo, por qué y sobre qué objetos. A diferencia de los mensajes de la API, es un documento guardado y lleva `schema_version`: cada incremento que suma acciones sube el minor (plan de Fase 2, §9), y una versión sin lector se rechaza.
+Decidido en [ADR-0019](adr/0019-api-cuentas-y-auditoria.md) §5 (F2.3). Desde el PR 3 de su §14 está en `packages/contracts/src/audit.ts`, con su JSON Schema generado (`audit-event`), y cada entrada se guarda en JCS en `buoh_api.audit_events`, que nadie modifica ni borra. Es una entrada de la auditoría: quién hizo qué, cuándo, por qué y sobre qué objetos. A diferencia de los mensajes de la API, es un documento guardado y lleva `schema_version`: cada incremento que suma acciones sube el minor (plan de Fase 2, §9), y una versión sin lector se rechaza. La 1.1.0, desde el PR 3a de [ADR-0023](adr/0023-motor-de-investigacion.md) §14, suma las acciones, el autor y las clases de objeto del motor de investigación (ADR-0023 §5), que solo existen en ella; las de F2.3 se aceptan en las dos.
 
 ```text
 AuditEvent =
-  schema_version: "1.0.0"
+  schema_version: "1.0.0" | "1.1.0"
   audit_event_id: UuidV7
   occurred_at_utc: UtcTimestampMs
-  account_id: UuidV7 | null              # la cuenta de la entrada; null solo en login_failures
-  actor: "account" | "operator" | "system" | "anonymous"
+  account_id: UuidV7 | null              # la cuenta de la entrada; null solo en los agrupados
+  actor: "account" | "operator" | "system" | "anonymous" | "research_engine"
   action: AuditAction                    # el discriminante: cada acción fija sus autores y motivos
   reason: …                              # un código, de la lista de su acción
   objects: AuditObject[]                 # en orden por kind y después por id, sin repetir
   request_id: UUID | null                # el de ApiError; null con la orden cuenta y en los agrupados
-  failure_count: integer >= 1            # solo en login_failures
-  window_started_at_utc: UtcTimestampMs  # solo en login_failures
+  failure_count: integer >= 1            # solo en los agrupados
+  window_started_at_utc: UtcTimestampMs  # solo en los agrupados
 
-AuditObject = { kind: "account" | "credential" | "link" | "session", id: UuidV7 }
+AuditObject = { kind: "account" | "credential" | "link" | "session" | "research_credential", id: UuidV7 }
+            | { kind: "research_dataset_set" | "research_search" | "research_search_summary",
+                id: "sha256:" + Sha256Hex }
 ```
 
 | Acción | Autor | Motivos |
@@ -1041,13 +1043,19 @@ AuditObject = { kind: "account" | "credential" | "link" | "session", id: UuidV7 
 | `login_failures` | `anonymous` | `unknown_username`, `disabled_credential`, `rate_limited` |
 | `session_closed` | `account` con `logout`; `system` con `session_limit` | `logout`, `session_limit` |
 | `sessions_closed` | `account` con `other_sessions`; `operator` con `operator_command`; `system` con `credential_reset` | `other_sessions`, `operator_command`, `credential_reset` |
+| `research_credential_created` | `operator` | `created`, `replaced` |
+| `research_credential_revoked` | `operator` | `revoked` |
+| `research_search_registered` | `research_engine` | `registered` |
+| `research_search_summarized` | `research_engine` | `completed`, `interrupted` |
+| `research_requests_rejected` | `anonymous` | `address_not_allowed`, `limit_reached`, `rate_limited`, `revoked_credential`, `unknown_credential` |
 
-- **Autor:** la cuenta de la sesión (`account`), la orden `cuenta` desde la consola de Render (`operator`), la propia API (`system`) o quien todavía no tiene sesión (`anonymous`). Con `account`, `account_id` es esa cuenta.
-- **Cuenta:** `account_id` es la cuenta de la entrada, la que la ve por la API (ADR-0019 §4). Solo `login_failures` puede ir sin cuenta: los intentos con un nombre que no existe (`unknown_username`) nunca tienen cuenta, y los que llegan a una credencial deshabilitada siempre la tienen.
-- **Objetos:** al menos uno, salvo en `login_failures`, cada uno con su identificador UUIDv7: un token, un hash con clave o un nombre nunca son un objeto. Una entrada sin cuenta, que ninguna cuenta ve, no nombra ninguno, y una cuenta entre los objetos es siempre la de `account_id`, así que ninguna entrada de una cuenta nombra otra.
-- **Agrupados:** `login_failures` cuenta los intentos fallidos de una ventana de 5 minutos, por clase y por cuenta (ADR-0019 §5): `failure_count` es su número y `window_started_at_utc` el principio de la ventana, que no es posterior a la entrada. `login_failed`, en cambio, es un solo intento fallido con una cuenta que existe.
+- **Autor:** la cuenta de la sesión (`account`), la orden `cuenta` desde la consola de Render (`operator`), la propia API (`system`), quien todavía no tiene sesión (`anonymous`) o el motor de investigación con su credencial (`research_engine`). Con `account` o `research_engine`, `account_id` es esa cuenta, la de la sesión o la de la credencial.
+- **Cuenta:** `account_id` es la cuenta de la entrada, la que la ve por la API (ADR-0019 §4). Solo los agrupados, `login_failures` y `research_requests_rejected`, pueden ir sin cuenta: los intentos con un nombre que no existe (`unknown_username`) y las peticiones con un token del motor que no existe (`unknown_credential`) nunca tienen cuenta; los que llegan a una credencial deshabilitada, y los demás rechazos del motor, también con un token revocado, siempre la tienen.
+- **Objetos:** al menos uno, salvo en los agrupados, cada uno con su identificador UUIDv7 o, los de la investigación que no lo tienen, con el hash de su contenido sin clave: el conjunto de datasets (`deriveResearchDatasetSetId`), la búsqueda, cuyo identificador es el de su especificación (`deriveResearchSearchId`), así que un mismo objeto nombra las dos, y su resumen (`researchDocumentSha256`, con `sha256:`). Un token, un hash con clave o un nombre nunca son un objeto. Una entrada sin cuenta, que ninguna cuenta ve, no nombra ninguno, y una cuenta entre los objetos es siempre la de `account_id`, así que ninguna entrada de una cuenta nombra otra.
+- **Agrupados:** `login_failures` cuenta los intentos fallidos de una ventana de 5 minutos, por clase y por cuenta (ADR-0019 §5): `failure_count` es su número y `window_started_at_utc` el principio de la ventana, que no es posterior a la entrada. `login_failed`, en cambio, es un solo intento fallido con una cuenta que existe. `research_requests_rejected` cuenta igual las peticiones de las rutas del motor que rechazan la credencial o un límite, por motivo y por credencial (ADR-0023 §5).
+- **Los objetos del motor**, que solo nombran sus acciones, además de la cuenta: `research_credential_created`, su credencial y, con `replaced`, también la que anuló; `research_credential_revoked`, la credencial; `research_search_registered`, la búsqueda y su conjunto de datasets; `research_search_summarized`, la búsqueda y su resumen; y `research_requests_rejected`, con cuenta, la credencial del token, y sin ella, ninguno. La orden `cuenta` va sin petición, y el motor, con la suya. Una petición con un token que no existe es siempre `unknown_credential`, sin cuenta, también si la rechaza el límite por dirección (ADR-0019 §1): los demás motivos son siempre de un token que existe, con su cuenta y su credencial.
 - **Sin datos de la petición:** el contrato no tiene ningún campo para un secreto, una dirección IP, el navegador ni el nombre escrito en un intento fallido, y como objeto estricto rechaza cualquier campo de más.
-- **Validación runtime:** el JSON Schema describe la forma de cada acción. Solo `auditEventSchema` comprueba el orden de los objetos, que haya al menos uno salvo en `login_failures` y ninguno en una entrada sin cuenta, la cuenta de los objetos, la pareja de autor y motivo de los cierres, la petición de `sessions_closed` y las reglas de `login_failures`.
+- **Validación runtime:** el JSON Schema describe la forma de cada acción. Solo `auditEventSchema` comprueba el orden de los objetos, que haya al menos uno salvo en los agrupados y ninguno en una entrada sin cuenta, la cuenta de los objetos, la pareja de autor y motivo de los cierres, la petición de `sessions_closed`, las reglas de los agrupados, que lo del motor sea de la 1.1.0 y los objetos de cada acción del motor.
 - **Persistencia:** la fila guarda el documento en JCS (`event_jcs`) con su identificador, su cuenta, su hora y su acción en columnas, y la base comprueba que esas columnas son iguales a los campos del documento (migración `0001_auditoria.sql` de `apps/api`).
 
 ## StrategyDefinition
@@ -1100,7 +1108,7 @@ CallPutContract: { contract_type: "CALL" | "PUT", duration: { duration, duration
 - **Una sola escritura.** Para que una misma regla no dé varias versiones por cómo se escribe, los indicadores, las condiciones de cada grupo y de `exit`, y los grupos van en orden ascendente de su JCS, en unidades UTF-16, sin repetirse (`duplicate_indicator` y `not_canonical`); una condición entre dos indicadores pone a la izquierda el que va antes en la lista, con el operador contrario si hace falta (`a gt b` se escribe así y no `b lt a`; `crosses_above` y `crosses_below` también se invierten, porque `crosses_below` es el espejo de `crosses_above`: antes `izquierda ≥ derecha` y ahora `izquierda < derecha`), y nunca compara uno consigo mismo. Un indicador igual al anterior da `duplicate_indicator`, y una repetición más lejos, que ya rompe el orden, `not_canonical`; y las constantes y los importes son `DecimalString` sin ceros finales en los decimales ni `-0`, las constantes de como mucho 40 caracteres. `Amount` es un decimal de 0,01 a 999 999,99, con como mucho dos decimales: un importe en USD, o un porcentaje en `max_drawdown_percent`. Las demás equivalencias, como dos constantes que dan el mismo binario64, no se detectan. Las comparaciones de los rangos son exactas, en decimal.
 - **Texto libre.** `description` no admite caracteres de control, salvo el salto de línea. Tampoco admite los de dirección del texto (`Bidi_Control` de Unicode: U+061C, U+200E, U+200F, U+202A a U+202E y U+2066 a U+2069), que cambian cómo se ve en la web, ni sustitutos UTF-16 sueltos, que el JCS no admite (RFC 8785).
 - **Contrato y posición.** `side` y el tipo de contrato van en la misma dirección (`MULTUP` y `CALL` suben). La apuesta es fija, 10 USD de un capital de 1000 USD (§5). El stop loss es menor que la apuesta, que se pierde entera antes; la caída máxima es como mucho el 50 %. En sube/baja, `exit` es `null`, y la señal vence antes que el contrato: con 5 ticks, como mucho 5000 ms, y con una duración de tiempo, antes de que se cumpla (§6).
-- **Modo y promoción.** `execution_mode` es `disabled` o `shadow`: el modo más alto de la Fase 2. Solo una versión en `shadow` lleva `promoted_from`, con la versión congelada y su evaluación (§10), y siempre lo lleva. La forma de `origin`, el hash JCS de la `ResearchSearchSpec` y el número de la candidata (ADR-0023 §6), la de `evaluation_id` y el tope de 64 caracteres de `strategy_id`, que la congelación deriva de la búsqueda y del número (ADR-0023 §6) y tiene que caber, son supuestos del PR 2 de ADR-0022 que los contratos de la investigación y de la evaluación confirman o cambian con otra versión.
+- **Modo y promoción.** `execution_mode` es `disabled` o `shadow`: el modo más alto de la Fase 2. Solo una versión en `shadow` lleva `promoted_from`, con la versión congelada y su evaluación (§10), y siempre lo lleva. La forma de `origin`, el hash JCS de la `ResearchSearchSpec` y el número de la candidata (ADR-0023 §6), la de `evaluation_id` y el tope de 64 caracteres de `strategy_id`, que la congelación deriva de la búsqueda y del número (ADR-0023 §6) y tiene que caber, son supuestos del PR 2 de ADR-0022 que los contratos de la investigación y de la evaluación confirman o cambian con otra versión. Los de la investigación confirman la de `search_id`, que es `deriveResearchSearchId` («Investigación»).
 - **Identidad.** El identificador de una versión es `sha256:` más el SHA-256 del JCS de la definición entera (`deriveStrategyVersionId`): cambiar cualquier campo, también la descripción, da otra versión (§9).
 - **Errores.** `validateStrategyDefinition` devuelve la definición y su identificador, o la lista de sus errores, cada uno con un código de `STRATEGY_DEFINITION_ERROR_CODES`, la ruta del campo y un mensaje, en orden por su ruta, componente a componente (los índices por su número y antes que los nombres, los nombres en unidades UTF-16, y una ruta antes que las que la continúan), y después por el código. Una versión de la gramática o de la biblioteca que no conoce da solo `version_unsupported`. Una regla rota dos veces en el mismo sitio da un solo error, y una referencia fuera de la lista no da además el de los lados de la condición. Las reglas entre campos solo se comprueban con la forma correcta. Los mensajes no son contrato: los vectores fijan el código y la ruta.
 - **Validación runtime:** el JSON Schema, que usa el motor de investigación (ADR-0023 §13), describe la forma. Solo el runtime comprueba lo que relaciona campos: el mercado y sus datos, la temporalidad, los multiplicadores y las duraciones, la dirección, que el sube/baja exista en el mercado y no tenga salida, las referencias, el orden y las unidades de las condiciones, los indicadores en orden y usados, el rango de las constantes, las ventanas en orden, el stop loss y la caída máxima, el vencimiento de la señal y la promoción. Los patrones usan `[0-9]` y no `\d`. Un validador de JSON Schema en Python, como `jsonschema`, los aplica con `re.search`, en el que `$` admite un salto de línea final: el runtime, que la API vuelve a aplicar, rechaza ese texto.
@@ -1173,9 +1181,88 @@ BacktestResult: { schema_version, backtest_id: "sha256:<Sha256Hex>", status: "co
 - **Resultado.** Uno `completed` no tiene `error_code` y tiene métricas y supuestos; uno `failed` tiene su código y no tiene métricas, supuestos ni partes (§9). Las partes van primero las de decisiones y después las de posiciones, cada clase desde el índice 0, y todas tienen 50 000 filas salvo la última de su clase: así el reparto, y con él los hashes, es el mismo en cualquier máquina. El resultado tiene como mucho 1 000 000 de filas. El `failed` que escribe el motor cuando la unidad termina sin resultado (§9) lleva `runner: "vps"` y el entorno de la versión de `apps/backtest` que lanzó. `object_sha256` es el del objeto en gzip, que es su nombre (ADR-0023 §7), y `logical_sha256`, el de su NDJSON, una fila en JCS por línea.
 - **Validación runtime:** el JSON Schema describe la forma; las reglas entre campos de los puntos anteriores solo las comprueba el runtime. Las pruebas de `packages/contracts/test/backtest.test.ts` fijan los hashes con valores calculados fuera del paquete.
 
+## Investigación
+
+Los contratos del motor de investigación ([ADR-0023](adr/0023-motor-de-investigacion.md) §5, §6 y §10, con lo que les suma [ADR-0025](adr/0025-protocolo-estadistico.md) §2 y §3), en `packages/contracts/src/research.ts` desde el PR 3a de ADR-0023 §14, todos en su versión `1.0.0`. Salvo el conjunto de datasets, que compone la API, los escribe el VPS, así que son dato no confiable (ADR-0023 §5): solo códigos de listas cerradas, números, fechas UTC y hashes, sin texto libre salvo las versiones, los nombres de los paquetes y la CPU del entorno que pide el resumen (ADR-0023 §6), con su patrón. La métrica va en millonésimas enteras, y sus sumas, en texto (`BigInt`), porque pasan de 2^53. `ResearchCandidateFreeze` llega con F2.8 (ADR-0025 §15).
+
+```text
+ResearchSearchSpec: {
+  schema_version: "1.0.0",
+  market: { source: "deriv_options", symbol, data: "ticks" | "deriv_candles",
+            quality_profile_id, quality_profile_sha256 },          # los de StrategyDefinition
+  grammar: { strategy_schema_version: "1.0.0", indicator_library_version: "1.0.0",
+    timeframes: Timeframe[],                                       # en el orden de StrategyDefinition
+    indicators: { indicator, n: { min, max } | null, k: K[] | null }[],   # por nombre
+    max_indicators: 1..6, operators: Operator[], max_groups: 1..2, max_conditions_per_group: 1..3,
+    constants: { indicator, min: Decimal, max: Decimal }[],        # por indicador
+    sides: ("down" | "up")[], entry_hours: boolean, entry_weekdays: boolean,
+    multiplier: { multipliers: entero[], stop_loss: { min, max: Amount } | null,
+                  take_profit: { min, max: Amount } | null, max_duration_ms: { min, max },
+                  exit_rules: boolean } | null,
+    callput: { durations: { duration, duration_unit }[] } | null,
+    max_drawdown_percent: Amount,
+    signal_expiry_ms, min_seconds_between_entries, max_entries_per_day, max_data_age_ms: { min, max } },
+  period: { from_utc, to_utc },                                    # la serie, con el arranque
+  windows: { train: { from_utc, to_utc }, validation: { from_utc, to_utc } },
+  series: { role: "market" | "shuffled" | "r_100", symbol, sequences: Sequence[],
+            validation_finalists: 1..1000 }[],
+  primary_metric: "daily_sharpe",
+  methods: { random: { candidates },
+             evolutionary: { generations, population, tournament_size, crossover_rate, mutation_rate },
+             optuna: { sampler: "tpe" | "nsga2", objectives, structures, trials_per_structure, batch_size } },
+  seed: "0".."18446744073709551615",
+  execution: { latency_ms: 0..5000, cost_scale: "1", before_first_quote: "first_quote_backwards" },
+  versions: { engine: SemVer, evaluator: SemVer } }
+ResearchDatasetSet: { schema_version, series: { sequence, dataset_ids: DatasetId[] }[] }   # la forma de BacktestSpec.series
+ResearchCandidateRow: { candidate_number, stage: "random" | "evolutionary" | "optuna",
+  genome: entero[], duplicate_of: entero | null,
+  train: { metric_micros, trade_count } | null, validation: { metric_micros, trade_count } | null }
+ResearchCandidateList: { schema_version, search_id, role, symbol, row_count,
+  parts: { part_index, row_count: 1..50000, object_sha256, object_bytes: ..16 MiB,
+           logical_sha256, logical_bytes: ..64 MiB }[] }
+ResearchSearchSummary: { schema_version, search_id, outcome: "completed" | "interrupted",
+  started_at_utc, finished_at_utc,
+  series: { role, symbol, evaluated: { random, evolutionary, optuna }, duplicates,
+            validation_measurements, filters: { filter, passed }[],
+            control: "approved" | "not_approved" | "not_computed" | null,
+            list: { manifest_sha256, row_count, location: "permanente" | "temporal" },
+            statistics: { train: Stats, validation: Stats } }[],
+  finalists: { candidate_number, strategy_version_id }[], pbo: Fixed6 | null,
+  environment: { python_version, engine_version, cpu_model, packages: { name, version }[] } }
+Stats: { count, sum_micros: entero en texto, sum_squares_micros: entero ≥ 0 en texto }
+ResearchEngineStatus: { schema_version, written_at_utc, engine_version,
+  search: { search_id, started_at_utc, stage, role, candidates_evaluated } | null,
+  candidates_per_hour, last_checkpoint_utc | null,
+  last_update: { checked_at_utc, commit | null, result: "installed" | "unchanged" | "rejected" | "failed",
+                 code: UpdateCode | null } | null,
+  disk: { used_bytes, total_bytes }, memory: { anon_bytes, max_bytes },
+  excluded_datasets: { dataset_id, code: ExclusionCode }[],
+  errors: { code: EngineError, count, last_at_utc }[] }
+ResearchWeeklyReport: { schema_version, week: { from_utc, to_utc }, engine_versions: SemVer[],
+  searches: { search_id, engine_version, symbol, data, status: "running" | "completed" | "interrupted",
+              summary_sha256 | null, candidates_evaluated, finalists, controls: { role, result }[] }[],
+  candidates_evaluated, controls: { engine_version, considered: 0..20, approved: 0..20, failing },
+  parity_mismatch_versions: SemVer[], inconsistent_searches: SearchId[],
+  patterns: { pattern, symbol, other_symbol | null, bucket | null, window, value: SignedFixed6, sample }[],
+  proposals, not_live_findings: { search_id, candidate_number, strategy_version_id }[],
+  not_found: { symbol, data }[] }
+```
+
+- **La especificación.** Es lo que una búsqueda registra antes de mirar ningún resultado (ADR-0023 §6). Su identidad, `deriveResearchSearchId`, es `sha256:` más el SHA-256 de su JCS, y es la `search_id` del `origin` de cada candidata (`StrategyDefinition`): cambiar cualquier campo, también la semilla, es otra búsqueda. El mercado tiene esos datos (ADR-0022 §2), y con velas de Deriv las temporalidades empiezan en 1 minuto.
+- **La gramática** es la parte de la de ADR-0022 que recorre la búsqueda. Cada indicador lleva el rango de su `n`, dentro del de la biblioteca, y `bollinger_pct` sus `k`; los que no tienen parámetro van con `null`. Las constantes son de indicadores de la búsqueda, nunca de un nivel de precio, y las de `rsi`, `hour_utc` y `weekday_utc` caben en su rango; los multiplicadores y las duraciones son los del mercado (`STRATEGY_MARKETS`), en su orden; el stop loss es menor que la apuesta de 10 USD, y la caída máxima, como mucho del 50 % (`F2-RESEARCH-001`). Los rangos son `{ min, max }` con `min ≤ max`, y los de decimales se comparan exactos, sin binario64.
+- **La serie y las ventanas.** `period` es la serie entera, que empieza en el arranque de los indicadores (ADR-0023 §3), y dentro de ella van el entrenamiento y la validación, en ese orden y sin solaparse: `period.from_utc ≤ train.from_utc < train.to_utc ≤ validation.from_utc < validation.to_utc ≤ period.to_utc`.
+- **Las series.** La del mercado, la barajada y, solo en una búsqueda de ticks del oro, la de R_100, en ese orden (ADR-0023 §6). Cada una nombra las secuencias de `dataset_log_ranges` que usa, en orden y sin repetir; la barajada, las del mercado, porque baraja sus retornos. `validation_finalists` es cuántas finalistas medirá en validación, y cuenta en su familia aunque mida menos (ADR-0025 §3).
+- **Los métodos.** Las tres etapas con su presupuesto, y el tamaño de cada generación y de cada lote de Optuna, que no dependen de los procesos (ADR-0023 §6). TPE optimiza solo `daily_sharpe`; NSGA-II, también `max_drawdown`. La semilla es un entero de 64 bits sin signo. La búsqueda paga los costos de las cotizaciones (`cost_scale` 1), con la primera aplicada hacia atrás antes de que haya ninguna (ADR-0022 §5), y la latencia que registra.
+- **El conjunto de datasets.** Lo que la API registra para la búsqueda, por secuencia, cada una con sus datasets en su orden, con la forma de `series` de `BacktestSpec` para que el motor copie de él la de cada backtest: como mucho 8 secuencias y 10 000 datasets, cada uno una sola vez. Cómo los elige la API lo fijan ADR-0023 §6 y ADR-0024 §4, y llega con el PR 3b. Su identidad es `deriveResearchDatasetSetId`.
+- **Las listas.** Una por serie, con una fila por candidata en el orden de su número, desde 0, también las descartadas y las repetidas (ADR-0023 §6). Una fila no lleva `schema_version`, porque vale la de su manifiesto, y cada una son unos 100 bytes (ADR-0023 §12). `genome` son las elecciones de la gramática, en la codificación de la versión del motor. Una repetida nombra la anterior igual (`duplicate_of`) y no tiene mediciones; las demás tienen la de entrenamiento, y la de validación solo si fueron una finalista medida. `metric_micros` es la métrica principal en millonésimas, con el redondeo al par, y 0 con el Sharpe indefinido (ADR-0025 §2). El manifiesto nombra sus partes como el `BacktestResult`: todas de 50 000 filas salvo la última, que suman `row_count`. Su nombre en `buoh-investigacion` es su SHA-256 (`researchDocumentSha256`, sin `sha256:`), y no pasa de 1 MiB (`RESEARCH_DOCUMENT_MAX_BYTES`).
+- **El resumen.** Una serie por cada una de su especificación, en su orden, con su lista: `row_count` son las evaluadas de las tres etapas más las repetidas; `statistics.train.count`, las evaluadas; y `statistics.validation.count`, las medidas en validación. Medir menos o más de lo registrado no es un error, porque la familia cuenta el mayor de los dos (ADR-0025 §3); `researchSummaryMismatches` comprueba que el resumen es de su búsqueda, con sus series en su orden y la versión del motor de su especificación. Los estadísticos son los suficientes de ADR-0025 §3, enteros exactos que cumplen `count · Σx² ≥ (Σx)²`, todos 0 sin mediciones. `filters` cuenta cuántas finalistas pasaron cada filtro de ADR-0025 §4 que depende de la candidata, y va vacía hasta que el motor los calcula (PR 6 de ADR-0025). Cada serie lleva el símbolo de su papel, como en la especificación. Un control lleva si aprobó alguna finalista medida, y la del mercado, `null`. Las listas de una búsqueda están en el mismo prefijo. Las finalistas son de la serie del mercado, medidas en validación, por su número y con `deriveStrategyVersionId`. `interrupted` es la búsqueda que llegó a su tope de 48 horas (ADR-0023 §6); el contrato comprueba solo que ninguna pasa de ahí. `environment` queda fuera de la comparación, como en `F2-BACKTEST-001`. Su identidad, la de su objeto en la auditoría, es `sha256:` más `researchDocumentSha256`.
+- **El estado** de cada hora no cuenta nada posterior a su hora. Una versión instalada lleva su commit; un rechazo del actualizador, su código de commit no admitido (`checks_not_passed`, `not_first_parent_descendant` o `not_merged_by_owner`), tras el que no vuelve a actualizarse solo (ADR-0023 §9); y un fallo, el de la versión que no armó o la comprobación que no pudo hacer (`build_failed`, `github_unavailable` o `tests_failed`). Los datasets que dejó fuera, como uno con un hash que no coincide (ADR-0023 §4), y los errores van por su código, en orden, nunca con un mensaje. Los códigos son de listas cerradas, y uno nuevo es otra versión: los de los datasets, `RESEARCH_DATASET_EXCLUSIONS` (`manifest_hash_mismatch`, `object_hash_mismatch`, `object_missing`, `object_too_large` y `record_invalid`); los del actualizador, `RESEARCH_UPDATE_CODES` (`build_failed`, `checks_not_passed`, `github_unavailable`, `not_first_parent_descendant`, `not_merged_by_owner` y `tests_failed`; ADR-0023 §9); y los del motor, `RESEARCH_ENGINE_ERRORS` (`api_rejected`, `api_unavailable`, `checkpoint_failed`, `dataset_excluded`, `internal`, `out_of_memory`, `storage_rejected` y `storage_unavailable`).
+- **El informe semanal** va de un lunes a las 00:00 UTC al siguiente. `candidates_evaluated` suma las de sus búsquedas, y cada una lleva sus controles; una en curso, sin resumen. `controls` son los últimos 20 controles de la versión, o los que haya, y fallan con 4 o más aprobados (ADR-0025 §4). Cada búsqueda lleva la versión del motor que la corrió, una de `engine_versions`. El informe dice también qué versiones tienen las congelaciones detenidas por una diferencia de paridad con `apps/backtest` (`parity_mismatch_versions`, ADR-0024 §9) y qué búsquedas marcó la API como inconsistentes (ADR-0025 §3). No hay propuestas de una búsqueda inconsistente, de una versión con una diferencia de paridad ni, con los controles fallando, de la versión de `controls`; las que hay son de búsquedas de la semana sobre ticks de R_100 o del oro, y lo demás que encontró va en `not_live_findings`. Los patrones del estudio son descriptivos, de la ventana de entrenamiento, y no son evidencia (ADR-0023 §1).
+- **Validación runtime:** el JSON Schema describe la forma, y las reglas de los puntos anteriores, que relacionan campos, solo las comprueba el runtime, y solo cuando la forma es correcta, para que un documento mal formado dé sus errores y nunca una excepción. Las pruebas de `packages/contracts/test/research.test.ts` fijan las identidades con valores calculados fuera del paquete.
+
 ## Contratos futuros
 
-`SignalEvent`, `RiskPolicy`, `ExecutionIntent` y `ExecutionEvent` se definirán en sus fases. [ADR-0023](adr/0023-motor-de-investigacion.md) fija los de la investigación (`ResearchSearchSpec`, `ResearchSearchSummary`, `ResearchCandidateList`, `ResearchCandidateFreeze`, `ResearchEngineStatus` y `ResearchWeeklyReport`), que llegan con el PR 3 de su §14, salvo `ResearchCandidateFreeze`, que llega con F2.8. Los del backtest de [ADR-0024](adr/0024-semantica-del-backtest.md) están en «DataViewEvent» y «Backtest». [ADR-0025](adr/0025-protocolo-estadistico.md) fija los de la evaluación (`StrategyPreRegistration`, `ResearchFamilyStats` y `EvidenceReport`), con los campos de `ResearchCandidateFreeze`, que llegan con el PR 3 de su §15, y suma `validation_finalists` por serie a `ResearchSearchSpec`, y los estadísticos suficientes por serie y la PBO a `ResearchSearchSummary`, que llegan antes, en su versión 1.0.0, con el PR 3 de ADR-0023. [ADR-0026](adr/0026-motor-de-senales-shadow.md) fija los del motor `shadow` (`ShadowInput`, `ShadowDecision`, `SignalEvent` y `ShadowEngineStatus`), que llegan con el PR 2 de su §13, y `ShadowPosition`, que llega con su PR 7. Sus conceptos no autorizan crear tablas, APIs o servicios en Fase 1.
+`SignalEvent`, `RiskPolicy`, `ExecutionIntent` y `ExecutionEvent` se definirán en sus fases. Los de la investigación de [ADR-0023](adr/0023-motor-de-investigacion.md) están en «Investigación», salvo `ResearchCandidateFreeze`, que llega con F2.8. Los del backtest de [ADR-0024](adr/0024-semantica-del-backtest.md) están en «DataViewEvent» y «Backtest». [ADR-0025](adr/0025-protocolo-estadistico.md) fija los de la evaluación (`StrategyPreRegistration`, `ResearchFamilyStats` y `EvidenceReport`), con los campos de `ResearchCandidateFreeze`, que llegan con el PR 3 de su §15, y suma `validation_finalists` por serie a `ResearchSearchSpec`, y los estadísticos suficientes por serie y la PBO a `ResearchSearchSummary`, que ya están en su versión 1.0.0 («Investigación»). [ADR-0026](adr/0026-motor-de-senales-shadow.md) fija los del motor `shadow` (`ShadowInput`, `ShadowDecision`, `SignalEvent` y `ShadowEngineStatus`), que llegan con el PR 2 de su §13, y `ShadowPosition`, que llega con su PR 7. Sus conceptos no autorizan crear tablas, APIs o servicios en Fase 1.
 
 ## Versionado y compatibilidad
 

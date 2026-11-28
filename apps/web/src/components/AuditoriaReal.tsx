@@ -14,15 +14,27 @@ type State =
   | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
   | { readonly kind: 'ready'; readonly events: readonly AuditEvent[] };
 
-const ACTOR: Readonly<Record<AuditActor, string>> = {
+export const ACTOR: Readonly<Record<AuditActor, string>> = {
   account: 'Propietario',
   operator: 'Consola (operador)',
   system: 'Sistema',
   anonymous: 'Sin sesión',
+  research_engine: 'Motor de investigación',
 };
 
-/** Una frase en español para cada acción y su motivo (ADR-0019 §5). */
-function eventLabel(event: AuditEvent): string {
+/** Por qué se rechazaron peticiones del motor de investigación (ADR-0023 §5). */
+const RESEARCH_REJECTION: Readonly<
+  Record<Extract<AuditEvent, { action: 'research_requests_rejected' }>['reason'], string>
+> = {
+  address_not_allowed: 'Peticiones del motor desde una dirección que no es la del VPS',
+  limit_reached: 'Peticiones del motor sobre su límite diario o semanal',
+  rate_limited: 'Peticiones del motor sobre su límite por minuto',
+  revoked_credential: 'Peticiones con una credencial del motor anulada',
+  unknown_credential: 'Peticiones con una credencial del motor que no existe',
+};
+
+/** Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5). */
+export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
     case 'account_enrolled':
       return 'Cuenta dada de alta';
@@ -47,6 +59,20 @@ function eventLabel(event: AuditEvent): string {
             : 'Intentos rechazados por el límite';
       return `${base} (${String(event.failure_count)})`;
     }
+    case 'research_credential_created':
+      return event.reason === 'replaced'
+        ? 'Credencial del motor creada; la anterior quedó anulada'
+        : 'Credencial del motor creada';
+    case 'research_credential_revoked':
+      return 'Credencial del motor anulada';
+    case 'research_requests_rejected':
+      return `${RESEARCH_REJECTION[event.reason]} (${String(event.failure_count)})`;
+    case 'research_search_registered':
+      return 'Búsqueda del motor registrada';
+    case 'research_search_summarized':
+      return event.reason === 'interrupted'
+        ? 'Resumen de una búsqueda interrumpida a las 48 horas'
+        : 'Resumen de una búsqueda terminada';
     case 'session_started':
       return 'Sesión iniciada';
     case 'session_closed':

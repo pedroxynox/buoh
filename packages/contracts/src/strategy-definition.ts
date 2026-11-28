@@ -41,7 +41,7 @@ const FOREX_DURATIONS = [
 const METAL_DURATIONS = [[5, 'm'], ...FOREX_DURATIONS] as const;
 const FOREX_MULTIPLIERS = [50, 100, 150, 250, 500] as const;
 
-const STRATEGY_SYMBOLS = [
+export const STRATEGY_SYMBOLS = [
   'R_100',
   'cryBTCUSD',
   'cryETHUSD',
@@ -100,8 +100,10 @@ export const STRATEGY_MARKETS: Readonly<Record<(typeof STRATEGY_SYMBOLS)[number]
   };
 
 /** Temporalidades de §2: con `ticks`, todas; con `deriv_candles`, desde 1 minuto. */
-const TICK_TIMEFRAMES = ['tick', '5s', '15s', '1m', '5m', '15m', '60m'] as const;
-const CANDLE_TIMEFRAMES: readonly string[] = ['1m', '5m', '15m', '60m'];
+export const STRATEGY_TIMEFRAMES = ['tick', '5s', '15s', '1m', '5m', '15m', '60m'] as const;
+export const STRATEGY_CANDLE_TIMEFRAMES: readonly string[] = ['1m', '5m', '15m', '60m'];
+const TICK_TIMEFRAMES = STRATEGY_TIMEFRAMES;
+const CANDLE_TIMEFRAMES = STRATEGY_CANDLE_TIMEFRAMES;
 
 /**
  * Un decimal en su única escritura: el `DecimalString` de los contratos sin ceros finales en los
