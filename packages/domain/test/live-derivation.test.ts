@@ -320,7 +320,8 @@ describe('derivación en pliegue del estado vivo (ADR-0017)', () => {
   it(
     '450 logs aleatorios del dominio de §3, con los tres perfiles: igual en cada límite',
     {
-      timeout: 60_000,
+      // Unos 30 s en un runner rápido de CI y algo más de 60 en uno lento, que tocó 3 de 6 veces.
+      timeout: 240_000,
     },
     () => {
       // Semillas distintas por perfil, para que los 450 logs sean distintos.
