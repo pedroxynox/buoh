@@ -4,6 +4,7 @@ import { accountCommand, type AccountCommandDeps } from '../src/account-command.
 import { AccountCommandError } from '../src/accounts/errors.js';
 import type { AccountCommandService } from '../src/accounts/service.js';
 import type { MigrationState } from '../src/readiness.js';
+import type { ResearchCommandService } from '../src/research/service.js';
 import { useDeterminismGuards } from './support.js';
 
 // La orden `cuenta` (ADR-0019 §3): sus usos, su salida para quien la ejecuta en la consola de
@@ -20,11 +21,16 @@ const ENV = {
   BUOH_POSTGRES_PASSWORD: 'contraseña-de-la-prueba',
 };
 const URL_WITH_TOKEN = 'https://buoh.test/enlace/#AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+const RESEARCH_TOKEN = 'buoh_motor_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+const USAGE =
+  'Uso: cuenta alta <usuario> | cuenta restablecer <usuario> | cuenta cerrar-sesiones <usuario> | cuenta motor crear <usuario> | cuenta motor revocar <usuario>. El usuario tiene de 3 a 32 caracteres: minúsculas sin acentos, cifras, - y _.\n';
 
 function deps(behavior: {
   readonly state?: MigrationState | Error;
   readonly createLink?: AccountCommandService['createLink'];
   readonly closeSessions?: AccountCommandService['closeSessions'];
+  readonly createCredential?: ResearchCommandService['createCredential'];
+  readonly revokeCredential?: ResearchCommandService['revokeCredential'];
 }) {
   const calls: unknown[] = [];
   let closed = 0;
@@ -52,6 +58,19 @@ function deps(behavior: {
           closeSessions: (input) => {
             calls.push({ closeSessions: input.username });
             return behavior.closeSessions?.(input) ?? Promise.resolve(0);
+          },
+        },
+        research: {
+          createCredential: (input) => {
+            calls.push({ createCredential: input.username });
+            return (
+              behavior.createCredential?.(input) ??
+              Promise.resolve({ token: RESEARCH_TOKEN, replaced: false })
+            );
+          },
+          revokeCredential: (input) => {
+            calls.push({ revokeCredential: input.username });
+            return behavior.revokeCredential?.(input) ?? Promise.resolve(true);
           },
         },
         close: () => {
@@ -114,13 +133,19 @@ describe('accountCommand', () => {
     [['alta', 'Pedro']],
     [['alta', 'pé']],
     [['alta', 'p'.repeat(33)]],
+    [['motor']],
+    [['motor', 'pedro']],
+    [['motor', 'crear']],
+    [['motor', 'crear', 'pedro', 'otra']],
+    [['motor', 'borrar', 'pedro']],
+    [['motor', 'revocar', 'Pedro']],
+    [['crear', 'pedro']],
   ])('%j sale con 2 y su uso, sin abrir la base', async (args) => {
     const fake = deps({});
     expect(await accountCommand(args, ENV, fake.value)).toEqual({
       exitCode: 2,
       stdout: '',
-      stderr:
-        'Uso: cuenta alta <usuario> | cuenta restablecer <usuario> | cuenta cerrar-sesiones <usuario>. El usuario tiene de 3 a 32 caracteres: minúsculas sin acentos, cifras, - y _.\n',
+      stderr: USAGE,
     });
     expect(fake.calls).toEqual([]);
   });
@@ -143,6 +168,84 @@ describe('accountCommand', () => {
       ]);
       expect(fake.closed()).toBe(1);
     }
+  });
+
+  it('motor crear escribe el token una sola vez, en su propia línea, y dice si anuló otra', async () => {
+    for (const [replaced, extra] of [
+      [false, ''],
+      [true, ' La anterior dejó de valer.'],
+    ] as const) {
+      const fake = deps({
+        createCredential: () => Promise.resolve({ token: RESEARCH_TOKEN, replaced }),
+      });
+      expect(await accountCommand(['--', 'motor', 'crear', 'pedro'], ENV, fake.value)).toEqual({
+        exitCode: 0,
+        stdout: `Credencial del motor de investigación de la cuenta «pedro». Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.${extra}\n${RESEARCH_TOKEN}\n`,
+        stderr: '',
+      });
+      expect(fake.calls).toEqual([
+        { origin: 'https://buoh.test', user: 'buoh' },
+        { createCredential: 'pedro' },
+      ]);
+      expect(fake.closed()).toBe(1);
+    }
+  });
+
+  it('motor revocar anula la credencial, y sin ninguna sale con 1 y lo explica', async () => {
+    const fake = deps({});
+    expect(await accountCommand(['motor', 'revocar', 'pedro'], ENV, fake.value)).toEqual({
+      exitCode: 0,
+      stdout: 'Se anuló la credencial del motor de la cuenta «pedro».\n',
+      stderr: '',
+    });
+    expect(fake.calls[1]).toEqual({ revokeCredential: 'pedro' });
+    const none = deps({ revokeCredential: () => Promise.resolve(false) });
+    expect(await accountCommand(['motor', 'revocar', 'pedro'], ENV, none.value)).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr:
+        'No se anuló la credencial del motor: la cuenta «pedro» no tiene una credencial del motor sin anular (no_research_credential).\n',
+    });
+    expect(none.closed()).toBe(1);
+  });
+
+  it.each([
+    [
+      'crear',
+      'account_not_found',
+      'No se creó la credencial del motor: no existe la cuenta «pedro» (account_not_found).',
+    ],
+    [
+      'crear',
+      'account_not_enrolled',
+      'No se creó la credencial del motor: la cuenta «pedro» todavía no está dada de alta. Para darla de alta: cuenta alta pedro (account_not_enrolled).',
+    ],
+    [
+      'revocar',
+      'account_not_found',
+      'No se anuló la credencial del motor: no existe la cuenta «pedro» (account_not_found).',
+    ],
+  ] as const)('motor %s con %s sale con 1 y lo explica', async (verb, code, message) => {
+    const fail = () => Promise.reject(new AccountCommandError(code));
+    const fake = deps({ createCredential: fail, revokeCredential: fail });
+    expect(await accountCommand(['motor', verb, 'pedro'], ENV, fake.value)).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `${message}\n`,
+    });
+    expect(fake.closed()).toBe(1);
+  });
+
+  it('motor crear sin las migraciones de la API sale con 1 sin crear nada', async () => {
+    const fake = deps({ state: 'migrations_pending' });
+    const result = await accountCommand(['motor', 'crear', 'pedro'], ENV, fake.value);
+    expect(result).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr:
+        'No se creó la credencial del motor: faltan las migraciones de la API; buoh-operaciones las aplica cada 5 minutos (not_ready).\n',
+    });
+    expect(fake.calls).toHaveLength(1);
   });
 
   it('cerrar-sesiones de una cuenta que no existe sale con 1 y lo explica', async () => {

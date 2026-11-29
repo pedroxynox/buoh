@@ -1,0 +1,694 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+import {
+  auditEventSchema,
+  canonicalJson,
+  deriveResearchDatasetSetId,
+  deriveResearchSearchId,
+  researchSearchSpecSchema,
+  type AuditEvent,
+  type LinkSecret,
+  type ResearchSearchSpec,
+} from '@buoh/contracts';
+import { DATASETS_SCHEMA, migrateDatasets } from '@buoh/market-data-worker';
+import pg, { type Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { type AccountCommandError } from '../src/accounts/errors.js';
+import { createRateLimiter } from '../src/accounts/limits.js';
+import { createAccountService } from '../src/accounts/links.js';
+import { hotp, totpStep } from '../src/auth/totp.js';
+import { ApiRequestError } from '../src/errors.js';
+import { createUuidV7Generator } from '../src/ids.js';
+import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.js';
+import { migrate } from '../src/postgres/migrate.js';
+import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
+import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import { createResearchRejectionBuffer } from '../src/research/rejections.js';
+import {
+  createResearchCommandService,
+  createResearchService,
+  RESEARCH_SEARCHES_PER_DAY,
+  type ResearchPrincipal,
+} from '../src/research/service.js';
+
+/**
+ * La credencial del motor de investigación y el registro de sus búsquedas (ADR-0023 §5 y §6)
+ * contra el PostgreSQL local, sin TLS. El superusuario migra `buoh_api` y `buoh_datasets`, como
+ * `buoh-operaciones`, da a un rol de prueba los privilegios de `buoh_api` (`SELECT` e `INSERT`) y a
+ * otro los de `buoh_lectura` en `buoh_datasets`, y publica los datasets con sus filas. El servicio
+ * corre con esos dos roles.
+ *
+ * Los roles son de todo el servidor: la prueba borra los suyos y su base al empezar y al terminar.
+ * Las contraseñas y las claves son aleatorias y nunca se escriben.
+ */
+const DATABASE = 'buoh_integration_api_investigacion';
+const API_USER = 'buoh_integration_api_investigacion_api';
+const READER_USER = 'buoh_integration_api_investigacion_lectura';
+const apiPassword = randomBytes(24).toString('hex');
+const KEYS = {
+  passwordPepper: randomBytes(32),
+  totpKey: randomBytes(32),
+  tokenKey: randomBytes(32),
+};
+const START = Date.parse('2026-11-29T12:00:00.000Z');
+const NEW_TABLES = {
+  research_credentials: 'created_at_utc',
+  research_credential_revocations: 'reason',
+  research_dataset_sets: 'set_jcs',
+  research_searches: 'registered_at_utc',
+} as const;
+const HASH = `$argon2id$v=19$m=19456,t=2,p=1$${'A'.repeat(22)}$${'A'.repeat(43)}`;
+
+const EXAMPLE = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { spec: ResearchSearchSpec }
+).spec;
+/** La especificación de ejemplo, con un período de enero de 2026 y la semilla `seed`. */
+const specOf = (seed: number, toUtc = '2026-01-10T00:00:00.000Z'): ResearchSearchSpec =>
+  researchSearchSpecSchema.parse({
+    ...structuredClone(EXAMPLE),
+    period: { from_utc: '2026-01-02T00:00:00.000Z', to_utc: toUtc },
+    windows: {
+      train: { from_utc: '2026-01-03T00:00:00.000Z', to_utc: '2026-01-07T00:00:00.000Z' },
+      validation: { from_utc: '2026-01-07T00:00:00.000Z', to_utc: toUtc },
+    },
+    seed: String(seed),
+  });
+
+let local: PostgresConfig;
+let platform: Pool | undefined;
+let admin: Pool | undefined;
+let api: Pool | undefined;
+let reader: Pool | undefined;
+
+function ready<T>(value: T | undefined): T {
+  if (value === undefined) {
+    throw new TypeError('beforeAll no terminó.');
+  }
+  return value;
+}
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+let uuid = 0;
+const nextUuid = () => `01900000-0000-7000-8000-${(uuid++).toString(16).padStart(12, '0')}`;
+
+function testClock(start = START) {
+  let now = start;
+  return {
+    now: () => now,
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+const services = (clock = testClock(), environment: 'test' | 'production' = 'test') => {
+  const newId = createUuidV7Generator({ now: clock.now, randomBytes });
+  const deps = {
+    pool: ready(api),
+    keys: KEYS,
+    clock: clock.now,
+    randomBytes,
+    newId,
+  };
+  return {
+    command: createResearchCommandService(deps),
+    research: createResearchService({
+      ...deps,
+      reader: ready(reader),
+      environment,
+      addresses: null,
+      limiter: createRateLimiter(),
+      rejections: createResearchRejectionBuffer(),
+    }),
+    clock,
+  };
+};
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Decode(text: string): Buffer {
+  let bits = '';
+  for (const character of text) {
+    bits += BASE32.indexOf(character).toString(2).padStart(5, '0');
+  }
+  const bytes: number[] = [];
+  for (let index = 0; index + 8 <= bits.length; index += 8) {
+    bytes.push(Number.parseInt(bits.slice(index, index + 8), 2));
+  }
+  return Buffer.from(bytes);
+}
+
+/** Da de alta `username` con un enlace, como el propietario, sin el coste de Argon2id. */
+async function enroll(username: string): Promise<void> {
+  const clock = testClock();
+  const accounts = createAccountService({
+    pool: ready(api),
+    environment: 'test',
+    origin: 'https://buoh.test',
+    keys: KEYS,
+    hasher: { hash: () => Promise.resolve(HASH), verify: () => Promise.resolve(true) },
+    commonPasswords: new Set(),
+    clock: clock.now,
+    randomBytes,
+    newId: createUuidV7Generator({ now: clock.now, randomBytes }),
+  });
+  const link = await accounts.createLink({ username, purpose: 'enrollment' });
+  const token = link.url.slice('https://buoh.test/enlace/#'.length);
+  const secret: LinkSecret = await accounts.issueSecret({ token });
+  await accounts.useLink({
+    token,
+    password: 'una contraseña larga de prueba',
+    code: hotp(base32Decode(secret.totp.secret), totpStep(clock.now())),
+    requestId: '00000000-0000-4000-8000-000000000001',
+  });
+}
+
+async function accountId(username: string): Promise<string> {
+  const { rows } = await ready(admin).query<{ account_id: string }>(
+    'SELECT account_id FROM buoh_api.accounts WHERE username = $1',
+    [username],
+  );
+  return rows[0]?.account_id ?? '';
+}
+
+async function researchAudit(): Promise<AuditEvent[]> {
+  const { rows } = await ready(admin).query<{ event_jcs: string }>(
+    `SELECT event_jcs FROM buoh_api.audit_events WHERE action LIKE 'research_%'
+      ORDER BY audit_event_id`,
+  );
+  return rows.map((row) => auditEventSchema.parse(JSON.parse(row.event_jcs)));
+}
+
+async function failure(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('La operación no se rechazó.');
+    },
+    (error: unknown) => (error instanceof ApiRequestError ? error.failure : error),
+  );
+}
+
+const nextSegment = new Map<string, number>();
+
+/**
+ * Un dataset publicado en `buoh_datasets` con sus filas, como `datasets:publish`, y verificado en los
+ * dos modos salvo con `verified: false`. El núcleo solo lleva los instantes que lee la API: la base
+ * comprueba que `dataset_id` es su SHA-256.
+ */
+async function publish(
+  sequence: string,
+  log: number,
+  input: {
+    readonly ticks?: readonly [string, string];
+    readonly published?: string;
+    readonly verified?: boolean;
+    readonly environment?: string;
+  } = {},
+): Promise<string> {
+  const core = canonicalJson({
+    n: nextUuid(),
+    event_time_from_utc: input.ticks?.[0] ?? null,
+    event_time_to_utc: input.ticks?.[1] ?? null,
+  });
+  const datasetId = `sha256:${sha256(core)}`;
+  const publicationId = nextUuid();
+  const key = `${sequence}:${String(log)}`;
+  const first = nextSegment.get(key) ?? 0;
+  nextSegment.set(key, first + 1);
+  const db = ready(admin);
+  await db.query(
+    `INSERT INTO ${DATASETS_SCHEMA}.datasets (dataset_id, state, source, manifest_core_jcs)
+     VALUES ($1, 'published', 'deriv_options', $2)`,
+    [datasetId, core],
+  );
+  await db.query(
+    `INSERT INTO ${DATASETS_SCHEMA}.published_manifest_records
+       (publication_id, deployment_environment, dataset_id, schema_version,
+        manifest_document_sha256, manifest_object_uri, manifest_object_bytes_sha256,
+        published_at_utc, state)
+     VALUES ($1, $2, $3, '1.1.0', $4, $5, $6, $7, 'active')`,
+    [
+      publicationId,
+      input.environment ?? 'test',
+      datasetId,
+      sha256(`documento ${core}`),
+      `s3://buoh-captura/datasets/manifests/${datasetId}/${publicationId}/${sha256(core)}.json`,
+      sha256(`bytes ${core}`),
+      input.published ?? '2026-01-01T00:00:00.000Z',
+    ],
+  );
+  await db.query(
+    `INSERT INTO ${DATASETS_SCHEMA}.dataset_log_ranges
+       (dataset_id, publication_id, sequence, log_number, first_segment, last_segment, clean,
+        pending_continuity_symbols, open_condition_types)
+     VALUES ($1, $2, $3, $4, $5, $5, true, '{}', '{}')`,
+    [datasetId, publicationId, sequence, log, first],
+  );
+  for (const mode of ['verify-only', 'recompute']) {
+    const passed = input.verified ?? true;
+    await db.query(
+      `INSERT INTO ${DATASETS_SCHEMA}.dataset_verifications
+         (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
+          report_jcs, run_id, verified_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '2026-01-01T00:10:00.000Z')`,
+      [
+        nextUuid(),
+        datasetId,
+        publicationId,
+        mode,
+        passed ? 'passed' : 'failed',
+        passed ? 0 : 1,
+        passed ? null : 'STORAGE_OBJECT_MISMATCH',
+        passed ? '{}' : null,
+        nextUuid(),
+      ],
+    );
+  }
+  return datasetId;
+}
+
+async function waitForNoSessions(server: Pool, database: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const { rows } = await server.query<{ sessions: number }>(
+      `SELECT count(*)::int AS sessions FROM pg_stat_activity
+        WHERE datname = $1 AND backend_type = 'client backend'`,
+      [database],
+    );
+    if (rows[0]?.sessions === 0) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`La base ${database} sigue con sesiones.`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function dropAll(server: Pool): Promise<void> {
+  await server.query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
+  await server.query(`DROP ROLE IF EXISTS ${API_USER}`);
+  await server.query(`DROP ROLE IF EXISTS ${READER_USER}`);
+}
+
+/** Los datasets del ejemplo: la historia y la captura del oro, R_100, las cotizaciones y los horarios. */
+const ids: Record<string, string> = {};
+
+beforeAll(async () => {
+  local = loadPostgresConfig({ ...process.env, BUOH_DEPLOYMENT_ENVIRONMENT: 'test' }).postgres;
+  platform = new pg.Pool({ ...local, ssl: false, max: 1 });
+  await dropAll(platform);
+  for (const user of [API_USER, READER_USER]) {
+    await platform.query(`CREATE ROLE ${user} LOGIN PASSWORD ${pg.escapeLiteral(apiPassword)}`);
+  }
+  await platform.query(`CREATE DATABASE ${DATABASE}`);
+  admin = new pg.Pool({ ...local, database: DATABASE, ssl: false, max: 2 });
+  await migrate(admin);
+  await admin.query(`GRANT USAGE ON SCHEMA buoh_api TO ${API_USER}`);
+  await admin.query(`GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA buoh_api TO ${API_USER}`);
+  await admin.query(`REVOKE INSERT ON buoh_api.buoh_schema_migrations FROM ${API_USER}`);
+  await admin.query(`GRANT USAGE ON ALL SEQUENCES IN SCHEMA buoh_api TO ${API_USER}`);
+  await migrateDatasets(admin);
+  await admin.query(`GRANT USAGE ON SCHEMA ${DATASETS_SCHEMA} TO ${READER_USER}`);
+  await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${DATASETS_SCHEMA} TO ${READER_USER}`);
+  const user = (name: string) => ({
+    ...local,
+    database: DATABASE,
+    password: apiPassword,
+    sslMode: 'disable' as const,
+    user: name,
+  });
+  api = createPool(user(API_USER), SERVICE_POOL_TIMEOUTS);
+  reader = createReaderPool(user(READER_USER));
+  await enroll('pedro');
+  await createAccountService({
+    pool: api,
+    environment: 'test',
+    origin: 'https://buoh.test',
+    keys: KEYS,
+    hasher: { hash: () => Promise.resolve(HASH), verify: () => Promise.resolve(true) },
+    commonPasswords: new Set(),
+    clock: () => START,
+    randomBytes,
+    newId: createUuidV7Generator({ now: () => START, randomBytes }),
+  }).createLink({ username: 'lara', purpose: 'enrollment' });
+
+  ids['H1'] = await publish('lotes_historia_frxxauusd', 1, {
+    ticks: ['2025-12-30T00:00:00.000Z', '2026-01-03T00:00:00.000Z'],
+  });
+  ids['H2'] = await publish('lotes_historia_frxxauusd', 2, {
+    ticks: ['2026-01-03T00:00:01.000Z', '2026-01-05T00:00:00.000Z'],
+  });
+  ids['L1'] = await publish('frxXAUUSD', 1, {
+    ticks: ['2026-01-05T00:00:01.000Z', '2026-01-12T00:00:00.000Z'],
+  });
+  ids['R1'] = await publish('lotes_historia_r_100', 1, {
+    ticks: ['2025-12-31T00:00:00.000Z', '2026-01-06T00:00:00.000Z'],
+  });
+  ids['R2'] = await publish('R_100', 1, {
+    ticks: ['2026-01-06T00:00:02.000Z', '2026-01-11T00:00:00.000Z'],
+  });
+  ids['Q1'] = await publish('lotes_cotizaciones', 1);
+  ids['S1'] = await publish('lotes_horarios', 1);
+  // De otro entorno, y uno sin verificar publicado después del período: no cuentan.
+  await publish('R_100', 7, {
+    ticks: ['2026-01-01T00:00:00.000Z', '2026-01-20T00:00:00.000Z'],
+    environment: 'production',
+  });
+  await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z', verified: false });
+});
+
+afterAll(async () => {
+  await api?.end();
+  await reader?.end();
+  await admin?.end();
+  if (platform !== undefined) {
+    await waitForNoSessions(platform, DATABASE);
+    await dropAll(platform);
+    await platform.end();
+  }
+});
+
+describe('la credencial del motor contra PostgreSQL (ADR-0023 §5)', () => {
+  it('cuenta motor crear y revocar: una credencial vigente por cuenta, con sus entradas de auditoría', async () => {
+    const { command } = services();
+    const code = (promise: Promise<unknown>) =>
+      promise.then(
+        () => 'sin error',
+        (error: unknown) => (error as AccountCommandError).code,
+      );
+    expect(await code(command.createCredential({ username: 'nadie' }))).toBe('account_not_found');
+    expect(await code(command.createCredential({ username: 'lara' }))).toBe('account_not_enrolled');
+    expect(await code(command.revokeCredential({ username: 'nadie' }))).toBe('account_not_found');
+    expect(await command.revokeCredential({ username: 'pedro' })).toBe(false);
+
+    const first = await command.createCredential({ username: 'pedro' });
+    expect(first.replaced).toBe(false);
+    expect(first.token).toMatch(/^buoh_motor_[A-Za-z0-9_-]{43}$/u);
+    const second = await command.createCredential({ username: 'pedro' });
+    expect(second.replaced).toBe(true);
+    expect(await command.revokeCredential({ username: 'pedro' })).toBe(true);
+    expect(await command.revokeCredential({ username: 'pedro' })).toBe(false);
+
+    const { rows: credentials } = await ready(admin).query<{ credential_id: string }>(
+      'SELECT credential_id FROM buoh_api.research_credentials ORDER BY write_order',
+    );
+    const [firstId = '', secondId = ''] = credentials.map((row) => row.credential_id);
+    const { rows: revocations } = await ready(admin).query<{
+      credential_id: string;
+      reason: string;
+    }>(
+      'SELECT credential_id, reason FROM buoh_api.research_credential_revocations ORDER BY revoked_at_utc, reason',
+    );
+    expect(revocations).toEqual(
+      expect.arrayContaining([
+        { credential_id: firstId, reason: 'replaced' },
+        { credential_id: secondId, reason: 'revoked' },
+      ]),
+    );
+    expect(revocations).toHaveLength(2);
+    const pedro = await accountId('pedro');
+    const audit = await researchAudit();
+    expect(audit.map((event) => [event.action, event.reason, event.actor])).toEqual([
+      ['research_credential_created', 'created', 'operator'],
+      ['research_credential_created', 'replaced', 'operator'],
+      ['research_credential_revoked', 'revoked', 'operator'],
+    ]);
+    expect(audit[1]?.objects).toEqual(
+      [
+        { kind: 'account', id: pedro },
+        { kind: 'research_credential', id: firstId },
+        { kind: 'research_credential', id: secondId },
+      ].sort((a, b) => (`${a.kind}:${a.id}` < `${b.kind}:${b.id}` ? -1 : 1)),
+    );
+    expect(JSON.stringify(audit)).not.toContain(first.token);
+  });
+
+  it('solo vale el token vigente; uno insertado con su SHA-256 sin clave no vale', async () => {
+    const { command, research } = services();
+    const old = await command.createCredential({ username: 'pedro' });
+    const current = await command.createCredential({ username: 'pedro' });
+    const pedro = await accountId('pedro');
+    expect(
+      await research.authenticate({
+        authorization: `Bearer ${current.token}`,
+        address: '192.0.2.10',
+      }),
+    ).toMatchObject({ accountId: pedro });
+    expect(
+      await failure(
+        research.authenticate({ authorization: `Bearer ${old.token}`, address: '192.0.2.10' }),
+      ),
+    ).toEqual({ status: 401, code: 'unauthenticated' });
+    // Quien tiene la contraseña del rol de la API inserta una credencial con un token suyo.
+    const forged = `buoh_motor_${Buffer.alloc(32, 7).toString('base64url')}`;
+    await ready(api).query(
+      `INSERT INTO buoh_api.research_credentials (credential_id, account_id, token_hmac, created_at_utc)
+       VALUES ($1, $2, $3, '2026-11-29T12:00:00.000Z')`,
+      [nextUuid(), pedro, createHash('sha256').update(Buffer.alloc(32, 7)).digest()],
+    );
+    expect(
+      await failure(
+        research.authenticate({ authorization: `Bearer ${forged}`, address: '192.0.2.10' }),
+      ),
+    ).toEqual({ status: 401, code: 'unauthenticated' });
+  });
+});
+
+describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
+  let principal: ResearchPrincipal;
+
+  beforeAll(async () => {
+    const { command, research } = services();
+    const { token } = await command.createCredential({ username: 'pedro' });
+    principal = await research.authenticate({
+      authorization: `Bearer ${token}`,
+      address: '192.0.2.10',
+    });
+  });
+
+  it('los tramos de cada secuencia, de este entorno', async () => {
+    const { research } = services();
+    const datasets = await research.datasets();
+    expect(
+      datasets.sequences.map((item) => [item.sequence, item.data, item.intervals.length]),
+    ).toEqual([
+      ['R_100', 'ticks', 1],
+      ['frxXAUUSD', 'ticks', 1],
+      ['lotes_cotizaciones', 'records', 1],
+      ['lotes_historia_frxxauusd', 'ticks', 1],
+      ['lotes_historia_r_100', 'ticks', 1],
+      ['lotes_horarios', 'records', 1],
+    ]);
+    expect(datasets.sequences[0]?.intervals).toEqual([
+      {
+        first_log: 1,
+        last_log: 1,
+        dataset_count: 1,
+        from_utc: '2026-01-06T00:00:02.000Z',
+        to_utc: '2026-01-11T00:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('registra la búsqueda una vez, con su conjunto, sus manifiestos y su entrada de auditoría', async () => {
+    const { research } = services();
+    const spec = specOf(1);
+    const before = (await researchAudit()).length;
+    const { created, registration } = await research.register({
+      principal,
+      spec,
+      requestId: '00000000-0000-4000-8000-000000000101',
+    });
+    expect(created).toBe(true);
+    const set = {
+      schema_version: '1.0.0',
+      series: [
+        { sequence: 'R_100', dataset_ids: [ids['R2']] },
+        { sequence: 'frxXAUUSD', dataset_ids: [ids['L1']] },
+        { sequence: 'lotes_cotizaciones', dataset_ids: [ids['Q1']] },
+        { sequence: 'lotes_historia_frxxauusd', dataset_ids: [ids['H1'], ids['H2']] },
+        { sequence: 'lotes_historia_r_100', dataset_ids: [ids['R1']] },
+        { sequence: 'lotes_horarios', dataset_ids: [ids['S1']] },
+      ],
+    };
+    expect(registration).toMatchObject({
+      search_id: deriveResearchSearchId(spec),
+      registered_at_utc: '2026-11-29T12:00:00.000Z',
+      dataset_set_id: deriveResearchDatasetSetId(set as never),
+      dataset_set: set,
+    });
+    expect(registration.datasets[0]).toEqual({
+      dataset_id: ids['R2'],
+      manifest_key: expect.stringMatching(/^datasets\/manifests\/sha256:/u) as string,
+      manifest_document_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+      manifest_object_bytes_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+    });
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    // Los UUIDv7 de la misma hora no van en orden entre servicios: se busca por su acción.
+    const registered = audit.filter((event) => event.action === 'research_search_registered');
+    expect(registered).toHaveLength(1);
+    expect(registered[0]).toMatchObject({
+      schema_version: '1.1.0',
+      account_id: principal.accountId,
+      actor: 'research_engine',
+      action: 'research_search_registered',
+      reason: 'registered',
+      request_id: '00000000-0000-4000-8000-000000000101',
+    });
+    expect(registered[0]?.objects.map((object) => object.kind)).toEqual([
+      'account',
+      'research_dataset_set',
+      'research_search',
+    ]);
+
+    // La misma especificación devuelve la ya registrada, sin otra entrada, aunque cambien los datos.
+    await publish('lotes_horarios', 2, { published: '2026-01-12T00:00:00.000Z' });
+    const again = await research.register({
+      principal,
+      spec,
+      requestId: '00000000-0000-4000-8000-000000000102',
+    });
+    expect(again).toEqual({ created: false, registration });
+    expect(await researchAudit()).toHaveLength(before + 1);
+    expect(await research.search({ principal, searchId: registration.search_id })).toEqual({
+      ...registration,
+      spec,
+    });
+    expect(
+      await research.search({
+        principal: { ...principal, accountId: nextUuid() },
+        searchId: registration.search_id,
+      }),
+    ).toBeNull();
+  });
+
+  it('unos datos que no cubren el período son search_rejected, sin registrar nada', async () => {
+    const { research } = services();
+    const before = (await researchAudit()).length;
+    const error = await failure(
+      research.register({
+        principal,
+        spec: specOf(2, '2026-01-20T00:00:00.000Z'),
+        requestId: '00000000-0000-4000-8000-000000000103',
+      }),
+    );
+    expect(error).toBeInstanceOf(ResearchSearchRejectedError);
+    expect((error as ResearchSearchRejectedError).reason).toBe('datasets_not_covered');
+    expect(await researchAudit()).toHaveLength(before);
+  });
+
+  it('como mucho 20 búsquedas por día UTC; la 21.ª es limit_reached y queda en la auditoría', async () => {
+    const clock = testClock(Date.parse('2026-11-30T08:00:00.000Z'));
+    const { research } = services(clock);
+    for (let seed = 100; seed < 100 + RESEARCH_SEARCHES_PER_DAY; seed += 1) {
+      const { created } = await research.register({
+        principal,
+        spec: specOf(seed),
+        requestId: '00000000-0000-4000-8000-000000000104',
+      });
+      expect(created).toBe(true);
+    }
+    expect(
+      await failure(
+        research.register({
+          principal,
+          spec: specOf(999),
+          requestId: '00000000-0000-4000-8000-000000000105',
+        }),
+      ),
+    ).toEqual({ status: 429, code: 'limit_reached' });
+    // Una ya registrada se devuelve también con el tope lleno.
+    expect(
+      (
+        await research.register({
+          principal,
+          spec: specOf(100),
+          requestId: '00000000-0000-4000-8000-000000000106',
+        })
+      ).created,
+    ).toBe(false);
+    await research.flushPendingRejections();
+    const rejected = (await researchAudit()).filter(
+      (event) => event.action === 'research_requests_rejected',
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toMatchObject({
+      action: 'research_requests_rejected',
+      reason: 'limit_reached',
+      account_id: principal.accountId,
+      failure_count: 1,
+    });
+    // Al día UTC siguiente se puede otra vez.
+    clock.advance(16 * 3_600_000);
+    expect(
+      (
+        await research.register({
+          principal,
+          spec: specOf(999),
+          requestId: '00000000-0000-4000-8000-000000000107',
+        })
+      ).created,
+    ).toBe(true);
+  });
+});
+
+describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
+  it('cada tabla nueva tiene filas, para que los triggers de fila se prueben', async () => {
+    for (const table of Object.keys(NEW_TABLES)) {
+      const { rows } = await ready(admin).query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM buoh_api.${table}`,
+      );
+      expect(rows[0]?.n, table).toBeGreaterThan(0);
+    }
+  });
+
+  it('con el rol de la API, UPDATE, DELETE, TRUNCATE y el DDL fallan con 42501; como su dueño, 23001', async () => {
+    const state = (pool: Pool, text: string) =>
+      pool.query(text).then(
+        () => null,
+        (error: unknown) => String((error as { code?: unknown }).code),
+      );
+    for (const [table, column] of Object.entries(NEW_TABLES)) {
+      for (const text of [
+        `UPDATE buoh_api.${table} SET ${column} = ${column}`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table}`,
+        `ALTER TABLE buoh_api.${table} ADD COLUMN intrusa int`,
+        `DROP TABLE buoh_api.${table}`,
+      ]) {
+        expect(await state(ready(api), text), text).toBe('42501');
+      }
+      for (const text of [
+        `UPDATE buoh_api.${table} SET ${column} = ${column}`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table} CASCADE`,
+      ]) {
+        expect(await state(ready(admin), text), text).toBe('23001');
+      }
+    }
+  });
+
+  it('la base comprueba la identidad de una búsqueda y de un conjunto con su JCS', async () => {
+    const state = (text: string, values: unknown[]) =>
+      ready(api)
+        .query(text, values)
+        .then(
+          () => null,
+          (error: unknown) => String((error as { code?: unknown }).code),
+        );
+    expect(
+      await state(
+        'INSERT INTO buoh_api.research_dataset_sets (dataset_set_id, set_jcs) VALUES ($1, $2)',
+        [`sha256:${'0'.repeat(64)}`, '{}'],
+      ),
+    ).toBe('23514');
+  });
+});

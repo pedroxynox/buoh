@@ -1,0 +1,381 @@
+import { readFileSync } from 'node:fs';
+
+import { researchSearchSpecSchema, type ResearchSearchSpec } from '@buoh/contracts';
+import { describe, expect, it } from 'vitest';
+
+import {
+  ResearchSearchRejectedError,
+  researchDatasetsOf,
+  selectResearchDatasets,
+  type ResearchStoredDataset,
+} from '../src/research/datasets.js';
+import { useDeterminismGuards } from './support.js';
+
+// Qué datasets puede usar el motor y cuáles registra la API para una búsqueda (ADR-0023 §4 y §6;
+// ADR-0024 §4): de cada secuencia, datasets verificados en los dos modos, seguidos desde el
+// segmento 0 de cada log y en logs consecutivos, con los lotes desde su primer dataset.
+useDeterminismGuards();
+
+/** La especificación de ejemplo de los contratos: ticks del oro, con la historia y R_100. */
+const EXAMPLE = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { spec: ResearchSearchSpec }
+).spec;
+
+function specWith(change: (spec: ResearchSearchSpec) => ResearchSearchSpec): ResearchSearchSpec {
+  return researchSearchSpecSchema.parse(change(structuredClone(EXAMPLE)));
+}
+
+const SPEC = specWith((spec) => ({
+  ...spec,
+  period: { from_utc: '2026-01-02T00:00:00.000Z', to_utc: '2026-01-10T00:00:00.000Z' },
+  windows: {
+    train: { from_utc: '2026-01-03T00:00:00.000Z', to_utc: '2026-01-07T00:00:00.000Z' },
+    validation: { from_utc: '2026-01-07T00:00:00.000Z', to_utc: '2026-01-10T00:00:00.000Z' },
+  },
+}));
+
+const day = (date: string, hour = '00:00:00.000') => `2026-${date}T${hour}Z`;
+
+let counter = 0;
+function dataset(
+  sequence: string,
+  log: number,
+  segments: readonly [number, number],
+  options: {
+    readonly ticks?: readonly [string, string];
+    readonly candles?: readonly [string, string];
+    readonly published?: string;
+    readonly verified?: boolean;
+  } = {},
+): ResearchStoredDataset {
+  counter += 1;
+  const id = `sha256:${counter.toString(16).padStart(64, '0')}`;
+  return {
+    dataset_id: id,
+    sequence,
+    log,
+    first_segment: segments[0],
+    last_segment: segments[1],
+    published_at_utc: options.published ?? day('01-01'),
+    verified: options.verified ?? true,
+    ticks:
+      options.ticks === undefined ? null : { from_utc: options.ticks[0], to_utc: options.ticks[1] },
+    candles:
+      options.candles === undefined
+        ? null
+        : { from_utc: options.candles[0], to_utc: options.candles[1] },
+    manifest: {
+      dataset_id: id,
+      manifest_key: `manifests/${id}/0190/${'a'.repeat(64)}.json`,
+      manifest_document_sha256: 'b'.repeat(64),
+      manifest_object_bytes_sha256: 'c'.repeat(64),
+    },
+  };
+}
+
+/** Los datasets del ejemplo, con su nombre para las comprobaciones. */
+function world(overrides: { readonly verified?: Readonly<Record<string, boolean>> } = {}) {
+  const ok = (name: string) => overrides.verified?.[name] ?? true;
+  const items = {
+    // La historia del oro, dos logs, hasta su primer tick en vivo.
+    H1: dataset('lotes_historia_frxxauusd', 1, [0, 0], {
+      ticks: ['2025-12-30T00:00:00.000Z', '2025-12-31T23:59:59.000Z'],
+      verified: ok('H1'),
+    }),
+    H2: dataset('lotes_historia_frxxauusd', 1, [1, 1], {
+      ticks: [day('01-01'), day('01-03')],
+      verified: ok('H2'),
+    }),
+    H3: dataset('lotes_historia_frxxauusd', 2, [0, 0], {
+      ticks: [day('01-03', '00:00:01.000'), day('01-05')],
+      verified: ok('H3'),
+    }),
+    // La captura en vivo del oro.
+    L1: dataset('frxXAUUSD', 1, [0, 3], {
+      ticks: [day('01-05', '00:00:01.000'), day('01-07')],
+      verified: ok('L1'),
+    }),
+    L2: dataset('frxXAUUSD', 1, [4, 6], {
+      ticks: [day('01-07', '00:00:01.000'), day('01-12')],
+      verified: ok('L2'),
+    }),
+    L3: dataset('frxXAUUSD', 2, [0, 1], {
+      ticks: [day('01-12', '00:00:01.000'), day('01-13')],
+      verified: ok('L3'),
+    }),
+    // R_100, el control de los ticks del oro.
+    R1: dataset('lotes_historia_r_100', 1, [0, 0], {
+      ticks: ['2025-12-31T00:00:00.000Z', day('01-06')],
+      verified: ok('R1'),
+    }),
+    R2: dataset('R_100', 1, [0, 1], {
+      ticks: [day('01-06', '00:00:02.000'), day('01-11')],
+      verified: ok('R2'),
+    }),
+    // Las cotizaciones y los horarios, sin instantes en su núcleo.
+    Q1: dataset('lotes_cotizaciones', 1, [0, 0], { published: day('01-01', '06:00:00.000') }),
+    Q2: dataset('lotes_cotizaciones', 1, [1, 1], {
+      published: day('01-08'),
+      verified: ok('Q2'),
+    }),
+    Q3: dataset('lotes_cotizaciones', 2, [0, 0], {
+      published: day('01-11'),
+      verified: ok('Q3'),
+    }),
+    S1: dataset('lotes_horarios', 1, [0, 0], { published: day('01-01'), verified: ok('S1') }),
+    S2: dataset('lotes_horarios', 1, [1, 1], { published: day('01-09') }),
+  };
+  const ids = (...names: (keyof typeof items)[]) => names.map((name) => items[name].dataset_id);
+  return { items, all: Object.values(items), ids };
+}
+
+function rejection(call: () => unknown): string {
+  try {
+    call();
+  } catch (error) {
+    if (error instanceof ResearchSearchRejectedError) {
+      return error.reason;
+    }
+    throw error;
+  }
+  throw new Error('La búsqueda no se rechazó.');
+}
+
+describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', () => {
+  it('van por secuencia, con la clase de sus datos y sus instantes, y las de registros sin ellos', () => {
+    const { all } = world({ verified: { Q3: false } });
+    const unknown = dataset('otra_secuencia', 1, [0, 0], { ticks: [day('01-01'), day('01-02')] });
+    expect(researchDatasetsOf([...all].reverse().concat(unknown))).toEqual({
+      sequences: [
+        {
+          sequence: 'R_100',
+          data: 'ticks',
+          intervals: [
+            {
+              first_log: 1,
+              last_log: 1,
+              dataset_count: 1,
+              from_utc: day('01-06', '00:00:02.000'),
+              to_utc: day('01-11'),
+            },
+          ],
+        },
+        {
+          sequence: 'frxXAUUSD',
+          data: 'ticks',
+          intervals: [
+            {
+              first_log: 1,
+              last_log: 2,
+              dataset_count: 3,
+              from_utc: day('01-05', '00:00:01.000'),
+              to_utc: day('01-13'),
+            },
+          ],
+        },
+        {
+          sequence: 'lotes_cotizaciones',
+          data: 'records',
+          intervals: [
+            { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+          ],
+        },
+        {
+          sequence: 'lotes_historia_frxxauusd',
+          data: 'ticks',
+          intervals: [
+            {
+              first_log: 1,
+              last_log: 2,
+              dataset_count: 3,
+              from_utc: '2025-12-30T00:00:00.000Z',
+              to_utc: day('01-05'),
+            },
+          ],
+        },
+        {
+          sequence: 'lotes_historia_r_100',
+          data: 'ticks',
+          intervals: [
+            {
+              first_log: 1,
+              last_log: 1,
+              dataset_count: 1,
+              from_utc: '2025-12-31T00:00:00.000Z',
+              to_utc: day('01-06'),
+            },
+          ],
+        },
+        {
+          sequence: 'lotes_horarios',
+          data: 'records',
+          intervals: [
+            { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('un dataset sin verificar corta el tramo y deja fuera el resto de su log; un log que falta también', () => {
+    const first = dataset('R_100', 1, [0, 0], { ticks: [day('01-01'), day('01-02')] });
+    const unverified = dataset('R_100', 1, [1, 1], {
+      ticks: [day('01-02'), day('01-03')],
+      verified: false,
+    });
+    const afterIt = dataset('R_100', 1, [2, 2], { ticks: [day('01-03'), day('01-04')] });
+    const nextLog = dataset('R_100', 2, [0, 0], { ticks: [day('01-04'), day('01-05')] });
+    const nextLog2 = dataset('R_100', 2, [1, 1], { ticks: [day('01-05'), day('01-06')] });
+    // Falta el log 3.
+    const afterGap = dataset('R_100', 4, [0, 0], { ticks: [day('01-07'), day('01-08')] });
+    const intervals = researchDatasetsOf([first, unverified, afterIt, nextLog, nextLog2, afterGap])
+      .sequences[0]?.intervals;
+    expect(intervals).toEqual([
+      { first_log: 1, last_log: 1, dataset_count: 1, from_utc: day('01-01'), to_utc: day('01-02') },
+      { first_log: 2, last_log: 2, dataset_count: 2, from_utc: day('01-04'), to_utc: day('01-06') },
+      { first_log: 4, last_log: 4, dataset_count: 1, from_utc: day('01-07'), to_utc: day('01-08') },
+    ]);
+  });
+
+  it('las velas cuentan por el fin de sus velas, y un tramo sin datos va sin instantes', () => {
+    const candles = dataset('lotes_velas', 1, [0, 0], {
+      ticks: [day('01-09'), day('01-10')],
+      candles: [day('01-01'), day('01-02')],
+    });
+    const empty = dataset('R_100', 1, [0, 0]);
+    expect(researchDatasetsOf([candles, empty]).sequences).toEqual([
+      {
+        sequence: 'R_100',
+        data: 'ticks',
+        intervals: [{ first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null }],
+      },
+      {
+        sequence: 'lotes_velas',
+        data: 'candles',
+        intervals: [
+          {
+            first_log: 1,
+            last_log: 1,
+            dataset_count: 1,
+            from_utc: day('01-01'),
+            to_utc: day('01-02'),
+          },
+        ],
+      },
+    ]);
+  });
+});
+
+describe('el conjunto de datasets de una búsqueda', () => {
+  it('lleva cada log desde su segmento 0 hasta el dataset que llega al final, y los lotes desde su primer dataset', () => {
+    // Q3, sin verificar, se publicó después del final del período: queda fuera sin rechazar nada.
+    const { all, items, ids } = world({ verified: { Q3: false } });
+    const selection = selectResearchDatasets(SPEC, all);
+    expect(selection.set).toEqual({
+      schema_version: '1.0.0',
+      series: [
+        { sequence: 'R_100', dataset_ids: ids('R2') },
+        { sequence: 'frxXAUUSD', dataset_ids: ids('L1', 'L2') },
+        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2') },
+        { sequence: 'lotes_historia_frxxauusd', dataset_ids: ids('H1', 'H2', 'H3') },
+        { sequence: 'lotes_historia_r_100', dataset_ids: ids('R1') },
+        { sequence: 'lotes_horarios', dataset_ids: ids('S1', 'S2') },
+      ],
+    });
+    expect(selection.manifests).toEqual(
+      [items.R2, items.L1, items.L2, items.Q1, items.Q2, items.H1, items.H2, items.H3, items.R1]
+        .concat([items.S1, items.S2])
+        .map((item) => item.manifest),
+    );
+  });
+
+  it('empieza en el log donde empieza el período, aunque los anteriores estén verificados', () => {
+    const { all, ids } = world();
+    const later = specWith(() => ({
+      ...SPEC,
+      period: { from_utc: day('01-04'), to_utc: SPEC.period.to_utc },
+      windows: {
+        train: { from_utc: day('01-04'), to_utc: day('01-07') },
+        validation: SPEC.windows.validation,
+      },
+    }));
+    // El período empieza en el log 2 de la historia: el log 1 no entra.
+    expect(
+      selectResearchDatasets(later, all).set.series.find(
+        (item) => item.sequence === 'lotes_historia_frxxauusd',
+      )?.dataset_ids,
+    ).toEqual(ids('H3'));
+  });
+
+  it.each([
+    ['un dataset sin verificar en el período de la historia', { H2: false }],
+    ['un dataset sin verificar en el período en vivo', { L1: false }],
+    ['el primer dataset de los lotes sin verificar', { S1: false }],
+    ['unas cotizaciones publicadas antes del final del período fuera del tramo', { Q2: false }],
+    ['el control de R_100 sin su historia', { R1: false }],
+  ])('%s no cubre el período (datasets_not_covered)', (_name, verified) => {
+    expect(rejection(() => selectResearchDatasets(SPEC, world({ verified }).all))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
+  it('un período que pasa de los datos, o dos tramos que dejan un hueco, no lo cubren', () => {
+    const { all } = world();
+    const tooLong = specWith(() => ({
+      ...SPEC,
+      period: { from_utc: SPEC.period.from_utc, to_utc: day('01-20') },
+      windows: {
+        train: SPEC.windows.train,
+        validation: { from_utc: day('01-07'), to_utc: day('01-20') },
+      },
+    }));
+    expect(rejection(() => selectResearchDatasets(tooLong, all))).toBe('datasets_not_covered');
+    const hole = all.map((item) =>
+      item.sequence === 'frxXAUUSD' && item.log === 1 && item.first_segment === 4
+        ? { ...item, verified: false }
+        : item.sequence === 'frxXAUUSD' && item.log === 2
+          ? { ...item, ticks: { from_utc: day('01-09'), to_utc: day('01-13') } }
+          : item,
+    );
+    expect(rejection(() => selectResearchDatasets(SPEC, hole))).toBe('datasets_not_covered');
+    expect(rejection(() => selectResearchDatasets(SPEC, []))).toBe('datasets_not_covered');
+  });
+
+  it('una secuencia que no es de buoh es sequence_unknown', () => {
+    const spec = specWith((value) => ({
+      ...SPEC,
+      series: value.series.map((item) =>
+        item.role === 'r_100' ? item : { ...item, sequences: [...item.sequences, 'otra'] },
+      ),
+    }));
+    expect(rejection(() => selectResearchDatasets(spec, world().all))).toBe('sequence_unknown');
+  });
+
+  it.each([
+    ['los ticks de otro símbolo', ['frxXAUUSD', 'lotes_historia_r_100']],
+    ['solo registros', ['lotes_cotizaciones', 'lotes_horarios']],
+    ['velas en una búsqueda de ticks', ['frxXAUUSD', 'lotes_velas']],
+  ])('una serie con %s es sequence_mismatch', (_name, sequences) => {
+    const spec = specWith((value) => ({
+      ...SPEC,
+      series: value.series.map((item) => (item.role === 'r_100' ? item : { ...item, sequences })),
+    }));
+    expect(rejection(() => selectResearchDatasets(spec, world().all))).toBe('sequence_mismatch');
+  });
+
+  it('más de 10 000 datasets es too_many_datasets', () => {
+    const { all } = world();
+    const many = Array.from({ length: 10_000 }, (_, index) =>
+      dataset('lotes_horarios', 1, [index, index], { published: day('01-01') }),
+    );
+    const others = all.filter((item) => item.sequence !== 'lotes_horarios');
+    expect(rejection(() => selectResearchDatasets(SPEC, [...others, ...many]))).toBe(
+      'too_many_datasets',
+    );
+  });
+});

@@ -29,15 +29,19 @@ export class PasswordRejectedError extends Error {
  * Por qué la orden `cuenta` no se pudo (ADR-0019 §3):
  * - `account_already_enrolled`: `alta` de una cuenta que ya está dada de alta;
  * - `enrolled_account_exists`: `alta` en `production` con otra cuenta ya dada de alta;
- * - `account_not_found`: `restablecer` o `cerrar-sesiones` de una cuenta que no existe;
- * - `account_not_enrolled`: `restablecer` de una cuenta que todavía no está dada de alta.
+ * - `account_not_found`: `restablecer`, `cerrar-sesiones` o `motor` de una cuenta que no existe;
+ * - `account_not_enrolled`: `restablecer` o `motor crear` de una cuenta que todavía no está dada de
+ *   alta;
+ * - `no_research_credential`: `motor revocar` de una cuenta sin credencial del motor sin anular
+ *   (ADR-0023 §5).
  */
 export class AccountCommandError extends Error {
   readonly code:
     | 'account_already_enrolled'
     | 'enrolled_account_exists'
     | 'account_not_found'
-    | 'account_not_enrolled';
+    | 'account_not_enrolled'
+    | 'no_research_credential';
 
   constructor(code: AccountCommandError['code']) {
     super(`La orden cuenta no se pudo: ${code}.`);

@@ -612,6 +612,7 @@ describe('integridad de las sesiones (ADR-0019 §2 y §13)', () => {
       'account_preferences',
       'credentials',
       'link_totp_secrets',
+      'research_credentials',
       'sessions',
     ]);
     for (const table of names) {

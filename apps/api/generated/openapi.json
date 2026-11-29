@@ -431,6 +431,318 @@
         }
       }
     },
+    "/api/v1/investigacion/busquedas": {
+      "post": {
+        "operationId": "postInvestigacionBusquedas",
+        "summary": "Registra una búsqueda del motor antes de que mire ningún resultado, con su conjunto de datasets, y devuelve sus datasets; la misma especificación devuelve la ya registrada (ADR-0023 §6).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchSearchSpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchSearchRegistration"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchSearchRegistration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: la especificación no es un ResearchSearchSpec válido (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Los datasets publicados y verificados no dan la serie de la búsqueda, con su motivo (search_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 20 búsquedas del día UTC (limit_reached).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/investigacion/busquedas/{id}": {
+      "get": {
+        "operationId": "getInvestigacionBusqueda",
+        "summary": "Una búsqueda registrada de la cuenta de la credencial, con su especificación y sus datasets, para que el motor siga tras un reinicio (ADR-0023 §5).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/investigacion/datasets": {
+      "get": {
+        "operationId": "getInvestigacionDatasets",
+        "summary": "Los tramos de los datasets publicados y verificados de cada secuencia que puede usar el motor de investigación, leídos de buoh_datasets (ADR-0023 §4 y §5).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchDatasets"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/preferencias": {
       "get": {
         "operationId": "getPreferencias",
@@ -1128,7 +1440,8 @@
                       "unauthenticated",
                       "invalid_credentials",
                       "credential_disabled",
-                      "storage_unavailable"
+                      "storage_unavailable",
+                      "limit_reached"
                     ]
                   },
                   "request_id": {
@@ -1187,6 +1500,35 @@
                       "too_long",
                       "common_password",
                       "context_words"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "search_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "datasets_not_covered",
+                      "sequence_mismatch",
+                      "sequence_unknown",
+                      "too_many_datasets"
                     ]
                   }
                 },
@@ -4463,6 +4805,1082 @@
         "additionalProperties": false,
         "title": "PreferencesRequest"
       },
+      "ResearchDatasetSet": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "series": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "dataset_ids": {
+                  "minItems": 1,
+                  "maxItems": 10000,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "required": [
+                "sequence",
+                "dataset_ids"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "series"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchDatasetSet"
+      },
+      "ResearchDatasets": {
+        "type": "object",
+        "properties": {
+          "sequences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "data": {
+                  "type": "string",
+                  "enum": [
+                    "candles",
+                    "records",
+                    "ticks"
+                  ]
+                },
+                "intervals": {
+                  "maxItems": 10000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "first_log": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999
+                      },
+                      "last_log": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999
+                      },
+                      "dataset_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "from_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "to_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "first_log",
+                      "last_log",
+                      "dataset_count",
+                      "from_utc",
+                      "to_utc"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "sequence",
+                "data",
+                "intervals"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "sequences"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchDatasets"
+      },
+      "ResearchSearch": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "registered_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "dataset_set_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dataset_set": {
+            "$ref": "#/components/schemas/ResearchDatasetSet"
+          },
+          "datasets": {
+            "minItems": 1,
+            "maxItems": 10000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataset_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "manifest_key": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9._:-]+(?:\\/[A-Za-z0-9._:-]+)*$"
+                },
+                "manifest_document_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "manifest_object_bytes_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "dataset_id",
+                "manifest_key",
+                "manifest_document_sha256",
+                "manifest_object_bytes_sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ResearchSearchSpec"
+          }
+        },
+        "required": [
+          "search_id",
+          "registered_at_utc",
+          "dataset_set_id",
+          "dataset_set",
+          "datasets",
+          "spec"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchSearch"
+      },
+      "ResearchSearchRegistration": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "registered_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "dataset_set_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dataset_set": {
+            "$ref": "#/components/schemas/ResearchDatasetSet"
+          },
+          "datasets": {
+            "minItems": 1,
+            "maxItems": 10000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataset_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "manifest_key": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9._:-]+(?:\\/[A-Za-z0-9._:-]+)*$"
+                },
+                "manifest_document_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "manifest_object_bytes_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "dataset_id",
+                "manifest_key",
+                "manifest_document_sha256",
+                "manifest_object_bytes_sha256"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "search_id",
+          "registered_at_utc",
+          "dataset_set_id",
+          "dataset_set",
+          "datasets"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchSearchRegistration"
+      },
+      "ResearchSearchSpec": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "market": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "deriv_options"
+              },
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "R_100",
+                  "cryBTCUSD",
+                  "cryETHUSD",
+                  "frxEURUSD",
+                  "frxGBPUSD",
+                  "frxUSDJPY",
+                  "frxXAGUSD",
+                  "frxXAUUSD"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "enum": [
+                  "ticks",
+                  "deriv_candles"
+                ]
+              },
+              "quality_profile_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "quality_profile_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "source",
+              "symbol",
+              "data",
+              "quality_profile_id",
+              "quality_profile_sha256"
+            ],
+            "additionalProperties": false
+          },
+          "grammar": {
+            "type": "object",
+            "properties": {
+              "strategy_schema_version": {
+                "type": "string",
+                "const": "1.0.0"
+              },
+              "indicator_library_version": {
+                "type": "string",
+                "const": "1.0.0"
+              },
+              "timeframes": {
+                "minItems": 1,
+                "maxItems": 7,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "tick",
+                    "5s",
+                    "15s",
+                    "1m",
+                    "5m",
+                    "15m",
+                    "60m"
+                  ]
+                }
+              },
+              "indicators": {
+                "minItems": 1,
+                "maxItems": 13,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "indicator": {
+                      "type": "string",
+                      "enum": [
+                        "atr",
+                        "bollinger_pct",
+                        "ema",
+                        "highest",
+                        "hour_utc",
+                        "lowest",
+                        "price",
+                        "return",
+                        "rsi",
+                        "sma",
+                        "volatility",
+                        "weekday_utc",
+                        "zscore"
+                      ]
+                    },
+                    "n": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 500
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 500
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "k": {
+                      "anyOf": [
+                        {
+                          "minItems": 1,
+                          "maxItems": 5,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "1",
+                              "2",
+                              "3",
+                              "1.5",
+                              "2.5"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "indicator",
+                    "n",
+                    "k"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "max_indicators": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "operators": {
+                "minItems": 1,
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "crosses_above",
+                    "crosses_below",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte"
+                  ]
+                }
+              },
+              "max_groups": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2
+              },
+              "max_conditions_per_group": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "constants": {
+                "maxItems": 13,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "indicator": {
+                      "type": "string",
+                      "enum": [
+                        "atr",
+                        "bollinger_pct",
+                        "ema",
+                        "highest",
+                        "hour_utc",
+                        "lowest",
+                        "price",
+                        "return",
+                        "rsi",
+                        "sma",
+                        "volatility",
+                        "weekday_utc",
+                        "zscore"
+                      ]
+                    },
+                    "min": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "pattern": "^(?:-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])|0)$"
+                    },
+                    "max": {
+                      "type": "string",
+                      "maxLength": 40,
+                      "pattern": "^(?:-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])|0)$"
+                    }
+                  },
+                  "required": [
+                    "indicator",
+                    "min",
+                    "max"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "sides": {
+                "minItems": 1,
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "down",
+                    "up"
+                  ]
+                }
+              },
+              "entry_hours": {
+                "type": "boolean"
+              },
+              "entry_weekdays": {
+                "type": "boolean"
+              },
+              "multiplier": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "multipliers": {
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        }
+                      },
+                      "stop_loss": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "string",
+                                "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                              },
+                              "max": {
+                                "type": "string",
+                                "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "take_profit": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "string",
+                                "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                              },
+                              "max": {
+                                "type": "string",
+                                "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "max_duration_ms": {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "integer",
+                            "minimum": 1000,
+                            "maximum": 86400000
+                          },
+                          "max": {
+                            "type": "integer",
+                            "minimum": 1000,
+                            "maximum": 86400000
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "exit_rules": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "multipliers",
+                      "stop_loss",
+                      "take_profit",
+                      "max_duration_ms",
+                      "exit_rules"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "callput": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "durations": {
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "duration": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 240
+                            },
+                            "duration_unit": {
+                              "type": "string",
+                              "enum": [
+                                "t",
+                                "s",
+                                "m"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "duration",
+                            "duration_unit"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "durations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max_drawdown_percent": {
+                "type": "string",
+                "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+              },
+              "signal_expiry_ms": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 60000
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 60000
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false
+              },
+              "min_seconds_between_entries": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false
+              },
+              "max_entries_per_day": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false
+              },
+              "max_data_age_ms": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 60000
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 60000
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "strategy_schema_version",
+              "indicator_library_version",
+              "timeframes",
+              "indicators",
+              "max_indicators",
+              "operators",
+              "max_groups",
+              "max_conditions_per_group",
+              "constants",
+              "sides",
+              "entry_hours",
+              "entry_weekdays",
+              "multiplier",
+              "callput",
+              "max_drawdown_percent",
+              "signal_expiry_ms",
+              "min_seconds_between_entries",
+              "max_entries_per_day",
+              "max_data_age_ms"
+            ],
+            "additionalProperties": false
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "to_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "from_utc",
+              "to_utc"
+            ],
+            "additionalProperties": false
+          },
+          "windows": {
+            "type": "object",
+            "properties": {
+              "train": {
+                "type": "object",
+                "properties": {
+                  "from_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  },
+                  "to_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  }
+                },
+                "required": [
+                  "from_utc",
+                  "to_utc"
+                ],
+                "additionalProperties": false
+              },
+              "validation": {
+                "type": "object",
+                "properties": {
+                  "from_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  },
+                  "to_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  }
+                },
+                "required": [
+                  "from_utc",
+                  "to_utc"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "train",
+              "validation"
+            ],
+            "additionalProperties": false
+          },
+          "series": {
+            "minItems": 2,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "market",
+                    "shuffled",
+                    "r_100"
+                  ]
+                },
+                "symbol": {
+                  "type": "string",
+                  "enum": [
+                    "R_100",
+                    "cryBTCUSD",
+                    "cryETHUSD",
+                    "frxEURUSD",
+                    "frxGBPUSD",
+                    "frxUSDJPY",
+                    "frxXAGUSD",
+                    "frxXAUUSD"
+                  ]
+                },
+                "sequences": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_]{1,64}$"
+                  }
+                },
+                "validation_finalists": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "required": [
+                "role",
+                "symbol",
+                "sequences",
+                "validation_finalists"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "primary_metric": {
+            "type": "string",
+            "enum": [
+              "daily_sharpe"
+            ]
+          },
+          "methods": {
+            "type": "object",
+            "properties": {
+              "random": {
+                "type": "object",
+                "properties": {
+                  "candidates": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000000
+                  }
+                },
+                "required": [
+                  "candidates"
+                ],
+                "additionalProperties": false
+              },
+              "evolutionary": {
+                "type": "object",
+                "properties": {
+                  "generations": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  },
+                  "population": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 100000
+                  },
+                  "tournament_size": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 64
+                  },
+                  "crossover_rate": {
+                    "type": "string",
+                    "pattern": "^(?:0\\.[0-9]{6}|1\\.000000)$"
+                  },
+                  "mutation_rate": {
+                    "type": "string",
+                    "pattern": "^(?:0\\.[0-9]{6}|1\\.000000)$"
+                  }
+                },
+                "required": [
+                  "generations",
+                  "population",
+                  "tournament_size",
+                  "crossover_rate",
+                  "mutation_rate"
+                ],
+                "additionalProperties": false
+              },
+              "optuna": {
+                "type": "object",
+                "properties": {
+                  "sampler": {
+                    "type": "string",
+                    "enum": [
+                      "nsga2",
+                      "tpe"
+                    ]
+                  },
+                  "objectives": {
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "daily_sharpe",
+                        "max_drawdown"
+                      ]
+                    }
+                  },
+                  "structures": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "trials_per_structure": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "batch_size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1024
+                  }
+                },
+                "required": [
+                  "sampler",
+                  "objectives",
+                  "structures",
+                  "trials_per_structure",
+                  "batch_size"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "random",
+              "evolutionary",
+              "optuna"
+            ],
+            "additionalProperties": false
+          },
+          "seed": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,19})$"
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000
+              },
+              "cost_scale": {
+                "type": "string",
+                "const": "1"
+              },
+              "before_first_quote": {
+                "type": "string",
+                "const": "first_quote_backwards"
+              }
+            },
+            "required": [
+              "latency_ms",
+              "cost_scale",
+              "before_first_quote"
+            ],
+            "additionalProperties": false
+          },
+          "versions": {
+            "type": "object",
+            "properties": {
+              "engine": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
+              "evaluator": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              }
+            },
+            "required": [
+              "engine",
+              "evaluator"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "market",
+          "grammar",
+          "period",
+          "windows",
+          "series",
+          "primary_metric",
+          "methods",
+          "seed",
+          "execution",
+          "versions"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchSearchSpec"
+      },
       "SessionInfo": {
         "type": "object",
         "properties": {
@@ -4516,6 +5934,13 @@
         ],
         "additionalProperties": false,
         "title": "SessionsClosedResult"
+      }
+    },
+    "securitySchemes": {
+      "motor": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "La credencial del motor de investigación, buoh_motor_ y 43 caracteres base64url, que crea cuenta motor crear y solo vale desde las direcciones de BUOH_API_MOTOR_IPS (ADR-0023 §5)."
       }
     }
   }

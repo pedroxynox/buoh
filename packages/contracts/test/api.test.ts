@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -27,7 +29,19 @@ import {
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
   usernameSchema,
+  deriveResearchDatasetSetId,
+  deriveResearchSearchId,
+  RESEARCH_SEARCH_REJECTIONS,
+  researchDatasetsSchema,
+  researchSearchParamsSchema,
+  researchSearchRegistrationSchema,
+  researchSearchSchema,
+  type ResearchSearchSpec,
 } from '../src/index.js';
+
+const researchFixtures = JSON.parse(
+  readFileSync(new URL('./fixtures/research-contracts.json', import.meta.url), 'utf8'),
+) as { spec: unknown };
 
 // Mensajes de la API (ADR-0019 §6; contratos de dominio, «Mensajes de la API»).
 const REQUEST_ID = '00000000-0000-4000-8000-000000000001';
@@ -56,6 +70,7 @@ describe('ApiError', () => {
       'invalid_credentials',
       'credential_disabled',
       'storage_unavailable',
+      'limit_reached',
     ] as const) {
       expect(apiErrorSchema.parse({ error: { code, request_id: REQUEST_ID } })).toEqual({
         error: { code, request_id: REQUEST_ID },
@@ -63,7 +78,7 @@ describe('ApiError', () => {
     }
   });
 
-  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b y el de R2, en ese orden', () => {
+  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b, el de R2 y los del motor, en ese orden', () => {
     expect(API_ERROR_CODES).toEqual([
       'invalid_request',
       'not_found',
@@ -79,6 +94,8 @@ describe('ApiError', () => {
       'invalid_credentials',
       'credential_disabled',
       'storage_unavailable',
+      'search_rejected',
+      'limit_reached',
     ]);
     expect(apiErrorCodeSchema.options).toEqual(API_ERROR_CODES);
     for (const code of ['forbidden', 'logged_out', 'INTERNAL', 'invalid-credentials', '']) {
@@ -1194,5 +1211,150 @@ describe('DataDatasets (ADR-0020 §10)', () => {
       dataset_id: `sha256:${index.toString(16).padStart(64, '0')}`,
     }));
     expect(accepts(dataDatasetsSchema, { datasets: tooMany, truncated: true })).toBe(false);
+  });
+});
+
+// Las rutas del motor de investigación (PR 3b de ADR-0023 §14; contratos de dominio, «Mensajes de
+// la API»).
+describe('los mensajes del motor de investigación', () => {
+  const spec = researchFixtures.spec as ResearchSearchSpec;
+  const set = {
+    schema_version: '1.0.0' as const,
+    series: [
+      { sequence: 'R_100', dataset_ids: [`sha256:${'1'.repeat(64)}`] },
+      { sequence: 'lotes_horarios', dataset_ids: [`sha256:${'2'.repeat(64)}`] },
+    ],
+  };
+  const manifest = (id: string) => ({
+    dataset_id: id,
+    manifest_key: `datasets/manifests/${id}/0190/${'a'.repeat(64)}.json`,
+    manifest_document_sha256: 'b'.repeat(64),
+    manifest_object_bytes_sha256: 'c'.repeat(64),
+  });
+  const registration = {
+    search_id: deriveResearchSearchId(spec),
+    registered_at_utc: '2026-11-29T12:00:00.000Z',
+    dataset_set_id: deriveResearchDatasetSetId(set),
+    dataset_set: set,
+    datasets: [manifest(`sha256:${'1'.repeat(64)}`), manifest(`sha256:${'2'.repeat(64)}`)],
+  };
+
+  it('search_rejected lleva siempre uno de sus motivos, y limit_reached ninguno', () => {
+    expect(RESEARCH_SEARCH_REJECTIONS).toEqual([
+      'datasets_not_covered',
+      'sequence_mismatch',
+      'sequence_unknown',
+      'too_many_datasets',
+    ]);
+    for (const reason of RESEARCH_SEARCH_REJECTIONS) {
+      expect(
+        accepts(apiErrorSchema, {
+          error: { code: 'search_rejected', request_id: REQUEST_ID, reason },
+        }),
+      ).toBe(true);
+    }
+    for (const error of [
+      { code: 'search_rejected', request_id: REQUEST_ID },
+      { code: 'search_rejected', request_id: REQUEST_ID, reason: 'other' },
+      { code: 'limit_reached', request_id: REQUEST_ID, reason: 'too_many_datasets' },
+      { code: 'limit_reached', request_id: REQUEST_ID, retry_after_seconds: 60 },
+    ]) {
+      expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('el registro lleva los manifiestos del conjunto, en su orden, y la identidad del conjunto', () => {
+    expect(researchSearchRegistrationSchema.parse(registration)).toEqual(registration);
+    expect(
+      accepts(researchSearchRegistrationSchema, {
+        ...registration,
+        datasets: [...registration.datasets].reverse(),
+      }),
+    ).toBe(false);
+    expect(
+      accepts(researchSearchRegistrationSchema, {
+        ...registration,
+        datasets: registration.datasets.slice(1),
+      }),
+    ).toBe(false);
+    expect(
+      accepts(researchSearchRegistrationSchema, {
+        ...registration,
+        dataset_set_id: `sha256:${'0'.repeat(64)}`,
+      }),
+    ).toBe(false);
+    for (const key of ['/datasets/x.json', 'datasets//x.json', 'datasets/x y.json', '']) {
+      expect(
+        accepts(researchSearchRegistrationSchema, {
+          ...registration,
+          datasets: [
+            { ...manifest(`sha256:${'1'.repeat(64)}`), manifest_key: key },
+            manifest(`sha256:${'2'.repeat(64)}`),
+          ],
+        }),
+        key,
+      ).toBe(false);
+    }
+  });
+
+  it('la búsqueda guardada lleva su especificación, cuya identidad es search_id', () => {
+    expect(researchSearchSchema.parse({ ...registration, spec })).toEqual({
+      ...registration,
+      spec,
+    });
+    expect(accepts(researchSearchSchema, { ...registration, spec: { ...spec, seed: '1' } })).toBe(
+      false,
+    );
+    expect(accepts(researchSearchParamsSchema, { id: registration.search_id })).toBe(true);
+    for (const id of [
+      'sha256:abc',
+      registration.search_id.slice(7),
+      `${registration.search_id}0`,
+    ]) {
+      expect(accepts(researchSearchParamsSchema, { id }), id).toBe(false);
+    }
+  });
+
+  it('los tramos van por sus logs, sin solaparse, con sus dos instantes o ninguno, y sin ellos en los registros', () => {
+    const interval = {
+      first_log: 1,
+      last_log: 2,
+      dataset_count: 3,
+      from_utc: '2026-01-01T00:00:00.000Z',
+      to_utc: '2026-01-02T00:00:00.000Z',
+    };
+    const value = {
+      sequences: [
+        {
+          sequence: 'R_100',
+          data: 'ticks',
+          intervals: [interval, { ...interval, first_log: 4, last_log: 4 }],
+        },
+        {
+          sequence: 'lotes_horarios',
+          data: 'records',
+          intervals: [{ ...interval, from_utc: null, to_utc: null }],
+        },
+      ],
+    };
+    expect(researchDatasetsSchema.parse(value)).toEqual(value);
+    const [ticks, records] = value.sequences as [
+      (typeof value.sequences)[number],
+      (typeof value.sequences)[number],
+    ];
+    for (const broken of [
+      { sequences: [records, ticks] },
+      { sequences: [ticks, ticks] },
+      { sequences: [{ ...ticks, intervals: [interval, interval] }] },
+      { sequences: [{ ...ticks, intervals: [{ ...interval, last_log: 0 }] }] },
+      { sequences: [{ ...ticks, intervals: [{ ...interval, to_utc: null }] }] },
+      {
+        sequences: [{ ...ticks, intervals: [{ ...interval, to_utc: '2025-12-31T00:00:00.000Z' }] }],
+      },
+      { sequences: [{ ...records, intervals: [interval] }] },
+      { sequences: [{ ...ticks, data: 'quotes' }] },
+    ]) {
+      expect(accepts(researchDatasetsSchema, broken), JSON.stringify(broken)).toBe(false);
+    }
   });
 });

@@ -59,11 +59,14 @@ describe('buildOpenApiDocument', () => {
   });
 
   it('describe cada ruta de la tabla con su método y su operationId', () => {
+    const path = (url: string) => url.replace(/:([a-z]+)/gu, '{$1}');
     for (const route of API_ROUTE_SPECS) {
-      expect(operation(route.url, route.method.toLowerCase()).operationId).toBe(route.operationId);
+      expect(operation(path(route.url), route.method.toLowerCase()).operationId).toBe(
+        route.operationId,
+      );
     }
     expect(Object.keys(document.paths)).toEqual(
-      [...new Set(API_ROUTE_SPECS.map((route) => route.url))].sort(),
+      [...new Set(API_ROUTE_SPECS.map((route) => path(route.url)))].sort(),
     );
   });
 
@@ -129,6 +132,37 @@ describe('buildOpenApiDocument', () => {
     expect(statuses('/api/v2/datos/datasets', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v1/datos/grafico', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v2/datos/catalogo', 'get')).toEqual(['200', '400', '401', '500', '503']);
+    expect(statuses('/api/v1/investigacion/datasets', 'get')).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '429',
+      '500',
+      '503',
+    ]);
+    expect(statuses('/api/v1/investigacion/busquedas', 'post')).toEqual([
+      '200',
+      '201',
+      '400',
+      '401',
+      '403',
+      '413',
+      '422',
+      '429',
+      '500',
+      '503',
+    ]);
+    expect(statuses('/api/v1/investigacion/busquedas/{id}', 'get')).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '404',
+      '429',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/enlace', 'post')).toEqual([
       '200',
       '400',
@@ -169,6 +203,11 @@ describe('buildOpenApiDocument', () => {
       'LinkUse',
       'LinkUseRequest',
       'PreferencesRequest',
+      'ResearchDatasetSet',
+      'ResearchDatasets',
+      'ResearchSearch',
+      'ResearchSearchRegistration',
+      'ResearchSearchSpec',
       'SessionInfo',
       'SessionLoginRequest',
       'SessionsClosedResult',
@@ -189,6 +228,13 @@ describe('buildOpenApiDocument', () => {
       error({ error: { code: 'password_rejected', request_id: requestId, reason: 'too_short' } }),
     ).toBe(true);
     expect(error({ error: { code: 'password_rejected', request_id: requestId } })).toBe(false);
+    expect(
+      error({
+        error: { code: 'search_rejected', request_id: requestId, reason: 'datasets_not_covered' },
+      }),
+    ).toBe(true);
+    expect(error({ error: { code: 'search_rejected', request_id: requestId } })).toBe(false);
+    expect(error({ error: { code: 'limit_reached', request_id: requestId } })).toBe(true);
     const use = validatorFor('LinkUseRequest');
     expect(use({ token: 'A'.repeat(43), password: 'x', code: '123456' })).toBe(true);
     expect(use({ token: 'A'.repeat(43), password: 'x', code: '12345' })).toBe(false);

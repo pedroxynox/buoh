@@ -71,7 +71,32 @@ describe('loadApiConfig', () => {
       },
       reader: null,
       storage: null,
+      researchAddresses: null,
     });
+  });
+
+  it('BUOH_API_MOTOR_IPS da las direcciones del VPS del motor; sin ella, ninguna (ADR-0023 §5)', () => {
+    expect(
+      loadApiConfig({ ...PRODUCTION_ENV, BUOH_API_MOTOR_IPS: '192.0.2.10, 2001:db8::10' })
+        .researchAddresses,
+    ).toEqual(['192.0.2.10', '2001:db8::10']);
+    expect(
+      loadApiConfig({ ...PRODUCTION_ENV, BUOH_API_MOTOR_IPS: '192.0.2.10' }).researchAddresses,
+    ).toEqual(['192.0.2.10']);
+    for (const value of [
+      '',
+      ' ',
+      '192.0.2.10,',
+      '192.0.2.10,192.0.2.10',
+      '192.0.2.0/24',
+      'vps.example',
+      '192.0.2.256',
+      Array.from({ length: 9 }, (_, index) => `192.0.2.${String(index + 1)}`).join(','),
+    ]) {
+      expect(rejected({ ...PRODUCTION_ENV, BUOH_API_MOTOR_IPS: value }), value).toEqual([
+        'BUOH_API_MOTOR_IPS',
+      ]);
+    }
   });
 
   it('con el token api de R2, el almacenamiento de la captura; sin ninguna de sus variables, ninguno (ADR-0019 §8)', () => {

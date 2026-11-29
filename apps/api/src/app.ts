@@ -18,6 +18,7 @@ import {
 } from './errors.js';
 import { JSON_CONTENT_TYPE, JSON_RESPONSE_HEADERS } from './headers.js';
 import { errorName, type ApiLog } from './log.js';
+import type { ResearchPrincipal } from './research/service.js';
 import type { ApiRoute } from './routes.js';
 import type { WebAssets } from './web.js';
 import {
@@ -34,6 +35,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** La cuenta de la sesión, que un manejador autenticado deja para la línea del registro (§11). */
     buohAccountId?: string;
+    /** La credencial del motor, que deja el gancho de una ruta del motor (ADR-0023 §5). */
+    buohResearch?: ResearchPrincipal;
   }
 }
 
@@ -180,10 +183,22 @@ export function buildApp(options: ApiAppOptions): FastifyInstance {
         return;
       }
     }
+    // Las rutas del motor no admiten un navegador: una petición con `Origin` se rechaza antes de
+    // nada, y su credencial no es la cookie, así que no pasan las comprobaciones de CSRF
+    // (ADR-0023 §5).
+    const route = request.routeOptions.config.apiRoute;
+    if (route?.auth === 'research') {
+      if (request.headers.origin !== undefined) {
+        sendError(reply, CSRF_REJECTED_FAILURE, request.id);
+        return;
+      }
+      done();
+      return;
+    }
     // Las peticiones que cambian algo (`POST` y `DELETE`) exigen el origen propio antes de leer el
     // cuerpo: así un cuerpo de otro sitio nunca llega a analizarse. La tercera condición de CSRF, el
     // token de la sesión, la comprueba el manejador (`routes.ts`).
-    const method = request.routeOptions.config.apiRoute?.method;
+    const method = route?.method;
     if (
       (method === 'POST' || method === 'DELETE') &&
       !isSameOriginJsonRequest(request.headers, options.origin)
@@ -248,8 +263,13 @@ export function buildApp(options: ApiAppOptions): FastifyInstance {
       // Los ganchos leen la ruta de la petición de aquí, también en el HEAD que Fastify añade a
       // cada GET, y no de su URL, que pueden compartir dos métodos.
       config: { apiRoute: route },
+      ...(route.bodyLimit === undefined ? {} : { bodyLimit: route.bodyLimit }),
+      // La credencial de la ruta se comprueba antes de leer el cuerpo, después de los ganchos de
+      // arriba: el límite general y, en las del motor, el rechazo de `Origin`.
+      ...(route.authenticate === undefined ? {} : { onRequest: route.authenticate }),
       schema: {
         querystring: route.querystring,
+        ...(route.params === undefined ? {} : { params: route.params }),
         ...(route.body === undefined ? {} : { body: route.body }),
         response: route.responses,
       },

@@ -188,7 +188,13 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       .sort((a, b) => a.length - b.length);
     expect(applied).toEqual([
       [],
-      ['0001_auditoria.sql', '0002_cuentas.sql', '0003_sesiones.sql', '0004_preferencias.sql'],
+      [
+        '0001_auditoria.sql',
+        '0002_cuentas.sql',
+        '0003_sesiones.sql',
+        '0004_preferencias.sql',
+        '0005_investigacion.sql',
+      ],
     ]);
     expect(first.parsed).toMatchObject({
       current: [
@@ -196,6 +202,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
         '0002_cuentas.sql',
         '0003_sesiones.sql',
         '0004_preferencias.sql',
+        '0005_investigacion.sql',
       ],
       status: 'migrated',
     });
@@ -219,6 +226,10 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       { owner: OWNER, table: 'credential_disablements' },
       { owner: OWNER, table: 'credentials' },
       { owner: OWNER, table: 'link_totp_secrets' },
+      { owner: OWNER, table: 'research_credential_revocations' },
+      { owner: OWNER, table: 'research_credentials' },
+      { owner: OWNER, table: 'research_dataset_sets' },
+      { owner: OWNER, table: 'research_searches' },
       { owner: OWNER, table: 'session_activity' },
       { owner: OWNER, table: 'session_closures' },
       { owner: OWNER, table: 'sessions' },
@@ -270,7 +281,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       status: 0,
       stderr: '',
       stdout:
-        '{"applied":[],"current":["0001_auditoria.sql","0002_cuentas.sql","0003_sesiones.sql","0004_preferencias.sql"],"status":"migrated"}\n',
+        '{"applied":[],"current":["0001_auditoria.sql","0002_cuentas.sql","0003_sesiones.sql","0004_preferencias.sql","0005_investigacion.sql"],"status":"migrated"}\n',
     });
     expect(runCli(migrateEnvironment(RENDER_USER, secret()))).toEqual({
       status: 1,
