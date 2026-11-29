@@ -403,6 +403,22 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ).toEqual([...ids('Q1', 'Q2'), lateTail.dataset_id, ...ids('Q3', 'Q4')]);
   });
 
+  it('una cola publicada tarde, después del final, no termina el conjunto si el log siguiente se publicó antes que ella', () => {
+    // El log 1 de los horarios se detuvo tras S1; el log 2 se publicó el 01-10 y, tras un
+    // despliegue, la cola del log 1 el 01-12. Los registros del log 2 son posteriores a los de la cola.
+    const { all } = world();
+    const others = all.filter((item) => item.sequence !== 'lotes_horarios');
+    const s1 = dataset('lotes_horarios', 1, [0, 0], { published: day('01-01') });
+    const tail = dataset('lotes_horarios', 1, [1, 1], { published: day('01-12') });
+    const log2 = dataset('lotes_horarios', 2, [0, 0], { published: day('01-10') });
+    const after = dataset('lotes_horarios', 2, [1, 1], { published: day('01-13') });
+    expect(
+      selectResearchDatasets(SPEC, [...others, s1, tail, log2, after]).set.series.find(
+        (item) => item.sequence === 'lotes_horarios',
+      )?.dataset_ids,
+    ).toEqual([s1.dataset_id, tail.dataset_id, log2.dataset_id]);
+  });
+
   it('unos registros que no empiezan en su log 1 no cubren el período', () => {
     const { all } = world();
     const fromLog2 = all.filter((item) => !(item.sequence === 'lotes_horarios' && item.log === 1));
