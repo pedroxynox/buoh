@@ -357,9 +357,6 @@ describe('las respuestas del registro, como el contrato', () => {
         version.extra = 1;
       }),
       withFirst((version) => {
-        version.version_id = 'sha256:abc';
-      }),
-      withFirst((version) => {
         version.registered_at_utc = '2026-02-30T09:00:00.000Z';
       }),
       // Los estados de cada modo: una versión en shadow no es borrador, y una en disabled no es activa.
@@ -499,13 +496,34 @@ describe('las respuestas del registro, como el contrato', () => {
       withDefinition('promoted_from.evaluation_id', 'x'),
     ];
     for (const value of invalid) {
-      expect(
-        strategyVersionsSchema.safeParse(value).success,
-        JSON.stringify(value).slice(0, 300),
-      ).toBe(false);
-      expect(readStrategyVersions(value), JSON.stringify(value).slice(0, 300)).toBeNull();
+      // Con la identidad de cada definición, para que el esquema no los rechace solo por ella.
+      const fixed = withIds(structuredClone(value));
+      const label = JSON.stringify(fixed).slice(0, 300);
+      expect(schemaRejects(strategyVersionsSchema, fixed), label).toBe(true);
+      expect(readStrategyVersions(fixed), label).toBeNull();
     }
+    // La identidad, sin recalcularla: su formato.
+    const identity = withFirst((version) => {
+      version.version_id = 'sha256:abc';
+    });
+    expect(schemaRejects(strategyVersionsSchema, identity)).toBe(true);
+    expect(readStrategyVersions(identity)).toBeNull();
   });
+
+  /**
+   * Si el esquema rechaza el valor. Uno que lanza también lo rechaza: corre las reglas entre campos
+   * aunque la forma esté mal (`PROJECT_STATUS.md`, «Quedan abiertos»).
+   */
+  function schemaRejects(
+    schema: typeof strategyVersionsSchema | typeof strategyVersionSchema,
+    value: unknown,
+  ): boolean {
+    try {
+      return !schema.safeParse(value).success;
+    } catch {
+      return true;
+    }
+  }
 
   /** `count` eventos de una versión en shadow, del más nuevo al más viejo, un minuto entre cada uno. */
   const lifecycleOf = (count: number): StrategyLifecycleEvent[] =>
@@ -519,10 +537,55 @@ describe('las respuestas del registro, como el contrato', () => {
       ),
     );
 
-  it('acepta los valores límite de la forma, que el esquema de la forma también acepta', () => {
-    // La web no comprueba las reglas entre campos, así que estos límites se prueban solo en ella:
-    // varios, como un multiplicador de 10 000, no los admite ningún mercado.
+  it('acepta los valores límite de la forma, que el esquema solo rechaza por las reglas entre campos', () => {
+    // Varios, como un multiplicador de 10 000, no los admite ningún mercado: el esquema los rechaza
+    // por las reglas entre campos, que la web no comprueba.
     const accepted: unknown[] = [
+      // El rango de `n` de cada indicador, en sus dos extremos (ADR-0022 §3).
+      ...(
+        [
+          ['return', 1, 500],
+          ['sma', 2, 500],
+          ['ema', 2, 500],
+          ['rsi', 2, 100],
+          ['atr', 2, 100],
+          ['volatility', 2, 500],
+          ['highest', 2, 500],
+          ['lowest', 2, 500],
+          ['zscore', 2, 500],
+          ['bollinger_pct', 2, 500],
+        ] as const
+      ).flatMap(([indicator, min, max]) =>
+        [min, max].map((n) =>
+          withDefinition(
+            'indicators.0',
+            indicator === 'bollinger_pct' ? { indicator, n, k: '2' } : { indicator, n },
+          ),
+        ),
+      ),
+      withDefinition('contract', {
+        contract_type: 'CALL',
+        duration: { duration: 1, duration_unit: 't' },
+      }),
+      withDefinition('signals.signal_expiry_ms', 1000),
+      withDefinition('signals.max_entries_per_day', 1),
+      withDefinition('data_policy.max_data_age_ms', 1000),
+      withDefinition('strategy_id', 'abc'),
+      withDefinition('description', 'x'),
+      withDefinition('origin.candidate_number', Number.MAX_SAFE_INTEGER),
+      withDefinition('contract.stop_loss', '999999.99'),
+      withDefinition('contract.take_profit', '0.01'),
+      withDefinition('position.max_drawdown_percent', '0.01'),
+      {
+        versions: Array.from({ length: STRATEGY_VERSIONS_MAX }, (_, index) =>
+          entry(
+            { ...CALL, strategy_id: `busqueda-c${String(index)}` },
+            '2026-12-07T09:00:00.000Z',
+            event(2, 'draft', 'research_engine', 'frozen', '2026-12-07T09:00:00.000Z'),
+          ),
+        ),
+        truncated: true,
+      },
       withDefinition(
         'indicators',
         Array.from({ length: 6 }, () => ({ indicator: 'price' })),
@@ -560,7 +623,13 @@ describe('las respuestas del registro, como el contrato', () => {
       }),
     ];
     for (const value of accepted) {
-      expect(readStrategyVersions(value), JSON.stringify(value).slice(0, 300)).not.toBeNull();
+      const fixed = withIds(structuredClone(value));
+      const label = JSON.stringify(fixed).slice(0, 300);
+      expect(readStrategyVersions(fixed), label).not.toBeNull();
+      const parsed = strategyVersionsSchema.safeParse(fixed);
+      if (!parsed.success) {
+        expect(onlyRulesBetweenFields(parsed.error.issues), label).toBe(true);
+      }
     }
     const full = { ...DETAIL, lifecycle: lifecycleOf(200), truncated: true };
     expect(strategyVersionSchema.safeParse(full).success).toBe(true);
@@ -583,7 +652,7 @@ describe('las respuestas del registro, como el contrato', () => {
       { ...DETAIL, lifecycle: lifecycleOf(201) },
     ];
     for (const value of invalid) {
-      expect(strategyVersionSchema.safeParse(value).success).toBe(false);
+      expect(schemaRejects(strategyVersionSchema, value)).toBe(true);
       expect(readStrategyVersion(value, DETAIL.version_id)).toBeNull();
     }
     expect(readStrategyVersion(DETAIL, DRAFT_DETAIL.version_id)).toBeNull();
