@@ -116,6 +116,67 @@ describe('vectores de StrategyDefinition', () => {
   });
 });
 
+describe('el esquema runtime con la forma mal', () => {
+  const byName = (name: string): StrategyDefinition => {
+    const vector = valid.find((item) => item.name === name);
+    if (vector === undefined) {
+      throw new TypeError(`Falta el vector ${name}.`);
+    }
+    return structuredClone(vector.definition);
+  };
+  const withConstant = (name: string, indicator: 'hour_utc' | 'rsi' | 'weekday_utc') => {
+    const definition = byName(name) as unknown as {
+      entry: { groups: { left: number; right: { kind: string; value?: string } }[][] };
+      indicators: { indicator: string }[];
+    };
+    if (indicator === 'weekday_utc') {
+      definition.indicators[0] = { indicator: 'weekday_utc' };
+    }
+    const index = definition.indicators.findIndex((item) => item.indicator === indicator);
+    const condition = definition.entry.groups[0]?.find(
+      (item) => item.left === index && item.right.kind === 'constant',
+    );
+    if (condition === undefined) {
+      throw new TypeError(`${name} no compara ${indicator} con una constante.`);
+    }
+    condition.right.value = '5m';
+    return definition;
+  };
+
+  // Un decimal que no lo es donde las reglas entre campos lo comparan con un entero (ADR-0022 §9;
+  // contratos de dominio, «Errores»: esas reglas solo se comprueban con la forma correcta).
+  it.each([
+    [
+      'un stop loss',
+      () => ({
+        ...byName('multup-r100-ticks'),
+        contract: { ...byName('multup-r100-ticks').contract, stop_loss: '5m' },
+      }),
+    ],
+    [
+      'una caída máxima',
+      () => ({
+        ...byName('multup-r100-ticks'),
+        position: { ...byName('multup-r100-ticks').position, max_drawdown_percent: '5m' },
+      }),
+    ],
+    ['una constante de rsi', () => withConstant('multup-r100-ticks', 'rsi')],
+    ['una constante de hour_utc', () => withConstant('put-oro-ticks-5-minutos', 'hour_utc')],
+    ['una constante de weekday_utc', () => withConstant('put-oro-ticks-5-minutos', 'weekday_utc')],
+  ] as const)('rechaza %s que no es un decimal, sin lanzar', (_name, build) => {
+    const input: unknown = build();
+    const validation = validateStrategyDefinition(input);
+    expect(validation.ok).toBe(false);
+    const parsed = strategyDefinitionSchema.safeParse(input);
+    expect(parsed.success).toBe(false);
+    // Solo los errores de forma, en las mismas rutas que da `validateStrategyDefinition`.
+    expect((parsed.error?.issues ?? []).map((issue) => issue.code)).not.toContain('custom');
+    expect((parsed.error?.issues ?? []).map((issue) => issue.path)).toEqual(
+      validation.ok ? [] : validation.errors.map((item) => item.path),
+    );
+  });
+});
+
 describe('identidad de una versión', () => {
   const [first] = valid;
   if (first === undefined) {

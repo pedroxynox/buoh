@@ -818,7 +818,12 @@ export function validateStrategyDefinition(input: unknown): StrategyDefinitionVa
   return { definition: parsed.data, ok: true, version_id: deriveStrategyVersionId(parsed.data) };
 }
 
-/** El esquema runtime: la forma y las reglas entre campos, con el código de cada error en su mensaje. */
+/**
+ * El esquema runtime: la forma y las reglas entre campos, con el código de cada error en su mensaje.
+ * Como en `validateStrategyDefinition`, las reglas entre campos corren solo con la forma correcta:
+ * Zod sigue con los refinamientos tras un error de patrón, y esas reglas leen los decimales como
+ * válidos.
+ */
 export const strategyDefinitionSchema = strategyDefinitionStructuralSchema.superRefine(
   (value, context) => {
     for (const item of uniqueErrors(semanticErrors(value))) {
@@ -829,4 +834,5 @@ export const strategyDefinitionSchema = strategyDefinitionStructuralSchema.super
       });
     }
   },
+  { when: (payload) => payload.issues.length === 0 },
 );
