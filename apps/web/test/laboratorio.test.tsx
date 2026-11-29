@@ -530,19 +530,12 @@ describe('las respuestas del registro, como el contrato', () => {
     expect(readStrategyVersions(identity)).toBeNull();
   });
 
-  /**
-   * Si el esquema rechaza el valor. Uno que lanza también lo rechaza: corre las reglas entre campos
-   * aunque la forma esté mal (`PROJECT_STATUS.md`, «Quedan abiertos»).
-   */
+  /** Si el esquema rechaza el valor. */
   function schemaRejects(
     schema: typeof strategyVersionsSchema | typeof strategyVersionSchema,
     value: unknown,
   ): boolean {
-    try {
-      return !schema.safeParse(value).success;
-    } catch {
-      return true;
-    }
+    return !schema.safeParse(value).success;
   }
 
   /** `count` eventos de una versión en shadow, del más nuevo al más viejo, un minuto entre cada uno. */
@@ -885,18 +878,7 @@ describe('las respuestas del registro, como el contrato', () => {
       const value = withIds(mutate(round % 5 === 0 ? mutate(base, random) : base, random));
       const web = read(value);
       const label = JSON.stringify(value).slice(0, 1500);
-      let parsed: ReturnType<typeof schema.safeParse>;
-      try {
-        parsed = schema.safeParse(value);
-      } catch {
-        // El esquema de los contratos corre las reglas entre campos aunque la forma de la
-        // definición esté mal, y con un `stop_loss` o un `max_drawdown_percent` que no son un
-        // decimal, o una constante que no lo es en una condición con `rsi`, `hour_utc` o
-        // `weekday_utc`, lanza en lugar de rechazarla: la definición no tiene su forma, así que la
-        // web la rechaza.
-        expect(web, label).toBe(false);
-        continue;
-      }
+      const parsed = schema.safeParse(value);
       if (parsed.success) {
         expect(web, label).toBe(true);
         accepted += 1;
