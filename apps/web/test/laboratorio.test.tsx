@@ -426,6 +426,50 @@ describe('las respuestas del registro, como el contrato', () => {
       }),
       withDefinition('signals.max_entries_per_day', 0),
       withDefinition('signals.max_entries_per_day', 501),
+      withDefinition('signals.signal_expiry_ms', 60_001),
+      withDefinition('signals.min_seconds_between_entries', 86_401),
+      withDefinition('data_policy.max_data_age_ms', 999),
+      withDefinition('contract.multiplier', 10_001),
+      withDefinition('contract', {
+        contract_type: 'CALL',
+        duration: { duration: 5, duration_unit: 't', extra: 1 },
+      }),
+      withDefinition('contract', { contract_type: 'CALL', duration: { duration: 5 } }),
+      withDefinition(
+        'entry.groups.0',
+        Array.from({ length: 4 }, () => MULT.entry.groups[0]?.[1]),
+      ),
+      withDefinition('entry.hours_utc', []),
+      withDefinition('entry.weekdays_utc', []),
+      withDefinition('description', 'x'.repeat(1001)),
+      withDefinition('strategy_id', 'a'.repeat(65)),
+      withDefinition('semantic_version', '1234567890.0.0'),
+      withDefinition('market.quality_profile_id', 'a'.repeat(129)),
+      withFirst((version) => {
+        (version.state as Record<string, unknown>).reason = 'a'.repeat(65);
+      }),
+      // El rango de `n` de cada indicador, por debajo y por encima (ADR-0022 §3).
+      ...(
+        [
+          ['return', 1, 500],
+          ['sma', 2, 500],
+          ['ema', 2, 500],
+          ['rsi', 2, 100],
+          ['atr', 2, 100],
+          ['volatility', 2, 500],
+          ['highest', 2, 500],
+          ['lowest', 2, 500],
+          ['zscore', 2, 500],
+          ['bollinger_pct', 2, 500],
+        ] as const
+      ).flatMap(([indicator, min, max]) =>
+        [min - 1, max + 1].map((n) =>
+          withDefinition(
+            'indicators.0',
+            indicator === 'bollinger_pct' ? { indicator, n, k: '2' } : { indicator, n },
+          ),
+        ),
+      ),
       withDefinition('indicators.0', { indicator: 'macd', n: 12 }),
       withDefinition('indicators.0', { indicator: 'sma', n: 1 }),
       withDefinition('indicators.0', { indicator: 'price', n: 2 }),
@@ -463,6 +507,66 @@ describe('las respuestas del registro, como el contrato', () => {
     }
   });
 
+  /** `count` eventos de una versión en shadow, del más nuevo al más viejo, un minuto entre cada uno. */
+  const lifecycleOf = (count: number): StrategyLifecycleEvent[] =>
+    Array.from({ length: count }, (_, index) =>
+      event(
+        1000 + index,
+        index === count - 1 || index % 2 === 1 ? 'active' : 'paused',
+        'account',
+        'owner_pause',
+        new Date(Date.UTC(2026, 11, 20) - index * 60_000).toISOString(),
+      ),
+    );
+
+  it('acepta los valores límite de la forma, que el esquema de la forma también acepta', () => {
+    // La web no comprueba las reglas entre campos, así que estos límites se prueban solo en ella:
+    // varios, como un multiplicador de 10 000, no los admite ningún mercado.
+    const accepted: unknown[] = [
+      withDefinition(
+        'indicators',
+        Array.from({ length: 6 }, () => ({ indicator: 'price' })),
+      ),
+      withDefinition('indicators.0', { indicator: 'return', n: 1 }),
+      withDefinition('indicators.0', { indicator: 'sma', n: 500 }),
+      withDefinition('indicators.0', { indicator: 'rsi', n: 100 }),
+      withDefinition('indicators.0', { indicator: 'bollinger_pct', n: 2, k: '1.5' }),
+      withDefinition(
+        'entry.groups.0',
+        Array.from({ length: 3 }, () => MULT.entry.groups[0]?.[1]),
+      ),
+      withDefinition(
+        'entry.hours_utc',
+        Array.from({ length: 23 }, (_, hour) => hour),
+      ),
+      withDefinition('entry.weekdays_utc', [0, 1, 2, 3, 4, 5]),
+      withDefinition('entry.groups.0.1.right', { kind: 'constant', value: '1'.repeat(40) }),
+      withDefinition('contract.multiplier', 10_000),
+      withDefinition('contract.max_duration_ms', 1000),
+      withDefinition('contract', {
+        contract_type: 'CALL',
+        duration: { duration: 240, duration_unit: 'm' },
+      }),
+      withDefinition('description', 'x'.repeat(1000)),
+      withDefinition('signals.signal_expiry_ms', 60_000),
+      withDefinition('signals.min_seconds_between_entries', 86_400),
+      withDefinition('signals.max_entries_per_day', 500),
+      withDefinition('data_policy.max_data_age_ms', 60_000),
+      withDefinition('strategy_id', 'a'.repeat(64)),
+      withDefinition('semantic_version', '123456789.0.0'),
+      withDefinition('market.quality_profile_id', 'a'.repeat(128)),
+      withFirst((version) => {
+        (version.state as Record<string, unknown>).reason = 'a'.repeat(64);
+      }),
+    ];
+    for (const value of accepted) {
+      expect(readStrategyVersions(value), JSON.stringify(value).slice(0, 300)).not.toBeNull();
+    }
+    const full = { ...DETAIL, lifecycle: lifecycleOf(200), truncated: true };
+    expect(strategyVersionSchema.safeParse(full).success).toBe(true);
+    expect(readStrategyVersion(full, DETAIL.version_id)).toEqual(full);
+  });
+
   it('rechaza, como el esquema, cada regla de una versión, y otra versión que la pedida', () => {
     const invalid: unknown[] = [
       { ...DETAIL, lifecycle: [] },
@@ -476,6 +580,7 @@ describe('las respuestas del registro, como el contrato', () => {
       },
       { ...DETAIL, truncated: null },
       { ...DETAIL, state: DETAIL.lifecycle[0] },
+      { ...DETAIL, lifecycle: lifecycleOf(201) },
     ];
     for (const value of invalid) {
       expect(strategyVersionSchema.safeParse(value).success).toBe(false);
@@ -673,9 +778,10 @@ describe('las respuestas del registro, como el contrato', () => {
         parsed = schema.safeParse(value);
       } catch {
         // El esquema de los contratos corre las reglas entre campos aunque la forma de la
-        // definición esté mal, y con un importe que no es un decimal, o una constante que no lo es en
-        // una condición con `rsi`, `hour_utc` o `weekday_utc`, lanza en lugar de rechazarla: la
-        // definición no tiene su forma, así que la web la rechaza.
+        // definición esté mal, y con un `stop_loss` o un `max_drawdown_percent` que no son un
+        // decimal, o una constante que no lo es en una condición con `rsi`, `hour_utc` o
+        // `weekday_utc`, lanza en lugar de rechazarla: la definición no tiene su forma, así que la
+        // web la rechaza.
         expect(web, label).toBe(false);
         continue;
       }
