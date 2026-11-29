@@ -16,7 +16,12 @@ export type VersionsState =
 export type VersionState =
   | { readonly kind: 'none' }
   | { readonly kind: 'loading'; readonly versionId: string }
-  | { readonly kind: 'error'; readonly versionId: string; readonly message: string }
+  | {
+      readonly kind: 'error';
+      readonly versionId: string;
+      readonly message: string;
+      readonly unauthenticated: boolean;
+    }
   | { readonly kind: 'ready'; readonly data: StrategyVersion; readonly readAtUtc: string };
 
 /** El `id` de la tarjeta de la versión elegida, que controla el botón de cada fila. */
@@ -157,7 +162,7 @@ export function VersionesView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las versiones de estrategia de tu cuenta, de la más nueva a la más vieja, con su último estado. Las horas son UTC. Una versión no se modifica ni se borra: retirarla es su último estado.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Las versiones de estrategia de tu cuenta, de la más nueva a la más vieja, con su último estado. Los mercados y los contratos son de Deriv, y las horas, UTC. Una versión no se modifica ni se borra: retirarla es su último estado.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
       </p>
     </Card>
   );
@@ -299,6 +304,13 @@ export function VersionView({ state }: { readonly state: VersionState }) {
         ) : state.kind === 'error' ? (
           <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la versión">
             {state.message}
+            {state.unauthenticated ? (
+              <p>
+                <Link className="w-link" href="/acceso">
+                  Iniciar sesión
+                </Link>
+              </p>
+            ) : null}
           </Callout>
         ) : (
           <VersionDetail version={state.data} readAtUtc={state.readAtUtc} />

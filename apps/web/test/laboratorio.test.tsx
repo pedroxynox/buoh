@@ -600,11 +600,17 @@ describe('las respuestas del registro, como el contrato', () => {
   }
 
   /**
-   * Lo que el esquema rechaza y la web acepta solo puede estar dentro de una definición: las reglas
-   * entre sus campos, que comprueba la API y no la web.
+   * Lo que el esquema rechaza y la web acepta solo pueden ser las reglas entre los campos de una
+   * definición, que comprueba la API y no la web: fallos `custom` dentro de una `definition`. Un fallo
+   * de forma, aunque esté dentro de una definición, no es `custom`.
    */
-  function onlyInsideDefinitions(issues: readonly { readonly path: readonly PropertyKey[] }[]) {
-    return issues.length > 0 && issues.every((issue) => issue.path.includes('definition'));
+  function onlyRulesBetweenFields(
+    issues: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[],
+  ) {
+    return (
+      issues.length > 0 &&
+      issues.every((issue) => issue.code === 'custom' && issue.path.includes('definition'))
+    );
   }
 
   it('da lo mismo que el esquema en miles de respuestas cambiadas al azar, salvo las reglas entre los campos de una definición', () => {
@@ -653,7 +659,7 @@ describe('las respuestas del registro, como el contrato', () => {
         expect(web, label).toBe(true);
         accepted += 1;
       } else if (web) {
-        expect(onlyInsideDefinitions(parsed.error.issues), label).toBe(true);
+        expect(onlyRulesBetweenFields(parsed.error.issues), label).toBe(true);
         onlyByTheWeb += 1;
       }
     }
@@ -795,7 +801,7 @@ describe('la vista del Laboratorio', () => {
     expect(html.match(/aria-pressed="true"/gu)?.length).toBe(1);
     expect(html).not.toMatch(/<input|<form|Aprobar|Rechazar|Editar/u);
     expect(html).toContain('Leído el 11 dic 2026, 15:50:12 UTC; la página no se actualiza sola.');
-    expect(html).toContain('Las horas son UTC.');
+    expect(html).toContain('Los mercados y los contratos son de Deriv, y las horas, UTC.');
     expect(html).not.toContain('más recientes');
     expect(html).not.toContain('Datos ficticios');
   });
@@ -872,13 +878,22 @@ describe('la vista del Laboratorio', () => {
     expect(renderVersion({ kind: 'loading', versionId: DETAIL.version_id })).toContain(
       'Cargando la versión…',
     );
-    expect(
-      renderVersion({
-        kind: 'error',
-        versionId: DETAIL.version_id,
-        message: 'Ocurrió un error inesperado.',
-      }),
-    ).toContain('No se pudo cargar la versión');
+    const failed = renderVersion({
+      kind: 'error',
+      versionId: DETAIL.version_id,
+      message: 'Ocurrió un error inesperado.',
+      unauthenticated: false,
+    });
+    expect(failed).toContain('No se pudo cargar la versión');
+    expect(failed).not.toContain('href="/acceso"');
+    // Sin sesión, también aquí el enlace para iniciarla.
+    const unauthenticated = renderVersion({
+      kind: 'error',
+      versionId: DETAIL.version_id,
+      message: 'Tu sesión no es válida. Vuelve a iniciar sesión.',
+      unauthenticated: true,
+    });
+    expect(unauthenticated).toContain('href="/acceso"');
   });
 
   it('la página pide las versiones al abrirse, sin los datos ficticios del escritorio ni controles para aprobar', () => {
@@ -891,7 +906,10 @@ describe('la vista del Laboratorio', () => {
       /Ruptura de rango|Retorno a la media|Validación por tramos|Pérdida neta/u,
     );
     expect(html).not.toMatch(/<button|<input|<form/u);
-    // Lo que todavía no está, dicho.
+    // El ciclo de vida, con cada causa de una pausa (ADR-0022 §10), y lo que todavía no está.
+    expect(html).toContain(
+      'En pausa: por datos degradados, por la caída máxima, por una deriva o porque la pausa el propietario.',
+    );
     expect(html).toContain('llega con el backtest y la evaluación');
   });
 });

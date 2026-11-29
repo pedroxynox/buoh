@@ -65,7 +65,7 @@ export function decimalText(value: string): string {
   return value.replace('-', '−').replace('.', ',');
 }
 
-/** Un importe en USD con sus dos decimales: `5.5` es «5,50 USD». */
+/** Un importe en USD: sin decimales si no los tiene, y si no, con dos: `5.5` es «5,50 USD». */
 function usd(amount: string): string {
   const [units = '', cents] = amount.split('.');
   return cents === undefined ? `${units} USD` : `${units},${cents.padEnd(2, '0')} USD`;

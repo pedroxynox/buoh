@@ -67,7 +67,7 @@ export function LaboratorioReal() {
           setVersion({
             kind: 'error',
             versionId,
-            message: failureOf(caught, 'No se pudo cargar la versión.').message,
+            ...failureOf(caught, 'No se pudo cargar la versión.'),
           });
         }
       });
@@ -97,15 +97,19 @@ export function LaboratorioReal() {
           <ol className="b-secondary w-small w-stack">
             <li>Borrador: el motor de investigación la congela y la registra.</li>
             <li>
-              Revisada: buoh la vuelve a evaluar con su propio evaluador y comprueba que da lo mismo
-              que en el motor. Si no, la retira.
+              Revisada: buoh comprueba que su registro previo está completo y la vuelve a evaluar
+              con su propio evaluador, con sus variantes y sus filtros: tiene que dar lo mismo que
+              en el motor. Si no, la retira.
             </li>
             <li>
               Activa en shadow: solo el propietario la aprueba, desde esta sección, después de ver
               su informe. Eso crea una versión nueva, igual salvo el modo y la referencia a la
               congelada.
             </li>
-            <li>En pausa: por la caída máxima, por una deriva o porque la pausa el propietario.</li>
+            <li>
+              En pausa: por datos degradados, por la caída máxima, por una deriva o porque la pausa
+              el propietario.
+            </li>
             <li>Retirada: el propietario la retira o la rechaza. Es su último estado.</li>
           </ol>
         </Card>

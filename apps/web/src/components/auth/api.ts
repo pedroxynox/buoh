@@ -214,7 +214,7 @@ export const api = {
   },
   /**
    * Una versión de estrategia con su ciclo de vida (ADR-0022 §10), sin el token CSRF. El identificador
-   * va en la ruta tal cual: solo tiene `sha256:` y cifras hexadecimales. Una respuesta sin la forma de
+   * va codificado en la ruta (`:` es `%3A`), y la API lo decodifica. Una respuesta sin la forma de
    * `StrategyVersion`, o de otra versión, es `unexpected`.
    */
   strategyVersion: async (versionId: string): Promise<StrategyVersion> => {
