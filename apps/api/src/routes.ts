@@ -24,6 +24,9 @@ import {
   sessionInfoSchema,
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
+  strategyVersionParamsSchema,
+  strategyVersionSchema,
+  strategyVersionsSchema,
   type DataChartQuery,
   type PreferencesRequest,
   type ResearchSearchParams,
@@ -32,6 +35,7 @@ import {
   type LinkSecretRequest,
   type LinkUseRequest,
   type SessionLoginRequest,
+  type StrategyVersionParams,
 } from '@buoh/contracts';
 import type { FastifyRequest } from 'fastify';
 import { isIP } from 'node:net';
@@ -60,6 +64,7 @@ import type { Readiness } from './readiness.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
+import type { StrategyRegistry } from './strategies/registry.js';
 
 /**
  * Lo que devuelve el manejador de una ruta: el estado, el cuerpo, que validará su esquema, y una
@@ -306,6 +311,34 @@ const DATOS_DATASETS = {
   },
 } as const satisfies ApiRouteSpec;
 
+const ESTRATEGIAS = {
+  method: 'GET',
+  url: '/api/v1/estrategias',
+  operationId: 'getEstrategias',
+  summary:
+    'Las versiones de estrategia de la cuenta de la sesión, de la más nueva a la más vieja, cada una con su definición y su último estado (ADR-0022 §10).',
+  querystring: NO_QUERY,
+  responses: { 200: strategyVersionsSchema },
+  errors: { 401: UNAUTHENTICATED, 503: NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA = {
+  method: 'GET',
+  url: '/api/v1/estrategias/:id',
+  operationId: 'getEstrategia',
+  summary:
+    'Una versión de estrategia de la cuenta de la sesión, con su definición y los eventos de su ciclo de vida, del más nuevo al más viejo (ADR-0022 §10).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  responses: { 200: strategyVersionSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 /** El cuerpo de las rutas del motor: como mucho 64 KiB (ADR-0023 §5). */
 export const RESEARCH_BODY_LIMIT = 64 * 1024;
 
@@ -452,6 +485,8 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   DATOS_DATASETS,
   DATOS_GRAFICO,
   DATOS_CATALOGO,
+  ESTRATEGIAS,
+  ESTRATEGIA,
   INVESTIGACION_DATASETS,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
@@ -486,6 +521,11 @@ export interface ApiRouteDeps {
    * las pruebas de otras rutas, responden `not_ready`.
    */
   readonly research?: ResearchService;
+  /**
+   * Las lecturas del registro de estrategias (ADR-0022 §10). Sin el servicio, como en las pruebas de
+   * otras rutas, sus rutas responden `not_ready`.
+   */
+  readonly strategies?: StrategyRegistry;
 }
 
 function requireReady(readiness: Readiness): void {
@@ -611,6 +651,13 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
     });
     request.buohResearch = principal;
     request.buohAccountId = principal.accountId;
+  };
+
+  const strategies = (): StrategyRegistry => {
+    if (deps.strategies === undefined) {
+      throw new ApiRequestError(NOT_READY_FAILURE);
+    }
+    return deps.strategies;
   };
 
   /** Un enlace que no vale cuenta como un fallo por dirección (ADR-0019 §1). */
@@ -827,6 +874,29 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError(NOT_READY_FAILURE);
         }
         return { status: 200, body: await deps.market.catalog() };
+      },
+    },
+    {
+      ...ESTRATEGIAS,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await strategies().list(session) };
+      },
+    },
+    {
+      ...ESTRATEGIA,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as StrategyVersionParams;
+        const version = await strategies().version(session, id);
+        if (version === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: version };
       },
     },
     {

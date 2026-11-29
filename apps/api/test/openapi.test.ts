@@ -132,6 +132,15 @@ describe('buildOpenApiDocument', () => {
     expect(statuses('/api/v2/datos/datasets', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v1/datos/grafico', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v2/datos/catalogo', 'get')).toEqual(['200', '400', '401', '500', '503']);
+    expect(statuses('/api/v1/estrategias', 'get')).toEqual(['200', '400', '401', '500', '503']);
+    expect(statuses('/api/v1/estrategias/{id}', 'get')).toEqual([
+      '200',
+      '400',
+      '401',
+      '404',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/investigacion/datasets', 'get')).toEqual([
       '200',
       '400',
@@ -228,6 +237,10 @@ describe('buildOpenApiDocument', () => {
       'SessionInfo',
       'SessionLoginRequest',
       'SessionsClosedResult',
+      'StrategyDefinition',
+      'StrategyLifecycleEvent',
+      'StrategyVersion',
+      'StrategyVersions',
     ]);
     const health = validatorFor('ApiHealth');
     expect(health({ status: 'ok' })).toBe(true);

@@ -614,6 +614,8 @@ describe('integridad de las sesiones (ADR-0019 §2 y §13)', () => {
       'link_totp_secrets',
       'research_credentials',
       'sessions',
+      'strategy_lifecycle_events',
+      'strategy_versions',
     ]);
     for (const table of names) {
       const { rows } = await ready(admin).query<{ present: boolean }>(

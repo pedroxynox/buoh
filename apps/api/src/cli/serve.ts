@@ -23,6 +23,7 @@ import { createReadiness } from '../readiness.js';
 import { createResearchRejectionBuffer } from '../research/rejections.js';
 import { createResearchService } from '../research/service.js';
 import { apiRoutes } from '../routes.js';
+import { createStrategyRegistry } from '../strategies/registry.js';
 import { serve, signalsOf } from '../serve.js';
 import { loadWebAssets } from '../web.js';
 
@@ -169,6 +170,7 @@ if (config !== undefined) {
       data,
       market,
       research,
+      strategies: createStrategyRegistry({ pool }),
     }),
     rateLimit: (address) => limiter.requestWait(address, clock()),
     ...(web === null ? {} : { web }),
