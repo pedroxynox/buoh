@@ -617,17 +617,24 @@ function fakeDatabase(state: {
         ),
       );
     },
-    nextPublicationToVerify: () => {
-      calls.push('to_verify');
+    nextPublicationToVerify: (codeVersion) => {
+      calls.push(`to_verify:${String(codeVersion)}`);
       return answer('nextPublicationToVerify', () => {
+        // Como la consulta: de cada modo, la última; una que no es passed de otro código se repite.
         for (const publication of state.publications ?? []) {
-          const modes = [
-            ...new Set(
-              verifications
-                .filter((row) => row.publication_id === publication.publication_id)
-                .map((row) => row.mode),
-            ),
-          ].sort();
+          const modes = (['recompute', 'verify-only'] as const).filter((mode) => {
+            const last = verifications
+              .filter(
+                (row) => row.publication_id === publication.publication_id && row.mode === mode,
+              )
+              .at(-1);
+            return (
+              last !== undefined &&
+              (last.status === 'passed' ||
+                codeVersion === null ||
+                last.code_version === codeVersion)
+            );
+          });
           if (modes.length < 2) {
             return { ...publication, modes_done: modes };
           }
@@ -4214,6 +4221,50 @@ describe('el paso 7, dataset_verification (ADR-0020 §8)', () => {
     expect(stepLine(lines, 'dataset_verification')?.['status']).toBe('completed');
   });
 
+  it('cada resultado lleva el código del despliegue, y con otro código repite una vez el modo que no pasó (precisión del PR #170 de ADR-0020 §8)', async () => {
+    const withCommit = (commit?: string) =>
+      loadOperationsConfig({
+        ...ENV,
+        BUOH_PUBLICACION_POSTGRES_PASSWORD: PUBLICATION_PASSWORD,
+        ...(commit === undefined ? {} : { RENDER_GIT_COMMIT: commit }),
+      });
+    const db = datasetsDatabase({ publications: pending.slice(0, 1) });
+    let answers: Partial<ChildResult>[] = [
+      { exitCode: 1, stdout: replayFailedLine('OBJECT_INTEGRITY') },
+      { exitCode: 0, stdout: replayLine('recompute') },
+    ];
+    const children = datasetsChildren({ replay: () => answers.shift() ?? {} });
+    const replays = () => children.runs.filter((item) => item.child === 'replay');
+    await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+    expect(db.verifications.map((row) => [row.mode, row.status, row.code_version])).toEqual([
+      ['verify-only', 'failed', COMMIT_A],
+      ['recompute', 'passed', COMMIT_A],
+    ]);
+    expect(db.calls).toContain(`to_verify:${COMMIT_A}`);
+
+    // Con el mismo código, el failed es su resultado; sin código, también.
+    await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+    await run(db, children, { config: withCommit(), nextId: growing });
+    expect(db.calls).toContain('to_verify:null');
+    expect(replays()).toHaveLength(2);
+
+    // Con otro, solo el modo que no pasó, una vez, y su fila lleva el código nuevo.
+    answers = [{ exitCode: 0, stdout: replayLine('verify-only') }];
+    const { alerts } = await run(db, children, { config: withCommit(COMMIT_B), nextId: growing });
+    await run(db, children, { config: withCommit(COMMIT_B), nextId: growing });
+    expect(replays().map((item) => item.args)).toEqual([
+      ['--dataset', DATASET, '--verify-only'],
+      ['--dataset', DATASET],
+      ['--dataset', DATASET, '--verify-only'],
+    ]);
+    expect(db.verifications.at(-1)).toMatchObject({
+      code_version: COMMIT_B,
+      mode: 'verify-only',
+      status: 'passed',
+    });
+    expect(alerts).toEqual([]);
+  });
+
   it.each([
     [
       'un almacén que no responde',
@@ -4333,6 +4384,7 @@ describe('el paso 7, dataset_verification (ADR-0020 §8)', () => {
   it('solo corre los modos que faltan, y los dos dentro de los 60 s del paso', async () => {
     const db = datasetsDatabase({ publications: pending.slice(0, 1) });
     db.verifications.push({
+      code_version: COMMIT_A,
       dataset_id: DATASET,
       error_code: null,
       exit_code: 0,

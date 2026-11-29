@@ -119,6 +119,8 @@ export interface PublicationToVerify {
 
 /** Una fila de `buoh_datasets.dataset_verifications` (ADR-0020 §8, paso 7). */
 export interface DatasetVerificationRow {
+  /** El commit del despliegue que verificó (`RENDER_GIT_COMMIT`), o `null` (migración `0003`). */
+  readonly code_version: string | null;
   readonly dataset_id: string;
   readonly error_code: string | null;
   readonly exit_code: number | null;
@@ -204,8 +206,14 @@ export interface OwnerDatabase {
    * Las de las historias (`HISTORY_SEQUENCES`) van después de todas las demás, para que las nuevas
    * de las demás secuencias no esperen detrás de los miles que publica el comando de la historia
    * (precisión del PR 6e de ADR-0021 §9).
+   *
+   * Un modo tiene su resultado si su última verificación, por `verification_id`, es `passed`, o si
+   * es `failed` o `incomplete` y la dio el mismo código, `codeVersion`. Con otro, también con
+   * `NULL`, se vuelve a verificar una vez (precisión del PR #170 de ADR-0020 §8). Sin `codeVersion`,
+   * cualquier resultado vale, como antes. De cada grupo, las que no tienen ningún modo que repetir
+   * van antes de las que vuelven a verificarse, para que una repetición no retrase un dataset nuevo.
    */
-  nextPublicationToVerify(): Promise<PublicationToVerify | null>;
+  nextPublicationToVerify(codeVersion: string | null): Promise<PublicationToVerify | null>;
   /** Añade el resultado de una verificación a `buoh_datasets.dataset_verifications`, como `buoh_dueno`. */
   appendDatasetVerification(row: DatasetVerificationRow): Promise<void>;
   /**
@@ -302,8 +310,8 @@ export function openOwnerDatabase(
         await client.query(
           `INSERT INTO ${datasets}.dataset_verifications
              (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
-              report_jcs, run_id, verified_at_utc)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+              report_jcs, run_id, verified_at_utc, code_version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
           [
             row.verification_id,
             row.dataset_id,
@@ -315,6 +323,7 @@ export function openOwnerDatabase(
             row.report === null ? null : canonicalJson(row.report),
             row.run_id,
             row.verified_at_utc,
+            row.code_version,
           ],
         );
       }),
@@ -491,7 +500,7 @@ export function openOwnerDatabase(
             };
       }),
     listLogs: (sequence) => asOwner((client) => listCaptureLogs(client, input.source, sequence)),
-    nextPublicationToVerify: () =>
+    nextPublicationToVerify: (codeVersion) =>
       asOwner(async (client) => {
         const { rows } = await client.query<{
           dataset_id: string;
@@ -500,9 +509,19 @@ export function openOwnerDatabase(
         }>(
           // Las verificaciones se agrupan una sola vez: con los miles de datasets de las historias,
           // una subconsulta por publicación recorrería la tabla miles de veces en cada ejecución.
-          `WITH done AS (
-             SELECT publication_id, array_agg(DISTINCT mode ORDER BY mode) AS modes
-               FROM ${datasets}.dataset_verifications GROUP BY publication_id
+          // De cada modo cuenta la última, como la leen la API y la sección Datos.
+          `WITH latest AS (
+             SELECT DISTINCT ON (publication_id, mode) publication_id, mode, status, code_version
+               FROM ${datasets}.dataset_verifications
+              ORDER BY publication_id, mode, verification_id DESC
+           ), done AS (
+             SELECT publication_id,
+                    array_agg(mode ORDER BY mode) FILTER (
+                      WHERE status = 'passed' OR $2::text IS NULL OR code_version = $2::text
+                    ) AS modes,
+                    bool_or(status <> 'passed' AND $2::text IS NOT NULL
+                            AND code_version IS DISTINCT FROM $2::text) AS repeats
+               FROM latest GROUP BY publication_id
            )
            SELECT records.dataset_id, records.publication_id::text AS publication_id,
                   COALESCE(done.modes, '{}'::text[]) AS modes_done
@@ -513,9 +532,10 @@ export function openOwnerDatabase(
             WHERE records.deployment_environment = 'production' AND records.state = 'active'
               AND COALESCE(cardinality(done.modes), 0) < 2
             ORDER BY COALESCE(ranges.sequence = ANY($1::text[]), false),
+                     COALESCE(done.repeats, false),
                      records.published_at_utc, records.publication_id
             LIMIT 1`,
-          [HISTORY_SEQUENCES.map((sequence) => sequence.name)],
+          [HISTORY_SEQUENCES.map((sequence) => sequence.name), codeVersion],
         );
         return rows[0] ?? null;
       }),

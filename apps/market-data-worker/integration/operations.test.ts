@@ -2151,7 +2151,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     }
   });
 
-  it('el paso 7 verifica las publicaciones de las historias después de todas las demás, aunque sean más antiguas, y cada una con los modos que le faltan (precisión del PR 6e de ADR-0021 §9)', async () => {
+  it('el paso 7 verifica las publicaciones de las historias después de todas las demás, aunque sean más antiguas, y cada una con los modos que le faltan (precisión del PR 6e de ADR-0021 §9); con otro código, repite una vez lo que no pasó (precisión del PR #170 de ADR-0020 §8)', async () => {
     const env = {
       ...operationsEnvironment(),
       BUOH_PUBLICACION_POSTGRES_PASSWORD: passwords.publication,
@@ -2232,7 +2232,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
           await verify(row.publication_id, row.dataset_id, mode);
         }
       }
-      expect(await database.nextPublicationToVerify()).toBeNull();
+      expect(await database.nextPublicationToVerify(null)).toBeNull();
 
       // Las historias, publicadas antes que las demás, como las publica su comando, también la de
       // las velas (precisión del PR 6d).
@@ -2255,8 +2255,9 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       const expectNext = async (
         target: { dataset: string; publication: string },
         done: string[],
+        code: string | null = null,
       ) => {
-        expect(await database.nextPublicationToVerify()).toEqual({
+        expect(await database.nextPublicationToVerify(code)).toEqual({
           dataset_id: target.dataset,
           modes_done: done,
           publication_id: target.publication,
@@ -2294,7 +2295,72 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       for (const mode of ['verify-only', 'recompute']) {
         await verify(again.publication, again.dataset, mode);
       }
-      expect(await database.nextPublicationToVerify()).toBeNull();
+      expect(await database.nextPublicationToVerify(null)).toBeNull();
+
+      // Con un código, un modo cuya última verificación no es passed y la dio otro código, o
+      // ninguno, se repite una vez (precisión del PR #170 de ADR-0020 §8), después de las que no
+      // repiten nada de su grupo.
+      const code = 'c'.repeat(40);
+      const other = 'b'.repeat(40);
+      const result = async (
+        target: { dataset: string; publication: string },
+        mode: string,
+        status: 'failed' | 'incomplete' | 'passed',
+        version: string | null,
+      ) => {
+        next += 1;
+        const failed = status === 'failed';
+        await sql.query(
+          `INSERT INTO ${DATASETS_SCHEMA}.dataset_verifications
+             (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
+              report_jcs, run_id, verified_at_utc, code_version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '2026-01-01T00:00:00.000Z', $10)`,
+          [
+            uuid(next),
+            target.dataset,
+            target.publication,
+            mode,
+            status,
+            status === 'passed' ? 0 : failed ? 1 : null,
+            status === 'passed' ? null : failed ? 'OBJECT_INTEGRITY' : 'CHILD_TIMEOUT',
+            status === 'passed' ? '{}' : null,
+            uuid(next + 500),
+            version,
+          ],
+        );
+      };
+      // Las anteriores son passed sin código: ninguna se repite.
+      expect(await database.nextPublicationToVerify(code)).toBeNull();
+      await result(live, 'recompute', 'failed', other);
+      await result(history, 'verify-only', 'incomplete', null);
+      // Uno que pasó después de fallar no se repite; uno que falló después de pasar, sí.
+      await result(candles, 'verify-only', 'failed', other);
+      await result(candles, 'verify-only', 'passed', other);
+      await result(orphan, 'recompute', 'failed', other);
+      // Sin código, cualquier resultado vale, como antes.
+      expect(await database.nextPublicationToVerify(null)).toBeNull();
+      // Una nueva, sin verificar, va antes que las que se repiten de su grupo, aunque sea más
+      // reciente; las historias, después de todas las demás.
+      const fresh = await publish(BATCH_QUOTES_SEQUENCE.name, '2000-01-05T00:00:00.000Z');
+      // Un passed de otro código no se repite: a esta solo le falta su primera recomputación.
+      const partial = await publish(BATCH_SCHEDULES_SEQUENCE.name, '2000-01-06T00:00:00.000Z');
+      await result(partial, 'verify-only', 'passed', other);
+      await expectNext(fresh, [], code);
+      for (const mode of ['verify-only', 'recompute']) {
+        await verify(fresh.publication, fresh.dataset, mode);
+      }
+      await expectNext(partial, ['verify-only'], code);
+      await verify(partial.publication, partial.dataset, 'recompute');
+      await expectNext(live, ['verify-only'], code);
+      // Con el mismo código, su resultado vale.
+      await result(live, 'recompute', 'failed', code);
+      await expectNext(orphan, ['verify-only'], code);
+      await result(orphan, 'recompute', 'passed', code);
+      await expectNext(history, ['recompute'], code);
+      await result(history, 'verify-only', 'incomplete', code);
+      expect(await database.nextPublicationToVerify(code)).toBeNull();
+      // Con otro código, se repiten otra vez.
+      await expectNext(live, ['verify-only'], other);
     } finally {
       await database.close();
     }

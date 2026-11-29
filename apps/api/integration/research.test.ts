@@ -242,6 +242,11 @@ async function publish(
     readonly verified?: boolean;
     /** La de `recompute`, si no es la de `verified`. */
     readonly recompute?: boolean;
+    /**
+     * Una verificación anterior en cada modo, con ese estado: cuenta la última, como cuando
+     * `buoh-operaciones` vuelve a verificar con un código nuevo (precisión del PR #170 de ADR-0020 §8).
+     */
+    readonly earlier?: 'failed' | 'incomplete' | 'passed';
     readonly environment?: string;
   } = {},
 ): Promise<string> {
@@ -287,9 +292,7 @@ async function publish(
      VALUES ($1, $2, $3, $4, $5, $5, true, '{}', '{}')`,
     [datasetId, publicationId, sequence, log, first],
   );
-  for (const mode of ['verify-only', 'recompute']) {
-    const passed =
-      mode === 'recompute' ? (input.recompute ?? input.verified ?? true) : (input.verified ?? true);
+  const verification = async (mode: string, status: 'failed' | 'incomplete' | 'passed') => {
     await db.query(
       `INSERT INTO ${DATASETS_SCHEMA}.dataset_verifications
          (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
@@ -300,13 +303,21 @@ async function publish(
         datasetId,
         publicationId,
         mode,
-        passed ? 'passed' : 'failed',
-        passed ? 0 : 1,
-        passed ? null : 'STORAGE_OBJECT_MISMATCH',
-        passed ? '{}' : null,
+        status,
+        { failed: 1, incomplete: null, passed: 0 }[status],
+        { failed: 'STORAGE_OBJECT_MISMATCH', incomplete: 'CHILD_TIMEOUT', passed: null }[status],
+        status === 'passed' ? '{}' : null,
         nextUuid(),
       ],
     );
+  };
+  for (const mode of ['verify-only', 'recompute']) {
+    const passed =
+      mode === 'recompute' ? (input.recompute ?? input.verified ?? true) : (input.verified ?? true);
+    if (input.earlier !== undefined) {
+      await verification(mode, input.earlier);
+    }
+    await verification(mode, passed ? 'passed' : 'failed');
   }
   return datasetId;
 }
@@ -392,9 +403,10 @@ beforeAll(async () => {
   ids['R2'] = await publish('R_100', 1, {
     ticks: ['2026-01-06T00:00:02.000Z', '2026-01-11T00:00:00.000Z'],
   });
-  ids['Q1'] = await publish('lotes_cotizaciones', 1);
+  // Q1 y S1 fallaron y pasaron al volver a verificarse: cuenta la última, y el tramo sigue entero.
+  ids['Q1'] = await publish('lotes_cotizaciones', 1, { earlier: 'failed' });
   ids['Q2'] = await publish('lotes_cotizaciones', 1, { published: '2026-01-10T00:30:00.000Z' });
-  ids['S1'] = await publish('lotes_horarios', 1);
+  ids['S1'] = await publish('lotes_horarios', 1, { earlier: 'incomplete' });
   ids['S2'] = await publish('lotes_horarios', 1, { published: '2026-01-10T00:00:00.000Z' });
   // Un día de velas de 1 minuto: su instante es el fin de cada vela.
   await publish('lotes_velas', 1, {
@@ -407,10 +419,12 @@ beforeAll(async () => {
   });
   // Los horarios van enteros, también los publicados después del período.
   ids['S3'] = await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z' });
-  // Verificado solo en un modo: corta el tramo de R_100.
+  // Verificado solo en un modo: corta el tramo de R_100. Su recomputación pasó antes y falló al
+  // volver a verificarse: cuenta la última.
   await publish('R_100', 2, {
     ticks: ['2026-01-11T00:00:01.000Z', '2026-01-12T00:00:00.000Z'],
     recompute: false,
+    earlier: 'passed',
   });
 });
 
