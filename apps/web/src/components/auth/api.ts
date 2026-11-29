@@ -24,10 +24,13 @@ import type {
   SessionInfo,
   SessionLoginRequest,
   SessionsClosedResult,
+  StrategyVersion,
+  StrategyVersions,
   Theme,
 } from '@buoh/contracts';
 import { readDataEvents } from '../auditoria/respuesta';
 import { readDataDatasets } from '../datos/respuesta';
+import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
 import { readDataCatalog, readDataChart } from '../mercados/respuesta';
 import { readDataHealth } from '../salud/respuesta';
 import { readAccountPreferences } from '../tema';
@@ -197,6 +200,32 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return datasets;
+  },
+  /**
+   * Las versiones de estrategia de la cuenta (ADR-0022 §10), para el Laboratorio, sin el token CSRF,
+   * como la salud. Una respuesta sin la forma de `StrategyVersions` es `unexpected`.
+   */
+  strategyVersions: async (): Promise<StrategyVersions> => {
+    const versions = readStrategyVersions(await request<unknown>('GET', '/api/v1/estrategias'));
+    if (versions === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return versions;
+  },
+  /**
+   * Una versión de estrategia con su ciclo de vida (ADR-0022 §10), sin el token CSRF. El identificador
+   * va codificado en la ruta (`:` es `%3A`), y la API lo decodifica. Una respuesta sin la forma de
+   * `StrategyVersion`, o de otra versión, es `unexpected`.
+   */
+  strategyVersion: async (versionId: string): Promise<StrategyVersion> => {
+    const version = readStrategyVersion(
+      await request<unknown>('GET', `/api/v1/estrategias/${encodeURIComponent(versionId)}`),
+      versionId,
+    );
+    if (version === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return version;
   },
   /** El catálogo de Deriv del log activo (ADR-0019 §8), sin el token CSRF, como la salud. */
   dataCatalog: async (): Promise<DataCatalog> => {
