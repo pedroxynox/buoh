@@ -149,10 +149,13 @@ const passwordRejectedErrorSchema = z.strictObject({
  * Por qué los datasets no dan la serie de una búsqueda (ADR-0023 §6; ADR-0024 §4):
  * - `sequence_unknown`: una secuencia que no es de buoh;
  * - `sequence_mismatch`: una secuencia cuyos datos no son los de su serie (sus ticks o sus velas, y
- *   su símbolo), o una serie sin ninguna con sus datos;
+ *   su símbolo), una serie sin ninguna con sus datos, o una serie sin las cotizaciones o los
+ *   horarios (`lotes_cotizaciones` y `lotes_horarios`);
  * - `datasets_not_covered`: los datasets publicados y verificados en los dos modos, seguidos desde
- *   el segmento 0 de cada log y en logs consecutivos, no cubren el período, o una secuencia de los
- *   lotes no tiene ningún registro antes de su final;
+ *   el segmento 0 de cada log y en logs consecutivos, no cubren el período o dejan un hueco entre
+ *   las secuencias de una serie; o las cotizaciones o los horarios, que van enteros, no empiezan en
+ *   su log 1, tienen un dataset sin verificar o un log que falta, o su último dataset, en el orden
+ *   del log, se publicó antes del final del período (contratos de dominio, «Mensajes de la API»);
  * - `too_many_datasets`: el conjunto pasaría de 10 000 datasets.
  */
 export const RESEARCH_SEARCH_REJECTIONS = [

@@ -13,7 +13,7 @@ import { useDeterminismGuards } from './support.js';
 
 // Qué datasets puede usar el motor y cuáles registra la API para una búsqueda (ADR-0023 §4 y §6;
 // ADR-0024 §4): de cada secuencia, datasets verificados en los dos modos, seguidos desde el
-// segmento 0 de cada log y en logs consecutivos, con los lotes desde su primer dataset.
+// segmento 0 de cada log y en logs consecutivos, con las cotizaciones y los horarios enteros.
 useDeterminismGuards();
 
 /** La especificación de ejemplo de los contratos: ticks del oro, con la historia y R_100. */
@@ -278,8 +278,8 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
 });
 
 describe('el conjunto de datasets de una búsqueda', () => {
-  it('lleva cada log desde su segmento 0 hasta el dataset que llega al final, y los lotes desde su primer dataset', () => {
-    // Los lotes van enteros, también Q4, publicado después del final del período.
+  it('lleva cada log desde su segmento 0 hasta el dataset que llega al final, y las cotizaciones y los horarios enteros', () => {
+    // Las cotizaciones y los horarios van enteros, también Q4, publicado después del final del período.
     const { all, items, ids } = world();
     const selection = selectResearchDatasets(SPEC, all);
     expect(selection.set).toEqual({
@@ -352,7 +352,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
   it.each([
     ['un dataset sin verificar en el período de la historia', { H2: false }],
     ['un dataset sin verificar en el período en vivo', { L1: false }],
-    ['el primer dataset de los lotes sin verificar', { S1: false }],
+    ['el primer dataset de los horarios sin verificar', { S1: false }],
     ['unas cotizaciones publicadas antes del final del período fuera del tramo', { Q2: false }],
     ['el control de R_100 sin su historia', { R1: false }],
     ['unos horarios sin verificar publicados justo al final del período', { S3: false }],
@@ -385,7 +385,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, []))).toBe('datasets_not_covered');
   });
 
-  it('la cola de un log de los lotes publicada tarde entra: los lotes van enteros', () => {
+  it('la cola de un log de las cotizaciones publicada tarde entra: las cotizaciones van enteras', () => {
     // El log 1 de las cotizaciones se detuvo en Q1, publicó el log 2 y, tras un despliegue, su cola.
     const { all, items, ids } = world();
     const lateTail = dataset('lotes_cotizaciones', 1, [2, 2], { published: day('01-11') });
@@ -403,7 +403,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ).toEqual([...ids('Q1', 'Q2'), lateTail.dataset_id, ...ids('Q3', 'Q4')]);
   });
 
-  it('una cola publicada tarde, antes o después del log siguiente, no deja fuera ningún dataset de los lotes', () => {
+  it('una cola publicada tarde, antes o después del log siguiente, no deja fuera ningún dataset de los horarios', () => {
     // El log 1 de los horarios se detuvo tras S1 y su cola se publicó tras un despliegue: antes del
     // dataset del log 2 o después. Los registros del log 2 son posteriores a los de la cola.
     const { all } = world();
@@ -423,7 +423,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     }
   });
 
-  it('el último dataset de los lotes, en el orden del log, tiene que publicarse en el final o después, aunque una cola tardía lo haga', () => {
+  it('el último dataset de los horarios, en el orden del log, tiene que publicarse en el final o después, aunque una cola tardía lo haga', () => {
     // El log 1 de los horarios se detuvo; el log 2 se publicó el 01-05, y el log 3 no ha llegado.
     // Un despliegue publica la cola del log 1 el 01-11, después del final: no cubre del 01-05 al 01-10.
     const { all } = world();

@@ -379,7 +379,7 @@ beforeAll(async () => {
     ticks: ['2026-01-01T00:00:00.000Z', '2026-01-20T00:00:00.000Z'],
     environment: 'production',
   });
-  // Los lotes van enteros, también los publicados después del período.
+  // Los horarios van enteros, también los publicados después del período.
   ids['S3'] = await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z' });
   // Verificado solo en un modo: corta el tramo de R_100.
   await publish('R_100', 2, {
