@@ -208,6 +208,8 @@ async function publish(
     readonly ticks?: readonly [string, string];
     readonly published?: string;
     readonly verified?: boolean;
+    /** La de `recompute`, si no es la de `verified`. */
+    readonly recompute?: boolean;
     readonly environment?: string;
   } = {},
 ): Promise<string> {
@@ -251,7 +253,8 @@ async function publish(
     [datasetId, publicationId, sequence, log, first],
   );
   for (const mode of ['verify-only', 'recompute']) {
-    const passed = input.verified ?? true;
+    const passed =
+      mode === 'recompute' ? (input.recompute ?? input.verified ?? true) : (input.verified ?? true);
     await db.query(
       `INSERT INTO ${DATASETS_SCHEMA}.dataset_verifications
          (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
@@ -362,6 +365,11 @@ beforeAll(async () => {
     environment: 'production',
   });
   await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z', verified: false });
+  // Verificado solo en un modo: corta el tramo de R_100.
+  await publish('R_100', 2, {
+    ticks: ['2026-01-11T00:00:01.000Z', '2026-01-12T00:00:00.000Z'],
+    recompute: false,
+  });
 });
 
 afterAll(async () => {

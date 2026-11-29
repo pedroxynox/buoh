@@ -312,6 +312,37 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ).toEqual(ids('H3'));
   });
 
+  it('un período que empieza justo en un dataset empieza en el log de ese dataset', () => {
+    const { all, ids } = world();
+    const exact = specWith(() => ({
+      ...SPEC,
+      period: { from_utc: day('01-03', '00:00:01.000'), to_utc: SPEC.period.to_utc },
+      windows: {
+        train: { from_utc: day('01-04'), to_utc: day('01-07') },
+        validation: SPEC.windows.validation,
+      },
+    }));
+    expect(
+      selectResearchDatasets(exact, all).set.series.find(
+        (item) => item.sequence === 'lotes_historia_frxxauusd',
+      )?.dataset_ids,
+    ).toEqual(ids('H3'));
+  });
+
+  it('dos tramos de una secuencia en el período dejan un hueco, aunque otra secuencia cubra el resto', () => {
+    // La historia tiene un hueco dentro del período, entre H2, sin verificar, y H3.
+    const { all } = world({ verified: { H2: false } });
+    const withHole = all.map((item) =>
+      item.sequence === 'lotes_historia_frxxauusd' && item.log === 1 && item.first_segment === 0
+        ? {
+            ...item,
+            ticks: { from_utc: '2025-12-30T00:00:00.000Z', to_utc: day('01-02', '12:00:00.000') },
+          }
+        : item,
+    );
+    expect(rejection(() => selectResearchDatasets(SPEC, withHole))).toBe('datasets_not_covered');
+  });
+
   it.each([
     ['un dataset sin verificar en el período de la historia', { H2: false }],
     ['un dataset sin verificar en el período en vivo', { L1: false }],
@@ -368,14 +399,19 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(spec, world().all))).toBe('sequence_mismatch');
   });
 
-  it('más de 10 000 datasets es too_many_datasets', () => {
+  it('10 000 datasets caben, y uno más es too_many_datasets', () => {
     const { all } = world();
-    const many = Array.from({ length: 10_000 }, (_, index) =>
-      dataset('lotes_horarios', 1, [index, index], { published: day('01-01') }),
-    );
     const others = all.filter((item) => item.sequence !== 'lotes_horarios');
-    expect(rejection(() => selectResearchDatasets(SPEC, [...others, ...many]))).toBe(
-      'too_many_datasets',
-    );
+    // Los demás del ejemplo que entran en el conjunto: R2, L1, L2, Q1, Q2, Q3, H1, H2, H3 y R1.
+    const schedules = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        dataset('lotes_horarios', 1, [index, index], { published: day('01-01') }),
+      );
+    expect(
+      selectResearchDatasets(SPEC, [...others, ...schedules(10_000 - 10)]).manifests,
+    ).toHaveLength(10_000);
+    expect(
+      rejection(() => selectResearchDatasets(SPEC, [...others, ...schedules(10_001 - 10)])),
+    ).toBe('too_many_datasets');
   });
 });

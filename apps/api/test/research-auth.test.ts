@@ -128,7 +128,7 @@ describe('la credencial del motor en cada petición', () => {
   });
 
   it('cada token que no existe cuenta en el límite por dirección; en él, rate_limited también con el bueno', async () => {
-    const { attempt } = setup();
+    const { attempt, audit, research } = setup();
     for (let index = 0; index < 10; index += 1) {
       expect(await attempt(`Bearer ${UNKNOWN}`)).toEqual(UNAUTHENTICATED);
     }
@@ -138,6 +138,19 @@ describe('la credencial del motor en cada petición', () => {
       retryAfterSeconds: 900,
     });
     expect(await attempt(`Bearer ${TOKEN}`)).toMatchObject({ status: 429, code: 'rate_limited' });
+    // En el límite, un token que no existe sigue siendo unknown_credential, sin cuenta, y el bueno,
+    // rate_limited de su credencial.
+    await research.flushPendingRejections();
+    expect(
+      audit.map((event) => [
+        event.reason,
+        event.account_id,
+        'failure_count' in event ? event.failure_count : null,
+      ]),
+    ).toEqual([
+      ['unknown_credential', null, 11],
+      ['rate_limited', ACCOUNT, 1],
+    ]);
     // Otra dirección no cuenta: un token anulado no suma fallos por dirección.
     const other = setup();
     for (let index = 0; index < 12; index += 1) {
