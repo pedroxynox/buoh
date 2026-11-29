@@ -29,6 +29,13 @@ import {
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
   usernameSchema,
+  STRATEGY_LIFECYCLE_EVENTS_MAX,
+  STRATEGY_VERSIONS_MAX,
+  strategyLifecycleEventSchema,
+  strategyVersionParamsSchema,
+  strategyVersionSchema,
+  strategyVersionsSchema,
+  type StrategyDefinition,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   RESEARCH_SEARCH_REJECTIONS,
@@ -1403,5 +1410,94 @@ describe('los mensajes del motor de investigación', () => {
     ]) {
       expect(accepts(researchDatasetsSchema, broken), JSON.stringify(broken)).toBe(false);
     }
+  });
+});
+
+describe('el registro de estrategias (ADR-0022 §10)', () => {
+  // Las versiones de los vectores de StrategyDefinition, con su identificador calculado fuera de
+  // packages/contracts: la congelada y su promoción a shadow.
+  const valid = JSON.parse(
+    readFileSync(
+      new URL('../../../test-vectors/strategy-definition/v1/valid.json', import.meta.url),
+      'utf8',
+    ),
+  ) as readonly { name: string; definition: StrategyDefinition; version_id: string }[];
+  const frozen = valid.find((item) => item.name === 'multup-r100-ticks');
+  const promoted = valid.find((item) => item.name === 'multup-r100-shadow');
+  if (frozen === undefined || promoted === undefined) {
+    throw new TypeError('Faltan los vectores de la versión congelada y de su promoción.');
+  }
+  const event = (id: number, state: string, actor: string, at: string) => ({
+    event_id: `01934f3a-7b2c-7d4e-8f60-${id.toString(16).padStart(12, '0')}`,
+    state,
+    actor,
+    reason: 'synthetic_reason',
+    recorded_at_utc: at,
+    audit_event_id: `01934f3a-7b2c-7d4e-8f61-${id.toString(16).padStart(12, '0')}`,
+  });
+  const drafted = event(1, 'draft', 'research_engine', '2026-11-29T10:00:00.000Z');
+  const reviewed = event(2, 'reviewed', 'system', '2026-11-29T11:00:00.000Z');
+  const active = event(3, 'active', 'account', '2026-11-29T12:00:00.000Z');
+  const entry = (item: typeof frozen, state: ReturnType<typeof event>) => ({
+    version_id: item.version_id,
+    registered_at_utc: '2026-11-29T10:00:00.000Z',
+    definition: item.definition,
+    state,
+  });
+
+  it('StrategyLifecycleEvent: los cinco estados, los tres autores y un motivo en minúsculas', () => {
+    expect(strategyLifecycleEventSchema.safeParse(drafted).success).toBe(true);
+    for (const bad of [
+      { ...drafted, state: 'shadow' },
+      { ...drafted, actor: 'operator' },
+      { ...drafted, reason: 'Frozen' },
+      { ...drafted, reason: 'a'.repeat(65) },
+      { ...drafted, text: 'un texto' },
+      { ...drafted, audit_event_id: undefined },
+    ]) {
+      expect(strategyLifecycleEventSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('StrategyVersions: cada versión con su identidad y un estado de su modo, sin repetirse', () => {
+    const ok = {
+      versions: [entry(promoted, active), entry(frozen, reviewed)],
+      truncated: false,
+    };
+    expect(strategyVersionsSchema.parse(ok)).toEqual(ok);
+    expect(strategyVersionsSchema.safeParse({ versions: [], truncated: true }).success).toBe(true);
+    for (const versions of [
+      [{ ...entry(frozen, reviewed), version_id: promoted.version_id }],
+      [entry(frozen, active)],
+      [entry(promoted, reviewed)],
+      [entry(frozen, drafted), entry(frozen, reviewed)],
+      Array.from({ length: STRATEGY_VERSIONS_MAX + 1 }, () => entry(frozen, drafted)),
+    ]) {
+      expect(strategyVersionsSchema.safeParse({ versions, truncated: false }).success).toBe(false);
+    }
+  });
+
+  it('StrategyVersion: sus eventos, de 1 al tope, del más nuevo al más viejo y de su modo', () => {
+    const base = {
+      version_id: frozen.version_id,
+      registered_at_utc: '2026-11-29T10:00:00.000Z',
+      definition: frozen.definition,
+      truncated: false,
+    };
+    expect(
+      strategyVersionSchema.safeParse({ ...base, lifecycle: [reviewed, drafted] }).success,
+    ).toBe(true);
+    for (const lifecycle of [
+      [],
+      [drafted, reviewed],
+      [active],
+      Array.from({ length: STRATEGY_LIFECYCLE_EVENTS_MAX + 1 }, () => drafted),
+    ]) {
+      expect(strategyVersionSchema.safeParse({ ...base, lifecycle }).success).toBe(false);
+    }
+    expect(strategyVersionParamsSchema.safeParse({ id: frozen.version_id }).success).toBe(true);
+    expect(strategyVersionParamsSchema.safeParse({ id: frozen.version_id.slice(7) }).success).toBe(
+      false,
+    );
   });
 });

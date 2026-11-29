@@ -30,6 +30,7 @@ import {
   uuidV7Schema,
 } from './scalars.js';
 import { derivActiveSymbolEntrySchema } from './source-catalog.js';
+import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-definition.js';
 
 /**
  * Mensajes de la API de buoh (ADR-0019 §6; contratos de dominio, «Mensajes de la API»). Las rutas
@@ -1215,6 +1216,138 @@ export const researchSearchSummaryRegistrationSchema = z
   })
   .meta({ id: 'ResearchSearchSummaryRegistration', title: 'ResearchSearchSummaryRegistration' });
 
+// --- F2.6: el registro de estrategias (ADR-0022 §9 y §10; PR 4 de su §13) ---
+
+/** Los estados del ciclo de vida de una versión (ADR-0022 §10). */
+export const STRATEGY_LIFECYCLE_STATES = [
+  'draft',
+  'reviewed',
+  'active',
+  'paused',
+  'retired',
+] as const;
+/** Quién cambia el estado: la cuenta, el sistema (la API) o el motor de investigación. */
+export const STRATEGY_LIFECYCLE_ACTORS = ['account', 'system', 'research_engine'] as const;
+/** El tope de versiones de `GET /api/v1/estrategias`. */
+export const STRATEGY_VERSIONS_MAX = 100;
+/** El tope de eventos de `GET /api/v1/estrategias/{id}`. */
+export const STRATEGY_LIFECYCLE_EVENTS_MAX = 200;
+
+/** Los estados de una versión en `disabled`; los demás son de una en `shadow` (ADR-0022 §10). */
+const DISABLED_STATES: ReadonlySet<string> = new Set(['draft', 'reviewed', 'retired']);
+const SHADOW_STATES: ReadonlySet<string> = new Set(['active', 'paused', 'retired']);
+
+/**
+ * Un cambio de estado de una versión (ADR-0022 §10): el estado al que pasa, su autor, su motivo, un
+ * código en minúsculas, su hora UTC y su entrada de auditoría, de la misma cuenta, que lleva los
+ * objetos afectados y el texto del propietario (ADR-0019 §5).
+ */
+export const strategyLifecycleEventSchema = z
+  .strictObject({
+    event_id: uuidV7Schema,
+    state: z.enum(STRATEGY_LIFECYCLE_STATES),
+    actor: z.enum(STRATEGY_LIFECYCLE_ACTORS),
+    reason: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
+    recorded_at_utc: utcTimestampMsSchema,
+    audit_event_id: uuidV7Schema,
+  })
+  .meta({ id: 'StrategyLifecycleEvent', title: 'StrategyLifecycleEvent' });
+
+const strategyVersionIdSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
+
+/** Una versión registrada: su identidad, su hora de registro y su definición. */
+const strategyVersionShape = {
+  version_id: strategyVersionIdSchema,
+  registered_at_utc: utcTimestampMsSchema,
+  definition: strategyDefinitionSchema,
+};
+
+function checkVersion(
+  value: {
+    readonly version_id: string;
+    readonly definition: z.infer<typeof strategyDefinitionSchema>;
+  },
+  states: readonly { readonly state: string }[],
+  path: readonly (number | string)[],
+  context: z.core.$RefinementCtx,
+): void {
+  if (deriveStrategyVersionId(value.definition) !== value.version_id) {
+    context.addIssue({
+      code: 'custom',
+      message: 'version_id es la identidad de la definición.',
+      path: [...path, 'version_id'],
+    });
+  }
+  const allowed = value.definition.execution_mode === 'shadow' ? SHADOW_STATES : DISABLED_STATES;
+  if (states.some((item) => !allowed.has(item.state))) {
+    context.addIssue({
+      code: 'custom',
+      message: 'El estado no es de una versión en su modo.',
+      path: [...path],
+    });
+  }
+}
+
+/**
+ * La respuesta de `GET /api/v1/estrategias` (ADR-0022 §10): las versiones de la cuenta de la sesión,
+ * de la más nueva a la más vieja, cada una con su último estado, y `truncated` si quedaron fuera
+ * otras más viejas.
+ */
+export const strategyVersionsSchema = z
+  .strictObject({
+    versions: z
+      .array(z.strictObject({ ...strategyVersionShape, state: strategyLifecycleEventSchema }))
+      .max(STRATEGY_VERSIONS_MAX),
+    truncated: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    for (const [index, item] of value.versions.entries()) {
+      checkVersion(item, [item.state], ['versions', index], context);
+    }
+    if (new Set(value.versions.map((item) => item.version_id)).size !== value.versions.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Cada versión sale una vez.',
+        path: ['versions'],
+      });
+    }
+  })
+  .meta({ id: 'StrategyVersions', title: 'StrategyVersions' });
+
+/**
+ * La respuesta de `GET /api/v1/estrategias/{id}` (ADR-0022 §10): una versión de la cuenta de la
+ * sesión, con los eventos de su ciclo de vida, del más nuevo al más viejo, y `truncated` si quedaron
+ * fuera otros más viejos.
+ */
+export const strategyVersionSchema = z
+  .strictObject({
+    ...strategyVersionShape,
+    lifecycle: z.array(strategyLifecycleEventSchema).min(1).max(STRATEGY_LIFECYCLE_EVENTS_MAX),
+    truncated: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    checkVersion(value, value.lifecycle, [], context);
+    for (let index = 1; index < value.lifecycle.length; index += 1) {
+      const newer = value.lifecycle[index - 1];
+      const older = value.lifecycle[index];
+      if (
+        newer !== undefined &&
+        older !== undefined &&
+        newer.recorded_at_utc < older.recorded_at_utc
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Los eventos van del más nuevo al más viejo.',
+          path: ['lifecycle', index],
+        });
+      }
+    }
+  })
+  .meta({ id: 'StrategyVersion', title: 'StrategyVersion' });
+
+/** Los parámetros de ruta de `GET /api/v1/estrategias/{id}`: la identidad de la versión. */
+export const strategyVersionParamsSchema = z.strictObject({ id: strategyVersionIdSchema });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -1253,3 +1386,10 @@ export type ResearchSummaryRejection = z.infer<typeof researchSummaryRejectionSc
 export type ResearchSearchSummaryRegistration = z.infer<
   typeof researchSearchSummaryRegistrationSchema
 >;
+export type StrategyLifecycleState = (typeof STRATEGY_LIFECYCLE_STATES)[number];
+export type StrategyLifecycleActor = (typeof STRATEGY_LIFECYCLE_ACTORS)[number];
+export type StrategyLifecycleEvent = z.infer<typeof strategyLifecycleEventSchema>;
+export type StrategyVersions = z.infer<typeof strategyVersionsSchema>;
+export type StrategyVersionEntry = StrategyVersions['versions'][number];
+export type StrategyVersion = z.infer<typeof strategyVersionSchema>;
+export type StrategyVersionParams = z.infer<typeof strategyVersionParamsSchema>;

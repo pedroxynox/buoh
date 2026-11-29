@@ -117,6 +117,8 @@ describe('la tabla de rutas', () => {
       'GET /api/v2/datos/datasets',
       'GET /api/v1/datos/grafico',
       'GET /api/v2/datos/catalogo',
+      'GET /api/v1/estrategias',
+      'GET /api/v1/estrategias/:id',
       'GET /api/v1/investigacion/datasets',
       'POST /api/v1/investigacion/busquedas',
       'GET /api/v1/investigacion/busquedas/:id',
