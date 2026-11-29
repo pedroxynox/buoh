@@ -175,6 +175,21 @@ describe('el esquema runtime con la forma mal', () => {
       validation.ok ? [] : validation.errors.map((item) => item.path),
     );
   });
+
+  it('con un error de forma no da además el de una regla entre campos', () => {
+    const base = byName('multup-r100-ticks');
+    // Un carácter de control en la descripción y un stop loss que no es menor que la apuesta.
+    const input = {
+      ...base,
+      contract: { ...base.contract, stop_loss: '15' },
+      description: 'a\u0001b',
+    };
+    const parsed = strategyDefinitionSchema.safeParse(input);
+    expect(parsed.success).toBe(false);
+    expect((parsed.error?.issues ?? []).map(({ code, path }) => ({ code, path }))).toEqual([
+      { code: 'invalid_format', path: ['description'] },
+    ]);
+  });
 });
 
 describe('identidad de una versión', () => {

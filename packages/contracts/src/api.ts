@@ -1262,6 +1262,12 @@ const strategyVersionShape = {
   definition: strategyDefinitionSchema,
 };
 
+/**
+ * Las reglas de una versión corren solo sin otros errores: con la forma mal, la definición no tiene
+ * identidad, porque su JCS no admite, por ejemplo, un sustituto UTF-16 suelto, y calcularla lanza.
+ */
+const VERSION_RULES = { when: (payload: z.core.ParsePayload) => payload.issues.length === 0 };
+
 function checkVersion(
   value: {
     readonly version_id: string;
@@ -1311,7 +1317,7 @@ export const strategyVersionsSchema = z
         path: ['versions'],
       });
     }
-  })
+  }, VERSION_RULES)
   .meta({ id: 'StrategyVersions', title: 'StrategyVersions' });
 
 /**
@@ -1342,7 +1348,7 @@ export const strategyVersionSchema = z
         });
       }
     }
-  })
+  }, VERSION_RULES)
   .meta({ id: 'StrategyVersion', title: 'StrategyVersion' });
 
 /** Los parámetros de ruta de `GET /api/v1/estrategias/{id}`: la identidad de la versión. */

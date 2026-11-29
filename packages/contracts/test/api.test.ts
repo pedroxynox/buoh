@@ -1500,4 +1500,24 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
       false,
     );
   });
+
+  // Una definición con la forma mal no tiene identidad: su JCS no admite un sustituto UTF-16 suelto
+  // (RFC 8785), así que las reglas de la versión solo corren con la forma correcta.
+  it('StrategyVersions y StrategyVersion rechazan sin lanzar una definición con la forma mal', () => {
+    const definition = { ...frozen.definition, description: 'a\uD800b' };
+    const versions = [{ ...entry(frozen, reviewed), definition }];
+    const detail = {
+      version_id: frozen.version_id,
+      registered_at_utc: '2026-11-29T10:00:00.000Z',
+      definition,
+      lifecycle: [reviewed, drafted],
+      truncated: false,
+    };
+    const list = strategyVersionsSchema.safeParse({ versions, truncated: false });
+    const one = strategyVersionSchema.safeParse(detail);
+    for (const parsed of [list, one]) {
+      expect(parsed.success).toBe(false);
+      expect((parsed.error?.issues ?? []).map((issue) => issue.code)).toEqual(['invalid_format']);
+    }
+  });
 });
