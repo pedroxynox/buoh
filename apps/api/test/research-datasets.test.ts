@@ -436,6 +436,19 @@ describe('el conjunto de datasets de una búsqueda', () => {
     );
   });
 
+  it('lo mismo en las cotizaciones: una cola tardía no cubre los logs siguientes', () => {
+    const { all } = world();
+    const others = all.filter((item) => item.sequence !== 'lotes_cotizaciones');
+    const q1 = dataset('lotes_cotizaciones', 1, [0, 0], { published: day('01-01') });
+    const tail = dataset('lotes_cotizaciones', 1, [1, 1], { published: day('01-11') });
+    const log2 = dataset('lotes_cotizaciones', 2, [0, 0], {
+      published: day('01-09', '21:00:00.000'),
+    });
+    expect(rejection(() => selectResearchDatasets(SPEC, [...others, q1, tail, log2]))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
   it('unos registros que no empiezan en su log 1 no cubren el período', () => {
     const { all } = world();
     const fromLog2 = all.filter((item) => !(item.sequence === 'lotes_horarios' && item.log === 1));
