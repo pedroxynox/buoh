@@ -156,7 +156,8 @@ export interface OperationsConfig {
   /**
    * El commit del código que corre, el de `RENDER_GIT_COMMIT`, que Render pone en cada servicio, o
    * `null` sin él. Un log que la publicación detuvo sigue detenido mientras el código es el mismo
-   * (ADR-0020 §8): repetir con el mismo código no cambia nada.
+   * (ADR-0020 §8): repetir con el mismo código no cambia nada. Por lo mismo, la verificación solo
+   * repite un `failed` o un `incomplete` de otro código (precisión del PR #170 de ADR-0020 §8).
    */
   readonly codeVersion: string | null;
   /** La conexión dueña, con el esquema `public`: los de los logs van con su nombre. */

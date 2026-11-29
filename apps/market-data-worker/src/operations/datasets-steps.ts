@@ -814,6 +814,13 @@ function classifyReplay(
  *   vencido, un proceso que muere, `UNEXPECTED` o una salida sin su línea), con la misma alerta: el
  *   modo ya tiene resultado, y el paso sigue.
  *
+ * Cada fila lleva el código que la dio (`codeVersion`, de `RENDER_GIT_COMMIT`). Con un despliegue
+ * nuevo, el modo cuya última verificación es `failed` o `incomplete` de otro código vuelve a
+ * verificarse una vez, después de las publicaciones sin repetir de su grupo (precisión del PR #170
+ * de ADR-0020 §8): sin eso, un dataset de las cotizaciones o de los horarios que falla detendría
+ * los registros de búsquedas del motor de investigación hasta sustituir su publicación, que no
+ * existe.
+ *
  * Un almacén que no responde (`STORAGE_UNAVAILABLE`) o una salida 2, un error de uso o de
  * configuración (`replay_config_invalid`), no guardan nada ni cuentan: el paso falla y lo intenta en
  * la ejecución siguiente. La cuenta va en el informe del paso, como en el 6. El paso
@@ -837,7 +844,7 @@ export async function datasetVerificationStep(
     loaded = await loadState(input, logs, DATASET_VERIFICATION_STEP, verificationStateSchema, {
       attempts: null,
     });
-    target = await input.database.nextPublicationToVerify();
+    target = await input.database.nextPublicationToVerify(input.config.codeVersion);
   } catch (error) {
     return { log: null, report: { reason: failureReason(error) }, status: 'failed', store: true };
   }
@@ -854,7 +861,12 @@ export async function datasetVerificationStep(
   }
   const verified = target;
   let { attempts } = loaded;
+  // La cuenta de otra publicación sigue en el estado si esta no deja la suya: una publicación nueva
+  // puede ir antes que una que se repite (o que una de las historias), y las ejecuciones «seguidas»
+  // son las que intentan esa publicación.
+  let carried: VerificationState['attempts'] = null;
   if (attempts !== null && attempts.publication_id !== verified.publication_id) {
+    carried = attempts;
     attempts = null;
   }
   const results: Report[] = [];
@@ -885,6 +897,7 @@ export async function datasetVerificationStep(
       status: 'failed' | 'incomplete' | 'passed';
     }) =>
       input.database.appendDatasetVerification({
+        code_version: input.config.codeVersion,
         dataset_id: verified.dataset_id,
         mode,
         publication_id: verified.publication_id,
@@ -973,7 +986,7 @@ export async function datasetVerificationStep(
       publication_id: verified.publication_id,
       ...(reason === null ? {} : { reason }),
       results,
-      state: { attempts },
+      state: { attempts: attempts ?? carried },
     },
     status: reason === null ? 'completed' : 'failed',
     store: true,

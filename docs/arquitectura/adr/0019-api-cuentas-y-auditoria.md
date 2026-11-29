@@ -276,6 +276,7 @@ El propietario entra con su nombre de usuario, su contraseña de buoh y un códi
   - `readPublishedDatasets` conoce el `DatasetManifestCore` 1.1.0 de los lotes, cuyo período de velas y sus conteos de velas, horarios, ofertas y cotizaciones da la API en `batch`, y los tipos de incidencia de los lotes, `contract_rejected`, `candle_repeated` y `candle_missing`, y desde el PR 6b de ADR-0021, `tick_gap` (`DataQualityIncidentType`). Antes, una incidencia de esos tipos hacía `internal` toda la lista (relevos de los PR #139 y #141).
   - Una secuencia sin el formato de `dataset_log_ranges.sequence` es `DatasetIntegrityError`, o `DataEventIntegrityError` en una publicación.
   - La web pide las dos listas como antes, al abrir la página, y muestra una tabla por secuencia ([concepto de interfaz](../../diseno/concepto-de-interfaz.md) §12 y §14).
+- (Precisión del PR #170 de [ADR-0020](0020-datasets-vivos.md) §8.) De cada modo de la verificación de un dataset, la API lee la última fila de `dataset_verifications`, en la sección Datos y en las rutas del motor de investigación. Con un código nuevo, `buoh-operaciones` vuelve a verificar un `failed` o un `incomplete`, y un `passed` posterior deja el dataset verificado; un `failed` posterior a un `passed` lo deja sin verificar. El código de la API no cambia, y su prueba de integración de las búsquedas lo comprueba en los dos sentidos.
 
 ### 9. La web servida por la API
 

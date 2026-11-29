@@ -61,6 +61,7 @@ describe('las migraciones de buoh_datasets (ADR-0020 §5)', () => {
     expect((await loadMigrations(DATASETS_MIGRATIONS)).map((m) => m.name)).toEqual([
       '0001_datasets.sql',
       '0002_secuencias.sql',
+      '0003_codigo_de_la_verificacion.sql',
     ]);
     expect((await loadMigrations()).map((m) => m.name)).not.toContain('0001_datasets.sql');
     expect(DATASETS_MIGRATIONS.directory.pathname).toMatch(/\/migrations-datasets\/$/u);
@@ -70,8 +71,8 @@ describe('las migraciones de buoh_datasets (ADR-0020 §5)', () => {
     const { pool, queries } = fakeClient();
     const result = await migrateDatasets(pool, { ownerRole: 'buoh_dueno' });
     expect(result).toEqual({
-      applied: ['0001_datasets.sql', '0002_secuencias.sql'],
-      current: ['0001_datasets.sql', '0002_secuencias.sql'],
+      applied: ['0001_datasets.sql', '0002_secuencias.sql', '0003_codigo_de_la_verificacion.sql'],
+      current: ['0001_datasets.sql', '0002_secuencias.sql', '0003_codigo_de_la_verificacion.sql'],
     });
     const sent = normalized(queries);
     expect(sent.slice(0, 5)).toEqual([

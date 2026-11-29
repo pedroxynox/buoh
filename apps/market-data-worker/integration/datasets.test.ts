@@ -185,8 +185,8 @@ afterAll(async () => {
 describe('las migraciones de buoh_datasets (ADR-0020 §5)', () => {
   it('crean el esquema y sus tablas, de buoh_dueno, y una segunda vez no aplican nada', async () => {
     expect(firstMigration).toEqual({
-      applied: ['0001_datasets.sql', '0002_secuencias.sql'],
-      current: ['0001_datasets.sql', '0002_secuencias.sql'],
+      applied: ['0001_datasets.sql', '0002_secuencias.sql', '0003_codigo_de_la_verificacion.sql'],
+      current: ['0001_datasets.sql', '0002_secuencias.sql', '0003_codigo_de_la_verificacion.sql'],
     });
     const { rows } = await ready(admin).query<{ owner: string; table_name: string }>(
       `SELECT tablename AS table_name, tableowner AS owner FROM pg_tables
@@ -202,7 +202,7 @@ describe('las migraciones de buoh_datasets (ADR-0020 §5)', () => {
     expect(schema.rows[0]?.owner).toBe(POSTGRES_ROLES.owner);
     expect(await migrateDatasets(ready(renderPool), { ownerRole: POSTGRES_ROLES.owner })).toEqual({
       applied: [],
-      current: ['0001_datasets.sql', '0002_secuencias.sql'],
+      current: ['0001_datasets.sql', '0002_secuencias.sql', '0003_codigo_de_la_verificacion.sql'],
     });
   });
 
@@ -623,6 +623,26 @@ describe('las migraciones de buoh_datasets (ADR-0020 §5)', () => {
     expect(await insert('failed', '1', "'OBJECT_INTEGRITY'", 'NULL')).toBe('23503');
     expect(await insert('incomplete', 'NULL', 'NULL', 'NULL')).toBe('23503');
     expect(await insert('incomplete', '1', "'UNEXPECTED'", 'NULL')).toBe('23503');
+  });
+
+  it('el código de una verificación es un commit en hexadecimal, o ninguno (0003; precisión del PR #170 de ADR-0020 §8)', async () => {
+    const insert = (code: string) =>
+      sqlState(
+        ready(admin),
+        `INSERT INTO ${DATASETS_SCHEMA}.dataset_verifications
+           (verification_id, dataset_id, publication_id, mode, status, exit_code, error_code,
+            report_jcs, run_id, verified_at_utc, code_version)
+         VALUES (gen_random_uuid(), 'sha256:${'0'.repeat(64)}', gen_random_uuid(), 'recompute',
+                 'failed', 1, 'OBJECT_INTEGRITY', NULL, gen_random_uuid(),
+                 '2026-11-14T00:00:00.000Z', ${code})`,
+      );
+    for (const bad of ["'ABCDEF1'", "'abc123'", `'${'a'.repeat(65)}'`, "''"]) {
+      expect(await insert(bad), bad).toBe('23514');
+    }
+    // Válidos, solo les falta su dataset y su publicación.
+    for (const good of ["'abc1234'", `'${'f'.repeat(64)}'`, 'NULL']) {
+      expect(await insert(good), good).toBe('23503');
+    }
   });
 
   it('ninguna tabla se puede vaciar, tampoco con un superusuario', async () => {
