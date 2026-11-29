@@ -4703,6 +4703,7 @@ describe('los pasos 6 y 7: casos que deciden (ADR-0020 §8)', () => {
   });
 
   it('la cuenta de la verificación es por publicación y por modo', async () => {
+    // El estado guarda una sola cuenta: la de otra publicación que deja la suya la sustituye.
     for (const previous of [
       { count: 2, mode: 'verify-only', publication_id: PUBLICATION },
       { count: 2, mode: 'recompute', publication_id: PUBLICATION_2 },
@@ -4722,7 +4723,7 @@ describe('los pasos 6 y 7: casos que deciden (ADR-0020 §8)', () => {
     }
   });
 
-  it('una publicación nueva que va antes no borra la cuenta de la que se repite: sus ejecuciones seguidas son las que la intentan', async () => {
+  it('otra publicación que se verifica entre medias y deja su resultado no borra la cuenta de la primera: sus ejecuciones seguidas son las que la intentan', async () => {
     const db = datasetsDatabase({
       publications: [
         { dataset_id: DATASET_2, publication_id: PUBLICATION_2 },
