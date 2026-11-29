@@ -19,6 +19,8 @@ import {
   researchSearchRegistrationSchema,
   researchSearchSchema,
   researchSearchSpecSchema,
+  researchSearchSummaryRegistrationSchema,
+  researchSearchSummarySchema,
   sessionInfoSchema,
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
@@ -26,6 +28,7 @@ import {
   type PreferencesRequest,
   type ResearchSearchParams,
   type ResearchSearchSpec,
+  type ResearchSearchSummary,
   type LinkSecretRequest,
   type LinkUseRequest,
   type SessionLoginRequest,
@@ -56,6 +59,7 @@ import { ApiRequestError, CSRF_REJECTED_FAILURE, NOT_READY_FAILURE } from './err
 import type { Readiness } from './readiness.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
 import type { ResearchService } from './research/service.js';
+import { ResearchSummaryRejectedError } from './research/summaries.js';
 
 /**
  * Lo que devuelve el manejador de una ruta: el estado, el cuerpo, que validará su esquema, y una
@@ -373,6 +377,34 @@ const INVESTIGACION_BUSQUEDA = {
   },
 } as const satisfies ApiRouteSpec;
 
+const INVESTIGACION_RESUMEN = {
+  method: 'POST',
+  url: '/api/v1/investigacion/busquedas/:id/resumen',
+  operationId: 'postInvestigacionResumen',
+  summary:
+    'Registra el resumen de una búsqueda de la cuenta de la credencial, después de comprobar sus listas en buoh-investigacion; el mismo resumen devuelve el ya registrado (ADR-0023 §6).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  params: researchSearchParamsSchema,
+  body: researchSearchSummarySchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: {
+    200: researchSearchSummaryRegistrationSchema,
+    201: researchSearchSummaryRegistrationSchema,
+  },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el resumen no es un ResearchSearchSummary válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'El resumen no es el de su búsqueda, la búsqueda ya tiene otro, o sus listas no están en buoh-investigacion como dice, con su motivo (summary_rejected).',
+    429: RESEARCH_RATE_LIMITED,
+    503: 'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 const R2_NOT_READY =
   'Faltan las migraciones de la API, la credencial de lectura de los datos o el token api de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).';
 
@@ -423,6 +455,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_DATASETS,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
+  INVESTIGACION_RESUMEN,
 ];
 
 /**
@@ -837,6 +870,34 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: search };
+      },
+    },
+    {
+      ...INVESTIGACION_RESUMEN,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        const { id } = request.params as ResearchSearchParams;
+        try {
+          const result = await research().summarize({
+            principal: researchPrincipal(request),
+            searchId: id,
+            summary: request.body as ResearchSearchSummary,
+            requestId: request.id,
+          });
+          if (result === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: result.created ? 201 : 200, body: result.registration };
+        } catch (error) {
+          if (error instanceof ResearchSummaryRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'summary_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
       },
     },
   ];

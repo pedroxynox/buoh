@@ -337,3 +337,61 @@ describe('S3ObjectStore con una señal por lectura (ADR-0019 §8)', () => {
     ).rejects.toMatchObject({ name: 'ObjectReadError', reason: 'too_large' });
   });
 });
+
+describe('S3ObjectStore.head: solo la cabecera de un objeto (PR 3c de ADR-0023 §14)', () => {
+  const KEY = `temporal/${'a'.repeat(64)}`;
+
+  it('da el tamaño con un solo HeadObject bajo el prefijo, sin pedir el cuerpo', async () => {
+    const { client, sent } = fakeClient(() => ({ ContentLength: 1234 }));
+    const store = new S3ObjectStore(client, 'buoh-investigacion', 'pruebas/');
+    expect(await store.head(KEY)).toBe(1234);
+    expect(sent).toEqual([{ key: `pruebas/${KEY}`, type: HeadObjectCommand.name }]);
+  });
+
+  it('un objeto que no existe es null, y cualquier otro fallo rechaza con su error', async () => {
+    const missing = fakeClient(() => {
+      throw notFound();
+    });
+    expect(await new S3ObjectStore(missing.client, 'b').head(KEY)).toBeNull();
+    const { store } = storeAnswering(() => errorResponse(403, 'AccessDenied'));
+    await expect(store.head(KEY)).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof S3ServiceException &&
+        error.$metadata.httpStatusCode === 403 &&
+        error.name === 'AccessDenied',
+    );
+  });
+
+  it('con readSignal, la petición lleva una señal nueva; cortada o ya abortada, rechaza con su motivo', async () => {
+    const received: unknown[] = [];
+    const client = {
+      send: (_command: unknown, options?: { abortSignal?: unknown }) => {
+        received.push(options?.abortSignal);
+        return Promise.resolve({ ContentLength: 3 });
+      },
+    };
+    const made: AbortSignal[] = [];
+    const store = new S3ObjectStore(client as never, 'b', '', {
+      readSignal: () => {
+        const { signal } = new AbortController();
+        made.push(signal);
+        return signal;
+      },
+    });
+    expect(await store.head(KEY)).toBe(3);
+    expect(received).toEqual([made[0]]);
+
+    const timeout = () => Object.assign(new Error('plazo sintético'), { name: 'TimeoutError' });
+    const controller = new AbortController();
+    const cut = fakeClient(() => {
+      controller.abort(timeout());
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+    });
+    const aborting = new S3ObjectStore(cut.client, 'b', '', {
+      readSignal: () => controller.signal,
+    });
+    await expect(aborting.head(KEY)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(aborting.head(KEY)).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(cut.sent).toHaveLength(1);
+  });
+});

@@ -242,6 +242,34 @@ export class S3ObjectStore implements ObjectStore {
     }
   }
 
+  /**
+   * El tamaño en bytes del objeto de la clave, solo con `HeadObject`, sin leer su cuerpo, o `null` si
+   * no existe. La usa la API para comprobar que existen las partes de una lista de
+   * `buoh-investigacion` (ADR-0023 §6). Con `readSignal`, la petición lleva una señal nueva, y si se
+   * aborta rechaza con su motivo.
+   */
+  async head(key: string): Promise<number | null> {
+    const signal = this.#readSignal?.();
+    try {
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
+      const head = await this.#client.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: this.keyPrefix + key }),
+        signal === undefined ? undefined : { abortSignal: signal },
+      );
+      return head.ContentLength ?? 0;
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return null;
+      }
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
+      throw error;
+    }
+  }
+
   destroy(): void {
     this.#client.destroy();
   }

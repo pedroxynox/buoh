@@ -71,6 +71,10 @@ import { derivActiveSymbolEntrySchema } from './source-catalog.js';
  * - `search_rejected`: los datasets publicados y verificados no dan la serie de una búsqueda, con
  *   su motivo (`RESEARCH_SEARCH_REJECTIONS`);
  * - `limit_reached`: la cuenta de la credencial ya registró sus 20 búsquedas del día UTC.
+ *
+ * El del resumen de una búsqueda (ADR-0023 §6; PR 3c de su §14):
+ * - `summary_rejected`: el resumen no es el de su búsqueda, la búsqueda ya tiene otro, o sus listas
+ *   no están en `buoh-investigacion` como dice, con su motivo (`RESEARCH_SUMMARY_REJECTIONS`).
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -89,6 +93,7 @@ export const API_ERROR_CODES = [
   'storage_unavailable',
   'search_rejected',
   'limit_reached',
+  'summary_rejected',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -175,9 +180,40 @@ const searchRejectedErrorSchema = z.strictObject({
 });
 
 /**
+ * Por qué la API no registra el resumen de una búsqueda (ADR-0023 §6 y §7):
+ * - `already_summarized`: la búsqueda ya tiene otro resumen; cada una tiene uno solo;
+ * - `list_invalid`: el manifiesto de una lista pasa de 1 MiB, su SHA-256 no es su nombre, o no es un
+ *   `ResearchCandidateList` válido en JCS;
+ * - `list_mismatch`: el manifiesto de una lista es de otra búsqueda, de otra serie o tiene otro
+ *   número de filas que el resumen;
+ * - `list_missing`: el manifiesto de una lista no está en el prefijo que dice el resumen;
+ * - `part_missing`: una parte de una lista no está en ese prefijo, o tiene otro tamaño que el de su
+ *   manifiesto;
+ * - `summary_mismatch`: el resumen es de otra búsqueda, no tiene sus series en su orden o es de otra
+ *   versión del motor (`researchSummaryMismatches`).
+ */
+export const RESEARCH_SUMMARY_REJECTIONS = [
+  'already_summarized',
+  'list_invalid',
+  'list_mismatch',
+  'list_missing',
+  'part_missing',
+  'summary_mismatch',
+] as const;
+
+export const researchSummaryRejectionSchema = z.enum(RESEARCH_SUMMARY_REJECTIONS);
+
+/** La API no registra el resumen de la búsqueda, con su motivo (ADR-0023 §6). */
+const summaryRejectedErrorSchema = z.strictObject({
+  code: z.literal('summary_rejected'),
+  request_id: requestIdSchema,
+  reason: researchSummaryRejectionSchema,
+});
+
+/**
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
  * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
- * `password_rejected` y `search_rejected`, su motivo.
+ * `password_rejected`, `search_rejected` y `summary_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -186,6 +222,7 @@ export const apiErrorSchema = z
       rateLimitedErrorSchema,
       passwordRejectedErrorSchema,
       searchRejectedErrorSchema,
+      summaryRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });
@@ -1163,6 +1200,20 @@ export const researchSearchSchema = z
 /** Los parámetros de ruta de `GET /api/v1/investigacion/busquedas/{id}`: la identidad de la búsqueda. */
 export const researchSearchParamsSchema = z.strictObject({ id: researchIdSchema });
 
+/**
+ * La respuesta de `POST /api/v1/investigacion/busquedas/{id}/resumen` (ADR-0023 §6; PR 3c de su
+ * §14), cuyo cuerpo es un `ResearchSearchSummary`: la búsqueda, la identidad de su resumen
+ * (`sha256:` y `researchDocumentSha256`, la de su objeto en la auditoría) y la hora en que la API lo
+ * registró. 201 la primera vez; 200, con lo mismo, si ya tenía ese resumen.
+ */
+export const researchSearchSummaryRegistrationSchema = z
+  .strictObject({
+    search_id: researchIdSchema,
+    summary_id: researchIdSchema,
+    summarized_at_utc: utcTimestampMsSchema,
+  })
+  .meta({ id: 'ResearchSearchSummaryRegistration', title: 'ResearchSearchSummaryRegistration' });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -1197,3 +1248,7 @@ export type ResearchDatasetManifest = z.infer<typeof researchDatasetManifestSche
 export type ResearchSearchRegistration = z.infer<typeof researchSearchRegistrationSchema>;
 export type ResearchSearch = z.infer<typeof researchSearchSchema>;
 export type ResearchSearchParams = z.infer<typeof researchSearchParamsSchema>;
+export type ResearchSummaryRejection = z.infer<typeof researchSummaryRejectionSchema>;
+export type ResearchSearchSummaryRegistration = z.infer<
+  typeof researchSearchSummaryRegistrationSchema
+>;

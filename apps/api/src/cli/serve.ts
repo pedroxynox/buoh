@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { createS3Client } from '@buoh/market-data-worker/lectura';
+import { createS3Client, S3ObjectStore } from '@buoh/market-data-worker/lectura';
 
 import { createAccountService } from '../accounts/links.js';
 import { createRateLimiter } from '../accounts/limits.js';
@@ -13,7 +13,7 @@ import { buildApp } from '../app.js';
 import { loadCommonPasswords } from '../auth/common-passwords.js';
 import { createPasswordHasher } from '../auth/password-hash.js';
 import { ApiConfigError, loadApiConfig } from '../config.js';
-import { createMarketDataReader, storageObjects } from '../data/market.js';
+import { createMarketDataReader, STORAGE_READ_TIMEOUT_MS, storageObjects } from '../data/market.js';
 import { createDataReader } from '../data/reader.js';
 import { createUuidV7Generator } from '../ids.js';
 import { errorName, jsonLines } from '../log.js';
@@ -126,6 +126,18 @@ if (config !== undefined) {
         });
   // Las rutas del motor de investigación (ADR-0023 §5): la credencial con el pool de la API, y la
   // lista de datasets con el de lectura. Sin BUOH_API_MOTOR_IPS, en production ningún token vale.
+  // Las listas de los resúmenes, de buoh-investigacion con el token api-investigacion (ADR-0023 §7):
+  // sin él, el resumen responde not_ready. Cada lectura tiene el plazo de las de la captura.
+  const researchS3 =
+    config.researchStorage === null
+      ? null
+      : createS3Client(config.researchStorage, STORAGE_TIMEOUTS);
+  const researchObjects =
+    researchS3 === null || config.researchStorage === null
+      ? null
+      : new S3ObjectStore(researchS3, config.researchStorage.bucket, '', {
+          readSignal: () => AbortSignal.timeout(STORAGE_READ_TIMEOUT_MS),
+        });
   const research = createResearchService({
     pool,
     reader: readerPool,
@@ -137,6 +149,7 @@ if (config !== undefined) {
     newId,
     limiter,
     rejections: createResearchRejectionBuffer(),
+    objects: researchObjects,
   });
   // La exportación `out-api` de la web, junto a la API en el repositorio; `apps/web/out-api` desde
   // `apps/api/dist/cli/`. Sin ella, la API sirve solo JSON (el despliegue la compila, ADR-0019 §10).
@@ -166,6 +179,7 @@ if (config !== undefined) {
     await research.flushPendingRejections().catch(() => undefined);
     await Promise.all([pool.end(), readerPool?.end()]);
     s3?.destroy();
+    researchS3?.destroy();
   });
   readiness.start();
   try {

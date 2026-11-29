@@ -5,12 +5,16 @@ import {
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   researchDatasetSetSchema,
+  researchDocumentSha256,
   researchSearchSchema,
+  researchSummaryMismatches,
   type DeploymentEnvironment,
   type ResearchDatasets,
   type ResearchSearch,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
+  type ResearchSearchSummary,
+  type ResearchSearchSummaryRegistration,
 } from '@buoh/contracts';
 import { z } from 'zod';
 import type { Pool } from 'pg';
@@ -36,13 +40,21 @@ import {
   countResearchSearchesSince,
   findResearchCredentialByDigest,
   findResearchSearch,
+  findResearchSearchSummary,
   insertResearchCredential,
   insertResearchCredentialRevocation,
   insertResearchDatasetSet,
   insertResearchSearch,
+  insertResearchSearchSummary,
   lockAccountResearch,
   type ResearchSearchRow,
+  type ResearchSummaryRow,
 } from './store.js';
+import {
+  checkSummaryLists,
+  ResearchSummaryRejectedError,
+  type ResearchObjects,
+} from './summaries.js';
 import { bearerToken, newResearchToken, researchTokenDigest } from './token.js';
 
 /** Como mucho 60 peticiones por minuto de cada credencial (ADR-0023 §5). */
@@ -110,6 +122,23 @@ export interface ResearchService {
     readonly principal: ResearchPrincipal;
     readonly searchId: string;
   }): Promise<ResearchSearch | null>;
+  /**
+   * Registra el resumen de una búsqueda de la cuenta (ADR-0023 §6), con su entrada
+   * `research_search_summarized`, después de comprobar que es el de su búsqueda y sus listas en
+   * `buoh-investigacion` (`checkSummaryLists`); o devuelve el ya registrado, si es el mismo, sin
+   * otra entrada. `null` si la cuenta no tiene la búsqueda. Lanza `ResearchSummaryRejectedError`
+   * (`already_summarized` si tiene otro), `ApiRequestError` con `not_ready` sin el token
+   * `api-investigacion`, o `StorageUnavailableError` si R2 no responde.
+   */
+  summarize(input: {
+    readonly principal: ResearchPrincipal;
+    readonly searchId: string;
+    readonly summary: ResearchSearchSummary;
+    readonly requestId: string;
+  }): Promise<{
+    readonly created: boolean;
+    readonly registration: ResearchSearchSummaryRegistration;
+  } | null>;
   /** Escribe las ventanas de rechazos pendientes, al parar la API. */
   flushPendingRejections(): Promise<void>;
 }
@@ -128,6 +157,11 @@ export interface ResearchServiceDeps {
   readonly newId: () => string;
   readonly limiter: RateLimiter;
   readonly rejections: ResearchRejectionBuffer;
+  /**
+   * `buoh-investigacion`, con el token `api-investigacion` (ADR-0023 §7), o `null` sin él: entonces
+   * el resumen responde `not_ready`.
+   */
+  readonly objects: ResearchObjects | null;
 }
 
 /** Los manifiestos que guarda una búsqueda, como los devuelve la API. */
@@ -183,6 +217,25 @@ function registrationOf(search: ResearchSearch): ResearchSearchRegistration {
     dataset_set_id: search.dataset_set_id,
     dataset_set: search.dataset_set,
     datasets: search.datasets,
+  };
+}
+
+/**
+ * El resumen ya registrado de la búsqueda: el mismo devuelve su registro, y otro es
+ * `already_summarized`, porque cada búsqueda tiene uno solo.
+ */
+function sameSummary(
+  row: ResearchSummaryRow,
+  searchId: string,
+  summaryJcs: string,
+): ResearchSearchSummaryRegistration {
+  if (row.summaryJcs !== summaryJcs) {
+    throw new ResearchSummaryRejectedError('already_summarized');
+  }
+  return {
+    search_id: searchId,
+    summary_id: row.summaryId,
+    summarized_at_utc: row.summarizedAtUtc,
   };
 }
 
@@ -527,6 +580,64 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
     async search({ principal, searchId }) {
       const row = await findResearchSearch(deps.pool, principal.accountId, searchId);
       return row === null ? null : searchOf(row);
+    },
+
+    async summarize({ principal, searchId, summary, requestId }) {
+      const row = await findResearchSearch(deps.pool, principal.accountId, searchId);
+      if (row === null) {
+        return null;
+      }
+      const summaryJcs = canonicalJson(summary);
+      const summaryId = `sha256:${researchDocumentSha256(summary)}`;
+      const existing = await findResearchSearchSummary(deps.pool, principal.accountId, searchId);
+      if (existing !== null) {
+        return { created: false, registration: sameSummary(existing, searchId, summaryJcs) };
+      }
+      if (researchSummaryMismatches(searchOf(row).spec, summary).length > 0) {
+        throw new ResearchSummaryRejectedError('summary_mismatch');
+      }
+      if (deps.objects === null) {
+        throw new ApiRequestError(NOT_READY_FAILURE);
+      }
+      await checkSummaryLists(summary, deps.objects);
+      return withTransaction(deps.pool, async (client) => {
+        await lockAccountResearch(client, principal.accountId);
+        const raced = await findResearchSearchSummary(client, principal.accountId, searchId);
+        if (raced !== null) {
+          return { created: false, registration: sameSummary(raced, searchId, summaryJcs) };
+        }
+        const nowUtc = iso(deps.clock());
+        await insertResearchSearchSummary(client, {
+          accountId: principal.accountId,
+          searchId,
+          credentialId: principal.credentialId,
+          summaryId,
+          summaryJcs,
+          summarizedAtUtc: nowUtc,
+        });
+        await insertAuditEvent(
+          client,
+          event(
+            {
+              account_id: principal.accountId,
+              actor: 'research_engine',
+              action: 'research_search_summarized',
+              reason: summary.outcome,
+              objects: auditObjects(
+                { kind: 'account', id: principal.accountId },
+                { kind: 'research_search', id: searchId },
+                { kind: 'research_search_summary', id: summaryId },
+              ),
+              request_id: requestId,
+            },
+            nowUtc,
+          ),
+        );
+        return {
+          created: true,
+          registration: { search_id: searchId, summary_id: summaryId, summarized_at_utc: nowUtc },
+        };
+      });
     },
 
     async flushPendingRejections() {

@@ -1099,6 +1099,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
           '0003_sesiones.sql',
           '0004_preferencias.sql',
           '0005_investigacion.sql',
+          '0006_resumenes.sql',
         ],
         failures: [],
         passwords_set: [API_ROLE],
@@ -1127,6 +1128,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
         'research_credential_revocations',
         'research_credentials',
         'research_dataset_sets',
+        'research_search_summaries',
         'research_searches',
         'session_activity',
         'session_closures',
@@ -1205,7 +1207,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(await asApi(text), text).toBe('42501');
     }
     // En cada tabla de la API, también las de las cuentas (migración 0002) y las del motor de
-    // investigación (0005), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
+    // investigación (0005 y 0006), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
     // modifica, borra ni cambia la tabla; y buoh_lectura, con buoh_salud y buoh_agente, no la lee.
     const { rows: tables } = await ready(admin).query<{ name: string; first_column: string }>(
       `SELECT c.relname AS name, a.attname AS first_column
@@ -1215,7 +1217,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
         WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.relname`,
       [API_ROLE],
     );
-    expect(tables).toHaveLength(16);
+    expect(tables).toHaveLength(17);
     for (const { name, first_column: column } of tables) {
       const table = `buoh_api.${name}`;
       expect(await asApi(`SELECT count(*) FROM ${table}`), table).toBeNull();

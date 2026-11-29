@@ -38,6 +38,18 @@ const STORAGE_REGION_VARIABLE = 'BUOH_API_S3_REGION';
 const BUCKET_PATTERN = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u;
 
 /**
+ * Las claves del token `api-investigacion` de R2, de solo lectura sobre `buoh-investigacion` (ADR-0023
+ * §7), que el propietario pega en `buoh-api` (`sync: false`). El endpoint y la región son los del
+ * token `api`: los dos buckets son de la misma cuenta de R2.
+ */
+const RESEARCH_STORAGE_VARIABLES = {
+  accessKeyId: 'BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID',
+  secretAccessKey: 'BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY',
+} as const;
+/** El bucket del motor de investigación (ADR-0023 §7). */
+export const RESEARCH_BUCKET = 'buoh-investigacion';
+
+/**
  * Las direcciones del VPS del motor de investigación (ADR-0023 §5), su IPv4 y su IPv6, separadas por
  * comas, que el propietario pega en `buoh-api` (`sync: false`).
  */
@@ -102,6 +114,12 @@ export interface ApiConfig {
    * motor vale; en `development` y `test`, vale desde cualquier dirección.
    */
   readonly researchAddresses: readonly string[] | null;
+  /**
+   * El bucket del motor de investigación, con el token `api-investigacion` de R2 (ADR-0023 §7), o
+   * `null` sin sus claves: entonces el resumen de una búsqueda responde 503 `not_ready`, y lo demás de
+   * la API no cambia. Necesita el token `api`, del que toma el endpoint y la región.
+   */
+  readonly researchStorage: StorageConfig | null;
 }
 
 /** El token `api` de R2 y dónde leer (ADR-0019 §8 y §10). */
@@ -190,6 +208,42 @@ function loadStorage(
 }
 
 /**
+ * El token `api-investigacion` de `env`: `null` si no hay ninguna de sus dos variables. Con alguna,
+ * tienen que estar las dos, no vacías, y el token `api` (`storage`), del que toma el endpoint y la
+ * región; si no, suma a `rejected` las dos.
+ */
+function loadResearchStorage(
+  env: Readonly<Record<string, string | undefined>>,
+  storage: StorageConfig | null,
+  rejected: Set<string>,
+): StorageConfig | null {
+  const accessKeyId = env[RESEARCH_STORAGE_VARIABLES.accessKeyId];
+  const secretAccessKey = env[RESEARCH_STORAGE_VARIABLES.secretAccessKey];
+  if (accessKeyId === undefined && secretAccessKey === undefined) {
+    return null;
+  }
+  if (
+    storage === null ||
+    accessKeyId === undefined ||
+    accessKeyId === '' ||
+    secretAccessKey === undefined ||
+    secretAccessKey === ''
+  ) {
+    for (const name of Object.values(RESEARCH_STORAGE_VARIABLES)) {
+      rejected.add(name);
+    }
+    return null;
+  }
+  return {
+    endpoint: storage.endpoint,
+    accessKeyId,
+    secretAccessKey,
+    bucket: RESEARCH_BUCKET,
+    region: storage.region,
+  };
+}
+
+/**
  * Las direcciones de `BUOH_API_MOTOR_IPS`: `null` sin la variable. Con ella, de 1 a 8 direcciones IP,
  * IPv4 o IPv6, separadas por comas, con espacios alrededor o sin ellos y sin repetir; si no, suma la
  * variable a `rejected`.
@@ -225,7 +279,10 @@ function loadResearchAddresses(
  * opcional, pero no puede estar vacía. El token `api` de R2 (`BUOH_API_S3_ENDPOINT`,
  * `BUOH_API_S3_ACCESS_KEY_ID` y `BUOH_API_S3_SECRET_ACCESS_KEY`) también es opcional, pero va entero,
  * con `BUOH_API_S3_BUCKET` y `BUOH_API_S3_REGION` (`loadStorage`). `BUOH_API_MOTOR_IPS`, las
- * direcciones del VPS del motor, también es opcional (`loadResearchAddresses`).
+ * direcciones del VPS del motor, también es opcional (`loadResearchAddresses`), como el token
+ * `api-investigacion` (`BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID` y
+ * `BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY`), que va entero y con el token `api`
+ * (`loadResearchStorage`).
  *
  * Una variable inválida o ausente lanza `ApiConfigError` con los nombres de todas las rechazadas,
  * ordenados, nunca sus valores.
@@ -285,6 +342,7 @@ export function loadApiConfig(env: Readonly<Record<string, string | undefined>>)
   }
   const storage = loadStorage(env, production, rejected);
   const researchAddresses = loadResearchAddresses(env, rejected);
+  const researchStorage = loadResearchStorage(env, storage, rejected);
 
   const { passwordPepper, totpKey, tokenKey } = keys;
   if (
@@ -312,5 +370,6 @@ export function loadApiConfig(env: Readonly<Record<string, string | undefined>>)
         : { ...postgres, password: readerPassword, user: API_READER_POSTGRES_USER },
     storage,
     researchAddresses,
+    researchStorage,
   };
 }

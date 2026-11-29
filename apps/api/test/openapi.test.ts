@@ -164,6 +164,20 @@ describe('buildOpenApiDocument', () => {
       '500',
       '503',
     ]);
+    expect(statuses('/api/v1/investigacion/busquedas/{id}/resumen', 'post')).toEqual([
+      '200',
+      '201',
+      '400',
+      '401',
+      '403',
+      '404',
+      '413',
+      '415',
+      '422',
+      '429',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/enlace', 'post')).toEqual([
       '200',
       '400',
@@ -209,6 +223,8 @@ describe('buildOpenApiDocument', () => {
       'ResearchSearch',
       'ResearchSearchRegistration',
       'ResearchSearchSpec',
+      'ResearchSearchSummary',
+      'ResearchSearchSummaryRegistration',
       'SessionInfo',
       'SessionLoginRequest',
       'SessionsClosedResult',
@@ -235,6 +251,10 @@ describe('buildOpenApiDocument', () => {
       }),
     ).toBe(true);
     expect(error({ error: { code: 'search_rejected', request_id: requestId } })).toBe(false);
+    expect(
+      error({ error: { code: 'summary_rejected', request_id: requestId, reason: 'list_missing' } }),
+    ).toBe(true);
+    expect(error({ error: { code: 'summary_rejected', request_id: requestId } })).toBe(false);
     expect(error({ error: { code: 'limit_reached', request_id: requestId } })).toBe(true);
     const use = validatorFor('LinkUseRequest');
     expect(use({ token: 'A'.repeat(43), password: 'x', code: '123456' })).toBe(true);

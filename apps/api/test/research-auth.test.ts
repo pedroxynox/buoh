@@ -67,6 +67,7 @@ function setup(
     newId: () => `01900000-0000-7000-8000-${(id++).toString(16).padStart(12, '0')}`,
     limiter: createRateLimiter(),
     rejections: createResearchRejectionBuffer(),
+    objects: null,
   });
   const advance = (ms: number) => {
     now += ms;
