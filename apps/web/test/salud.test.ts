@@ -1018,7 +1018,7 @@ describe('la marca «Datos ficticios» en la web servida por la API (concepto de
     ['/mercados/', false],
     ['/datos', false],
     ['/datos/', false],
-    ['/laboratorio/', true],
+    ['/laboratorio/', false],
     ['/senales/', true],
     ['/guia/', true],
     ['/_not-found', true],

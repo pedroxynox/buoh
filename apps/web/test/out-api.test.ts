@@ -85,7 +85,7 @@ describe('variante servida por la API (out-api)', () => {
 
   it('la marca de datos ficticios va solo en las secciones que siguen con datos ficticios', () => {
     const real = NAV_ITEMS.filter((item) => item.realInApi === true).map((item) => item.href);
-    expect(real).toEqual(['/', '/mercados/', '/datos/', '/auditoria/']);
+    expect(real).toEqual(['/', '/mercados/', '/datos/', '/laboratorio/', '/auditoria/']);
     for (const item of NAV_ITEMS) {
       const text = textOf(topBarOf(read(pageOf(item.href))));
       if (item.realInApi === true) {
@@ -186,5 +186,20 @@ describe('variante servida por la API (out-api)', () => {
       );
       expect(calling.length, path).toBeGreaterThan(0);
     }
+  });
+
+  it('el Laboratorio es la variante real: pide las versiones de estrategia a la API, sin los datos ficticios', () => {
+    const text = textOf(read(['laboratorio', 'index.html']));
+    expect(text).toContain('Versiones de estrategia');
+    expect(text).toContain('Cargando las versiones de estrategia');
+    // Ni la tabla ficticia del escritorio ni su curva ni su evidencia.
+    expect(text).not.toMatch(
+      /Ruptura de rango|Retorno a la media|Validación por tramos|Pérdida neta/u,
+    );
+    expect(read(['laboratorio', 'index.html'])).not.toContain('w-chart');
+    const calling = files(OUT_API, '.js').filter((script) =>
+      readFileSync(script, 'utf8').includes('/api/v1/estrategias'),
+    );
+    expect(calling.length).toBeGreaterThan(0);
   });
 });
