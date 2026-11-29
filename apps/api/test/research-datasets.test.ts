@@ -385,6 +385,33 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, []))).toBe('datasets_not_covered');
   });
 
+  it('la cola de un log de los lotes publicada tarde entra, y el conjunto llega hasta el primero publicado después del último anterior al final', () => {
+    // El log 1 de las cotizaciones se detuvo en Q1, publicó el log 2 y, tras un despliegue, su cola.
+    const { all, items, ids } = world();
+    const lateTail = dataset('lotes_cotizaciones', 1, [2, 2], { published: day('01-11') });
+    const reordered = all.map((item) =>
+      item === items.Q2 ? { ...item, published_at_utc: day('01-11') } : item,
+    );
+    // Q2 (log 1) se publica el 01-11, después de Q3 (log 2), que va el 01-09.
+    const shuffled = reordered.map((item) =>
+      item.dataset_id === items.Q3.dataset_id ? { ...item, published_at_utc: day('01-09') } : item,
+    );
+    expect(
+      selectResearchDatasets(SPEC, [...shuffled, lateTail]).set.series.find(
+        (item) => item.sequence === 'lotes_cotizaciones',
+      )?.dataset_ids,
+    ).toEqual([...ids('Q1', 'Q2'), lateTail.dataset_id, ...ids('Q3', 'Q4')]);
+  });
+
+  it('unos registros que no empiezan en su log 1 no cubren el período', () => {
+    const { all } = world();
+    const fromLog2 = all.filter((item) => !(item.sequence === 'lotes_horarios' && item.log === 1));
+    const later = dataset('lotes_horarios', 2, [0, 0], { published: day('01-10') });
+    expect(rejection(() => selectResearchDatasets(SPEC, [...fromLog2, later]))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
   it('unos registros sin ninguno publicado en el final del período o después no lo cubren', () => {
     const { all, items } = world();
     const early = all.filter((item) => item !== items.Q3 && item !== items.Q4);

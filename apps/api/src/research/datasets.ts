@@ -235,24 +235,30 @@ function dataSelection(
 }
 
 /**
- * Los datasets de una secuencia de registros de los lotes: desde su primer dataset, porque una
- * búsqueda necesita el registro que valía al principio de su serie y, antes del paso de los lotes,
- * el primero que se guardó (ADR-0024 §4), hasta el primero publicado en el final del período o
- * después. Sus datasets no tienen instantes en `buoh_datasets`, así que la API acota sus registros
- * por la hora de su publicación: uno publicado antes del final del período solo tiene registros de
- * antes. Todos tienen que estar en el primer tramo; si no, o si ninguno se publicó en el final o
- * después, no cubren el período.
+ * Los datasets de una secuencia de registros de los lotes: desde el primero, el del segmento 0 de su
+ * log 1, porque una búsqueda necesita el registro que valía al principio de su serie y, antes del
+ * paso de los lotes, el primero que se guardó (ADR-0024 §4). Sus datasets no tienen instantes en
+ * `buoh_datasets`, así que la API acota sus registros por la hora de su publicación: uno publicado
+ * antes del final del período solo tiene registros de antes. Llegan hasta el primero publicado en el
+ * final o después que va, en el orden del log, detrás del último publicado antes: la cola de un log
+ * detenido se publica después de los datasets del log siguiente (runbook de ingesta, «Logs
+ * detenidos»). Todos tienen que estar en el primer tramo; si no, si el primero no es el del log 1, o
+ * si ninguno detrás del último anterior se publicó en el final o después, no cubren el período.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
-  const end = datasets.findIndex((dataset) => dataset.published_at_utc >= to);
+  const lastBefore = datasets.findLastIndex((dataset) => dataset.published_at_utc < to);
+  const end = datasets.findIndex(
+    (dataset, index) => index > lastBefore && dataset.published_at_utc >= to,
+  );
   const needed = datasets.slice(0, end + 1);
   if (
     first === undefined ||
     end === -1 ||
+    datasets[0]?.log !== 1 ||
     needed.some((dataset) => !first.datasets.includes(dataset))
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
@@ -266,8 +272,8 @@ const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
 /**
  * Si las secuencias de datos de una serie se siguen sin hueco, como la historia descargada y la
  * captura en vivo (ADR-0024 §4): en el orden de su primer instante, cada una termina en el último
- * dataset publicado de su secuencia, y la siguiente empieza en el primero de la suya, el del
- * segmento 0 de su log 1. La historia llega hasta el primer tick en vivo (ADR-0021 §4), así que un
+ * dataset publicado de su secuencia, y la siguiente empieza en su log 1, desde el segmento 0, como
+ * empieza siempre lo elegido de un log. La historia llega hasta el primer tick en vivo (ADR-0021 §4), así que un
  * dataset sin verificar o un log que falta en la unión dejaría un hueco. La API no sabe si la
  * historia está publicada entera hasta ese tick: lo vuelve a comprobar el backtest.
  */
@@ -290,11 +296,7 @@ function seriesJoins(
       return true;
     }
     const start = next.chosen[0];
-    return (
-      current.chosen.at(-1) === current.group.at(-1) &&
-      start?.log === 1 &&
-      start.first_segment === 0
-    );
+    return current.chosen.at(-1) === current.group.at(-1) && start?.log === 1;
   });
 }
 

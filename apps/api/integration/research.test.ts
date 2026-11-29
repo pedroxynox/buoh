@@ -747,6 +747,40 @@ describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
     }
   });
 
+  it('la base no deja que una búsqueda cite la credencial de otra cuenta', async () => {
+    const { rows } = await ready(admin).query<{
+      search_id: string;
+      credential_id: string;
+      spec_jcs: string;
+      dataset_set_id: string;
+      manifests_jcs: string;
+    }>(
+      'SELECT search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs FROM buoh_api.research_searches LIMIT 1',
+    );
+    const row = rows[0];
+    expect(row).toBeDefined();
+    const code = await ready(api)
+      .query(
+        `INSERT INTO buoh_api.research_searches
+           (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+            registered_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6, '2026-11-29T12:00:00.000Z')`,
+        [
+          await accountId('lara'),
+          row?.search_id,
+          row?.credential_id,
+          row?.spec_jcs,
+          row?.dataset_set_id,
+          row?.manifests_jcs,
+        ],
+      )
+      .then(
+        () => null,
+        (error: unknown) => String((error as { code?: unknown }).code),
+      );
+    expect(code).toBe('23503');
+  });
+
   it('la base comprueba la identidad de una búsqueda y de un conjunto con su JCS', async () => {
     const state = (text: string, values: unknown[]) =>
       ready(api)
