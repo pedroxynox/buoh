@@ -310,7 +310,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
     });
   });
 
-  it('audit_events es append-only, también para su dueño: como buoh_dueno, UPDATE, DELETE y TRUNCATE dan 23001', async () => {
+  it('audit_events es append-only, también para su dueño: como buoh_dueno, UPDATE, DELETE y TRUNCATE con CASCADE dan 23001, y sin CASCADE, 0A000', async () => {
     await ready(admin).query(INSERT_AUDIT, auditRow(1));
     // El usuario de Render con SET ROLE buoh_dueno, como db:migrate.
     const owner = new pg.Client({
