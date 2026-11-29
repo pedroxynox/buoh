@@ -4265,6 +4265,74 @@ describe('el paso 7, dataset_verification (ADR-0020 §8)', () => {
     expect(alerts).toEqual([]);
   });
 
+  it('con otro código, un failed que vuelve a fallar deja otra fila y su alerta, y un incomplete repetido vuelve a pasar por su cuenta de tres', async () => {
+    const config = loadOperationsConfig({
+      ...ENV,
+      BUOH_PUBLICACION_POSTGRES_PASSWORD: PUBLICATION_PASSWORD,
+      RENDER_GIT_COMMIT: COMMIT_B,
+    });
+    const db = datasetsDatabase({ publications: pending.slice(0, 1) });
+    const old = {
+      code_version: COMMIT_A,
+      dataset_id: DATASET,
+      publication_id: PUBLICATION,
+      report: null,
+      run_id: uuid(990),
+      verified_at_utc: NOW,
+    };
+    db.verifications.push(
+      {
+        ...old,
+        error_code: 'OBJECT_INTEGRITY',
+        exit_code: 1,
+        mode: 'verify-only',
+        status: 'failed',
+        verification_id: uuid(991),
+      },
+      {
+        ...old,
+        error_code: 'CHILD_TIMEOUT',
+        exit_code: null,
+        mode: 'recompute',
+        status: 'incomplete',
+        verification_id: uuid(992),
+      },
+    );
+    const children = datasetsChildren({
+      replay: (args) =>
+        args.includes('--verify-only')
+          ? { exitCode: 1, stdout: replayFailedLine('OBJECT_INTEGRITY') }
+          : { exitCode: null, stdout: '', timedOut: true },
+    });
+    const first = await run(db, children, { config, nextId: growing });
+    expect(
+      db.verifications.slice(2).map((row) => [row.mode, row.status, row.code_version]),
+    ).toEqual([['verify-only', 'failed', COMMIT_B]]);
+    expect(first.alerts).toContainEqual({
+      dataset_id: DATASET,
+      error_code: 'OBJECT_INTEGRITY',
+      event: 'dataset_verification_failed',
+      mode: 'verify-only',
+    });
+    expect(stepLine(first.lines, 'dataset_verification')?.['report']).toMatchObject({
+      state: { attempts: { count: 1, mode: 'recompute', publication_id: PUBLICATION } },
+    });
+    await run(db, children, { config, nextId: growing });
+    await run(db, children, { config, nextId: growing });
+    expect(
+      db.verifications.slice(2).map((row) => [row.mode, row.status, row.code_version]),
+    ).toEqual([
+      ['verify-only', 'failed', COMMIT_B],
+      ['recompute', 'incomplete', COMMIT_B],
+    ]);
+    // Con ese código, los dos modos ya tienen su resultado.
+    const before = children.runs.length;
+    await run(db, children, { config, nextId: growing });
+    expect(children.runs.filter((item) => item.child === 'replay')).toHaveLength(
+      children.runs.slice(0, before).filter((item) => item.child === 'replay').length,
+    );
+  });
+
   it.each([
     [
       'un almacén que no responde',
@@ -4652,6 +4720,41 @@ describe('los pasos 6 y 7: casos que deciden (ADR-0020 §8)', () => {
         state: { attempts: { count: 1, mode: 'verify-only', publication_id: PUBLICATION_2 } },
       });
     }
+  });
+
+  it('una publicación nueva que va antes no borra la cuenta de la que se repite: sus ejecuciones seguidas son las que la intentan', async () => {
+    const db = datasetsDatabase({
+      publications: [
+        { dataset_id: DATASET_2, publication_id: PUBLICATION_2 },
+        { dataset_id: DATASET, publication_id: PUBLICATION },
+      ],
+    });
+    const previous = { count: 2, mode: 'verify-only', publication_id: PUBLICATION };
+    db.reports.push(stateReport(2, 600, 'dataset_verification', { attempts: previous }));
+    const children = datasetsChildren({
+      replay: (args) =>
+        args.includes(DATASET_2)
+          ? {
+              exitCode: 0,
+              stdout: replayLine(
+                args.includes('--verify-only') ? 'verify-only' : 'recompute',
+                PUBLICATION_2,
+                DATASET_2,
+              ),
+            }
+          : { exitCode: null, stdout: '', timedOut: true },
+    });
+    const first = await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+    expect(stepLine(first.lines, 'dataset_verification')?.['report']).toMatchObject({
+      publication_id: PUBLICATION_2,
+      state: { attempts: previous },
+    });
+    await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+    expect(db.verifications.map((row) => [row.publication_id, row.mode, row.status])).toEqual([
+      [PUBLICATION_2, 'verify-only', 'passed'],
+      [PUBLICATION_2, 'recompute', 'passed'],
+      [PUBLICATION, 'verify-only', 'incomplete'],
+    ]);
   });
 
   it('el paso 1 guarda su informe cuando solo migró buoh_datasets', async () => {

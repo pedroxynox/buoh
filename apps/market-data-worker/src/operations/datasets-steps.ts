@@ -861,7 +861,12 @@ export async function datasetVerificationStep(
   }
   const verified = target;
   let { attempts } = loaded;
+  // La cuenta de otra publicación sigue en el estado si esta no deja la suya: una publicación nueva
+  // puede ir antes que una que se repite (o que una de las historias), y las ejecuciones «seguidas»
+  // son las que intentan esa publicación.
+  let carried: VerificationState['attempts'] = null;
   if (attempts !== null && attempts.publication_id !== verified.publication_id) {
+    carried = attempts;
     attempts = null;
   }
   const results: Report[] = [];
@@ -981,7 +986,7 @@ export async function datasetVerificationStep(
       publication_id: verified.publication_id,
       ...(reason === null ? {} : { reason }),
       results,
-      state: { attempts },
+      state: { attempts: attempts ?? carried },
     },
     status: reason === null ? 'completed' : 'failed',
     store: true,
