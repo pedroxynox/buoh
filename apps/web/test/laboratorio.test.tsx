@@ -318,10 +318,30 @@ describe('las respuestas del registro, como el contrato', () => {
     };
     const first = copy.versions[0];
     if (first !== undefined) {
+      // Las definiciones comparten objetos (`COMMON`, y `SHADOW` sale de `MULT`), y `structuredClone`
+      // conserva esas referencias: sin otra copia, el cambio llegaría también a otras versiones.
+      first.definition = structuredClone(first.definition);
       change(first);
     }
     return copy;
   };
+  /** Una lista con una sola versión, en borrador, de esa definición. */
+  const only = (definition: StrategyDefinition): unknown => ({
+    versions: [
+      entry(
+        definition,
+        '2026-12-07T09:00:00.000Z',
+        event(
+          2,
+          definition.execution_mode === 'shadow' ? 'active' : 'draft',
+          'research_engine',
+          'frozen',
+          '2026-12-07T09:00:00.000Z',
+        ),
+      ),
+    ],
+    truncated: false,
+  });
   /** La lista con un campo de la definición de la primera versión cambiado, por su ruta. */
   const withDefinition = (path: string, value: unknown): unknown =>
     withFirst((version) => {
@@ -576,6 +596,29 @@ describe('las respuestas del registro, como el contrato', () => {
       withDefinition('contract.stop_loss', '999999.99'),
       withDefinition('contract.take_profit', '0.01'),
       withDefinition('position.max_drawdown_percent', '0.01'),
+      withDefinition('contract.multiplier', 1),
+      withDefinition('semantic_version', '1.0.123456789'),
+      withFirst((version) => {
+        (version.state as Record<string, unknown>).reason = 'a';
+      }),
+      // Un solo indicador, y seis con el índice 5 a los dos lados de una condición.
+      only({
+        ...CALL,
+        indicators: [{ indicator: 'return', n: 3 }],
+        entry: {
+          ...CALL.entry,
+          groups: [[{ left: 0, operator: 'gt', right: { kind: 'constant', value: '0' } }]],
+        },
+      }),
+      only({
+        ...MULT,
+        indicators: Array.from({ length: 6 }, () => ({ indicator: 'price' as const })),
+        entry: {
+          ...MULT.entry,
+          groups: [[{ left: 5, operator: 'gt', right: { kind: 'indicator', index: 5 } }]],
+        },
+        exit: { conditions: [{ left: 0, operator: 'lt', right: { kind: 'indicator', index: 5 } }] },
+      }),
       {
         versions: Array.from({ length: STRATEGY_VERSIONS_MAX }, (_, index) =>
           entry(
