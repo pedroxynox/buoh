@@ -423,6 +423,19 @@ describe('el conjunto de datasets de una búsqueda', () => {
     }
   });
 
+  it('el último dataset de los lotes, en el orden del log, tiene que publicarse en el final o después, aunque una cola tardía lo haga', () => {
+    // El log 1 de los horarios se detuvo; el log 2 se publicó el 01-05, y el log 3 no ha llegado.
+    // Un despliegue publica la cola del log 1 el 01-11, después del final: no cubre del 01-05 al 01-10.
+    const { all } = world();
+    const others = all.filter((item) => item.sequence !== 'lotes_horarios');
+    const s1 = dataset('lotes_horarios', 1, [0, 0], { published: day('01-01') });
+    const tail = dataset('lotes_horarios', 1, [1, 1], { published: day('01-11') });
+    const log2 = dataset('lotes_horarios', 2, [0, 0], { published: day('01-05') });
+    expect(rejection(() => selectResearchDatasets(SPEC, [...others, s1, tail, log2]))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
   it('unos registros que no empiezan en su log 1 no cubren el período', () => {
     const { all } = world();
     const fromLog2 = all.filter((item) => !(item.sequence === 'lotes_horarios' && item.log === 1));

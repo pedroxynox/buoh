@@ -241,8 +241,9 @@ function dataSelection(
  * datasets no tienen instantes en `buoh_datasets`, así que la API no sabe qué registros caen en el
  * período, y la cola de un log detenido puede publicarse después que el log siguiente (runbook de
  * ingesta, «Logs detenidos»): con todos, no falta ninguno de antes del final. Uno sin verificar, o un
- * log que falta, en cualquier sitio de la secuencia, no la cubren. Alguno tiene que haberse publicado
- * en el final del período o después, porque uno publicado antes solo tiene registros de antes.
+ * log que falta, en cualquier sitio de la secuencia, no la cubren. El último, en el orden del log,
+ * tiene que haberse publicado en el final del período o después: uno publicado antes solo tiene
+ * registros de antes, y la cola de un log detenido publicada tarde no dice nada de los siguientes.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
@@ -252,7 +253,7 @@ function recordsSelection(
   if (
     first?.datasets.length !== datasets.length ||
     datasets[0]?.log !== 1 ||
-    !datasets.some((dataset) => dataset.published_at_utc >= to)
+    (datasets.at(-1)?.published_at_utc ?? '') < to
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
