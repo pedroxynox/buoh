@@ -5,6 +5,7 @@ import {
   type ApiErrorCode,
   type PasswordRejectionReason,
   type ResearchSearchRejection,
+  type ResearchSummaryRejection,
 } from '@buoh/contracts';
 
 import { JSON_CONTENT_TYPE, JSON_RESPONSE_HEADERS } from './headers.js';
@@ -13,12 +14,13 @@ import { isPostgresUnavailable } from './postgres/errors.js';
 /** Los códigos de error que no llevan más campos (ADR-0019 §6). */
 export type PlainApiErrorCode = Exclude<
   ApiErrorCode,
-  'rate_limited' | 'password_rejected' | 'search_rejected'
+  'rate_limited' | 'password_rejected' | 'search_rejected' | 'summary_rejected'
 >;
 
 /**
  * Un fallo clasificado: el estado HTTP y el código de su contrato (ADR-0019 §6). `rate_limited`
- * lleva además los segundos que faltan; `password_rejected` y `search_rejected`, su motivo.
+ * lleva además los segundos que faltan; `password_rejected`, `search_rejected` y `summary_rejected`,
+ * su motivo.
  */
 export type ApiFailure =
   | { readonly status: number; readonly code: PlainApiErrorCode }
@@ -32,6 +34,11 @@ export type ApiFailure =
       readonly status: 422;
       readonly code: 'search_rejected';
       readonly reason: ResearchSearchRejection;
+    }
+  | {
+      readonly status: 422;
+      readonly code: 'summary_rejected';
+      readonly reason: ResearchSummaryRejection;
     };
 
 export const INTERNAL_FAILURE: ApiFailure = { status: 500, code: 'internal' };
@@ -129,7 +136,9 @@ export function errorBody(failure: ApiFailure, requestId: string): string {
           request_id: requestId,
           retry_after_seconds: failure.retryAfterSeconds,
         }
-      : failure.code === 'password_rejected' || failure.code === 'search_rejected'
+      : failure.code === 'password_rejected' ||
+          failure.code === 'search_rejected' ||
+          failure.code === 'summary_rejected'
         ? { code: failure.code, request_id: requestId, reason: failure.reason }
         : { code: failure.code, request_id: requestId };
   return JSON.stringify(apiErrorSchema.parse({ error }));

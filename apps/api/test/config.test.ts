@@ -72,6 +72,7 @@ describe('loadApiConfig', () => {
       reader: null,
       storage: null,
       researchAddresses: null,
+      researchStorage: null,
     });
   });
 
@@ -179,6 +180,50 @@ describe('loadApiConfig', () => {
       'Configuración inválida o ausente: BUOH_API_S3_ACCESS_KEY_ID, BUOH_API_S3_BUCKET, BUOH_API_S3_ENDPOINT, BUOH_API_S3_REGION.',
     );
     expect(message).not.toContain('valor-secreto-r2');
+  });
+
+  it('con el token api-investigacion, el bucket del motor con el endpoint y la región del token api (ADR-0023 §7)', () => {
+    const storage = {
+      BUOH_API_S3_ENDPOINT: 'https://cuenta.r2.cloudflarestorage.com',
+      BUOH_API_S3_ACCESS_KEY_ID: 'clave-de-acceso',
+      BUOH_API_S3_SECRET_ACCESS_KEY: 'clave-secreta',
+      BUOH_API_S3_BUCKET: 'buoh-captura',
+      BUOH_API_S3_REGION: 'auto',
+    };
+    const research = {
+      BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID: 'clave-de-acceso-investigacion',
+      BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY: 'clave-secreta-investigacion',
+    };
+    expect(loadApiConfig({ ...PRODUCTION_ENV, ...storage, ...research }).researchStorage).toEqual({
+      endpoint: 'https://cuenta.r2.cloudflarestorage.com',
+      accessKeyId: 'clave-de-acceso-investigacion',
+      secretAccessKey: 'clave-secreta-investigacion',
+      bucket: 'buoh-investigacion',
+      region: 'auto',
+    });
+    // Sin sus dos variables, ninguno, aunque esté el token api.
+    expect(loadApiConfig({ ...PRODUCTION_ENV, ...storage }).researchStorage).toBeNull();
+    // Va entero, y con el token api; si no, nombra las dos, sin sus valores.
+    const both = [
+      'BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID',
+      'BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY',
+    ];
+    for (const name of both) {
+      for (const value of [undefined, '']) {
+        expect(
+          rejected({ ...PRODUCTION_ENV, ...storage, ...research, [name]: value }),
+          `${name}=${String(value)}`,
+        ).toEqual(both);
+      }
+    }
+    let message = '';
+    try {
+      loadApiConfig({ ...PRODUCTION_ENV, ...research });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(`Configuración inválida o ausente: ${both.join(', ')}.`);
+    expect(message).not.toContain('clave-secreta-investigacion');
   });
 
   it('con la contraseña de buoh_api_lectura, la conexión de lectura es la misma base como ese usuario (ADR-0019 §8)', () => {

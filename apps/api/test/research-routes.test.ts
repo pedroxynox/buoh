@@ -6,11 +6,14 @@ import {
   deriveResearchSearchId,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
+  type ResearchSearchSummary,
+  type ResearchSearchSummaryRegistration,
 } from '@buoh/contracts';
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it } from 'vitest';
 
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
 import { ApiRequestError } from '../src/errors.js';
 import { apiRoutes } from '../src/routes.js';
@@ -36,14 +39,14 @@ const PRINCIPAL: ResearchPrincipal = {
 const BEARER = { authorization: `Bearer ${TOKEN}` } as const;
 const JSON_BODY = { ...BEARER, 'content-type': 'application/json' } as const;
 
-const SPEC = (
-  JSON.parse(
-    readFileSync(
-      new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
-      'utf8',
-    ),
-  ) as { spec: ResearchSearchSpec }
-).spec;
+const FIXTURE = JSON.parse(
+  readFileSync(
+    new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
+    'utf8',
+  ),
+) as { spec: ResearchSearchSpec; summary: ResearchSearchSummary };
+const SPEC = FIXTURE.spec;
+const SUMMARY = FIXTURE.summary;
 const SEARCH_ID = deriveResearchSearchId(SPEC);
 const SET = {
   schema_version: '1.0.0' as const,
@@ -64,7 +67,18 @@ const REGISTRATION: ResearchSearchRegistration = {
   ],
 };
 
-function fakeResearch(behavior: { readonly register?: ResearchService['register'] } = {}) {
+const SUMMARY_REGISTRATION: ResearchSearchSummaryRegistration = {
+  search_id: SEARCH_ID,
+  summary_id: `sha256:${'e'.repeat(64)}`,
+  summarized_at_utc: '2026-11-30T12:00:00.000Z',
+};
+
+function fakeResearch(
+  behavior: {
+    readonly register?: ResearchService['register'];
+    readonly summarize?: ResearchService['summarize'];
+  } = {},
+) {
   const calls: unknown[] = [];
   const research: ResearchService = {
     authenticate: (input) => {
@@ -83,6 +97,17 @@ function fakeResearch(behavior: { readonly register?: ResearchService['register'
     search: (input) => {
       calls.push({ search: input.searchId });
       return Promise.resolve(input.searchId === SEARCH_ID ? { ...REGISTRATION, spec: SPEC } : null);
+    },
+    summarize: (input) => {
+      calls.push({ summarize: input });
+      return (
+        behavior.summarize?.(input) ??
+        Promise.resolve(
+          input.searchId === SEARCH_ID
+            ? { created: true, registration: SUMMARY_REGISTRATION }
+            : null,
+        )
+      );
     },
     flushPendingRejections: () => Promise.resolve(),
   };
@@ -153,12 +178,13 @@ describe('las rutas del motor de investigación', () => {
         ['GET', '/api/v1/investigacion/datasets'],
         ['POST', '/api/v1/investigacion/busquedas'],
         ['GET', `/api/v1/investigacion/busquedas/${SEARCH_ID}`],
+        ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],
       ] as const) {
         const response = await app.inject({
           method,
           url,
           headers: { ...JSON_BODY, origin },
-          ...(method === 'POST' ? { payload: SPEC } : {}),
+          ...(method === 'POST' ? { payload: url.endsWith('/resumen') ? SUMMARY : SPEC } : {}),
         });
         expectError(response, 403, 'csrf_rejected');
       }
@@ -315,6 +341,112 @@ describe('las rutas del motor de investigación', () => {
         'invalid_request',
       );
     }
+  });
+
+  it('POST busquedas/{id}/resumen: 201 la primera vez y 200 si ya lo tenía, sin Origin ni CSRF (PR 3c)', async () => {
+    const url = `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`;
+    const created = appWith();
+    const first = await created.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: SUMMARY,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual(SUMMARY_REGISTRATION);
+    expect(created.calls[1]).toEqual({
+      summarize: {
+        principal: PRINCIPAL,
+        searchId: SEARCH_ID,
+        summary: SUMMARY,
+        requestId: expect.any(String) as string,
+      },
+    });
+    const again = appWith({
+      summarize: () => Promise.resolve({ created: false, registration: SUMMARY_REGISTRATION }),
+    });
+    const second = await again.app.inject({
+      method: 'POST',
+      url: url.replace(':', '%3A'),
+      headers: JSON_BODY,
+      payload: SUMMARY,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual(SUMMARY_REGISTRATION);
+  });
+
+  it('el resumen de una búsqueda que la cuenta no tiene es 404, y uno que no cumple su contrato, 400', async () => {
+    const { app, calls } = appWith();
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/investigacion/busquedas/sha256:${'0'.repeat(64)}/resumen`,
+        headers: JSON_BODY,
+        payload: SUMMARY,
+      }),
+      404,
+      'not_found',
+    );
+    for (const payload of [
+      { ...SUMMARY, extra: 1 },
+      { ...SUMMARY, outcome: 'failed' },
+      // Una búsqueda de más de 48 horas: lo comprueba el esquema runtime, no el JSON Schema.
+      { ...SUMMARY, finished_at_utc: '2026-11-25T01:00:00.001Z' },
+      { ...SUMMARY, series: SUMMARY.series.slice(0, 1) },
+    ]) {
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`,
+          headers: JSON_BODY,
+          payload,
+        }),
+        400,
+        'invalid_request',
+      );
+    }
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/busquedas/sha256:abc/resumen',
+        headers: JSON_BODY,
+        payload: SUMMARY,
+      }),
+      400,
+      'invalid_request',
+    );
+    expect(calls.filter((call) => 'summarize' in (call as object))).toHaveLength(1);
+  });
+
+  it('summary_rejected lleva su motivo; sin el token api-investigacion, not_ready', async () => {
+    for (const reason of ['already_summarized', 'list_missing', 'summary_mismatch'] as const) {
+      const { app } = appWith({
+        summarize: () => Promise.reject(new ResearchSummaryRejectedError(reason)),
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`,
+        headers: JSON_BODY,
+        payload: SUMMARY,
+      });
+      expectError(response, 422, 'summary_rejected');
+      expect(response.json()).toEqual({
+        error: { code: 'summary_rejected', request_id: expect.any(String) as string, reason },
+      });
+    }
+    const { app } = appWith({
+      summarize: () => Promise.reject(new ApiRequestError({ status: 503, code: 'not_ready' })),
+    });
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`,
+        headers: JSON_BODY,
+        payload: SUMMARY,
+      }),
+      503,
+      'not_ready',
+    );
   });
 
   it('sin el servicio del motor, o sin las migraciones, responden not_ready', async () => {

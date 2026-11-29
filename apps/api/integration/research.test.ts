@@ -7,11 +7,16 @@ import {
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   researchSearchSpecSchema,
+  researchSearchSummarySchema,
+  sha256Hex,
   type AuditEvent,
   type LinkSecret,
+  type ResearchCandidateList,
   type ResearchSearchSpec,
+  type ResearchSearchSummary,
 } from '@buoh/contracts';
-import { DATASETS_SCHEMA, migrateDatasets } from '@buoh/market-data-worker';
+import { DATASETS_SCHEMA, loadConfig, migrateDatasets } from '@buoh/market-data-worker';
+import { createS3Client, S3ObjectStore } from '@buoh/market-data-worker/lectura';
 import pg, { type Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -25,6 +30,7 @@ import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.
 import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
 import {
   createResearchCommandService,
@@ -34,8 +40,9 @@ import {
 } from '../src/research/service.js';
 
 /**
- * La credencial del motor de investigación y el registro de sus búsquedas (ADR-0023 §5 y §6)
- * contra el PostgreSQL local, sin TLS. El superusuario migra `buoh_api` y `buoh_datasets`, como
+ * La credencial del motor de investigación, el registro de sus búsquedas y sus resúmenes (ADR-0023
+ * §5 y §6) contra el PostgreSQL local, sin TLS, y las listas de los resúmenes contra el S3-compatible
+ * local, bajo un prefijo aleatorio del bucket de las pruebas. El superusuario migra `buoh_api` y `buoh_datasets`, como
  * `buoh-operaciones`, da a un rol de prueba los privilegios de `buoh_api` (`SELECT` e `INSERT`) y a
  * otro los de `buoh_lectura` en `buoh_datasets`, y publica los datasets con sus filas. El servicio
  * corre con esos dos roles.
@@ -58,6 +65,7 @@ const NEW_TABLES = {
   research_credential_revocations: 'reason',
   research_dataset_sets: 'set_jcs',
   research_searches: 'registered_at_utc',
+  research_search_summaries: 'summarized_at_utc',
 } as const;
 const HASH = `$argon2id$v=19$m=19456,t=2,p=1$${'A'.repeat(22)}$${'A'.repeat(43)}`;
 
@@ -69,6 +77,22 @@ const EXAMPLE = (
     ),
   ) as { spec: ResearchSearchSpec }
 ).spec;
+const SUMMARY_EXAMPLE = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { summary: ResearchSearchSummary }
+).summary;
+/** `buoh-investigacion` en las pruebas: el bucket del S3 local, bajo un prefijo de esta ejecución. */
+const worker = loadConfig({ ...process.env, BUOH_DEPLOYMENT_ENVIRONMENT: 'test' });
+const s3 = createS3Client(worker.s3);
+const researchObjects = new S3ObjectStore(
+  s3,
+  worker.s3.bucket,
+  `investigacion-${randomBytes(8).toString('hex')}/`,
+);
 /** La especificación de ejemplo, con un período de enero de 2026 y la semilla `seed`. */
 const specOf = (seed: number, toUtc = '2026-01-10T00:00:00.000Z'): ResearchSearchSpec =>
   researchSearchSpecSchema.parse({
@@ -112,6 +136,7 @@ const services = (
   clock = testClock(),
   environment: 'test' | 'production' = 'test',
   pool: Pool = ready(api),
+  objects: ResearchObjects | null = researchObjects,
 ) => {
   const newId = createUuidV7Generator({ now: clock.now, randomBytes });
   const deps = {
@@ -130,6 +155,7 @@ const services = (
       addresses: null,
       limiter: createRateLimiter(),
       rejections: createResearchRejectionBuffer(),
+      objects,
     }),
     clock,
   };
@@ -389,6 +415,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  s3.destroy();
   await api?.end();
   await reader?.end();
   await admin?.end();
@@ -712,6 +739,348 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
   });
 });
 
+/**
+ * El resumen del ejemplo para `spec`, con sus listas escritas en `buoh-investigacion` bajo
+ * `location`: cada manifiesto en JCS, nombrado por su SHA-256, y sus partes, unos bytes cualesquiera
+ * nombrados por el suyo, porque la API solo lee su cabecera. Con `write: false` no escribe nada.
+ */
+async function storedSummary(
+  spec: ResearchSearchSpec,
+  location: 'permanente' | 'temporal',
+  write = true,
+): Promise<ResearchSearchSummary> {
+  const searchId = deriveResearchSearchId(spec);
+  const series = [];
+  for (const item of SUMMARY_EXAMPLE.series) {
+    const parts: ResearchCandidateList['parts'] = [];
+    for (let index = 0; index * 50_000 < item.list.row_count; index += 1) {
+      const bytes = randomBytes(100 + index);
+      if (write) {
+        await researchObjects.putIfAbsent(
+          `${location}/${sha256Hex(bytes)}`,
+          bytes,
+          'application/gzip',
+        );
+      }
+      parts.push({
+        part_index: index,
+        row_count: Math.min(50_000, item.list.row_count - index * 50_000),
+        object_sha256: sha256Hex(bytes),
+        object_bytes: bytes.byteLength,
+        logical_sha256: sha256Hex(`filas ${String(index)}`),
+        logical_bytes: 1000,
+      });
+    }
+    const list: ResearchCandidateList = {
+      schema_version: '1.0.0',
+      search_id: searchId,
+      role: item.role,
+      symbol: item.symbol,
+      row_count: item.list.row_count,
+      parts,
+    };
+    const text = canonicalJson(list);
+    if (write) {
+      await researchObjects.putIfAbsent(
+        `${location}/${sha256Hex(text)}`,
+        new TextEncoder().encode(text),
+        'application/json',
+      );
+    }
+    series.push({ ...item, list: { ...item.list, manifest_sha256: sha256Hex(text), location } });
+  }
+  return researchSearchSummarySchema.parse({
+    ...structuredClone(SUMMARY_EXAMPLE),
+    search_id: searchId,
+    series,
+  });
+}
+
+describe('los resúmenes contra PostgreSQL y el S3 local (ADR-0023 §6; PR 3c)', () => {
+  let principal: ResearchPrincipal;
+
+  beforeAll(async () => {
+    const { command, research } = services();
+    const { token } = await command.createCredential({ username: 'pedro' });
+    principal = await research.authenticate({
+      authorization: `Bearer ${token}`,
+      address: '192.0.2.10',
+    });
+  });
+
+  // Un día UTC después de los de las pruebas del tope, que llenan los suyos.
+  const register = async (seed: number) => {
+    const { research } = services(testClock(Date.parse('2026-12-02T08:00:00.000Z')));
+    const spec = specOf(seed);
+    await research.register({ principal, spec, requestId: '00000000-0000-4000-8000-000000000201' });
+    return spec;
+  };
+  const reason = (promise: Promise<unknown>) =>
+    promise.then(
+      () => 'aceptado',
+      (error: unknown) =>
+        error instanceof ResearchSummaryRejectedError
+          ? error.reason
+          : error instanceof ApiRequestError
+            ? error.failure.code
+            : (error as Error).name,
+    );
+
+  it('registra el resumen una vez, con su entrada de auditoría; el mismo devuelve el registrado', async () => {
+    const spec = await register(300);
+    const searchId = deriveResearchSearchId(spec);
+    const summary = await storedSummary(spec, 'permanente');
+    const clock = testClock(Date.parse('2026-12-01T09:00:00.000Z'));
+    const { research } = services(clock);
+    const before = (await researchAudit()).length;
+    const summaryId = `sha256:${sha256(canonicalJson(summary))}`;
+    expect(
+      await research.summarize({
+        principal,
+        searchId,
+        summary,
+        requestId: '00000000-0000-4000-8000-000000000202',
+      }),
+    ).toEqual({
+      created: true,
+      registration: {
+        search_id: searchId,
+        summary_id: summaryId,
+        summarized_at_utc: '2026-12-01T09:00:00.000Z',
+      },
+    });
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    const summarized = audit.filter((event) => event.action === 'research_search_summarized');
+    expect(summarized).toHaveLength(1);
+    expect(summarized[0]).toMatchObject({
+      schema_version: '1.1.0',
+      occurred_at_utc: '2026-12-01T09:00:00.000Z',
+      account_id: principal.accountId,
+      actor: 'research_engine',
+      reason: 'completed',
+      request_id: '00000000-0000-4000-8000-000000000202',
+    });
+    expect(summarized[0]?.objects).toEqual([
+      { kind: 'account', id: principal.accountId },
+      { kind: 'research_search', id: searchId },
+      { kind: 'research_search_summary', id: summaryId },
+    ]);
+    const { rows } = await ready(admin).query<{ summary_jcs: string; credential_id: string }>(
+      'SELECT summary_jcs, credential_id FROM buoh_api.research_search_summaries WHERE search_id = $1',
+      [searchId],
+    );
+    expect(rows).toEqual([
+      { summary_jcs: canonicalJson(summary), credential_id: principal.credentialId },
+    ]);
+
+    // El mismo resumen, más tarde y sin el token: el registrado, sin otra entrada ni leer R2.
+    clock.advance(60_000);
+    expect(
+      await services(clock, 'test', ready(api), null).research.summarize({
+        principal,
+        searchId,
+        summary,
+        requestId: '00000000-0000-4000-8000-000000000203',
+      }),
+    ).toEqual({
+      created: false,
+      registration: {
+        search_id: searchId,
+        summary_id: summaryId,
+        summarized_at_utc: '2026-12-01T09:00:00.000Z',
+      },
+    });
+    // Otro resumen de la misma búsqueda: ya tiene uno.
+    expect(
+      await reason(
+        research.summarize({
+          principal,
+          searchId,
+          summary: { ...summary, outcome: 'interrupted' },
+          requestId: '00000000-0000-4000-8000-000000000204',
+        }),
+      ),
+    ).toBe('already_summarized');
+    expect(await researchAudit()).toHaveLength(before + 1);
+  });
+
+  it('sin la búsqueda en la cuenta, null; uno que no es de su búsqueda, sin el token o sin sus listas, se rechaza sin registrar nada', async () => {
+    const spec = await register(301);
+    const searchId = deriveResearchSearchId(spec);
+    const other = deriveResearchSearchId(await register(302));
+    const { research } = services();
+    const before = (await researchAudit()).length;
+    const summary = await storedSummary(spec, 'temporal');
+    const call = (value: ResearchSearchSummary, input: { searchId?: string } = {}) =>
+      research.summarize({
+        principal,
+        searchId: input.searchId ?? searchId,
+        summary: value,
+        requestId: '00000000-0000-4000-8000-000000000205',
+      });
+    expect(
+      await research.summarize({
+        principal: { ...principal, accountId: await accountId('lara') },
+        searchId,
+        summary,
+        requestId: '00000000-0000-4000-8000-000000000205',
+      }),
+    ).toBeNull();
+    expect(await call(summary, { searchId: `sha256:${'0'.repeat(64)}` })).toBeNull();
+    // De otra búsqueda registrada, o de otra versión del motor.
+    expect(await reason(call(summary, { searchId: other }))).toBe('summary_mismatch');
+    expect(
+      await reason(
+        call({ ...summary, environment: { ...summary.environment, engine_version: '9.9.9' } }),
+      ),
+    ).toBe('summary_mismatch');
+    // Sin el token api-investigacion.
+    expect(
+      await reason(
+        services(testClock(), 'test', ready(api), null).research.summarize({
+          principal,
+          searchId,
+          summary,
+          requestId: '00000000-0000-4000-8000-000000000205',
+        }),
+      ),
+    ).toBe('not_ready');
+    // Las listas en otro prefijo, o sin escribir.
+    const elsewhere = researchSearchSummarySchema.parse({
+      ...summary,
+      series: summary.series.map((item) => ({
+        ...item,
+        list: { ...item.list, location: 'permanente' },
+      })),
+    });
+    expect(await reason(call(elsewhere))).toBe('list_missing');
+    expect(await reason(call(await storedSummary(spec, 'temporal', false)))).toBe('list_missing');
+    expect(await researchAudit()).toHaveLength(before);
+    const { rows } = await ready(admin).query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM buoh_api.research_search_summaries WHERE search_id = $1',
+      [searchId],
+    );
+    expect(rows[0]?.n).toBe(0);
+    // Con sus listas, sí.
+    expect((await call(summary))?.created).toBe(true);
+  });
+
+  it('dos resúmenes a la vez de la misma búsqueda: uno se registra y el otro ve el registrado dentro de la transacción', async () => {
+    // Con la puerta, las dos transacciones esperan a que haya dos: así las dos pasan la primera
+    // búsqueda del resumen, sin bloqueo, y solo las ordena el bloqueo de la cuenta.
+    let waiting: (() => void)[] = [];
+    const pool = {
+      query: (text: string, values?: unknown[]) => ready(api).query(text, values),
+      connect: async () => {
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+          if (waiting.length === 2) {
+            for (const release of waiting) {
+              release();
+            }
+            waiting = [];
+          }
+        });
+        return ready(api).connect();
+      },
+    } as unknown as Pool;
+    const { research } = services(testClock(), 'test', pool);
+    const both = async (first: ResearchSearchSummary, second: ResearchSearchSummary) => {
+      const searchId = first.search_id;
+      return Promise.all(
+        [first, second].map((summary) =>
+          reason(
+            research
+              .summarize({
+                principal,
+                searchId,
+                summary,
+                requestId: '00000000-0000-4000-8000-000000000207',
+              })
+              .then((result) => {
+                if (result?.created === true) {
+                  throw new Error('created');
+                }
+                return result;
+              }),
+          ),
+        ),
+      );
+    };
+    const before = (await researchAudit()).length;
+    const same = await storedSummary(await register(304), 'temporal');
+    const sameResults = await both(same, same);
+    expect(sameResults.sort()).toEqual(['Error', 'aceptado']);
+    const other = await storedSummary(await register(305), 'temporal');
+    const otherResults = await both(other, { ...other, outcome: 'interrupted' });
+    expect(otherResults.sort()).toEqual(['Error', 'already_summarized']);
+    // Dos registros de búsqueda y dos resúmenes, uno por búsqueda.
+    expect(await researchAudit()).toHaveLength(before + 4);
+  });
+
+  it('una parte que falta en R2 es part_missing, leyendo solo su cabecera', async () => {
+    const spec = await register(303);
+    const summary = await storedSummary(spec, 'temporal');
+    const [market, ...controls] = summary.series;
+    if (market === undefined) {
+      throw new TypeError('El ejemplo tiene la serie del mercado.');
+    }
+    // Un manifiesto de la serie del mercado cuya parte no existe.
+    const text = canonicalJson({
+      schema_version: '1.0.0',
+      search_id: deriveResearchSearchId(spec),
+      role: 'market',
+      symbol: market.symbol,
+      row_count: 1,
+      parts: [
+        {
+          part_index: 0,
+          row_count: 1,
+          object_sha256: sha256Hex('una parte que nadie escribió'),
+          object_bytes: 10,
+          logical_sha256: sha256Hex('filas'),
+          logical_bytes: 10,
+        },
+      ],
+    });
+    await researchObjects.putIfAbsent(
+      `temporal/${sha256Hex(text)}`,
+      new TextEncoder().encode(text),
+      'application/json',
+    );
+    const missing = researchSearchSummarySchema.parse({
+      ...summary,
+      series: [
+        {
+          ...market,
+          evaluated: { random: 1, evolutionary: 0, optuna: 0 },
+          duplicates: 0,
+          validation_measurements: 0,
+          filters: [],
+          list: { ...market.list, manifest_sha256: sha256Hex(text), row_count: 1 },
+          statistics: {
+            train: { count: 1, sum_micros: '0', sum_squares_micros: '0' },
+            validation: { count: 0, sum_micros: '0', sum_squares_micros: '0' },
+          },
+        },
+        ...controls,
+      ],
+      finalists: [],
+    });
+    expect(
+      await reason(
+        services().research.summarize({
+          principal,
+          searchId: deriveResearchSearchId(spec),
+          summary: missing,
+          requestId: '00000000-0000-4000-8000-000000000206',
+        }),
+      ),
+    ).toBe('part_missing');
+  });
+});
+
 describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
   it('cada tabla nueva tiene filas, para que los triggers de fila se prueben', async () => {
     for (const table of Object.keys(NEW_TABLES)) {
@@ -780,6 +1149,99 @@ describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
         (error: unknown) => String((error as { code?: unknown }).code),
       );
     expect(code).toBe('23503');
+  });
+
+  it('la base no deja que un resumen cite una búsqueda o una credencial de otra cuenta, ni otra identidad que la de su JCS', async () => {
+    const { rows } = await ready(admin).query<{
+      account_id: string;
+      search_id: string;
+      credential_id: string;
+      summary_id: string;
+      summary_jcs: string;
+    }>(
+      'SELECT account_id, search_id, credential_id, summary_id, summary_jcs FROM buoh_api.research_search_summaries LIMIT 1',
+    );
+    const row = rows[0];
+    expect(row).toBeDefined();
+    const state = (values: unknown[]) =>
+      ready(api)
+        .query(
+          `INSERT INTO buoh_api.research_search_summaries
+             (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+           VALUES ($1, $2, $3, $4, $5, '2026-12-01T09:00:00.000Z')`,
+          values,
+        )
+        .then(
+          () => null,
+          (error: unknown) => String((error as { code?: unknown }).code),
+        );
+    const lara = await accountId('lara');
+    expect(
+      await state([lara, row?.search_id, row?.credential_id, row?.summary_id, row?.summary_jcs]),
+    ).toBe('23503');
+    expect(
+      await state([
+        row?.account_id,
+        `sha256:${'0'.repeat(64)}`,
+        row?.credential_id,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBe('23503');
+    // Uno por búsqueda.
+    expect(
+      await state([
+        row?.account_id,
+        row?.search_id,
+        row?.credential_id,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBe('23505');
+    const { rows: free } = await ready(admin).query<{ search_id: string }>(
+      `SELECT s.search_id FROM buoh_api.research_searches s
+        WHERE s.account_id = $1 AND NOT EXISTS (
+          SELECT 1 FROM buoh_api.research_search_summaries r
+           WHERE r.account_id = s.account_id AND r.search_id = s.search_id)
+        LIMIT 1`,
+      [row?.account_id],
+    );
+    expect(
+      await state([
+        row?.account_id,
+        free[0]?.search_id,
+        row?.credential_id,
+        `sha256:${'0'.repeat(64)}`,
+        row?.summary_jcs,
+      ]),
+    ).toBe('23514');
+    // La búsqueda propia, sin resumen, con la credencial de otra cuenta: la rechaza la clave de la
+    // credencial, no la de la búsqueda.
+    const laraCredential = nextUuid();
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_credentials (credential_id, account_id, token_hmac, created_at_utc)
+       VALUES ($1, $2, $3, '2026-12-01T09:00:00.000Z')`,
+      [laraCredential, lara, randomBytes(32)],
+    );
+    expect(
+      await state([
+        row?.account_id,
+        free[0]?.search_id,
+        laraCredential,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBe('23503');
+    // Con la credencial propia, la misma fila entra: lo que la rechazaba era la credencial.
+    expect(
+      await state([
+        row?.account_id,
+        free[0]?.search_id,
+        row?.credential_id,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBeNull();
   });
 
   it('la base comprueba la identidad de una búsqueda y de un conjunto con su JCS', async () => {

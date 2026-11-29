@@ -3,9 +3,9 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from '../accounts/store.js';
 
 /**
- * Las consultas de la credencial del motor y de sus búsquedas sobre las tablas de la migración
- * `0005_investigacion.sql` (ADR-0023 §5 y §6). Solo leen e insertan: anular una credencial es una
- * fila nueva.
+ * Las consultas de la credencial del motor, de sus búsquedas y de sus resúmenes sobre las tablas de
+ * las migraciones `0005_investigacion.sql` y `0006_resumenes.sql` (ADR-0023 §5 y §6). Solo leen e
+ * insertan: anular una credencial es una fila nueva.
  */
 
 /**
@@ -196,6 +196,63 @@ export async function insertResearchSearch(
       search.datasetSetId,
       search.manifestsJcs,
       search.registeredAtUtc,
+    ],
+  );
+}
+
+/** El resumen registrado de una búsqueda de una cuenta (migración `0006_resumenes.sql`). */
+export interface ResearchSummaryRow {
+  readonly summaryId: string;
+  readonly summaryJcs: string;
+  readonly summarizedAtUtc: string;
+}
+
+export async function findResearchSearchSummary(
+  client: Queryable,
+  accountId: string,
+  searchId: string,
+): Promise<ResearchSummaryRow | null> {
+  const { rows } = await client.query<{
+    summary_id: string;
+    summary_jcs: string;
+    summarized_at_utc: string;
+  }>(
+    `SELECT summary_id, summary_jcs, summarized_at_utc FROM buoh_api.research_search_summaries
+      WHERE account_id = $1 AND search_id = $2`,
+    [accountId, searchId],
+  );
+  const row = rows[0];
+  return row === undefined
+    ? null
+    : {
+        summaryId: row.summary_id,
+        summaryJcs: row.summary_jcs,
+        summarizedAtUtc: row.summarized_at_utc,
+      };
+}
+
+export async function insertResearchSearchSummary(
+  client: Queryable,
+  summary: {
+    readonly accountId: string;
+    readonly searchId: string;
+    readonly credentialId: string;
+    readonly summaryId: string;
+    readonly summaryJcs: string;
+    readonly summarizedAtUtc: string;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO buoh_api.research_search_summaries
+       (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      summary.accountId,
+      summary.searchId,
+      summary.credentialId,
+      summary.summaryId,
+      summary.summaryJcs,
+      summary.summarizedAtUtc,
     ],
   );
 }

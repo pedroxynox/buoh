@@ -32,10 +32,12 @@ import {
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   RESEARCH_SEARCH_REJECTIONS,
+  RESEARCH_SUMMARY_REJECTIONS,
   researchDatasetsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
   researchSearchSchema,
+  researchSearchSummaryRegistrationSchema,
   type ResearchSearchSpec,
 } from '../src/index.js';
 
@@ -96,6 +98,7 @@ describe('ApiError', () => {
       'storage_unavailable',
       'search_rejected',
       'limit_reached',
+      'summary_rejected',
     ]);
     expect(apiErrorCodeSchema.options).toEqual(API_ERROR_CODES);
     for (const code of ['forbidden', 'logged_out', 'INTERNAL', 'invalid-credentials', '']) {
@@ -1260,6 +1263,50 @@ describe('los mensajes del motor de investigación', () => {
       { code: 'limit_reached', request_id: REQUEST_ID, retry_after_seconds: 60 },
     ]) {
       expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('summary_rejected lleva siempre uno de sus motivos (PR 3c)', () => {
+    expect(RESEARCH_SUMMARY_REJECTIONS).toEqual([
+      'already_summarized',
+      'list_invalid',
+      'list_mismatch',
+      'list_missing',
+      'part_missing',
+      'summary_mismatch',
+    ]);
+    for (const reason of RESEARCH_SUMMARY_REJECTIONS) {
+      expect(
+        accepts(apiErrorSchema, {
+          error: { code: 'summary_rejected', request_id: REQUEST_ID, reason },
+        }),
+      ).toBe(true);
+    }
+    for (const error of [
+      { code: 'summary_rejected', request_id: REQUEST_ID },
+      { code: 'summary_rejected', request_id: REQUEST_ID, reason: 'too_many_datasets' },
+      { code: 'search_rejected', request_id: REQUEST_ID, reason: 'list_missing' },
+    ]) {
+      expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('el registro de un resumen lleva la búsqueda, la identidad del resumen y su hora (PR 3c)', () => {
+    const summary = {
+      search_id: deriveResearchSearchId(spec),
+      summary_id: `sha256:${'e'.repeat(64)}`,
+      summarized_at_utc: '2026-11-30T12:00:00.000Z',
+    };
+    expect(researchSearchSummaryRegistrationSchema.parse(summary)).toEqual(summary);
+    for (const value of [
+      { ...summary, summary_id: 'e'.repeat(64) },
+      { ...summary, summarized_at_utc: '2026-11-30T12:00:00Z' },
+      { ...summary, outcome: 'completed' },
+      { search_id: summary.search_id, summary_id: summary.summary_id },
+    ]) {
+      expect(accepts(researchSearchSummaryRegistrationSchema, value), JSON.stringify(value)).toBe(
+        false,
+      );
     }
   });
 
