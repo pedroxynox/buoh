@@ -346,6 +346,7 @@ const INVESTIGACION_BUSQUEDAS = {
     401: RESEARCH_UNAUTHENTICATED,
     403: RESEARCH_ORIGIN,
     413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
     422: 'Los datasets publicados y verificados no dan la serie de la búsqueda, con su motivo (search_rejected).',
     429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 búsquedas del día UTC (limit_reached).`,
     503: RESEARCH_NOT_READY,

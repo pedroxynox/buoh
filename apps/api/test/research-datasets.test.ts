@@ -127,8 +127,14 @@ function world(overrides: { readonly verified?: Readonly<Record<string, boolean>
       published: day('01-11'),
       verified: ok('Q3'),
     }),
+    Q4: dataset('lotes_cotizaciones', 2, [1, 1], {
+      published: day('01-12'),
+      verified: ok('Q4'),
+    }),
     S1: dataset('lotes_horarios', 1, [0, 0], { published: day('01-01'), verified: ok('S1') }),
     S2: dataset('lotes_horarios', 1, [1, 1], { published: day('01-09') }),
+    // Publicado justo al final del período.
+    S3: dataset('lotes_horarios', 1, [2, 2], { published: day('01-10'), verified: ok('S3') }),
   };
   const ids = (...names: (keyof typeof items)[]) => names.map((name) => items[name].dataset_id);
   return { items, all: Object.values(items), ids };
@@ -148,7 +154,7 @@ function rejection(call: () => unknown): string {
 
 describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', () => {
   it('van por secuencia, con la clase de sus datos y sus instantes, y las de registros sin ellos', () => {
-    const { all } = world({ verified: { Q3: false } });
+    const { all } = world({ verified: { Q4: false } });
     const unknown = dataset('otra_secuencia', 1, [0, 0], { ticks: [day('01-01'), day('01-02')] });
     expect(researchDatasetsOf([...all].reverse().concat(unknown))).toEqual({
       sequences: [
@@ -182,7 +188,7 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
           sequence: 'lotes_cotizaciones',
           data: 'records',
           intervals: [
-            { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+            { first_log: 1, last_log: 2, dataset_count: 3, from_utc: null, to_utc: null },
           ],
         },
         {
@@ -215,7 +221,7 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
           sequence: 'lotes_horarios',
           data: 'records',
           intervals: [
-            { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+            { first_log: 1, last_log: 1, dataset_count: 3, from_utc: null, to_utc: null },
           ],
         },
       ],
@@ -273,23 +279,24 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
 
 describe('el conjunto de datasets de una búsqueda', () => {
   it('lleva cada log desde su segmento 0 hasta el dataset que llega al final, y los lotes desde su primer dataset', () => {
-    // Q3, sin verificar, se publicó después del final del período: queda fuera sin rechazar nada.
-    const { all, items, ids } = world({ verified: { Q3: false } });
+    // Los lotes llegan hasta el primero publicado en el final o después: Q3 y S3. Q4, sin verificar,
+    // es posterior y queda fuera sin rechazar nada.
+    const { all, items, ids } = world({ verified: { Q4: false } });
     const selection = selectResearchDatasets(SPEC, all);
     expect(selection.set).toEqual({
       schema_version: '1.0.0',
       series: [
         { sequence: 'R_100', dataset_ids: ids('R2') },
         { sequence: 'frxXAUUSD', dataset_ids: ids('L1', 'L2') },
-        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2') },
+        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2', 'Q3') },
         { sequence: 'lotes_historia_frxxauusd', dataset_ids: ids('H1', 'H2', 'H3') },
         { sequence: 'lotes_historia_r_100', dataset_ids: ids('R1') },
-        { sequence: 'lotes_horarios', dataset_ids: ids('S1', 'S2') },
+        { sequence: 'lotes_horarios', dataset_ids: ids('S1', 'S2', 'S3') },
       ],
     });
     expect(selection.manifests).toEqual(
-      [items.R2, items.L1, items.L2, items.Q1, items.Q2, items.H1, items.H2, items.H3, items.R1]
-        .concat([items.S1, items.S2])
+      [items.R2, items.L1, items.L2, items.Q1, items.Q2, items.Q3, items.H1, items.H2, items.H3]
+        .concat([items.R1, items.S1, items.S2, items.S3])
         .map((item) => item.manifest),
     );
   });
@@ -349,6 +356,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ['el primer dataset de los lotes sin verificar', { S1: false }],
     ['unas cotizaciones publicadas antes del final del período fuera del tramo', { Q2: false }],
     ['el control de R_100 sin su historia', { R1: false }],
+    ['unos horarios sin verificar publicados justo al final del período', { S3: false }],
   ])('%s no cubre el período (datasets_not_covered)', (_name, verified) => {
     expect(rejection(() => selectResearchDatasets(SPEC, world({ verified }).all))).toBe(
       'datasets_not_covered',
@@ -377,6 +385,33 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, []))).toBe('datasets_not_covered');
   });
 
+  it('unos registros sin ninguno publicado en el final del período o después no lo cubren', () => {
+    const { all, items } = world();
+    const early = all.filter((item) => item !== items.Q3 && item !== items.Q4);
+    expect(rejection(() => selectResearchDatasets(SPEC, early))).toBe('datasets_not_covered');
+  });
+
+  it('entre la historia y la captura en vivo no queda ningún hueco: la historia hasta su último dataset y el vivo desde su log 1', () => {
+    const { all, items } = world();
+    // La captura sin su log 1: empieza en el log 2.
+    const withoutLog1 = all
+      .filter((item) => item !== items.L1 && item !== items.L2)
+      .map((item) =>
+        item === items.L3
+          ? { ...item, ticks: { from_utc: day('01-05', '00:00:01.000'), to_utc: day('01-13') } }
+          : item,
+      );
+    expect(rejection(() => selectResearchDatasets(SPEC, withoutLog1))).toBe('datasets_not_covered');
+    // La historia con un dataset más, sin verificar, después del que se elige.
+    const tail = dataset('lotes_historia_frxxauusd', 3, [0, 0], {
+      ticks: [day('01-05', '00:00:00.500'), day('01-05', '00:00:00.900')],
+      verified: false,
+    });
+    expect(rejection(() => selectResearchDatasets(SPEC, [...all, tail]))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
   it('una secuencia que no es de buoh es sequence_unknown', () => {
     const spec = specWith((value) => ({
       ...SPEC,
@@ -391,6 +426,10 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ['los ticks de otro símbolo', ['frxXAUUSD', 'lotes_historia_r_100']],
     ['solo registros', ['lotes_cotizaciones', 'lotes_horarios']],
     ['velas en una búsqueda de ticks', ['frxXAUUSD', 'lotes_velas']],
+    [
+      'sus ticks pero sin los horarios',
+      ['frxXAUUSD', 'lotes_cotizaciones', 'lotes_historia_frxxauusd'],
+    ],
   ])('una serie con %s es sequence_mismatch', (_name, sequences) => {
     const spec = specWith((value) => ({
       ...SPEC,
@@ -403,9 +442,12 @@ describe('el conjunto de datasets de una búsqueda', () => {
     const { all } = world();
     const others = all.filter((item) => item.sequence !== 'lotes_horarios');
     // Los demás del ejemplo que entran en el conjunto: R2, L1, L2, Q1, Q2, Q3, H1, H2, H3 y R1.
+    // El último horario se publica al final del período.
     const schedules = (count: number) =>
       Array.from({ length: count }, (_, index) =>
-        dataset('lotes_horarios', 1, [index, index], { published: day('01-01') }),
+        dataset('lotes_horarios', 1, [index, index], {
+          published: index === count - 1 ? day('01-10') : day('01-01'),
+        }),
       );
     expect(
       selectResearchDatasets(SPEC, [...others, ...schedules(10_000 - 10)]).manifests,

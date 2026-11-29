@@ -108,10 +108,14 @@ function testClock(start = START) {
   };
 }
 
-const services = (clock = testClock(), environment: 'test' | 'production' = 'test') => {
+const services = (
+  clock = testClock(),
+  environment: 'test' | 'production' = 'test',
+  pool: Pool = ready(api),
+) => {
   const newId = createUuidV7Generator({ now: clock.now, randomBytes });
   const deps = {
-    pool: ready(api),
+    pool,
     keys: KEYS,
     clock: clock.now,
     randomBytes,
@@ -206,6 +210,8 @@ async function publish(
   log: number,
   input: {
     readonly ticks?: readonly [string, string];
+    /** La apertura de su primera y su última vela, como `candle_time_*`. */
+    readonly candles?: readonly [string, string];
     readonly published?: string;
     readonly verified?: boolean;
     /** La de `recompute`, si no es la de `verified`. */
@@ -217,6 +223,9 @@ async function publish(
     n: nextUuid(),
     event_time_from_utc: input.ticks?.[0] ?? null,
     event_time_to_utc: input.ticks?.[1] ?? null,
+    ...(input.candles === undefined
+      ? {}
+      : { candle_time_from_utc: input.candles[0], candle_time_to_utc: input.candles[1] }),
   });
   const datasetId = `sha256:${sha256(core)}`;
   const publicationId = nextUuid();
@@ -358,7 +367,13 @@ beforeAll(async () => {
     ticks: ['2026-01-06T00:00:02.000Z', '2026-01-11T00:00:00.000Z'],
   });
   ids['Q1'] = await publish('lotes_cotizaciones', 1);
+  ids['Q2'] = await publish('lotes_cotizaciones', 1, { published: '2026-01-10T00:30:00.000Z' });
   ids['S1'] = await publish('lotes_horarios', 1);
+  ids['S2'] = await publish('lotes_horarios', 1, { published: '2026-01-10T00:00:00.000Z' });
+  // Un día de velas de 1 minuto: su instante es el fin de cada vela.
+  await publish('lotes_velas', 1, {
+    candles: ['2026-01-05T00:00:00.000Z', '2026-01-05T23:59:00.000Z'],
+  });
   // De otro entorno, y uno sin verificar publicado después del período: no cuentan.
   await publish('R_100', 7, {
     ticks: ['2026-01-01T00:00:00.000Z', '2026-01-20T00:00:00.000Z'],
@@ -493,6 +508,16 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       ['lotes_historia_frxxauusd', 'ticks', 1],
       ['lotes_historia_r_100', 'ticks', 1],
       ['lotes_horarios', 'records', 1],
+      ['lotes_velas', 'candles', 1],
+    ]);
+    expect(datasets.sequences.at(-1)?.intervals).toEqual([
+      {
+        first_log: 1,
+        last_log: 1,
+        dataset_count: 1,
+        from_utc: '2026-01-05T00:01:00.000Z',
+        to_utc: '2026-01-06T00:00:00.000Z',
+      },
     ]);
     expect(datasets.sequences[0]?.intervals).toEqual([
       {
@@ -520,10 +545,10 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       series: [
         { sequence: 'R_100', dataset_ids: [ids['R2']] },
         { sequence: 'frxXAUUSD', dataset_ids: [ids['L1']] },
-        { sequence: 'lotes_cotizaciones', dataset_ids: [ids['Q1']] },
+        { sequence: 'lotes_cotizaciones', dataset_ids: [ids['Q1'], ids['Q2']] },
         { sequence: 'lotes_historia_frxxauusd', dataset_ids: [ids['H1'], ids['H2']] },
         { sequence: 'lotes_historia_r_100', dataset_ids: [ids['R1']] },
-        { sequence: 'lotes_horarios', dataset_ids: [ids['S1']] },
+        { sequence: 'lotes_horarios', dataset_ids: [ids['S1'], ids['S2']] },
       ],
     };
     expect(registration).toMatchObject({
@@ -595,8 +620,29 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
 
   it('como mucho 20 búsquedas por día UTC; la 21.ª es limit_reached y queda en la auditoría', async () => {
     const clock = testClock(Date.parse('2026-11-30T08:00:00.000Z'));
-    const { research } = services(clock);
-    for (let seed = 100; seed < 100 + RESEARCH_SEARCHES_PER_DAY; seed += 1) {
+    // Con la puerta, las transacciones esperan a que haya dos: así las dos peticiones a la vez pasan
+    // la primera cuenta antes de que ninguna registre, y solo las detiene la cuenta con el bloqueo.
+    let waiting: (() => void)[] = [];
+    let gate = false;
+    const pool = {
+      query: (text: string, values?: unknown[]) => ready(api).query(text, values),
+      connect: async () => {
+        if (gate) {
+          await new Promise<void>((resolve) => {
+            waiting.push(resolve);
+            if (waiting.length === 2) {
+              for (const release of waiting) {
+                release();
+              }
+              waiting = [];
+            }
+          });
+        }
+        return ready(api).connect();
+      },
+    } as unknown as Pool;
+    const { research } = services(clock, 'test', pool);
+    for (let seed = 100; seed < 99 + RESEARCH_SEARCHES_PER_DAY; seed += 1) {
       const { created } = await research.register({
         principal,
         spec: specOf(seed),
@@ -604,6 +650,23 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       });
       expect(created).toBe(true);
     }
+    // Dos a la vez por la vigésima: las dos pasan la primera cuenta, y el bloqueo deja una.
+    gate = true;
+    const both = await Promise.all(
+      [500, 501].map((seed) =>
+        failure(
+          research.register({
+            principal,
+            spec: specOf(seed),
+            requestId: '00000000-0000-4000-8000-000000000108',
+          }),
+        ).catch((value: unknown) => value),
+      ),
+    );
+    gate = false;
+    expect(
+      both.filter((value) => (value as { code?: unknown }).code === 'limit_reached'),
+    ).toHaveLength(1);
     expect(
       await failure(
         research.register({
@@ -632,7 +695,7 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       action: 'research_requests_rejected',
       reason: 'limit_reached',
       account_id: principal.accountId,
-      failure_count: 1,
+      failure_count: 2,
     });
     // Al día UTC siguiente se puede otra vez.
     clock.advance(16 * 3_600_000);

@@ -217,6 +217,23 @@ describe('las rutas del motor de investigación', () => {
     expect(calls.filter((call) => 'register' in (call as object))).toEqual([]);
   });
 
+  it('un cuerpo que no es application/json es 415 invalid_request', async () => {
+    const { app, calls } = appWith();
+    for (const headers of [
+      BEARER,
+      { ...BEARER, 'content-type': 'application/x-www-form-urlencoded' },
+    ]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/busquedas',
+        headers,
+        payload: 'a=1',
+      });
+      expectError(response, 415, 'invalid_request');
+    }
+    expect(calls.filter((call) => 'register' in (call as object))).toEqual([]);
+  });
+
   it('un cuerpo de más de 64 KiB es 413 invalid_request', async () => {
     const { app, calls } = appWith();
     const payload = `${JSON.stringify(SPEC)}${' '.repeat(64 * 1024)}`;

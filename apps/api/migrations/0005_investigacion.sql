@@ -16,7 +16,9 @@ CREATE TABLE research_credentials (
   account_id uuid NOT NULL REFERENCES accounts (account_id),
   token_hmac bytea NOT NULL UNIQUE CHECK (octet_length(token_hmac) = 32),
   created_at_utc text NOT NULL
-    CHECK (created_at_utc ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$')
+    CHECK (created_at_utc ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'),
+  -- Para que una búsqueda cite una credencial de su propia cuenta.
+  UNIQUE (credential_id, account_id)
 );
 
 CREATE INDEX research_credentials_by_account ON research_credentials (account_id, write_order);
@@ -39,19 +41,20 @@ CREATE TABLE research_dataset_sets (
 );
 
 -- Una búsqueda registrada por una cuenta (ADR-0023 §6): su especificación en JCS, cuya identidad es
--- search_id, que comprueba la base; la credencial que la registró; su conjunto de datasets; y los
+-- search_id, que comprueba la base; la credencial de la cuenta que la registró; su conjunto de datasets; y los
 -- manifiestos de esos datasets, en su orden, en JCS, tal como los devolvió la API, para devolver lo
 -- mismo después de un reinicio del motor. Cada cuenta registra una búsqueda una sola vez.
 CREATE TABLE research_searches (
   account_id uuid NOT NULL REFERENCES accounts (account_id),
   search_id text NOT NULL CHECK (search_id ~ '^sha256:[0-9a-f]{64}$'),
-  credential_id uuid NOT NULL REFERENCES research_credentials (credential_id),
+  credential_id uuid NOT NULL,
   spec_jcs text NOT NULL,
   dataset_set_id text NOT NULL REFERENCES research_dataset_sets (dataset_set_id),
   manifests_jcs text NOT NULL,
   registered_at_utc text NOT NULL
     CHECK (registered_at_utc ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'),
   PRIMARY KEY (account_id, search_id),
+  FOREIGN KEY (credential_id, account_id) REFERENCES research_credentials (credential_id, account_id),
   CHECK (search_id = 'sha256:' || encode(sha256(convert_to(spec_jcs, 'UTF8')), 'hex'))
 );
 

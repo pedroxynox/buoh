@@ -512,6 +512,16 @@
               }
             }
           },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Los datasets publicados y verificados no dan la serie de la búsqueda, con su motivo (search_rejected).",
             "content": {

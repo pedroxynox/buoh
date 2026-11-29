@@ -44,10 +44,17 @@ function check(condition: boolean): void {
 
 const isUtc = (value: string): boolean => utcTimestampMsSchema.safeParse(value).success;
 
-/** Un par de instantes del núcleo: los dos o ninguno, en orden. */
+/**
+ * Las velas de las secuencias de velas son de 1 minuto (ADR-0021 §3 y §4), y el instante de cada una
+ * es su fin (ADR-0024 §4): su apertura, que guarda el núcleo, y un minuto.
+ */
+const CANDLE_MS = 60_000;
+
+/** Un par de instantes del núcleo, los dos o ninguno, en orden, y movidos `shiftMs`. */
 function spanOf(
   from: string | null,
   to: string | null,
+  shiftMs = 0,
 ): { readonly from_utc: string; readonly to_utc: string } | null {
   if (from === null && to === null) {
     return null;
@@ -55,7 +62,8 @@ function spanOf(
   if (from === null || to === null || !isUtc(from) || !isUtc(to) || from > to) {
     throw new DatasetIntegrityError();
   }
-  return { from_utc: from, to_utc: to };
+  const shift = (value: string) => new Date(Date.parse(value) + shiftMs).toISOString();
+  return { from_utc: shift(from), to_utc: shift(to) };
 }
 
 function datasetOf(row: Row): ResearchStoredDataset {
@@ -82,7 +90,7 @@ function datasetOf(row: Row): ResearchStoredDataset {
     published_at_utc: row.published_at_utc,
     verified: row.verify_only === 'passed' && row.recompute === 'passed',
     ticks: spanOf(row.event_from, row.event_to),
-    candles: spanOf(row.candle_from, row.candle_to),
+    candles: spanOf(row.candle_from, row.candle_to, CANDLE_MS),
     manifest: {
       dataset_id: row.dataset_id,
       manifest_key: key,

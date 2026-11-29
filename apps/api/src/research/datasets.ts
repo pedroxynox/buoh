@@ -44,7 +44,10 @@ export interface ResearchStoredDataset {
   readonly verified: boolean;
   /** El primer y el último instante de sus ticks (`event_time_*`), o `null` sin ticks. */
   readonly ticks: { readonly from_utc: string; readonly to_utc: string } | null;
-  /** El primer y el último fin de sus velas (`candle_time_*`), o `null` sin velas. */
+  /**
+   * El instante de su primera y su última vela, su fin: la apertura que guarda `candle_time_*` y un
+   * minuto (ADR-0024 §4); `null` sin velas.
+   */
   readonly candles: { readonly from_utc: string; readonly to_utc: string } | null;
   readonly manifest: ResearchDatasetManifest;
 }
@@ -232,27 +235,67 @@ function dataSelection(
 }
 
 /**
- * Los datasets de una secuencia de registros de los lotes: todo su primer tramo, desde su primer
- * dataset, porque una búsqueda necesita el registro que valía al principio de su serie y, antes del
- * paso de los lotes, el primero que se guardó (ADR-0024 §4). Sus datasets no tienen instantes en
- * `buoh_datasets`, así que la API no sabe qué registros caen en el período: el tramo tiene que tener
- * todos los publicados hasta el final del período, y un dataset publicado antes de ese final que
- * queda fuera, o una secuencia sin ninguno publicado antes, no lo cubren.
+ * Los datasets de una secuencia de registros de los lotes: desde su primer dataset, porque una
+ * búsqueda necesita el registro que valía al principio de su serie y, antes del paso de los lotes,
+ * el primero que se guardó (ADR-0024 §4), hasta el primero publicado en el final del período o
+ * después. Sus datasets no tienen instantes en `buoh_datasets`, así que la API acota sus registros
+ * por la hora de su publicación: uno publicado antes del final del período solo tiene registros de
+ * antes. Todos tienen que estar en el primer tramo; si no, o si ninguno se publicó en el final o
+ * después, no cubren el período.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
-  if (first === undefined || first.datasets[0] !== datasets[0]) {
+  const end = datasets.findIndex((dataset) => dataset.published_at_utc >= to);
+  const needed = datasets.slice(0, end + 1);
+  if (
+    first === undefined ||
+    end === -1 ||
+    needed.some((dataset) => !first.datasets.includes(dataset))
+  ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
-  const included = new Set(first.datasets);
-  const before = datasets.filter((dataset) => dataset.published_at_utc <= to);
-  if (before.length === 0 || before.some((dataset) => !included.has(dataset))) {
-    throw new ResearchSearchRejectedError('datasets_not_covered');
-  }
-  return first.datasets;
+  return needed;
+}
+
+/** Las secuencias de registros que lleva toda serie: las cotizaciones y los horarios (ADR-0024 §4). */
+const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
+
+/**
+ * Si las secuencias de datos de una serie se siguen sin hueco, como la historia descargada y la
+ * captura en vivo (ADR-0024 §4): en el orden de su primer instante, cada una termina en el último
+ * dataset publicado de su secuencia, y la siguiente empieza en el primero de la suya, el del
+ * segmento 0 de su log 1. La historia llega hasta el primer tick en vivo (ADR-0021 §4), así que un
+ * dataset sin verificar o un log que falta en la unión dejaría un hueco. La API no sabe si la
+ * historia está publicada entera hasta ese tick: lo vuelve a comprobar el backtest.
+ */
+function seriesJoins(
+  names: readonly string[],
+  groups: ReadonlyMap<string, readonly ResearchStoredDataset[]>,
+  selected: ReadonlyMap<string, readonly ResearchStoredDataset[]>,
+  data: ResearchSequenceData,
+): boolean {
+  const ordered = names
+    .map((name) => ({
+      group: groups.get(name) ?? [],
+      chosen: selected.get(name) ?? [],
+      from: boundsOf(selected.get(name) ?? [], data)?.from_utc ?? '',
+    }))
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  return ordered.every((current, index) => {
+    const next = ordered[index + 1];
+    if (next === undefined) {
+      return true;
+    }
+    const start = next.chosen[0];
+    return (
+      current.chosen.at(-1) === current.group.at(-1) &&
+      start?.log === 1 &&
+      start.first_segment === 0
+    );
+  });
 }
 
 /** El conjunto de datasets de una búsqueda y los manifiestos de sus datasets, en su orden. */
@@ -265,9 +308,10 @@ export interface ResearchSelection {
  * El conjunto de datasets que registra la API para una búsqueda (ADR-0023 §6; ADR-0024 §4): de cada
  * secuencia de sus series, por su nombre, los datasets publicados y verificados en los dos modos que
  * dan su período (`dataSelection` y `recordsSelection`). Comprueba que cada secuencia es de buoh
- * (`sequence_unknown`); que cada serie tiene alguna secuencia con sus datos, y que las de ticks son
- * de su símbolo y las de velas, de una búsqueda de velas (`sequence_mismatch`); que los datos de
- * cada serie cubren su período (`datasets_not_covered`); y que el conjunto no pasa de 10 000 datasets
+ * (`sequence_unknown`); que cada serie tiene alguna secuencia con sus datos, que las de ticks son
+ * de su símbolo y las de velas, de una búsqueda de velas, y que lleva las cotizaciones y los horarios
+ * (`sequence_mismatch`); que los datos de cada serie cubren su período sin huecos entre sus
+ * secuencias (`datasets_not_covered`, `seriesJoins`); y que el conjunto no pasa de 10 000 datasets
  * (`too_many_datasets`). Lanza `ResearchSearchRejectedError` con el primer motivo.
  */
 export function selectResearchDatasets(
@@ -288,6 +332,7 @@ export function selectResearchDatasets(
     const own = kinds.filter((kind) => kind.data !== 'records');
     if (
       own.length === 0 ||
+      RECORD_SEQUENCES.some((name) => !series.sequences.includes(name)) ||
       own.some((kind) =>
         spec.market.data === 'ticks'
           ? kind.data !== 'ticks' || kind.symbol !== series.symbol
@@ -316,7 +361,12 @@ export function selectResearchDatasets(
       own.flatMap((name) => selected.get(name) ?? []),
       data,
     );
-    if (bounds === null || bounds.from_utc > from || bounds.to_utc < to) {
+    if (
+      bounds === null ||
+      bounds.from_utc > from ||
+      bounds.to_utc < to ||
+      !seriesJoins(own, groups, selected, data)
+    ) {
       throw new ResearchSearchRejectedError('datasets_not_covered');
     }
   }

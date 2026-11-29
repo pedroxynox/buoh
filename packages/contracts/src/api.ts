@@ -70,7 +70,7 @@ import { derivActiveSymbolEntrySchema } from './source-catalog.js';
  * Los de las rutas del motor de investigación (ADR-0023 §5 y §6; PR 3b de su §14):
  * - `search_rejected`: los datasets publicados y verificados no dan la serie de una búsqueda, con
  *   su motivo (`RESEARCH_SEARCH_REJECTIONS`);
- * - `limit_reached`: la credencial ya registró sus 20 búsquedas del día UTC.
+ * - `limit_reached`: la cuenta de la credencial ya registró sus 20 búsquedas del día UTC.
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -1021,7 +1021,8 @@ const researchIdSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
  * modos, seguidos desde el segmento 0 de su primer log y en logs consecutivos. Termina en un dataset
  * sin verificar, que deja fuera el resto de su log, o en un log que falta. `from_utc` y `to_utc` son
  * el primer y el último instante de sus datos: la hora de la fuente de sus ticks o el fin de sus
- * velas, y `null` en una secuencia de registros o si ningún dataset del tramo los tiene.
+ * velas de 1 minuto, su apertura y un minuto (ADR-0024 §4), y `null` en una secuencia de registros o
+ * si ningún dataset del tramo los tiene.
  */
 const researchDatasetsIntervalSchema = z.strictObject({
   first_log: researchLogNumberSchema,
