@@ -20,6 +20,8 @@ import { errorName, jsonLines } from '../log.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../postgres/pool.js';
 import { migrationState } from '../postgres/readiness.js';
 import { createReadiness } from '../readiness.js';
+import { createResearchRejectionBuffer } from '../research/rejections.js';
+import { createResearchService } from '../research/service.js';
 import { apiRoutes } from '../routes.js';
 import { serve, signalsOf } from '../serve.js';
 import { loadWebAssets } from '../web.js';
@@ -122,6 +124,20 @@ if (config !== undefined) {
           objects: storageObjects(s3, storage.bucket),
           clock,
         });
+  // Las rutas del motor de investigación (ADR-0023 §5): la credencial con el pool de la API, y la
+  // lista de datasets con el de lectura. Sin BUOH_API_MOTOR_IPS, en production ningún token vale.
+  const research = createResearchService({
+    pool,
+    reader: readerPool,
+    environment: config.environment,
+    keys: config.keys,
+    addresses: config.researchAddresses,
+    clock,
+    randomBytes,
+    newId,
+    limiter,
+    rejections: createResearchRejectionBuffer(),
+  });
   // La exportación `out-api` de la web, junto a la API en el repositorio; `apps/web/out-api` desde
   // `apps/api/dist/cli/`. Sin ella, la API sirve solo JSON (el despliegue la compila, ADR-0019 §10).
   const web = loadWebAssets(fileURLToPath(new URL('../../../web/out-api/', import.meta.url)));
@@ -130,13 +146,24 @@ if (config !== undefined) {
     now: () => performance.now(),
     requestId: () => randomUUID(),
     origin: config.origin,
-    routes: apiRoutes({ readiness, links, sessions, preferences, limiter, clock, data, market }),
+    routes: apiRoutes({
+      readiness,
+      links,
+      sessions,
+      preferences,
+      limiter,
+      clock,
+      data,
+      market,
+      research,
+    }),
     rateLimit: (address) => limiter.requestWait(address, clock()),
     ...(web === null ? {} : { web }),
   });
   app.addHook('onClose', async () => {
     readiness.stop();
     await sessions.flushPendingFailures().catch(() => undefined);
+    await research.flushPendingRejections().catch(() => undefined);
     await Promise.all([pool.end(), readerPool?.end()]);
     s3?.destroy();
   });

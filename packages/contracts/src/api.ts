@@ -11,6 +11,12 @@ import {
 } from './enums.js';
 import { healthReportSchema } from './health.js';
 import {
+  deriveResearchDatasetSetId,
+  deriveResearchSearchId,
+  researchDatasetSetSchema,
+  researchSearchSpecSchema,
+} from './research.js';
+import {
   conditionKeySchema,
   datasetIdSchema,
   decimalStringSchema,
@@ -60,6 +66,11 @@ import { derivActiveSymbolEntrySchema } from './source-catalog.js';
  *
  * El de las lecturas de R2 de F2.4 (§8):
  * - `storage_unavailable`: el almacenamiento de objetos de la captura (R2) no responde.
+ *
+ * Los de las rutas del motor de investigación (ADR-0023 §5 y §6; PR 3b de su §14):
+ * - `search_rejected`: los datasets publicados y verificados no dan la serie de una búsqueda, con
+ *   su motivo (`RESEARCH_SEARCH_REJECTIONS`);
+ * - `limit_reached`: la cuenta de la credencial ya registró sus 20 búsquedas del día UTC.
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -76,6 +87,8 @@ export const API_ERROR_CODES = [
   'invalid_credentials',
   'credential_disabled',
   'storage_unavailable',
+  'search_rejected',
+  'limit_reached',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -113,6 +126,7 @@ const plainErrorSchema = z.strictObject({
     'invalid_credentials',
     'credential_disabled',
     'storage_unavailable',
+    'limit_reached',
   ]),
   request_id: requestIdSchema,
 });
@@ -132,9 +146,38 @@ const passwordRejectedErrorSchema = z.strictObject({
 });
 
 /**
+ * Por qué los datasets no dan la serie de una búsqueda (ADR-0023 §6; ADR-0024 §4):
+ * - `sequence_unknown`: una secuencia que no es de buoh;
+ * - `sequence_mismatch`: una secuencia cuyos datos no son los de su serie (sus ticks o sus velas, y
+ *   su símbolo), una serie sin ninguna con sus datos, o una serie sin las cotizaciones o los
+ *   horarios (`lotes_cotizaciones` y `lotes_horarios`);
+ * - `datasets_not_covered`: los datasets publicados y verificados en los dos modos, seguidos desde
+ *   el segmento 0 de cada log y en logs consecutivos, no cubren el período o dejan un hueco entre
+ *   las secuencias de una serie; o las cotizaciones o los horarios, que van enteros, no empiezan en
+ *   su log 1, tienen un dataset sin verificar o un log que falta, o su último dataset, en el orden
+ *   del log, se publicó antes del final del período (contratos de dominio, «Mensajes de la API»);
+ * - `too_many_datasets`: el conjunto pasaría de 10 000 datasets.
+ */
+export const RESEARCH_SEARCH_REJECTIONS = [
+  'datasets_not_covered',
+  'sequence_mismatch',
+  'sequence_unknown',
+  'too_many_datasets',
+] as const;
+
+export const researchSearchRejectionSchema = z.enum(RESEARCH_SEARCH_REJECTIONS);
+
+/** Los datasets no dan la serie de la búsqueda, con su motivo (ADR-0023 §6). */
+const searchRejectedErrorSchema = z.strictObject({
+  code: z.literal('search_rejected'),
+  request_id: requestIdSchema,
+  reason: researchSearchRejectionSchema,
+});
+
+/**
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
- * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan, y
- * `password_rejected`, su motivo.
+ * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
+ * `password_rejected` y `search_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -142,6 +185,7 @@ export const apiErrorSchema = z
       plainErrorSchema,
       rateLimitedErrorSchema,
       passwordRejectedErrorSchema,
+      searchRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });
@@ -958,6 +1002,167 @@ export const preferencesRequestSchema = z
   .strictObject({ theme: themeSchema })
   .meta({ id: 'PreferencesRequest', title: 'PreferencesRequest' });
 
+// --- F2.6b: las rutas del motor de investigación (ADR-0023 §5 y §6; PR 3b de su §14) ---
+
+/**
+ * La clase de los datos de una secuencia para el motor: `ticks` (la captura en vivo y la historia
+ * de R_100 y del oro), `candles` (las velas de Deriv de los siete mercados, por lotes y de la
+ * historia) o `records` (los horarios, los contratos que se ofrecen y las cotizaciones de los lotes).
+ */
+export const RESEARCH_SEQUENCE_DATA = ['candles', 'records', 'ticks'] as const;
+export const researchSequenceDataSchema = z.enum(RESEARCH_SEQUENCE_DATA);
+
+/** El tope de datasets de un conjunto (`ResearchDatasetSet`) y de la respuesta que lo lleva. */
+export const RESEARCH_DATASET_SET_MAX = 10_000;
+
+const researchLogNumberSchema = z.number().int().min(1).max(999_999);
+/** La identidad de una búsqueda o de un conjunto: `sha256:` y el SHA-256 de su JCS. */
+const researchIdSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
+
+/**
+ * Un tramo de una secuencia que el motor puede usar: datasets publicados y verificados en los dos
+ * modos, seguidos desde el segmento 0 de su primer log y en logs consecutivos. Termina en un dataset
+ * sin verificar, que deja fuera el resto de su log, o en un log que falta. `from_utc` y `to_utc` son
+ * el primer y el último instante de sus datos: la hora de la fuente de sus ticks o el fin de sus
+ * velas de 1 minuto, su apertura y un minuto (ADR-0024 §4), y `null` en una secuencia de registros o
+ * si ningún dataset del tramo los tiene.
+ */
+const researchDatasetsIntervalSchema = z.strictObject({
+  first_log: researchLogNumberSchema,
+  last_log: researchLogNumberSchema,
+  dataset_count: positiveCountSchema,
+  from_utc: utcTimestampMsSchema.nullable(),
+  to_utc: utcTimestampMsSchema.nullable(),
+});
+
+/**
+ * La respuesta de `GET /api/v1/investigacion/datasets` (ADR-0023 §4 y §5): de cada secuencia de
+ * buoh con datasets publicados en el entorno de la API, la clase de sus datos y sus tramos, en orden.
+ * Las secuencias van por su nombre, sin repetir.
+ */
+export const researchDatasetsSchema = z
+  .strictObject({
+    sequences: z.array(
+      z.strictObject({
+        sequence: logSequenceNameSchema,
+        data: researchSequenceDataSchema,
+        intervals: z.array(researchDatasetsIntervalSchema).max(RESEARCH_DATASET_SET_MAX),
+      }),
+    ),
+  })
+  .superRefine((value, context) => {
+    const issue = (message: string, path: readonly (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path: [...path] });
+    };
+    if (!isSortedUnique(value.sequences.map((item) => item.sequence))) {
+      issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
+    }
+    for (const [at, item] of value.sequences.entries()) {
+      let previous: number | null = null;
+      for (const [index, interval] of item.intervals.entries()) {
+        const path = ['sequences', at, 'intervals', index];
+        if (
+          interval.last_log < interval.first_log ||
+          (previous !== null && interval.first_log <= previous)
+        ) {
+          issue('Los tramos van por sus logs, sin solaparse.', path);
+        }
+        previous = interval.last_log;
+        if ((interval.from_utc === null) !== (interval.to_utc === null)) {
+          issue('from_utc y to_utc van los dos o ninguno.', path);
+        }
+        if (item.data === 'records' && interval.from_utc !== null) {
+          issue('Un tramo de registros no lleva instantes.', path);
+        }
+        if (
+          interval.from_utc !== null &&
+          interval.to_utc !== null &&
+          interval.to_utc < interval.from_utc
+        ) {
+          issue('Un tramo no termina antes de empezar.', path);
+        }
+      }
+    }
+  })
+  .meta({ id: 'ResearchDatasets', title: 'ResearchDatasets' });
+
+/**
+ * El manifiesto de un dataset del conjunto, para que el motor lo lea de `buoh-captura` y lo compare
+ * (ADR-0023 §4): la clave de su objeto en el bucket, el SHA-256 de su documento canónico y el de los
+ * bytes de su objeto, los de su publicación activa (`PublishedManifestRecord`).
+ */
+const researchDatasetManifestSchema = z.strictObject({
+  dataset_id: datasetIdSchema,
+  manifest_key: z
+    .string()
+    .max(512)
+    .regex(/^[A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*$/u),
+  manifest_document_sha256: sha256HexSchema,
+  manifest_object_bytes_sha256: sha256HexSchema,
+});
+
+const researchSearchRegistrationShape = {
+  search_id: researchIdSchema,
+  registered_at_utc: utcTimestampMsSchema,
+  dataset_set_id: researchIdSchema,
+  dataset_set: researchDatasetSetSchema,
+  /** Los manifiestos de los datasets del conjunto, en su orden. */
+  datasets: z.array(researchDatasetManifestSchema).min(1).max(RESEARCH_DATASET_SET_MAX),
+};
+
+function checkRegistration(
+  value: z.infer<z.ZodObject<typeof researchSearchRegistrationShape>>,
+  context: z.core.$RefinementCtx,
+): void {
+  const ids = value.dataset_set.series.flatMap((item) => item.dataset_ids);
+  if (ids.join() !== value.datasets.map((item) => item.dataset_id).join()) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Los manifiestos son los del conjunto, en su orden.',
+      path: ['datasets'],
+    });
+  }
+  if (deriveResearchDatasetSetId(value.dataset_set) !== value.dataset_set_id) {
+    context.addIssue({
+      code: 'custom',
+      message: 'dataset_set_id es la identidad del conjunto.',
+      path: ['dataset_set_id'],
+    });
+  }
+}
+
+/**
+ * La respuesta de `POST /api/v1/investigacion/busquedas` (ADR-0023 §5 y §6): la búsqueda registrada,
+ * por su identidad (`deriveResearchSearchId`), con su hora y su conjunto de datasets, que la API
+ * compone una sola vez, y los manifiestos de sus datasets. 201 la primera vez; 200, con lo mismo, si
+ * ya estaba registrada.
+ */
+export const researchSearchRegistrationSchema = z
+  .strictObject(researchSearchRegistrationShape)
+  .superRefine(checkRegistration)
+  .meta({ id: 'ResearchSearchRegistration', title: 'ResearchSearchRegistration' });
+
+/**
+ * La respuesta de `GET /api/v1/investigacion/busquedas/{id}`: lo mismo que el registro, con la
+ * especificación registrada, para que el motor siga tras un reinicio.
+ */
+export const researchSearchSchema = z
+  .strictObject({ ...researchSearchRegistrationShape, spec: researchSearchSpecSchema })
+  .superRefine((value, context) => {
+    checkRegistration(value, context);
+    if (deriveResearchSearchId(value.spec) !== value.search_id) {
+      context.addIssue({
+        code: 'custom',
+        message: 'search_id es la identidad de la especificación.',
+        path: ['search_id'],
+      });
+    }
+  })
+  .meta({ id: 'ResearchSearch', title: 'ResearchSearch' });
+
+/** Los parámetros de ruta de `GET /api/v1/investigacion/busquedas/{id}`: la identidad de la búsqueda. */
+export const researchSearchParamsSchema = z.strictObject({ id: researchIdSchema });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -985,3 +1190,10 @@ export type DataDataset = DataDatasetsSequence['datasets'][number];
 export type Theme = z.infer<typeof themeSchema>;
 export type AccountPreferences = z.infer<typeof accountPreferencesSchema>;
 export type PreferencesRequest = z.infer<typeof preferencesRequestSchema>;
+export type ResearchSearchRejection = z.infer<typeof researchSearchRejectionSchema>;
+export type ResearchSequenceData = z.infer<typeof researchSequenceDataSchema>;
+export type ResearchDatasets = z.infer<typeof researchDatasetsSchema>;
+export type ResearchDatasetManifest = z.infer<typeof researchDatasetManifestSchema>;
+export type ResearchSearchRegistration = z.infer<typeof researchSearchRegistrationSchema>;
+export type ResearchSearch = z.infer<typeof researchSearchSchema>;
+export type ResearchSearchParams = z.infer<typeof researchSearchParamsSchema>;

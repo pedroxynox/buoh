@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 import { z } from 'zod';
 
 import { ApiConfigError, apiEnvironmentSchema, type ApiEnvironment } from './environment.js';
@@ -34,6 +36,14 @@ const STORAGE_BUCKET_VARIABLE = 'BUOH_API_S3_BUCKET';
 const STORAGE_REGION_VARIABLE = 'BUOH_API_S3_REGION';
 /** Un nombre de bucket de S3 y de R2, como el que admite el worker en `BUOH_S3_BUCKET`. */
 const BUCKET_PATTERN = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u;
+
+/**
+ * Las direcciones del VPS del motor de investigación (ADR-0023 §5), su IPv4 y su IPv6, separadas por
+ * comas, que el propietario pega en `buoh-api` (`sync: false`).
+ */
+const RESEARCH_ADDRESSES_VARIABLE = 'BUOH_API_MOTOR_IPS';
+/** Como mucho estas direcciones en `BUOH_API_MOTOR_IPS`. */
+const RESEARCH_ADDRESSES_MAX = 8;
 
 const PORT_PATTERN = /^[1-9]\d{0,4}$/u;
 /** 32 bytes en base64 con relleno, como los valores de `generateValue` de Render. */
@@ -86,6 +96,12 @@ export interface ApiConfig {
    * el token.
    */
   readonly storage: StorageConfig | null;
+  /**
+   * Las direcciones desde las que vale la credencial del motor de investigación (ADR-0023 §5), de
+   * `BUOH_API_MOTOR_IPS`, o `null` sin la variable: entonces, en `production`, ninguna credencial del
+   * motor vale; en `development` y `test`, vale desde cualquier dirección.
+   */
+  readonly researchAddresses: readonly string[] | null;
 }
 
 /** El token `api` de R2 y dónde leer (ADR-0019 §8 y §10). */
@@ -174,6 +190,31 @@ function loadStorage(
 }
 
 /**
+ * Las direcciones de `BUOH_API_MOTOR_IPS`: `null` sin la variable. Con ella, de 1 a 8 direcciones IP,
+ * IPv4 o IPv6, separadas por comas, con espacios alrededor o sin ellos y sin repetir; si no, suma la
+ * variable a `rejected`.
+ */
+function loadResearchAddresses(
+  env: Readonly<Record<string, string | undefined>>,
+  rejected: Set<string>,
+): readonly string[] | null {
+  const value = env[RESEARCH_ADDRESSES_VARIABLE];
+  if (value === undefined) {
+    return null;
+  }
+  const addresses = value.split(',').map((item) => item.trim());
+  if (
+    addresses.length > RESEARCH_ADDRESSES_MAX ||
+    addresses.some((item) => isIP(item) === 0) ||
+    new Set(addresses).size !== addresses.length
+  ) {
+    rejected.add(RESEARCH_ADDRESSES_VARIABLE);
+    return null;
+  }
+  return addresses;
+}
+
+/**
  * Lee la configuración de `env`. `BUOH_DEPLOYMENT_ENVIRONMENT` es obligatoria y no admite
  * `staging`. Son obligatorias también:
  * - `BUOH_API_ORIGIN`, un origen exacto, y en `production` con `https`;
@@ -183,7 +224,8 @@ function loadStorage(
  * `BUOH_API_LECTURA_POSTGRES_PASSWORD`, la contraseña de las lecturas del sistema de datos, es
  * opcional, pero no puede estar vacía. El token `api` de R2 (`BUOH_API_S3_ENDPOINT`,
  * `BUOH_API_S3_ACCESS_KEY_ID` y `BUOH_API_S3_SECRET_ACCESS_KEY`) también es opcional, pero va entero,
- * con `BUOH_API_S3_BUCKET` y `BUOH_API_S3_REGION` (`loadStorage`).
+ * con `BUOH_API_S3_BUCKET` y `BUOH_API_S3_REGION` (`loadStorage`). `BUOH_API_MOTOR_IPS`, las
+ * direcciones del VPS del motor, también es opcional (`loadResearchAddresses`).
  *
  * Una variable inválida o ausente lanza `ApiConfigError` con los nombres de todas las rechazadas,
  * ordenados, nunca sus valores.
@@ -242,6 +284,7 @@ export function loadApiConfig(env: Readonly<Record<string, string | undefined>>)
     rejected.add(READER_PASSWORD_VARIABLE);
   }
   const storage = loadStorage(env, production, rejected);
+  const researchAddresses = loadResearchAddresses(env, rejected);
 
   const { passwordPepper, totpKey, tokenKey } = keys;
   if (
@@ -268,5 +311,6 @@ export function loadApiConfig(env: Readonly<Record<string, string | undefined>>)
         ? null
         : { ...postgres, password: readerPassword, user: API_READER_POSTGRES_USER },
     storage,
+    researchAddresses,
   };
 }

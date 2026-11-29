@@ -96,7 +96,9 @@ describe('la tabla de rutas', () => {
     const { links } = fakeLinks({});
     const served = apiRoutes(routeDeps({ readiness: { isReady: () => true }, links }));
     const withoutHandlers = served.map((route) =>
-      Object.fromEntries(Object.entries(route).filter(([key]) => key !== 'handler')),
+      Object.fromEntries(
+        Object.entries(route).filter(([key]) => key !== 'handler' && key !== 'authenticate'),
+      ),
     );
     expect(withoutHandlers).toEqual(API_ROUTE_SPECS);
     expect(API_ROUTE_SPECS.map((route) => `${route.method} ${route.url}`)).toEqual([
@@ -115,6 +117,9 @@ describe('la tabla de rutas', () => {
       'GET /api/v2/datos/datasets',
       'GET /api/v1/datos/grafico',
       'GET /api/v2/datos/catalogo',
+      'GET /api/v1/investigacion/datasets',
+      'POST /api/v1/investigacion/busquedas',
+      'GET /api/v1/investigacion/busquedas/:id',
     ]);
   });
 });

@@ -235,6 +235,9 @@ const FAILURE_MESSAGES: Readonly<
   invalid_request: 'Los datos no son válidos. Revísalos e inténtalo de nuevo.',
   not_found: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   internal: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
+  // Solo las rutas del motor de investigación, que la web no llama, dan estos dos (ADR-0023 §5).
+  search_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
+  limit_reached: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   network: 'No se pudo conectar con el servicio. Revisa tu conexión e inténtalo de nuevo.',
   unexpected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
 };

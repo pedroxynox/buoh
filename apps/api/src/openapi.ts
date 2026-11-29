@@ -16,10 +16,23 @@ const ERROR_RESPONSES: Readonly<Record<number, string>> = {
 };
 
 /**
+ * El esquema de seguridad de las rutas del motor de investigación (ADR-0023 §5): su credencial en
+ * `Authorization: Bearer`. Las demás rutas usan la cookie de la sesión, que no se declara.
+ */
+const RESEARCH_SECURITY_SCHEME = 'motor';
+const RESEARCH_SECURITY: JsonObject = {
+  type: 'http',
+  scheme: 'bearer',
+  description:
+    'La credencial del motor de investigación, buoh_motor_ y 43 caracteres base64url, que crea cuenta motor crear y solo vale desde las direcciones de BUOH_API_MOTOR_IPS (ADR-0023 §5).',
+};
+
+/**
  * La descripción OpenAPI 3.1 de la API, desde la misma tabla de rutas que registra Fastify y desde
  * los contratos (ADR-0019 §6). Los esquemas salen de `z.toJSONSchema` en el dialecto 2020-12, el de
  * OpenAPI 3.1, y cada esquema con `id` va una sola vez en `components.schemas`. Un `POST` declara su
  * cuerpo JSON, obligatorio, y cada ruta, sus errores además de 400 y 500, todos con `ApiError`.
+ * Una ruta del motor declara su credencial (`security`).
  */
 export function buildOpenApiDocument(routes: readonly ApiRouteSpec[]): JsonObject {
   const components = new Map<string, Json>();
@@ -67,7 +80,13 @@ export function buildOpenApiDocument(routes: readonly ApiRouteSpec[]): JsonObjec
     const operation: JsonObject = {
       operationId: route.operationId,
       summary: route.summary,
-      parameters: queryParameters(schemaOf(route.querystring, 'input')),
+      parameters: [
+        ...(route.params === undefined
+          ? []
+          : objectParameters(schemaOf(route.params, 'input'), 'path')),
+        ...objectParameters(schemaOf(route.querystring, 'input'), 'query'),
+      ],
+      ...(route.auth === 'research' ? { security: [{ [RESEARCH_SECURITY_SCHEME]: [] }] } : {}),
       ...(route.body === undefined
         ? {}
         : {
@@ -92,14 +111,19 @@ export function buildOpenApiDocument(routes: readonly ApiRouteSpec[]): JsonObjec
     },
     jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
     paths: sortedObject(paths),
-    components: { schemas: sortedObject(Object.fromEntries(components)) },
+    components: {
+      schemas: sortedObject(Object.fromEntries(components)),
+      ...(routes.some((route) => route.auth === 'research')
+        ? { securitySchemes: { [RESEARCH_SECURITY_SCHEME]: RESEARCH_SECURITY } }
+        : {}),
+    },
   };
 }
 
-/** Los parámetros de consulta de un esquema de objeto: uno por propiedad. */
-function queryParameters(schema: Json): Json[] {
+/** Los parámetros de consulta o de ruta de un esquema de objeto: uno por propiedad. */
+function objectParameters(schema: Json, location: 'path' | 'query'): Json[] {
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-    throw new TypeError('La consulta de una ruta tiene que ser un objeto.');
+    throw new TypeError('Los parámetros de una ruta tienen que ser un objeto.');
   }
   const properties = schema['properties'];
   if (properties === undefined) {
@@ -111,8 +135,8 @@ function queryParameters(schema: Json): Json[] {
   const required = Array.isArray(schema['required']) ? schema['required'] : [];
   return Object.entries(properties).map(([name, property]) => ({
     name,
-    in: 'query',
-    required: required.includes(name),
+    in: location,
+    required: location === 'path' || required.includes(name),
     schema: property,
   }));
 }

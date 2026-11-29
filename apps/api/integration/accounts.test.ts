@@ -1202,6 +1202,37 @@ describe('la orden cuenta compilada (ADR-0019 §3)', () => {
     );
   });
 
+  it('motor crear escribe el token del motor una vez, y motor revocar lo anula (ADR-0023 §5)', async () => {
+    // julia está dada de alta desde la prueba anterior.
+    const created = run(['motor', 'crear', 'julia'], env(DATABASE));
+    expect(created.status).toBe(0);
+    expect(created.stderr).toBe('');
+    const lines = created.stdout.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(
+      'Credencial del motor de investigación de la cuenta «julia». Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.',
+    );
+    expect(lines[1]).toMatch(/^buoh_motor_[A-Za-z0-9_-]{43}$/u);
+    const { rows } = await poolsOf(DATABASE).admin.query<{ event_jcs: string }>(
+      `SELECT event_jcs FROM buoh_api.audit_events WHERE action LIKE 'research_%'`,
+    );
+    expect(rows.map((row) => (JSON.parse(row.event_jcs) as { action: string }).action)).toEqual([
+      'research_credential_created',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(lines[1] ?? '');
+    expect(run(['motor', 'revocar', 'julia'], env(DATABASE))).toEqual({
+      status: 0,
+      stdout: 'Se anuló la credencial del motor de la cuenta «julia».\n',
+      stderr: '',
+    });
+    expect(run(['--', 'motor', 'revocar', 'julia'], env(DATABASE))).toEqual({
+      status: 1,
+      stdout: '',
+      stderr:
+        'No se anuló la credencial del motor: la cuenta «julia» no tiene una credencial del motor sin anular (no_research_credential).\n',
+    });
+  });
+
   it('sale con 1 y el código de PostgreSQL si no puede conectar, y con 2 ante un uso o una configuración que no valen', () => {
     expect(
       run(['restablecer', 'julia'], env(DATABASE, { BUOH_POSTGRES_PASSWORD: 'otra-mala' })),

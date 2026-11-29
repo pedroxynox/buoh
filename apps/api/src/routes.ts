@@ -14,11 +14,18 @@ import {
   linkUseRequestSchema,
   linkUseSchema,
   preferencesRequestSchema,
+  researchDatasetsSchema,
+  researchSearchParamsSchema,
+  researchSearchRegistrationSchema,
+  researchSearchSchema,
+  researchSearchSpecSchema,
   sessionInfoSchema,
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
   type DataChartQuery,
   type PreferencesRequest,
+  type ResearchSearchParams,
+  type ResearchSearchSpec,
   type LinkSecretRequest,
   type LinkUseRequest,
   type SessionLoginRequest,
@@ -47,6 +54,8 @@ import type { MarketDataReader } from './data/market.js';
 import type { DataReader } from './data/reader.js';
 import { ApiRequestError, CSRF_REJECTED_FAILURE, NOT_READY_FAILURE } from './errors.js';
 import type { Readiness } from './readiness.js';
+import { ResearchSearchRejectedError } from './research/datasets.js';
+import type { ResearchService } from './research/service.js';
 
 /**
  * Lo que devuelve el manejador de una ruta: el estado, el cuerpo, que validará su esquema, y una
@@ -67,6 +76,17 @@ interface ApiRouteSpecBase {
   readonly summary: string;
   /** El esquema de la consulta. `NO_QUERY` si la ruta no admite parámetros de consulta. */
   readonly querystring: ZodType;
+  /** El esquema de los parámetros de la ruta (`:id` en `url`), si los tiene. */
+  readonly params?: ZodType;
+  /**
+   * `research`: una ruta del motor de investigación (ADR-0023 §5), con su credencial en
+   * `Authorization: Bearer` y no con la cookie de la sesión. No pasa las comprobaciones contra CSRF,
+   * porque un navegador nunca envía ese token por su cuenta, y rechaza cualquier petición con
+   * `Origin`, que solo pone un navegador. Sin el campo, la ruta es de la web.
+   */
+  readonly auth?: 'research';
+  /** El límite del cuerpo en bytes, si es menor que el de 1 MiB de Fastify. */
+  readonly bodyLimit?: number;
   /** El esquema de cada respuesta correcta, por estado. Los errores son siempre `ApiError`. */
   readonly responses: Readonly<Record<number, ZodType>>;
   /**
@@ -88,6 +108,11 @@ export type ApiRouteSpec =
 
 /** Una ruta de la API con su manejador. */
 export type ApiRoute = ApiRouteSpec & {
+  /**
+   * Comprueba la credencial antes de leer el cuerpo (el gancho `onRequest` de la ruta), como las
+   * rutas del motor; lanza `ApiRequestError` si no vale.
+   */
+  readonly authenticate?: (request: FastifyRequest) => Promise<void>;
   readonly handler: (request: FastifyRequest) => ApiRouteResult | Promise<ApiRouteResult>;
 };
 
@@ -277,6 +302,77 @@ const DATOS_DATASETS = {
   },
 } as const satisfies ApiRouteSpec;
 
+/** El cuerpo de las rutas del motor: como mucho 64 KiB (ADR-0023 §5). */
+export const RESEARCH_BODY_LIMIT = 64 * 1024;
+
+const RESEARCH_UNAUTHENTICATED =
+  'La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).';
+const RESEARCH_ORIGIN = 'La petición trae Origin, que solo pone un navegador (csrf_rejected).';
+const RESEARCH_RATE_LIMITED =
+  'Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).';
+const RESEARCH_NOT_READY =
+  'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).';
+
+const INVESTIGACION_DATASETS = {
+  method: 'GET',
+  url: '/api/v1/investigacion/datasets',
+  operationId: 'getInvestigacionDatasets',
+  summary:
+    'Los tramos de los datasets publicados y verificados de cada secuencia que puede usar el motor de investigación, leídos de buoh_datasets (ADR-0023 §4 y §5).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  responses: { 200: researchDatasetsSchema },
+  errors: {
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    429: RESEARCH_RATE_LIMITED,
+    503: RESEARCH_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const INVESTIGACION_BUSQUEDAS = {
+  method: 'POST',
+  url: '/api/v1/investigacion/busquedas',
+  operationId: 'postInvestigacionBusquedas',
+  summary:
+    'Registra una búsqueda del motor antes de que mire ningún resultado, con su conjunto de datasets, y devuelve sus datasets; la misma especificación devuelve la ya registrada (ADR-0023 §6).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  body: researchSearchSpecSchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: { 200: researchSearchRegistrationSchema, 201: researchSearchRegistrationSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: la especificación no es un ResearchSearchSpec válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'Los datasets publicados y verificados no dan la serie de la búsqueda, con su motivo (search_rejected).',
+    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 búsquedas del día UTC (limit_reached).`,
+    503: RESEARCH_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const INVESTIGACION_BUSQUEDA = {
+  method: 'GET',
+  url: '/api/v1/investigacion/busquedas/:id',
+  operationId: 'getInvestigacionBusqueda',
+  summary:
+    'Una búsqueda registrada de la cuenta de la credencial, con su especificación y sus datasets, para que el motor siga tras un reinicio (ADR-0023 §5).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  params: researchSearchParamsSchema,
+  responses: { 200: researchSearchSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    429: RESEARCH_RATE_LIMITED,
+    503: 'Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 const R2_NOT_READY =
   'Faltan las migraciones de la API, la credencial de lectura de los datos o el token api de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).';
 
@@ -324,6 +420,9 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   DATOS_DATASETS,
   DATOS_GRAFICO,
   DATOS_CATALOGO,
+  INVESTIGACION_DATASETS,
+  INVESTIGACION_BUSQUEDAS,
+  INVESTIGACION_BUSQUEDA,
 ];
 
 /**
@@ -349,6 +448,11 @@ export interface ApiRouteDeps {
    * las dos credenciales: entonces el gráfico y el catálogo responden `not_ready`.
    */
   readonly market: MarketDataReader | null;
+  /**
+   * Las rutas del motor de investigación, con su credencial (ADR-0023 §5). Sin el servicio, como en
+   * las pruebas de otras rutas, responden `not_ready`.
+   */
+  readonly research?: ResearchService;
 }
 
 function requireReady(readiness: Readiness): void {
@@ -445,8 +549,37 @@ async function renewIfOwnerRequest(
   }
 }
 
+/** La credencial del motor que comprobó el gancho de la ruta. */
+function researchPrincipal(request: FastifyRequest) {
+  const principal = request.buohResearch;
+  if (principal === undefined) {
+    throw new TypeError('La ruta del motor no comprobó su credencial.');
+  }
+  return principal;
+}
+
 /** La tabla de rutas con sus manejadores. */
 export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
+  /**
+   * La credencial del motor (ADR-0023 §5), antes de leer el cuerpo. Deja la cuenta para la línea
+   * del registro y, como las demás rutas, espera a las migraciones.
+   */
+  const research = (): ResearchService => {
+    if (deps.research === undefined) {
+      throw new ApiRequestError(NOT_READY_FAILURE);
+    }
+    return deps.research;
+  };
+  const authenticateResearch = async (request: FastifyRequest): Promise<void> => {
+    requireReady(deps.readiness);
+    const principal = await research().authenticate({
+      authorization: request.headers.authorization,
+      address: clientAddress(request),
+    });
+    request.buohResearch = principal;
+    request.buohAccountId = principal.accountId;
+  };
+
   /** Un enlace que no vale cuenta como un fallo por dirección (ADR-0019 §1). */
   const linkCall = async <T>(call: () => Promise<T>, address: string, now: number): Promise<T> => {
     try {
@@ -661,6 +794,49 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError(NOT_READY_FAILURE);
         }
         return { status: 200, body: await deps.market.catalog() };
+      },
+    },
+    {
+      ...INVESTIGACION_DATASETS,
+      authenticate: authenticateResearch,
+      handler: async () => ({ status: 200, body: await research().datasets() }),
+    },
+    {
+      ...INVESTIGACION_BUSQUEDAS,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        try {
+          const { created, registration } = await research().register({
+            principal: researchPrincipal(request),
+            spec: request.body as ResearchSearchSpec,
+            requestId: request.id,
+          });
+          return { status: created ? 201 : 200, body: registration };
+        } catch (error) {
+          if (error instanceof ResearchSearchRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'search_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      ...INVESTIGACION_BUSQUEDA,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        const { id } = request.params as ResearchSearchParams;
+        const search = await research().search({
+          principal: researchPrincipal(request),
+          searchId: id,
+        });
+        if (search === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: search };
       },
     },
   ];
