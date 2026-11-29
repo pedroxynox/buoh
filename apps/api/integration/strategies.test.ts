@@ -137,22 +137,47 @@ async function insertEvent(
     readonly actor: string;
     readonly at: string;
     readonly reason?: string;
+    /** La cuenta de su entrada de auditoría, si no es la del evento. */
+    readonly auditAccount?: string;
   },
 ): Promise<string> {
   eventCounter += 1;
-  const eventId = `01934f3a-7b2c-7d4e-8f60-${eventCounter.toString(16).padStart(12, '0')}`;
+  const suffix = eventCounter.toString(16).padStart(12, '0');
+  const eventId = `01934f3a-7b2c-7d4e-8f60-${suffix}`;
+  const auditEventId = `01934f3a-7b2c-7d4e-8f61-${suffix}`;
+  const account = event.account ?? ACCOUNT_A;
+  const auditAccount = event.auditAccount ?? account;
+  // Su entrada de auditoría, con lo que comprueba la base (0001): el escritor de F2.8 y F2.9 pondrá
+  // la acción, el motivo y los objetos de ADR-0019 §5.
+  await client.query(
+    `INSERT INTO buoh_api.audit_events
+       (audit_event_id, account_id, occurred_at_utc, action, event_jcs)
+     VALUES ($1, $2, $3, 'strategy_synthetic', $4)`,
+    [
+      auditEventId,
+      auditAccount,
+      event.at,
+      canonicalJson({
+        account_id: auditAccount,
+        action: 'strategy_synthetic',
+        audit_event_id: auditEventId,
+        occurred_at_utc: event.at,
+      }),
+    ],
+  );
   await client.query(
     `INSERT INTO buoh_api.strategy_lifecycle_events
-       (event_id, account_id, version_id, state, actor, reason, recorded_at_utc)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+       (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       eventId,
-      event.account ?? ACCOUNT_A,
+      account,
       event.versionId,
       event.state,
       event.actor,
       event.reason ?? 'synthetic_reason',
       event.at,
+      auditEventId,
     ],
   );
   return eventId;
@@ -298,6 +323,20 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
       ['reviewed', 'system'],
       ['draft', 'research_engine'],
     ]);
+    // Cada evento cita su entrada de auditoría, de la misma cuenta.
+    const { rows: audits } = await ready(admin).query<{
+      account_id: string;
+      audit_event_id: string;
+    }>(
+      `SELECT a.account_id, a.audit_event_id FROM buoh_api.audit_events a
+         JOIN buoh_api.strategy_lifecycle_events e ON e.audit_event_id = a.audit_event_id
+        WHERE e.event_id = $1`,
+      [detail?.lifecycle[0]?.event_id],
+    );
+    expect(audits).toEqual([
+      { account_id: ACCOUNT_A, audit_event_id: detail?.lifecycle[0]?.audit_event_id },
+    ]);
+    expect(list.versions[0]?.state.audit_event_id).not.toBe(list.versions[0]?.state.event_id);
     expect(detail?.truncated).toBe(false);
 
     // F2-AUTH-001: otra cuenta no ve ninguna, ni por su identificador.
@@ -438,6 +477,23 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
       actor: 'system',
       at: '2026-11-29T11:00:00.000Z',
     });
+    // Registrada antes de la revisión de la congelada.
+    expect(
+      await failureCode(
+        inTransaction(async (client) => {
+          const versionId = await insertVersion(client, {
+            definition: promotionOf(frozen),
+            registeredAt: '2026-11-29T10:30:00.000Z',
+          });
+          await insertEvent(client, {
+            versionId,
+            state: 'active',
+            actor: 'account',
+            at: '2026-11-29T12:00:00.000Z',
+          });
+        }),
+      ),
+    ).toBe('23514');
     // Con otra descripción u otra versión semántica.
     expect(
       await failureCode(promote({ ...promotionOf(frozen), description: 'Otra descripción.' })),
@@ -473,6 +529,8 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
       ['reviewed', 'research_engine'],
       ['reviewed', 'account'],
       ['draft', 'research_engine'],
+      // La cuenta rechaza una versión en reviewed; una en draft solo la retira el sistema.
+      ['retired', 'account'],
     ] as const) {
       expect(
         await failureCode(step(frozenId, state, actor, '2026-11-29T11:00:00.000Z')),
@@ -521,6 +579,12 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
       await failureCode(step(promotedId, 'active', 'system', '2026-11-29T14:00:00.000Z')),
     ).toBe('23514');
     await step(promotedId, 'active', 'account', '2026-11-29T14:00:00.000Z');
+    // La cuenta reanuda una versión que detuvo el motor, que aquí sigue en active (ADR-0026 §4);
+    // el sistema no.
+    expect(
+      await failureCode(step(promotedId, 'active', 'system', '2026-11-29T14:30:00.000Z')),
+    ).toBe('23514');
+    await step(promotedId, 'active', 'account', '2026-11-29T14:30:00.000Z');
     await step(promotedId, 'paused', 'account', '2026-11-29T15:00:00.000Z');
     expect(
       await failureCode(step(promotedId, 'reviewed', 'system', '2026-11-29T16:00:00.000Z')),
@@ -573,9 +637,56 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
       'retired:account',
       'paused:account',
       'active:account',
+      'active:account',
       'paused:system',
       'active:account',
     ]);
+    // Una entrada de auditoría de otra cuenta.
+    const other = await inTransaction(async (client) => {
+      const versionId = await insertVersion(client, {
+        definition: variant(frozen, { semantic_version: '2.0.0' }),
+      });
+      await insertEvent(client, {
+        versionId,
+        state: 'draft',
+        actor: 'research_engine',
+        at: '2026-11-29T10:00:00.000Z',
+      });
+      return versionId;
+    });
+    expect(
+      await failureCode(
+        insertEvent(api, {
+          versionId: other,
+          state: 'retired',
+          actor: 'system',
+          at: '2026-11-29T11:00:00.000Z',
+          auditAccount: ACCOUNT_B,
+        }),
+      ),
+    ).toBe('23503');
+    // Con REPEATABLE READ o SERIALIZABLE, la base no deja escribir.
+    for (const level of ['REPEATABLE READ', 'SERIALIZABLE']) {
+      const client = await api.connect();
+      try {
+        await client.query(`BEGIN ISOLATION LEVEL ${level}`);
+        expect(
+          await failureCode(
+            insertEvent(client, {
+              versionId: other,
+              state: 'retired',
+              actor: 'system',
+              at: '2026-11-29T11:00:00.000Z',
+            }),
+          ),
+          level,
+        ).toBe('25000');
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    }
+    await step(other, 'retired', 'system', '2026-11-29T11:00:00.000Z');
   });
 
   it('las lecturas se cortan en su tope, con truncated, y van de la más nueva a la más vieja', async () => {
@@ -621,7 +732,10 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
     });
     const frozen = variant(base, { semantic_version: '1.0.0' });
     const promotedId = await inTransaction(async (client) => {
-      const id = await insertVersion(client, { definition: promotionOf(frozen) });
+      const id = await insertVersion(client, {
+        definition: promotionOf(frozen),
+        registeredAt: '2026-11-29T12:00:00.000Z',
+      });
       await insertEvent(client, {
         account,
         versionId: id,

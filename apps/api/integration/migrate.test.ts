@@ -328,10 +328,13 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       for (const text of [
         "UPDATE buoh_api.audit_events SET action = 'session_closed'",
         'DELETE FROM buoh_api.audit_events',
-        'TRUNCATE buoh_api.audit_events',
+        // Desde la migración 0007, los eventos del ciclo de vida de las estrategias citan sus
+        // entradas: sin CASCADE, la clave foránea rechaza el TRUNCATE antes del trigger (0A000).
+        'TRUNCATE buoh_api.audit_events CASCADE',
       ]) {
         expect(await sqlState(owner, text), text).toBe('23001');
       }
+      expect(await sqlState(owner, 'TRUNCATE buoh_api.audit_events')).toBe('0A000');
     } finally {
       await owner.end();
     }

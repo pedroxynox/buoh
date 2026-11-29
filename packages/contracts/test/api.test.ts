@@ -1433,6 +1433,7 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
     actor,
     reason: 'synthetic_reason',
     recorded_at_utc: at,
+    audit_event_id: `01934f3a-7b2c-7d4e-8f61-${id.toString(16).padStart(12, '0')}`,
   });
   const drafted = event(1, 'draft', 'research_engine', '2026-11-29T10:00:00.000Z');
   const reviewed = event(2, 'reviewed', 'system', '2026-11-29T11:00:00.000Z');
@@ -1452,6 +1453,7 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
       { ...drafted, reason: 'Frozen' },
       { ...drafted, reason: 'a'.repeat(65) },
       { ...drafted, text: 'un texto' },
+      { ...drafted, audit_event_id: undefined },
     ]) {
       expect(strategyLifecycleEventSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }

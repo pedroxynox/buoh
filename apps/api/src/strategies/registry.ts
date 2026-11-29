@@ -24,6 +24,7 @@ interface EventColumns {
   actor: string;
   reason: string;
   recorded_at_utc: string;
+  audit_event_id: string;
 }
 
 function eventOf(row: EventColumns): StrategyLifecycleEvent {
@@ -33,6 +34,7 @@ function eventOf(row: EventColumns): StrategyLifecycleEvent {
     actor: row.actor as StrategyLifecycleEvent['actor'],
     reason: row.reason,
     recorded_at_utc: row.recorded_at_utc,
+    audit_event_id: row.audit_event_id,
   };
 }
 
@@ -45,10 +47,10 @@ export async function listStrategyVersions(
     EventColumns & { version_id: string; registered_at_utc: string; definition_jcs: string }
   >(
     `SELECT v.version_id, v.registered_at_utc, v.definition_jcs,
-            e.event_id, e.state, e.actor, e.reason, e.recorded_at_utc
+            e.event_id, e.state, e.actor, e.reason, e.recorded_at_utc, e.audit_event_id
        FROM buoh_api.strategy_versions v
        JOIN LATERAL (
-         SELECT event_id, state, actor, reason, recorded_at_utc
+         SELECT event_id, state, actor, reason, recorded_at_utc, audit_event_id
            FROM buoh_api.strategy_lifecycle_events
           WHERE account_id = v.account_id AND version_id = v.version_id
           ORDER BY write_order DESC LIMIT 1
@@ -87,7 +89,7 @@ export async function findStrategyVersion(
     return null;
   }
   const { rows: events } = await client.query<EventColumns>(
-    `SELECT event_id, state, actor, reason, recorded_at_utc
+    `SELECT event_id, state, actor, reason, recorded_at_utc, audit_event_id
        FROM buoh_api.strategy_lifecycle_events
       WHERE account_id = $1 AND version_id = $2
       ORDER BY write_order DESC LIMIT $3`,

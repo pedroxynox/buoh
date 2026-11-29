@@ -1239,8 +1239,8 @@ const SHADOW_STATES: ReadonlySet<string> = new Set(['active', 'paused', 'retired
 
 /**
  * Un cambio de estado de una versión (ADR-0022 §10): el estado al que pasa, su autor, su motivo, un
- * código en minúsculas, y su hora UTC. El texto del propietario y los objetos afectados van en su
- * entrada de auditoría (ADR-0019 §5).
+ * código en minúsculas, su hora UTC y su entrada de auditoría, de la misma cuenta, que lleva los
+ * objetos afectados y el texto del propietario (ADR-0019 §5).
  */
 export const strategyLifecycleEventSchema = z
   .strictObject({
@@ -1249,6 +1249,7 @@ export const strategyLifecycleEventSchema = z
     actor: z.enum(STRATEGY_LIFECYCLE_ACTORS),
     reason: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
     recorded_at_utc: utcTimestampMsSchema,
+    audit_event_id: uuidV7Schema,
   })
   .meta({ id: 'StrategyLifecycleEvent', title: 'StrategyLifecycleEvent' });
 

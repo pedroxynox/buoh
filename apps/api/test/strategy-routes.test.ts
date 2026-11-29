@@ -68,6 +68,7 @@ const LIST = '/api/v1/estrategias';
 
 const drafted = {
   event_id: '01934f3a-7b2c-7d4e-8f60-00000000e001',
+  audit_event_id: '01934f3a-7b2c-7d4e-8f60-00000000a001',
   state: 'draft',
   actor: 'research_engine',
   reason: 'frozen',
@@ -75,6 +76,7 @@ const drafted = {
 } as const;
 const reviewed = {
   event_id: '01934f3a-7b2c-7d4e-8f60-00000000e002',
+  audit_event_id: '01934f3a-7b2c-7d4e-8f60-00000000a002',
   state: 'reviewed',
   actor: 'system',
   reason: 'technical_review_passed',
@@ -82,6 +84,7 @@ const reviewed = {
 } as const;
 const promoted = {
   event_id: '01934f3a-7b2c-7d4e-8f60-00000000e003',
+  audit_event_id: '01934f3a-7b2c-7d4e-8f60-00000000a003',
   state: 'active',
   actor: 'account',
   reason: 'promoted',
