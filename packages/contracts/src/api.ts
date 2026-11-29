@@ -65,7 +65,8 @@ import { derivActiveSymbolEntrySchema } from './source-catalog.js';
  *   acierta la contraseña y el código (§1).
  *
  * El de las lecturas de R2 de F2.4 (§8):
- * - `storage_unavailable`: el almacenamiento de objetos de la captura (R2) no responde.
+ * - `storage_unavailable`: el almacenamiento de objetos de la captura (R2) no responde; desde el PR 3c
+ *   de ADR-0023, también el de `buoh-investigacion`.
  *
  * Los de las rutas del motor de investigación (ADR-0023 §5 y §6; PR 3b de su §14):
  * - `search_rejected`: los datasets publicados y verificados no dan la serie de una búsqueda, con

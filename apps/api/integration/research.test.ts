@@ -966,6 +966,59 @@ describe('los resúmenes contra PostgreSQL y el S3 local (ADR-0023 §6; PR 3c)',
     expect((await call(summary))?.created).toBe(true);
   });
 
+  it('dos resúmenes a la vez de la misma búsqueda: uno se registra y el otro ve el registrado dentro de la transacción', async () => {
+    // Con la puerta, las dos transacciones esperan a que haya dos: así las dos pasan la primera
+    // búsqueda del resumen, sin bloqueo, y solo las ordena el bloqueo de la cuenta.
+    let waiting: (() => void)[] = [];
+    const pool = {
+      query: (text: string, values?: unknown[]) => ready(api).query(text, values),
+      connect: async () => {
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+          if (waiting.length === 2) {
+            for (const release of waiting) {
+              release();
+            }
+            waiting = [];
+          }
+        });
+        return ready(api).connect();
+      },
+    } as unknown as Pool;
+    const { research } = services(testClock(), 'test', pool);
+    const both = async (first: ResearchSearchSummary, second: ResearchSearchSummary) => {
+      const searchId = first.search_id;
+      return Promise.all(
+        [first, second].map((summary) =>
+          reason(
+            research
+              .summarize({
+                principal,
+                searchId,
+                summary,
+                requestId: '00000000-0000-4000-8000-000000000207',
+              })
+              .then((result) => {
+                if (result?.created === true) {
+                  throw new Error('created');
+                }
+                return result;
+              }),
+          ),
+        ),
+      );
+    };
+    const before = (await researchAudit()).length;
+    const same = await storedSummary(await register(304), 'temporal');
+    const sameResults = await both(same, same);
+    expect(sameResults.sort()).toEqual(['Error', 'aceptado']);
+    const other = await storedSummary(await register(305), 'temporal');
+    const otherResults = await both(other, { ...other, outcome: 'interrupted' });
+    expect(otherResults.sort()).toEqual(['Error', 'already_summarized']);
+    // Dos registros de búsqueda y dos resúmenes, uno por búsqueda.
+    expect(await researchAudit()).toHaveLength(before + 4);
+  });
+
   it('una parte que falta en R2 es part_missing, leyendo solo su cabecera', async () => {
     const spec = await register(303);
     const summary = await storedSummary(spec, 'temporal');
@@ -1162,6 +1215,33 @@ describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
         row?.summary_jcs,
       ]),
     ).toBe('23514');
+    // La búsqueda propia, sin resumen, con la credencial de otra cuenta: la rechaza la clave de la
+    // credencial, no la de la búsqueda.
+    const laraCredential = nextUuid();
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_credentials (credential_id, account_id, token_hmac, created_at_utc)
+       VALUES ($1, $2, $3, '2026-12-01T09:00:00.000Z')`,
+      [laraCredential, lara, randomBytes(32)],
+    );
+    expect(
+      await state([
+        row?.account_id,
+        free[0]?.search_id,
+        laraCredential,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBe('23503');
+    // Con la credencial propia, la misma fila entra: lo que la rechazaba era la credencial.
+    expect(
+      await state([
+        row?.account_id,
+        free[0]?.search_id,
+        row?.credential_id,
+        row?.summary_id,
+        row?.summary_jcs,
+      ]),
+    ).toBeNull();
   });
 
   it('la base comprueba la identidad de una búsqueda y de un conjunto con su JCS', async () => {

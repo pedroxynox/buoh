@@ -179,6 +179,8 @@ describe('las listas de un resumen en buoh-investigacion (ADR-0023 §6)', () => 
       encode(canonicalJson({ ...shuffled, schema_version: '2.0.0' })),
       new Uint8Array([0x7b, 0xff, 0x7d]),
       encode('no es JSON'),
+      // Un BOM delante del JCS: el nombre ya no es el SHA-256 del JCS de su contenido.
+      new Uint8Array([0xef, 0xbb, 0xbf, ...encode(canonicalJson(shuffled))]),
     ]) {
       const stored = named(bytes);
       expect(await rejection(checkSummaryLists(stored.summary, stored.objects))).toBe(
@@ -197,6 +199,9 @@ describe('las listas de un resumen en buoh-investigacion (ADR-0023 §6)', () => 
         index === 1 ? { ...list, role: 'market' as const } : list,
       (list: ResearchCandidateList, index: number) =>
         index === 0 ? { ...list, symbol: 'R_100' as const, role: 'r_100' as const } : list,
+      // Solo el símbolo: la barajada de R_100 es un ResearchCandidateList válido.
+      (list: ResearchCandidateList, index: number) =>
+        index === 1 ? { ...list, symbol: 'R_100' as const } : list,
       (list: ResearchCandidateList, index: number) =>
         index === 2 ? { ...list, row_count: 50_002, parts: partsOf(list.role, 50_002) } : list,
     ]) {

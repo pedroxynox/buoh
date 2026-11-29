@@ -47,7 +47,8 @@ function unavailable(error: unknown): StorageUnavailableError {
   return new StorageUnavailableError(failureReason(error), { cause: error });
 }
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+/** Sin quitar un BOM: los bytes tienen que ser el JCS, y un BOM delante no lo es. */
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** El manifiesto de la lista de una serie, leído de su prefijo y validado con su contrato y su hash. */
 async function readList(

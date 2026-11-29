@@ -50,6 +50,7 @@ Quedan abiertos de las entregas hechas:
 - mostrar una por una las incidencias de cada dataset: Datos las cuenta por tipo y gravedad, y ninguna pantalla las lista todavía, tampoco la Auditoría ([concepto de interfaz](docs/diseno/concepto-de-interfaz.md) §14);
 - la primera rotación de la credencial dueña de PostgreSQL, que el propietario aplazó el 2026-11-17 y es una precondición de la Fase 3B del roadmap (decisiones vigentes, «Rotación de la credencial dueña de PostgreSQL»);
 - el conjunto de datasets de una búsqueda, que crece con las cotizaciones y los horarios y pasaría de los 10 000 en unos 3 años: otra versión tendrá que acotarlo (PR 3b de ADR-0023; contratos de dominio, «Mensajes de la API»);
+- un resumen de búsqueda con más de unas 500 finalistas, que no cabe en los 64 KiB del cuerpo de las rutas del motor aunque su contrato admite 1000 (PR 3c de ADR-0023; contratos de dominio, «Mensajes de la API»);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado
