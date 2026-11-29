@@ -107,10 +107,13 @@ export function LaboratorioReal() {
               congelada.
             </li>
             <li>
-              En pausa: por datos degradados, por la caída máxima, por una deriva o porque la pausa
-              el propietario.
+              En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída
+              máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.
             </li>
-            <li>Retirada: el propietario la retira o la rechaza. Es su último estado.</li>
+            <li>
+              Retirada: buoh la retira si no pasa la revisión, o el propietario la retira o la
+              rechaza. Es su último estado.
+            </li>
           </ol>
         </Card>
         <Card title="Qué todavía no está" subtitle="Lo que llega con las entregas siguientes">

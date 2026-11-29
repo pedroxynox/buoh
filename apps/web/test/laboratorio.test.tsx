@@ -403,6 +403,29 @@ describe('las respuestas del registro, como el contrato', () => {
       withDefinition('market.timeframe', '2m'),
       withDefinition('market.quality_profile_sha256', 'ABC'),
       withDefinition('indicators', []),
+      // Los topes y los rangos de forma.
+      withDefinition(
+        'indicators',
+        Array.from({ length: 7 }, () => ({ indicator: 'price' })),
+      ),
+      withDefinition(
+        'entry.hours_utc',
+        Array.from({ length: 24 }, (_, hour) => hour),
+      ),
+      withDefinition('entry.weekdays_utc', [0, 1, 2, 3, 4, 5, 6]),
+      withDefinition('entry.groups.0.1.right', { kind: 'constant', value: '1'.repeat(41) }),
+      withDefinition('contract.max_duration_ms', 999),
+      withDefinition('contract.max_duration_ms', 86_400_001),
+      withDefinition('contract', {
+        contract_type: 'CALL',
+        duration: { duration: 241, duration_unit: 'm' },
+      }),
+      withDefinition('contract', {
+        contract_type: 'CALL',
+        duration: { duration: 0, duration_unit: 't' },
+      }),
+      withDefinition('signals.max_entries_per_day', 0),
+      withDefinition('signals.max_entries_per_day', 501),
       withDefinition('indicators.0', { indicator: 'macd', n: 12 }),
       withDefinition('indicators.0', { indicator: 'sma', n: 1 }),
       withDefinition('indicators.0', { indicator: 'price', n: 2 }),
@@ -650,8 +673,9 @@ describe('las respuestas del registro, como el contrato', () => {
         parsed = schema.safeParse(value);
       } catch {
         // El esquema de los contratos corre las reglas entre campos aunque la forma de la
-        // definición esté mal, y con un importe que no es un decimal lanza en lugar de rechazarlo:
-        // la definición no tiene su forma, así que la web la rechaza.
+        // definición esté mal, y con un importe que no es un decimal, o una constante que no lo es en
+        // una condición con `rsi`, `hour_utc` o `weekday_utc`, lanza en lugar de rechazarla: la
+        // definición no tiene su forma, así que la web la rechaza.
         expect(web, label).toBe(false);
         continue;
       }
@@ -906,9 +930,10 @@ describe('la vista del Laboratorio', () => {
       /Ruptura de rango|Retorno a la media|Validación por tramos|Pérdida neta/u,
     );
     expect(html).not.toMatch(/<button|<input|<form/u);
-    // El ciclo de vida, con cada causa de una pausa (ADR-0022 §10), y lo que todavía no está.
+    // El ciclo de vida, con quién pausa una versión (ADR-0022 §10; ADR-0026 §4), y lo que todavía
+    // no está.
     expect(html).toContain(
-      'En pausa: por datos degradados, por la caída máxima, por una deriva o porque la pausa el propietario.',
+      'En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.',
     );
     expect(html).toContain('llega con el backtest y la evaluación');
   });
