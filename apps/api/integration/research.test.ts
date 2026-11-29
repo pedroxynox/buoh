@@ -374,12 +374,13 @@ beforeAll(async () => {
   await publish('lotes_velas', 1, {
     candles: ['2026-01-05T00:00:00.000Z', '2026-01-05T23:59:00.000Z'],
   });
-  // De otro entorno, y uno sin verificar publicado después del período: no cuentan.
+  // De otro entorno: no cuenta.
   await publish('R_100', 7, {
     ticks: ['2026-01-01T00:00:00.000Z', '2026-01-20T00:00:00.000Z'],
     environment: 'production',
   });
-  await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z', verified: false });
+  // Los lotes van enteros, también los publicados después del período.
+  ids['S3'] = await publish('lotes_horarios', 2, { published: '2026-01-11T00:00:00.000Z' });
   // Verificado solo en un modo: corta el tramo de R_100.
   await publish('R_100', 2, {
     ticks: ['2026-01-11T00:00:01.000Z', '2026-01-12T00:00:00.000Z'],
@@ -548,7 +549,7 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
         { sequence: 'lotes_cotizaciones', dataset_ids: [ids['Q1'], ids['Q2']] },
         { sequence: 'lotes_historia_frxxauusd', dataset_ids: [ids['H1'], ids['H2']] },
         { sequence: 'lotes_historia_r_100', dataset_ids: [ids['R1']] },
-        { sequence: 'lotes_horarios', dataset_ids: [ids['S1'], ids['S2']] },
+        { sequence: 'lotes_horarios', dataset_ids: [ids['S1'], ids['S2'], ids['S3']] },
       ],
     };
     expect(registration).toMatchObject({

@@ -235,47 +235,28 @@ function dataSelection(
 }
 
 /**
- * Los datasets de una secuencia de registros de los lotes: desde el primero, el del segmento 0 de su
- * log 1, porque una búsqueda necesita el registro que valía al principio de su serie y, antes del
- * paso de los lotes, el primero que se guardó (ADR-0024 §4). Sus datasets no tienen instantes en
- * `buoh_datasets`, así que la API acota sus registros por la hora de su publicación: uno publicado
- * antes del final del período solo tiene registros de antes. Llegan hasta el primero publicado en el
- * final o después que va, en el orden del log, detrás del último publicado antes y que no se publicó
- * después de ninguno de los que lo siguen: la cola de un log detenido puede publicarse después de los
- * datasets del log siguiente (runbook de ingesta, «Logs detenidos»), y sus registros terminan en el
- * corte de su log, antes que los del siguiente. Todos tienen que estar en el primer tramo; si no, si
- * el primero no es el del log 1, o si ninguno cumple eso, no cubren el período.
+ * Los datasets de una secuencia de registros de los lotes: todos los publicados, que tienen que ser
+ * un solo tramo desde el segmento 0 de su log 1. La búsqueda necesita el registro que valía al
+ * principio de su serie y, antes del paso de los lotes, el primero que se guardó (ADR-0024 §4). Sus
+ * datasets no tienen instantes en `buoh_datasets`, así que la API no sabe qué registros caen en el
+ * período, y la cola de un log detenido puede publicarse después que el log siguiente (runbook de
+ * ingesta, «Logs detenidos»): con todos, no falta ninguno de antes del final. Uno sin verificar, o un
+ * log que falta, en cualquier sitio de la secuencia, no la cubren. Alguno tiene que haberse publicado
+ * en el final del período o después, porque uno publicado antes solo tiene registros de antes.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
-  const lastBefore = datasets.findLastIndex((dataset) => dataset.published_at_utc < to);
-  // La publicación más temprana de los que siguen a cada uno, en el orden del log.
-  const laterMin: string[] = [];
-  let earliest = '\uffff';
-  for (let index = datasets.length - 1; index >= 0; index -= 1) {
-    laterMin[index] = earliest;
-    const published = datasets[index]?.published_at_utc ?? earliest;
-    earliest = published < earliest ? published : earliest;
-  }
-  const end = datasets.findIndex(
-    (dataset, index) =>
-      index > lastBefore &&
-      dataset.published_at_utc >= to &&
-      dataset.published_at_utc <= (laterMin[index] ?? '\uffff'),
-  );
-  const needed = datasets.slice(0, end + 1);
   if (
-    first === undefined ||
-    end === -1 ||
+    first?.datasets.length !== datasets.length ||
     datasets[0]?.log !== 1 ||
-    needed.some((dataset) => !first.datasets.includes(dataset))
+    !datasets.some((dataset) => dataset.published_at_utc >= to)
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
-  return needed;
+  return [...datasets];
 }
 
 /** Las secuencias de registros que lleva toda serie: las cotizaciones y los horarios (ADR-0024 §4). */

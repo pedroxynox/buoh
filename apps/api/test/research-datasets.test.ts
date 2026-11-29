@@ -279,24 +279,23 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
 
 describe('el conjunto de datasets de una búsqueda', () => {
   it('lleva cada log desde su segmento 0 hasta el dataset que llega al final, y los lotes desde su primer dataset', () => {
-    // Los lotes llegan hasta el primero publicado en el final o después: Q3 y S3. Q4, sin verificar,
-    // es posterior y queda fuera sin rechazar nada.
-    const { all, items, ids } = world({ verified: { Q4: false } });
+    // Los lotes van enteros, también Q4, publicado después del final del período.
+    const { all, items, ids } = world();
     const selection = selectResearchDatasets(SPEC, all);
     expect(selection.set).toEqual({
       schema_version: '1.0.0',
       series: [
         { sequence: 'R_100', dataset_ids: ids('R2') },
         { sequence: 'frxXAUUSD', dataset_ids: ids('L1', 'L2') },
-        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2', 'Q3') },
+        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2', 'Q3', 'Q4') },
         { sequence: 'lotes_historia_frxxauusd', dataset_ids: ids('H1', 'H2', 'H3') },
         { sequence: 'lotes_historia_r_100', dataset_ids: ids('R1') },
         { sequence: 'lotes_horarios', dataset_ids: ids('S1', 'S2', 'S3') },
       ],
     });
     expect(selection.manifests).toEqual(
-      [items.R2, items.L1, items.L2, items.Q1, items.Q2, items.Q3, items.H1, items.H2, items.H3]
-        .concat([items.R1, items.S1, items.S2, items.S3])
+      [items.R2, items.L1, items.L2, items.Q1, items.Q2, items.Q3, items.Q4, items.H1, items.H2]
+        .concat([items.H3, items.R1, items.S1, items.S2, items.S3])
         .map((item) => item.manifest),
     );
   });
@@ -357,6 +356,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ['unas cotizaciones publicadas antes del final del período fuera del tramo', { Q2: false }],
     ['el control de R_100 sin su historia', { R1: false }],
     ['unos horarios sin verificar publicados justo al final del período', { S3: false }],
+    ['unas cotizaciones sin verificar, aunque se publicaran después del final', { Q4: false }],
   ])('%s no cubre el período (datasets_not_covered)', (_name, verified) => {
     expect(rejection(() => selectResearchDatasets(SPEC, world({ verified }).all))).toBe(
       'datasets_not_covered',
@@ -385,7 +385,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, []))).toBe('datasets_not_covered');
   });
 
-  it('la cola de un log de los lotes publicada tarde entra, y el conjunto llega hasta el primero publicado después del último anterior al final', () => {
+  it('la cola de un log de los lotes publicada tarde entra: los lotes van enteros', () => {
     // El log 1 de las cotizaciones se detuvo en Q1, publicó el log 2 y, tras un despliegue, su cola.
     const { all, items, ids } = world();
     const lateTail = dataset('lotes_cotizaciones', 1, [2, 2], { published: day('01-11') });
@@ -403,20 +403,24 @@ describe('el conjunto de datasets de una búsqueda', () => {
     ).toEqual([...ids('Q1', 'Q2'), lateTail.dataset_id, ...ids('Q3', 'Q4')]);
   });
 
-  it('una cola publicada tarde, después del final, no termina el conjunto si el log siguiente se publicó antes que ella', () => {
-    // El log 1 de los horarios se detuvo tras S1; el log 2 se publicó el 01-10 y, tras un
-    // despliegue, la cola del log 1 el 01-12. Los registros del log 2 son posteriores a los de la cola.
+  it('una cola publicada tarde, antes o después del log siguiente, no deja fuera ningún dataset de los lotes', () => {
+    // El log 1 de los horarios se detuvo tras S1 y su cola se publicó tras un despliegue: antes del
+    // dataset del log 2 o después. Los registros del log 2 son posteriores a los de la cola.
     const { all } = world();
     const others = all.filter((item) => item.sequence !== 'lotes_horarios');
-    const s1 = dataset('lotes_horarios', 1, [0, 0], { published: day('01-01') });
-    const tail = dataset('lotes_horarios', 1, [1, 1], { published: day('01-12') });
-    const log2 = dataset('lotes_horarios', 2, [0, 0], { published: day('01-10') });
-    const after = dataset('lotes_horarios', 2, [1, 1], { published: day('01-13') });
-    expect(
-      selectResearchDatasets(SPEC, [...others, s1, tail, log2, after]).set.series.find(
-        (item) => item.sequence === 'lotes_horarios',
-      )?.dataset_ids,
-    ).toEqual([s1.dataset_id, tail.dataset_id, log2.dataset_id]);
+    for (const [tailAt, log2At] of [
+      [day('01-12'), day('01-10')],
+      [day('01-09'), day('01-13')],
+    ] as const) {
+      const s1 = dataset('lotes_horarios', 1, [0, 0], { published: day('01-01') });
+      const tail = dataset('lotes_horarios', 1, [1, 1], { published: tailAt });
+      const log2 = dataset('lotes_horarios', 2, [0, 0], { published: log2At });
+      expect(
+        selectResearchDatasets(SPEC, [...others, s1, tail, log2]).set.series.find(
+          (item) => item.sequence === 'lotes_horarios',
+        )?.dataset_ids,
+      ).toEqual([s1.dataset_id, tail.dataset_id, log2.dataset_id]);
+    }
   });
 
   it('unos registros que no empiezan en su log 1 no cubren el período', () => {
@@ -484,7 +488,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
   it('10 000 datasets caben, y uno más es too_many_datasets', () => {
     const { all } = world();
     const others = all.filter((item) => item.sequence !== 'lotes_horarios');
-    // Los demás del ejemplo que entran en el conjunto: R2, L1, L2, Q1, Q2, Q3, H1, H2, H3 y R1.
+    // Los demás del ejemplo que entran en el conjunto: R2, L1, L2, Q1 a Q4, H1, H2, H3 y R1.
     // El último horario se publica al final del período.
     const schedules = (count: number) =>
       Array.from({ length: count }, (_, index) =>
@@ -493,10 +497,10 @@ describe('el conjunto de datasets de una búsqueda', () => {
         }),
       );
     expect(
-      selectResearchDatasets(SPEC, [...others, ...schedules(10_000 - 10)]).manifests,
+      selectResearchDatasets(SPEC, [...others, ...schedules(10_000 - 11)]).manifests,
     ).toHaveLength(10_000);
     expect(
-      rejection(() => selectResearchDatasets(SPEC, [...others, ...schedules(10_001 - 10)])),
+      rejection(() => selectResearchDatasets(SPEC, [...others, ...schedules(10_001 - 11)])),
     ).toBe('too_many_datasets');
   });
 });
