@@ -888,7 +888,10 @@ function entryObstacle(
   if ('duration' in contract && contract.duration.duration_unit !== 't') {
     const unit = contract.duration.duration_unit === 's' ? 1000 : 60_000;
     const expiry = purchaseMs + contract.duration.duration * unit;
-    if (windowToMs !== null && expiry > windowToMs) {
+    // Con velas de Deriv, la vela que termina en el cierre de la ventana llega en ese instante, fuera
+    // de ella: un sube/baja que vencería en el cierre tampoco se abre.
+    const candles = definition.market.data === 'deriv_candles';
+    if (windowToMs !== null && (candles ? expiry >= windowToMs : expiry > windowToMs)) {
       return 'window_closing';
     }
     // Solo un vencimiento con el mercado cerrado según el horario guardado: el de un día sin
@@ -1293,20 +1296,31 @@ function onDerivCandle(
     };
     markDrawdown(definition, draft);
   } else {
-    // Un agregado sin la vela de su último minuto lo decide la última vela usada.
-    if (draft.state.lastData === null) {
+    // Un agregado sin la vela de su último minuto lo decide la última vela usada, que es suya.
+    const last = draft.state.lastData;
+    if (last === null || closedCandle === null || last.timeMs <= closedCandle.startMs) {
       throw new RangeError('Un agregado cierra después de alguna de sus velas de 1 minuto.');
     }
-    place = draft.state.lastData.place;
+    place = last.place;
   }
 
   // 2. La política, con la vela ya usada.
   applyPolicy(definition, draft, instantMs, place);
 
-  // 3. La señal pendiente entra con la apertura de esta vela.
+  // 3. La señal pendiente entra con la apertura de esta vela, salvo un sube/baja que ya habría
+  // vencido: vence a su duración desde la compra (ADR-0024 §6), y sin su precio de entrada queda
+  // omitido.
   const pending = draft.state.pending;
   if (pending !== null && candle !== null) {
-    openCandle(definition, draft, pending, candle, place, instantMs);
+    const contract = definition.contract;
+    if (
+      'duration' in contract &&
+      candle.startMs >= pending.purchaseMs + contract.duration.duration * MINUTE_MS
+    ) {
+      omitPending(draft, 'signal_expired', instantMs, place);
+    } else {
+      openCandle(definition, draft, pending, candle, place, instantMs);
+    }
   }
   const policyAfter = applyPolicy(definition, draft, instantMs, place);
 
@@ -1426,10 +1440,9 @@ function decide(
         );
         const step = sellCandlePositionAtClose(positionState);
         if (step.close !== null) {
+          // El cierre no está por debajo del extremo adverso de la vela, que ya contó, así que la
+          // caída no crece; el máximo de la curva lo sube el evento siguiente, antes que nada.
           settle(definition, draft, step.close, open.lastPlace, instantMs, place, false);
-          // El cierre no está por debajo del extremo adverso de la vela, que ya contó: la caída no
-          // crece, pero el máximo de la curva sube con una ganancia.
-          markDrawdown(definition, draft);
         }
       }
     }
@@ -1599,6 +1612,7 @@ function openCandle(
     costs: 'multiplier' in definition.contract ? { commission: applied } : { payout: applied },
     entryOpen: candle.open,
     entryStartMs: candle.startMs,
+    purchaseMs: pending.purchaseMs,
     stake: definition.position.stake,
   });
   startPosition(definition, draft, pending, {

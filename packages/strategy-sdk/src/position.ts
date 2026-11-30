@@ -143,6 +143,11 @@ export interface OpenCandlePositionInput {
   /** La apertura de la vela siguiente a la decisión, con la que empieza la posición. */
   readonly entryOpen: string;
   readonly entryStartMs: number;
+  /**
+   * La compra, desde la que vence un sube/baja (ADR-0024 §6): la decisión, sin latencia. Si falta,
+   * el inicio de la vela de entrada, que es la compra cuando no falta la vela siguiente.
+   */
+  readonly purchaseMs?: number;
   readonly stake: string;
 }
 
@@ -493,7 +498,12 @@ function checkCandle(candle: PositionCandle): Record<'close' | 'high' | 'low' | 
  */
 export function openCandlePosition(input: OpenCandlePositionInput): PositionState {
   const { contract, entryOpen, entryStartMs, stake } = input;
+  const purchaseMs = input.purchaseMs ?? entryStartMs;
   checkTime(entryStartMs, 'El inicio de la vela de entrada');
+  checkTime(purchaseMs, 'La compra');
+  if (entryStartMs < purchaseMs) {
+    throw new RangeError('La vela de entrada empieza en la compra o después.');
+  }
   positive(entryOpen, 'La apertura');
   const costs = costsFor(contract, input.costs, stake);
   const common = {
@@ -511,10 +521,14 @@ export function openCandlePosition(input: OpenCandlePositionInput): PositionStat
   if (contract.duration.duration_unit !== 'm') {
     throw new RangeError('Con velas de Deriv, un sube/baja dura 1 minuto o más.');
   }
+  const expiryMs = purchaseMs + contract.duration.duration * MINUTE_MS;
+  if (entryStartMs >= expiryMs) {
+    throw new RangeError('La vela de entrada empieza antes del vencimiento.');
+  }
   return {
     ...common,
     contract,
-    expiryMs: entryStartMs + contract.duration.duration * MINUTE_MS,
+    expiryMs,
     kind: 'candle_callput',
     payout: costs.payout,
   };

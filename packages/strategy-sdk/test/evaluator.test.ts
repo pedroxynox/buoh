@@ -389,13 +389,17 @@ describe('vectores strategy-evaluator/v1', () => {
       'liquidar:expiry',
       'liquidar:stop_loss',
       'liquidar:max_duration',
+      'liquidar:stop_out',
       'liquidar:take_profit',
       'liquidar:window_close',
       'detener:data_stale',
+      'detener:max_drawdown',
       'reanudar:data_policy_met',
       'omitir:candle_incomplete',
       'omitir:data_stale',
       'omitir:market_closed',
+      'omitir:max_drawdown',
+      'omitir:signal_expired',
       'omitir:window_closing',
     ]) {
       expect(seen).toContain(expected);
@@ -632,6 +636,20 @@ describe('evaluador con velas de Deriv: lo que rechaza', () => {
     expect(() => evaluate(aggregated.definition, state, { ...closing, candle: null })).toThrow(
       /alguna de sus velas/u,
     );
+    // Con solo la vela de un agregado anterior, el siguiente no tiene ninguna suya.
+    const after = evaluate(aggregated.definition, state, closing).state;
+    expect(() =>
+      evaluate(aggregated.definition, after, {
+        ...closing,
+        candle: null,
+        closedCandle: {
+          ...closed,
+          endMs: closed.endMs + 300_000,
+          startMs: closed.startMs + 300_000,
+        },
+        instantMs: closing.instantMs + 300_000,
+      }),
+    ).toThrow(/alguna de sus velas/u);
   });
 });
 
@@ -697,6 +715,28 @@ describe('posición con velas de Deriv: la liquidación al cerrar la ventana', (
       stake: '10',
     }).state;
     expect(() => liquidateCandlePosition(ticks, 300_000)).toThrow(/ticks/u);
+  });
+
+  it('un sube/baja vence a su duración desde la compra, y su vela de entrada empieza antes', () => {
+    const input = {
+      contract: { contract_type: 'CALL', duration: { duration: 5, duration_unit: 'm' } },
+      costs: { payout: '17.5' },
+      entryOpen: '2000',
+      stake: '10',
+    } as const;
+    expect(openCandlePosition({ ...input, entryStartMs: 60_000, purchaseMs: 0 })).toMatchObject({
+      entryTimeMs: 60_000,
+      expiryMs: 300_000,
+    });
+    expect(openCandlePosition({ ...input, entryStartMs: 60_000 })).toMatchObject({
+      expiryMs: 360_000,
+    });
+    expect(() => openCandlePosition({ ...input, entryStartMs: 300_000, purchaseMs: 0 })).toThrow(
+      /antes del vencimiento/u,
+    );
+    expect(() => openCandlePosition({ ...input, entryStartMs: 0, purchaseMs: 60_000 })).toThrow(
+      /en la compra o después/u,
+    );
   });
 });
 
