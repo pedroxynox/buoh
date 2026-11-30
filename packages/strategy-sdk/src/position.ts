@@ -50,7 +50,13 @@ export interface PositionCandle {
 export type PositionCosts = { readonly commission: string } | { readonly payout: string };
 
 export type PositionCloseCause =
-  'exit_rule' | 'expiry' | 'max_duration' | 'stop_loss' | 'stop_out' | 'take_profit';
+  | 'exit_rule'
+  | 'expiry'
+  | 'max_duration'
+  | 'stop_loss'
+  | 'stop_out'
+  | 'take_profit'
+  | 'window_close';
 
 export interface PositionClose {
   readonly cause: PositionCloseCause;
@@ -85,10 +91,16 @@ interface CallPutFields extends Common {
 export type PositionState =
   | (MultiplierFields & {
       readonly kind: 'tick_multiplier';
+      readonly lastPrice: string;
       readonly lastTimeMs: number;
       readonly latencyMs: number;
       /** La hora de la fuente desde la que sale una venta por reglas ya decidida. */
       readonly saleAtMs: number | null;
+      /**
+       * La vuelta del motor `shadow` tras una falta más la latencia: antes, ninguna venta de buoh
+       * sale (precisión de ADR-0026 §5 en ADR-0022 §8). `null` si no faltó.
+       */
+      readonly salesNotBeforeMs: number | null;
     })
   | (CallPutFields & {
       readonly expiryMs: number | null;
@@ -241,14 +253,19 @@ function limitClose(
   return null;
 }
 
-function expiryClose(state: CallPutFields, exitPrice: string, exitTimeMs: number): PositionClose {
+function expiryClose(
+  state: CallPutFields,
+  exitPrice: string,
+  exitTimeMs: number,
+  cause: PositionCloseCause = 'expiry',
+): PositionClose {
   const exit = parseFixed(exitPrice);
   const entry = parseFixed(state.entryPrice);
   // Un empate pierde (§5): Deriv paga si el precio de salida es estrictamente mayor o menor.
   const won = state.contract.contract_type === 'CALL' ? exit > entry : exit < entry;
   const stake = parseFixed(state.stake);
   const result = won ? parseFixed(state.payout) - stake : -stake;
-  return { ...close('expiry', result, exitPrice, exitTimeMs), won };
+  return { ...close(cause, result, exitPrice, exitTimeMs), won };
 }
 
 function checkTick(tick: PositionTick): bigint {
@@ -289,9 +306,11 @@ export function openTickPosition(input: OpenTickPositionInput): PositionStep {
       contract,
       kind: 'tick_multiplier' as const,
       lastPnl: '0',
+      lastPrice: entry.price,
       lastTimeMs: entry.sourceTimeMs,
       latencyMs,
       saleAtMs: null,
+      salesNotBeforeMs: null,
     };
     const pnl = multiplierPnl(opened, parseFixed(entry.price));
     const closed = limitClose(opened, pnl, entry.price, entry.sourceTimeMs);
@@ -338,7 +357,10 @@ export function stepTickPosition(state: PositionState, tick: PositionTick): Posi
   if (state.kind === 'tick_multiplier') {
     const pnl = multiplierPnl(state, price);
     let closed = limitClose(state, pnl, tick.price, tick.sourceTimeMs);
-    if (closed === null && !tick.fromRecovery) {
+    const canSell =
+      !tick.fromRecovery &&
+      (state.salesNotBeforeMs === null || tick.sourceTimeMs >= state.salesNotBeforeMs);
+    if (closed === null && canSell) {
       const deadline = state.entryTimeMs + state.contract.max_duration_ms + state.latencyMs;
       if (tick.sourceTimeMs >= deadline) {
         closed = close('max_duration', pnl, tick.price, tick.sourceTimeMs);
@@ -348,7 +370,13 @@ export function stepTickPosition(state: PositionState, tick: PositionTick): Posi
     }
     return {
       close: closed,
-      state: { ...state, closed, lastPnl: formatFixed(pnl), lastTimeMs: tick.sourceTimeMs },
+      state: {
+        ...state,
+        closed,
+        lastPnl: formatFixed(pnl),
+        lastPrice: tick.price,
+        lastTimeMs: tick.sourceTimeMs,
+      },
     };
   }
   const next = { ...state, lastPrice: tick.price, lastTimeMs: tick.sourceTimeMs };
@@ -391,6 +419,53 @@ export function requestTickSale(state: PositionState, decidingSourceTimeMs: numb
     throw new RangeError('La venta se decide con el último tick que recibió la posición.');
   }
   return { ...state, saleAtMs: decidingSourceTimeMs + state.latencyMs };
+}
+
+/**
+ * La falta del motor `shadow` hasta `returnMs` (precisión de ADR-0026 §5 en ADR-0022 §8): una
+ * venta de buoh, la salida por reglas o el tiempo máximo de un multiplicador, espera a la vuelta
+ * del motor y paga su latencia desde ella. Los cierres de Deriv siguen con los ticks. Un sube/baja
+ * no tiene ventas de buoh y no cambia.
+ */
+export function deferTickSales(state: PositionState, returnMs: number): PositionState {
+  assertOpen(state);
+  checkTime(returnMs, 'La vuelta del motor');
+  if (state.kind !== 'tick_multiplier') {
+    return state;
+  }
+  const notBefore = returnMs + state.latencyMs;
+  const salesNotBeforeMs =
+    state.salesNotBeforeMs === null ? notBefore : Math.max(state.salesNotBeforeMs, notBefore);
+  return { ...state, salesNotBeforeMs };
+}
+
+/**
+ * Liquida al cerrar la ventana una posición con ticks (ADR-0024 §3): es un cierre del backtest,
+ * no una venta en Deriv. Un multiplicador, con el último tick usado y la causa `window_close`; un
+ * sube/baja de ticks, con el último tick usado; y uno de tiempo, con el último tick usado a la hora
+ * de su vencimiento o antes, con la causa `expiry` si ese vencimiento ya pasó en `windowCloseMs`.
+ */
+export function liquidateTickPosition(state: PositionState, windowCloseMs: number): PositionStep {
+  assertOpen(state);
+  checkTime(windowCloseMs, 'El cierre de la ventana');
+  if (state.kind === 'tick_multiplier') {
+    const pnl = multiplierPnl(state, parseFixed(state.lastPrice));
+    const closed = close('window_close', pnl, state.lastPrice, state.lastTimeMs);
+    return { close: closed, state: { ...state, closed } };
+  }
+  if (state.kind !== 'tick_callput') {
+    throw new RangeError('Esta posición es de velas de Deriv.');
+  }
+  const closed =
+    state.expiryMs === null
+      ? expiryClose(state, state.lastPrice, state.lastTimeMs, 'window_close')
+      : expiryClose(
+          state,
+          state.lastTickAtOrBeforeExpiry.price,
+          state.lastTickAtOrBeforeExpiry.timeMs,
+          state.expiryMs <= windowCloseMs ? 'expiry' : 'window_close',
+        );
+  return { close: closed, state: { ...state, closed } };
 }
 
 function checkCandle(candle: PositionCandle): Record<'close' | 'high' | 'low' | 'open', bigint> {

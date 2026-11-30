@@ -1,0 +1,13 @@
+{
+  "files": [
+    {
+      "bytes": 194735,
+      "path": "evaluator.json",
+      "sha256": "e3fb04da74d65bd6e3128ad659d233445683f6617e995e7d56319eabf9b95db6"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "strategy_evaluator_version": "strategy-evaluator-1.0.0",
+  "strategy_schema_version": "1.0.0",
+  "vector_id": "strategy-evaluator-v1"
+}
