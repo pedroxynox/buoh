@@ -1,0 +1,2763 @@
+[
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Con velas de Deriv de 1 minuto: entra sin latencia con la apertura de la vela siguiente y la cotización anterior a la compra, aunque llegue otra antes de su vela; sale por reglas con el cierre de la vela en que se decide, y la señal pendiente queda omitida al cerrar la ventana.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.2",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767571620000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "amount": "0.3",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571350000,
+        "kind": "quote",
+        "ref": "q2"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571380000,
+          "high": "2002",
+          "id": "c2",
+          "low": "1999",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2003",
+          "end_ms": 1767571440000,
+          "high": "2004",
+          "id": "c3",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571500000,
+          "high": "2003",
+          "id": "c4",
+          "low": "2000",
+          "open": "2003",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "exit_rule",
+            "decision": "salir",
+            "instant_ms": 1767571500000,
+            "place": "c4",
+            "position_number": 0
+          },
+          {
+            "cause": "exit_rule",
+            "decision": "liquidar",
+            "instant_ms": 1767571500000,
+            "place": "c4",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c4",
+              "exit_price": "2001",
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": 30
+          }
+        ],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571560000,
+          "high": "2002",
+          "id": "c5",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571560000,
+            "place": "c5",
+            "purchase_ms": 1767571560000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "window_closing",
+            "decision": "omitir",
+            "instant_ms": 1767571620000,
+            "omitted": "entrar",
+            "place": null
+          }
+        ],
+        "instant_ms": 1767571620000,
+        "kind": "window_close"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571620000,
+          "high": "2002",
+          "id": "c6",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_multup_entry_exit_rule"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": "2",
+        "take_profit": "3"
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Un stop loss y un take profit tocados dentro de una vela dan el umbral exacto, sin precio de salida; el take profit se cumple en la vela de entrada, y con su cierre la estrategia entra otra vez; el multiplicador abierto se liquida al cerrar la ventana con el cierre de la última vela.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.2",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767571680000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571380000,
+          "high": "2001",
+          "id": "c2",
+          "low": "1999",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "1996",
+          "end_ms": 1767571440000,
+          "high": "2001",
+          "id": "c3",
+          "low": "1995",
+          "open": "2000",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "stop_loss",
+            "decision": "liquidar",
+            "instant_ms": 1767571440000,
+            "place": "c3",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c3",
+              "exit_price": null,
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": -200
+          }
+        ],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "1997",
+          "end_ms": 1767571500000,
+          "high": "1998",
+          "id": "c4",
+          "low": "1996",
+          "open": "1996",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571500000,
+            "place": "c4",
+            "purchase_ms": 1767571500000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2003",
+          "end_ms": 1767571560000,
+          "high": "2007",
+          "id": "c5",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "take_profit",
+            "decision": "liquidar",
+            "instant_ms": 1767571560000,
+            "place": "c5",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c5",
+              "exit_price": null,
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 1,
+            "result_cents": 300
+          },
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571560000,
+            "place": "c5",
+            "purchase_ms": 1767571560000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571620000,
+          "high": "2002",
+          "id": "c6",
+          "low": "1999",
+          "open": "2000",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "window_close",
+            "decision": "liquidar",
+            "instant_ms": 1767571680000,
+            "place": null,
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c6",
+              "exit_price": "2002",
+              "liquidated_at_window_close": true,
+              "won": null
+            },
+            "position_number": 2,
+            "result_cents": 80
+          }
+        ],
+        "instant_ms": 1767571680000,
+        "kind": "window_close"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571680000,
+          "high": "2002",
+          "id": "c7",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767571620000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571680000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_multup_thresholds_and_window_close"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "CALL",
+        "duration": {
+          "duration": 5,
+          "duration_unit": "m"
+        }
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Un sube/baja de 5 minutos sale con el cierre de la vela que termina en su vencimiento y gana; el siguiente, cuya vela del vencimiento falta, sale con la anterior al llegar la siguiente, pierde y es estimado; sin velas, la estrategia se detiene por datos viejos y vuelve sola con la siguiente, marcada after_unrecorded.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "17.5",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767572040000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571380000,
+          "high": "2001",
+          "id": "c2",
+          "low": "1999",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571440000,
+          "high": "2000",
+          "id": "c3",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571500000,
+          "high": "2001",
+          "id": "c4",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571560000,
+          "high": "2002",
+          "id": "c5",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2003",
+          "end_ms": 1767571620000,
+          "high": "2003",
+          "id": "c6",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "expiry",
+            "decision": "liquidar",
+            "instant_ms": 1767571620000,
+            "place": "c6",
+            "position": {
+              "applied": "17.5",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c6",
+              "exit_price": "2003",
+              "liquidated_at_window_close": false,
+              "won": true
+            },
+            "position_number": 0,
+            "result_cents": 750
+          },
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571620000,
+            "place": "c6",
+            "purchase_ms": 1767571620000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571680000,
+          "high": "2001",
+          "id": "c7",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571620000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571680000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571740000,
+          "high": "2001",
+          "id": "c8",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571680000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571740000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571800000,
+          "high": "2001",
+          "id": "c9",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571740000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571800000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571860000,
+          "high": "2000",
+          "id": "c10",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571800000
+        },
+        "closed_candle": null,
+        "deadline": 1767571925001,
+        "expected": [],
+        "instant_ms": 1767571860000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "data_stale",
+            "decision": "detener",
+            "instant_ms": 1767571925001,
+            "place": null
+          }
+        ],
+        "instant_ms": 1767571925001,
+        "kind": "time"
+      },
+      {
+        "candle": {
+          "after_unrecorded": true,
+          "close": "2000",
+          "end_ms": 1767571980000,
+          "high": "2000",
+          "id": "c12",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571920000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "expiry",
+            "decision": "liquidar",
+            "instant_ms": 1767571980000,
+            "place": "c12",
+            "position": {
+              "applied": "17.5",
+              "entry_price": "2001",
+              "estimated": true,
+              "exit_place": "c10",
+              "exit_price": "2000",
+              "liquidated_at_window_close": false,
+              "won": false
+            },
+            "position_number": 1,
+            "result_cents": -1000
+          },
+          {
+            "cause": "data_policy_met",
+            "decision": "reanudar",
+            "instant_ms": 1767571980000,
+            "place": "c12"
+          }
+        ],
+        "instant_ms": 1767571980000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767572040000,
+        "kind": "window_close"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_call_expiry_and_missing_candle"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 240000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv de 5 minutos.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "5m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Con velas de 5 minutos: decide al cerrar cada agregado, en su fin; el multiplicador que cruza una vela que falta es estimado y cierra por su tiempo máximo con la apertura de la primera vela que empieza en él; el agregado con la vela que falta es incompleto y omite la entrada; el agregado cuyo último minuto cae con el mercado cerrado llega sin vela de 1 minuto, decide al reabrir con la última vela usada, y su entrada se liquida al cerrar la ventana.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767572340000
+          ],
+          [
+            1767572400000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.2",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571320000,
+          "high": "2000",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571380000,
+          "high": "2000",
+          "id": "c2",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571440000,
+          "high": "2000",
+          "id": "c3",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571500000,
+        "kind": "window_open",
+        "window_to_ms": 1767572520000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571500000,
+          "high": "2000",
+          "id": "c4",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": {
+          "close": "2000",
+          "end_ms": 1767571500000,
+          "high": "2000",
+          "incomplete": false,
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "expected": [],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571560000,
+          "high": "2001",
+          "id": "c5",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571620000,
+          "high": "2001",
+          "id": "c6",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571680000,
+          "high": "2001",
+          "id": "c7",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571620000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571680000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571740000,
+          "high": "2001",
+          "id": "c8",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571680000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571740000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571800000,
+          "high": "2001",
+          "id": "c9",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571740000
+        },
+        "closed_candle": {
+          "close": "2001",
+          "end_ms": 1767571800000,
+          "high": "2001",
+          "incomplete": false,
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571500000
+        },
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571800000,
+            "place": "c9",
+            "purchase_ms": 1767571800000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571800000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571860000,
+          "high": "2000",
+          "id": "c10",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571800000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571860000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571920000,
+          "high": "2000",
+          "id": "c11",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571860000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571920000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": true,
+          "close": "2002",
+          "end_ms": 1767572040000,
+          "high": "2002",
+          "id": "c13",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767571980000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572040000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2004",
+          "end_ms": 1767572100000,
+          "high": "2004",
+          "id": "c14",
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572040000
+        },
+        "closed_candle": {
+          "close": "2004",
+          "end_ms": 1767572100000,
+          "high": "2004",
+          "incomplete": true,
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571800000
+        },
+        "expected": [
+          {
+            "cause": "max_duration",
+            "decision": "liquidar",
+            "instant_ms": 1767572100000,
+            "place": "c14",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": true,
+              "exit_place": "c14",
+              "exit_price": "2004",
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": 180
+          },
+          {
+            "cause": "candle_incomplete",
+            "decision": "omitir",
+            "instant_ms": 1767572100000,
+            "omitted": "entrar",
+            "place": "c14"
+          }
+        ],
+        "instant_ms": 1767572100000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2004",
+          "end_ms": 1767572160000,
+          "high": "2004",
+          "id": "c15",
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572100000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572160000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2004",
+          "end_ms": 1767572220000,
+          "high": "2004",
+          "id": "c16",
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572160000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572220000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2004",
+          "end_ms": 1767572280000,
+          "high": "2004",
+          "id": "c17",
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572220000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572280000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2005",
+          "end_ms": 1767572340000,
+          "high": "2005",
+          "id": "c18",
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572280000
+        },
+        "closed_candle": null,
+        "deadline": 1767572400000,
+        "expected": [],
+        "instant_ms": 1767572340000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": null,
+        "closed_candle": {
+          "close": "2005",
+          "end_ms": 1767572400000,
+          "high": "2005",
+          "incomplete": false,
+          "low": "2004",
+          "open": "2004",
+          "start_ms": 1767572100000
+        },
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767572400000,
+            "place": "c18",
+            "purchase_ms": 1767572400000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767572400000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2006",
+          "end_ms": 1767572460000,
+          "high": "2006",
+          "id": "c20",
+          "low": "2006",
+          "open": "2006",
+          "start_ms": 1767572400000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572460000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "window_close",
+            "decision": "liquidar",
+            "instant_ms": 1767572520000,
+            "place": null,
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2006",
+              "estimated": false,
+              "exit_place": "c20",
+              "exit_price": "2006",
+              "liquidated_at_window_close": true,
+              "won": null
+            },
+            "position_number": 1,
+            "result_cents": -20
+          }
+        ],
+        "instant_ms": 1767572520000,
+        "kind": "window_close"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2006",
+          "end_ms": 1767572520000,
+          "high": "2006",
+          "id": "c21",
+          "low": "2006",
+          "open": "2006",
+          "start_ms": 1767572460000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767572520000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_aggregate_5m"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 60000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Con max_data_age_ms de 60 000: falta la vela siguiente a la compra, y la señal entra con la apertura de la primera que llega, exactamente en el plazo de los datos viejos, con el resultado estimado, y sale por reglas en esa vela; después, una señal pendiente queda omitida al detenerse por datos viejos, y la estrategia vuelve sola con la vela siguiente.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.2",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767571800000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "deadline": 1767571440001,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": true,
+          "close": "2000",
+          "end_ms": 1767571440000,
+          "high": "2000",
+          "id": "c3",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "exit_rule",
+            "decision": "salir",
+            "instant_ms": 1767571440000,
+            "place": "c3",
+            "position_number": 0
+          },
+          {
+            "cause": "exit_rule",
+            "decision": "liquidar",
+            "instant_ms": 1767571440000,
+            "place": "c3",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": true,
+              "exit_place": "c3",
+              "exit_price": "2000",
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": -20
+          }
+        ],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571500000,
+          "high": "2001",
+          "id": "c4",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "deadline": 1767571620001,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571500000,
+            "place": "c4",
+            "purchase_ms": 1767571500000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "data_stale",
+            "decision": "detener",
+            "instant_ms": 1767571620001,
+            "place": null
+          },
+          {
+            "cause": "data_stale",
+            "decision": "omitir",
+            "instant_ms": 1767571620001,
+            "omitted": "entrar",
+            "place": null
+          }
+        ],
+        "instant_ms": 1767571620001,
+        "kind": "time"
+      },
+      {
+        "candle": {
+          "after_unrecorded": true,
+          "close": "2000",
+          "end_ms": 1767571680000,
+          "high": "2000",
+          "id": "c7",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571620000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "data_policy_met",
+            "decision": "reanudar",
+            "instant_ms": 1767571680000,
+            "place": "c7"
+          }
+        ],
+        "instant_ms": 1767571680000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571800000,
+        "kind": "window_close"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_pending_entry_after_missing_candle"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "CALL",
+        "duration": {
+          "duration": 5,
+          "duration_unit": "m"
+        }
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Un sube/baja de 5 minutos que vencería con el oro cerrado queda omitido con market_closed; la vela que termina en el cierre no decide, con market_closed; tras la reapertura, uno que vencería después de la ventana queda omitido con window_closing.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767571680000
+          ],
+          [
+            1767572400000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "17.5",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767572640000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571320000,
+          "high": "2000",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571380000,
+          "high": "2001",
+          "id": "c2",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "market_closed",
+            "decision": "omitir",
+            "instant_ms": 1767571380000,
+            "omitted": "entrar",
+            "place": "c2"
+          }
+        ],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571440000,
+          "high": "2001",
+          "id": "c3",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571500000,
+          "high": "2001",
+          "id": "c4",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571560000,
+          "high": "2001",
+          "id": "c5",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571620000,
+          "high": "2001",
+          "id": "c6",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2002",
+          "end_ms": 1767571680000,
+          "high": "2002",
+          "id": "c7",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571620000
+        },
+        "closed_candle": null,
+        "deadline": 1767572400000,
+        "expected": [
+          {
+            "cause": "market_closed",
+            "decision": "omitir",
+            "instant_ms": 1767571680000,
+            "omitted": "entrar",
+            "place": "c7"
+          }
+        ],
+        "instant_ms": 1767571680000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "deadline": 1767572465001,
+        "expected": [],
+        "instant_ms": 1767572400000,
+        "kind": "time"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2003",
+          "end_ms": 1767572460000,
+          "high": "2003",
+          "id": "c20",
+          "low": "2002",
+          "open": "2002",
+          "start_ms": 1767572400000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "window_closing",
+            "decision": "omitir",
+            "instant_ms": 1767572460000,
+            "omitted": "entrar",
+            "place": "c20"
+          }
+        ],
+        "instant_ms": 1767572460000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767572640000,
+        "kind": "window_close"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_call_market_closed_and_window_closing"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "CALL",
+        "duration": {
+          "duration": 5,
+          "duration_unit": "m"
+        }
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Un sube/baja de 5 minutos que vence en el cierre de la ventana se liquida al cerrarla con el cierre de la última vela usada, con la causa expiry: la vela que termina en el cierre queda fuera.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "17.5",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767571620000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571380000,
+          "high": "2000",
+          "id": "c2",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571440000,
+          "high": "2000",
+          "id": "c3",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571500000,
+          "high": "2001",
+          "id": "c4",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "1999",
+          "end_ms": 1767571560000,
+          "high": "1999",
+          "id": "c5",
+          "low": "1999",
+          "open": "1999",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "expiry",
+            "decision": "liquidar",
+            "instant_ms": 1767571620000,
+            "place": null,
+            "position": {
+              "applied": "17.5",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c5",
+              "exit_price": "1999",
+              "liquidated_at_window_close": true,
+              "won": false
+            },
+            "position_number": 0,
+            "result_cents": -1000
+          }
+        ],
+        "instant_ms": 1767571620000,
+        "kind": "window_close"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571620000,
+          "high": "2001",
+          "id": "c6",
+          "low": "2001",
+          "open": "2001",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_call_liquidated_at_window_close"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador con velas de Deriv.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "1m"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "0.05",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador-velas",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Con una caída máxima de 0,05 %, 50 centavos: la venta por reglas con el cierre de la vela deja el máximo de la curva en 380 centavos, y la entrada siguiente, con el extremo adverso de su vela en −120, llega a la caída máxima; detenida, su salida por reglas queda omitida, y se liquida al cerrar la ventana.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.2",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2000",
+          "end_ms": 1767571260000,
+          "high": "2000",
+          "id": "c0",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571200000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571260000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571320000,
+        "kind": "window_open",
+        "window_to_ms": 1767571620000
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2001",
+          "end_ms": 1767571320000,
+          "high": "2001",
+          "id": "c1",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571260000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571320000,
+            "place": "c1",
+            "purchase_ms": 1767571320000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571320000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2010",
+          "end_ms": 1767571380000,
+          "high": "2010",
+          "id": "c2",
+          "low": "2000",
+          "open": "2000",
+          "start_ms": 1767571320000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571380000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2008",
+          "end_ms": 1767571440000,
+          "high": "2010",
+          "id": "c3",
+          "low": "2006",
+          "open": "2010",
+          "start_ms": 1767571380000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "exit_rule",
+            "decision": "salir",
+            "instant_ms": 1767571440000,
+            "place": "c3",
+            "position_number": 0
+          },
+          {
+            "cause": "exit_rule",
+            "decision": "liquidar",
+            "instant_ms": 1767571440000,
+            "place": "c3",
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c3",
+              "exit_price": "2008",
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": 380
+          }
+        ],
+        "instant_ms": 1767571440000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "2009",
+          "end_ms": 1767571500000,
+          "high": "2009",
+          "id": "c4",
+          "low": "2008",
+          "open": "2008",
+          "start_ms": 1767571440000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571500000,
+            "place": "c4",
+            "purchase_ms": 1767571500000,
+            "signal_expires_ms": null
+          }
+        ],
+        "instant_ms": 1767571500000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "1999",
+          "end_ms": 1767571560000,
+          "high": "2000",
+          "id": "c5",
+          "low": "1998",
+          "open": "2000",
+          "start_ms": 1767571500000
+        },
+        "closed_candle": null,
+        "expected": [
+          {
+            "cause": "max_drawdown",
+            "decision": "detener",
+            "instant_ms": 1767571560000,
+            "place": "c5"
+          },
+          {
+            "cause": "max_drawdown",
+            "decision": "omitir",
+            "instant_ms": 1767571560000,
+            "omitted": "salir",
+            "place": "c5"
+          }
+        ],
+        "instant_ms": 1767571560000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      },
+      {
+        "expected": [
+          {
+            "cause": "window_close",
+            "decision": "liquidar",
+            "instant_ms": 1767571620000,
+            "place": null,
+            "position": {
+              "applied": "0.2",
+              "entry_price": "2000",
+              "estimated": false,
+              "exit_place": "c5",
+              "exit_price": "1999",
+              "liquidated_at_window_close": true,
+              "won": null
+            },
+            "position_number": 1,
+            "result_cents": -70
+          }
+        ],
+        "instant_ms": 1767571620000,
+        "kind": "window_close"
+      },
+      {
+        "candle": {
+          "after_unrecorded": false,
+          "close": "1999",
+          "end_ms": 1767571620000,
+          "high": "1999",
+          "id": "c6",
+          "low": "1999",
+          "open": "1999",
+          "start_ms": 1767571560000
+        },
+        "closed_candle": null,
+        "expected": [],
+        "instant_ms": 1767571620000,
+        "kind": "deriv_candle",
+        "profile": "declared"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "candles_max_drawdown_from_rule_sale_peak"
+  }
+]

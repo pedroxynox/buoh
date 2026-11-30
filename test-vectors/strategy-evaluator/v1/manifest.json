@@ -1,6 +1,11 @@
 {
   "files": [
     {
+      "bytes": 73618,
+      "path": "candles.json",
+      "sha256": "5f26029c38f3f3f9962b8893d5811175b07a0bb698fb1fefd5e260745b2bb8d5"
+    },
+    {
       "bytes": 279930,
       "path": "evaluator.json",
       "sha256": "95a11a539e62bf75732dd1b73765a7b538715647a8894c69bd176982d162b505"

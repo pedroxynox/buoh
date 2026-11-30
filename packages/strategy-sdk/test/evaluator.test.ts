@@ -7,8 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deferTickSales,
   evaluate,
+  liquidateCandlePosition,
   liquidateTickPosition,
+  openCandlePosition,
   openTickPosition,
+  stepCandlePosition,
   stepTickPosition,
   initialEvaluatorState,
   nextDeadline,
@@ -37,6 +40,17 @@ interface VectorCandle {
   start_ms: number;
 }
 
+interface VectorDerivCandle {
+  after_unrecorded: boolean;
+  close: string;
+  end_ms: number;
+  high: string;
+  id: string;
+  low: string;
+  open: string;
+  start_ms: number;
+}
+
 interface Projected {
   cause: string;
   decision: string;
@@ -44,7 +58,7 @@ interface Projected {
   place: string | null;
   profile?: string;
   purchase_ms?: number;
-  signal_expires_ms?: number;
+  signal_expires_ms?: number | null;
   position_number?: number;
   omitted?: string;
   result_cents?: number;
@@ -57,6 +71,13 @@ function at<T>(list: readonly T[], index: number): T {
     throw new Error(`Falta el elemento ${String(index)}.`);
   }
   return item;
+}
+
+function present<T>(value: T | null): T {
+  if (value === null) {
+    throw new Error('Falta el valor.');
+  }
+  return value;
 }
 
 interface VectorEvent extends Json {
@@ -86,38 +107,65 @@ const PROFILES: Record<string, { id: string; sha256: string; equivalent: boolean
   },
 };
 
+function toCandle(candle: VectorCandle | null) {
+  return candle === null
+    ? null
+    : {
+        close: candle.close,
+        endMs: candle.end_ms,
+        high: candle.high,
+        incomplete: candle.incomplete,
+        low: candle.low,
+        open: candle.open,
+        startMs: candle.start_ms,
+      };
+}
+
 function toEvent(definition: StrategyDefinition, raw: VectorEvent): EvaluatorEvent {
   const instantMs = raw.instant_ms;
   // Cada campo tiene el tipo que pide `EvaluatorEvent`; los vectores lo fijan.
   const field = (name: string): never => raw[name] as never;
+  const profileOf = () => {
+    const label: string = field('profile');
+    return (
+      label === 'declared'
+        ? {
+            equivalent: false,
+            id: definition.market.quality_profile_id,
+            sha256: definition.market.quality_profile_sha256,
+          }
+        : PROFILES[label]
+    ) as { id: string; sha256: string; equivalent: boolean };
+  };
   switch (raw.kind) {
-    case 'tick': {
-      const label: string = field('profile');
-      const profile =
-        label === 'declared'
-          ? {
-              equivalent: false,
-              id: definition.market.quality_profile_id,
-              sha256: definition.market.quality_profile_sha256,
-            }
-          : PROFILES[label];
-      const candle = raw['candle'] as VectorCandle | null;
+    case 'deriv_candle': {
+      const candle = raw['candle'] as VectorDerivCandle | null;
       return {
-        closedCandle:
+        candle:
           candle === null
             ? null
             : {
+                afterUnrecorded: candle.after_unrecorded,
                 close: candle.close,
                 endMs: candle.end_ms,
                 high: candle.high,
-                incomplete: candle.incomplete,
                 low: candle.low,
                 open: candle.open,
+                place: { logNumber: 1, observationId: candle.id, sequence: 'lotes_velas' },
                 startMs: candle.start_ms,
               },
+        closedCandle: toCandle(raw['closed_candle'] as VectorCandle | null),
+        instantMs,
+        kind: 'deriv_candle',
+        profile: profileOf(),
+      };
+    }
+    case 'tick': {
+      return {
+        closedCandle: toCandle(raw['candle'] as VectorCandle | null),
         instantMs,
         kind: 'tick',
-        profile: profile as { id: string; sha256: string; equivalent: boolean },
+        profile: profileOf(),
         tick: {
           afterUnrecorded: field('after_unrecorded'),
           origin: field('origin'),
@@ -229,7 +277,19 @@ function project(definition: StrategyDefinition, decision: EvaluatorDecision): P
   return out;
 }
 
-const cases = JSON.parse(read('evaluator.json').toString('utf8')) as VectorCase[];
+const tickCases = JSON.parse(read('evaluator.json').toString('utf8')) as VectorCase[];
+const candleCases = JSON.parse(read('candles.json').toString('utf8')) as VectorCase[];
+const cases = [...tickCases, ...candleCases];
+
+/** Las decisiones esperadas de unos vectores, como `decision:cause`. */
+const seenIn = (list: readonly VectorCase[]): Set<string> =>
+  new Set(
+    list.flatMap((vector) =>
+      vector.events.flatMap((event) =>
+        event.expected.map((item) => `${String(item['decision'])}:${String(item['cause'])}`),
+      ),
+    ),
+  );
 
 function run(vector: VectorCase): { state: EvaluatorState; decisions: Projected[][] } {
   let state = initialEvaluatorState(vector.definition, {
@@ -320,14 +380,33 @@ describe('vectores strategy-evaluator/v1', () => {
     }
   });
 
-  it('los vectores dan cada causa de cierre y de detención y las omisiones del backtest y de shadow', () => {
-    const seen = new Set(
-      cases.flatMap((vector) =>
-        vector.events.flatMap((event) =>
-          event.expected.map((item) => `${String(item['decision'])}:${String(item['cause'])}`),
-        ),
-      ),
+  it('los vectores de velas de Deriv dan cada causa de cierre y las suyas de detención y de omisión', () => {
+    const seen = seenIn(candleCases);
+    for (const expected of [
+      'entrar:entry_rule',
+      'salir:exit_rule',
+      'liquidar:exit_rule',
+      'liquidar:expiry',
+      'liquidar:stop_loss',
+      'liquidar:max_duration',
+      'liquidar:take_profit',
+      'liquidar:window_close',
+      'detener:data_stale',
+      'reanudar:data_policy_met',
+      'omitir:candle_incomplete',
+      'omitir:data_stale',
+      'omitir:market_closed',
+      'omitir:window_closing',
+    ]) {
+      expect(seen).toContain(expected);
+    }
+    expect(candleCases.every((vector) => vector.definition.market.data === 'deriv_candles')).toBe(
+      true,
     );
+  });
+
+  it('los vectores dan cada causa de cierre y de detención y las omisiones del backtest y de shadow', () => {
+    const seen = seenIn(tickCases);
     for (const expected of [
       'entrar:entry_rule',
       'salir:exit_rule',
@@ -375,20 +454,10 @@ describe('evaluador: lo que rechaza', () => {
   const execution: EvaluatorExecution = { costScale: '1', latencyMs: 1000 };
   const start = (): EvaluatorState => initialEvaluatorState(vector.definition, execution);
 
-  it('rechaza una definición inválida, una de velas de Deriv y unos supuestos fuera de rango', () => {
+  it('rechaza una definición inválida y unos supuestos fuera de rango', () => {
     expect(() =>
       initialEvaluatorState({ ...vector.definition, indicators: [] }, execution),
     ).toThrow(/no es válida/u);
-    const candles = structuredClone(vector.definition);
-    candles.market = {
-      ...candles.market,
-      data: 'deriv_candles',
-      quality_profile_id: 'deriv_options-lotes-v1-velas',
-      symbol: 'cryBTCUSD',
-      timeframe: '15m',
-    };
-    candles.contract = { ...candles.contract, multiplier: 100 } as StrategyDefinition['contract'];
-    expect(() => initialEvaluatorState(candles, execution)).toThrow(/3c2/u);
     expect(() =>
       initialEvaluatorState(vector.definition, { costScale: '1', latencyMs: 5001 }),
     ).toThrow(RangeError);
@@ -429,6 +498,12 @@ describe('evaluador: lo que rechaza', () => {
     ).toThrow(RangeError);
   });
 
+  it('una estrategia sobre ticks no recibe velas de Deriv', () => {
+    const candle = at(candleCases, 0);
+    const event = toEvent(candle.definition, at(candle.events, 3));
+    expect(() => evaluate(vector.definition, start(), event)).toThrow(/velas de Deriv/u);
+  });
+
   it('no modifica el estado que recibe', () => {
     let state = start();
     for (const raw of vector.events) {
@@ -458,6 +533,170 @@ describe('evaluador: lo que rechaza', () => {
     });
     expect(evaluate(vector.definition, state, later).decisions).toEqual([]);
     expect(nextDeadline(vector.definition, state)).toBeNull();
+  });
+});
+
+describe('evaluador con velas de Deriv: lo que rechaza', () => {
+  const vector = at(candleCases, 0);
+  const aggregated = at(
+    candleCases.filter((item) => item.definition.market.timeframe === '5m'),
+    0,
+  );
+  const execution: EvaluatorExecution = { costScale: '1', latencyMs: 1000 };
+  const start = (item: VectorCase = vector): EvaluatorState =>
+    initialEvaluatorState(item.definition, execution);
+  const first = toEvent(vector.definition, at(vector.events, 3)) as Extract<
+    EvaluatorEvent,
+    { kind: 'deriv_candle' }
+  >;
+  const candle = present(first.candle);
+
+  it('sin salud ni eventos de shadow, y la ventana se cierra', () => {
+    const instantMs = first.instantMs;
+    for (const event of [
+      {
+        health: {
+          failure: null,
+          openConditionTypes: [],
+          pendingContinuity: false,
+          serviceHealth: 'healthy',
+        },
+        instantMs,
+        kind: 'health',
+      },
+      { instantMs, kind: 'resume' },
+      { cause: 'owner_pause', instantMs, kind: 'pause' },
+      { cause: 'integrity_incident', instantMs, kind: 'integrity' },
+      { instantMs, kind: 'engine_unavailable', untilMs: instantMs + 1 },
+      toEvent(at(tickCases, 0).definition, at(at(tickCases, 0).events, 4)),
+    ] as EvaluatorEvent[]) {
+      expect(() => evaluate(vector.definition, start(), event)).toThrow(/velas de Deriv/u);
+    }
+    expect(() =>
+      evaluate(vector.definition, start(), { instantMs, kind: 'window_open', windowToMs: null }),
+    ).toThrow(/no van a shadow/u);
+  });
+
+  it('una vela que no es de 1 minuto, no llega en su fin, se solapa o tiene mal sus precios', () => {
+    const bad =
+      (change: Partial<typeof candle>, instantMs = first.instantMs) =>
+      () =>
+        evaluate(vector.definition, start(), {
+          ...first,
+          candle: { ...candle, ...change },
+          instantMs,
+        });
+    expect(bad({}, first.instantMs + 1)).toThrow(RangeError);
+    expect(bad({ startMs: candle.startMs + 1 })).toThrow(RangeError);
+    expect(bad({ high: '1999' })).toThrow(RangeError);
+    expect(bad({ low: '2001' })).toThrow(RangeError);
+    expect(bad({ low: '0' })).toThrow(RangeError);
+    const after = evaluate(vector.definition, start(), first).state;
+    expect(() => evaluate(vector.definition, after, first)).toThrow(/sin solaparse/u);
+    expect(() =>
+      evaluate(vector.definition, after, { ...first, candle: null, closedCandle: null }),
+    ).toThrow(RangeError);
+    expect(() =>
+      evaluate(vector.definition, after, {
+        ...first,
+        closedCandle: { ...candle, incomplete: false },
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it('un agregado de otra temporalidad, que no cierra en su fin o sin ninguna vela antes', () => {
+    const closing = toEvent(
+      aggregated.definition,
+      at(
+        aggregated.events.filter(
+          (item) => item.kind === 'deriv_candle' && item['closed_candle'] !== null,
+        ),
+        0,
+      ),
+    ) as Extract<EvaluatorEvent, { kind: 'deriv_candle' }>;
+    const closed = present(closing.closedCandle);
+    const state = start(aggregated);
+    expect(() =>
+      evaluate(aggregated.definition, state, {
+        ...closing,
+        closedCandle: { ...closed, startMs: closed.startMs + 60_000 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      evaluate(aggregated.definition, state, {
+        ...closing,
+        candle: null,
+        instantMs: closing.instantMs + 1,
+      }),
+    ).toThrow(/cierra en su fin/u);
+    expect(() => evaluate(aggregated.definition, state, { ...closing, candle: null })).toThrow(
+      /alguna de sus velas/u,
+    );
+  });
+});
+
+describe('posición con velas de Deriv: la liquidación al cerrar la ventana', () => {
+  const candle = (open: string, close: string, startMs: number) => ({
+    close,
+    endMs: startMs + 60_000,
+    high: open > close ? open : close,
+    low: open < close ? open : close,
+    open,
+    startMs,
+  });
+
+  it('un multiplicador, con el cierre de su última vela y window_close', () => {
+    const opened = openCandlePosition({
+      contract: {
+        contract_type: 'MULTUP',
+        max_duration_ms: 3_600_000,
+        multiplier: 100,
+        stop_loss: null,
+        take_profit: null,
+      },
+      costs: { commission: '0.2' },
+      entryOpen: '2000',
+      entryStartMs: 0,
+      stake: '10',
+    });
+    expect(() => liquidateCandlePosition(opened, 60_000)).toThrow(/vela de entrada/u);
+    const later = stepCandlePosition(opened, candle('2000', '2002', 0)).state;
+    expect(liquidateCandlePosition(later, 60_000).close).toEqual({
+      cause: 'window_close',
+      exitPrice: '2002',
+      exitTimeMs: 60_000,
+      resultCents: 80,
+    });
+  });
+
+  it('un sube/baja, con el cierre de su última vela: expiry si ya venció', () => {
+    const opened = openCandlePosition({
+      contract: { contract_type: 'PUT', duration: { duration: 5, duration_unit: 'm' } },
+      costs: { payout: '17.5' },
+      entryOpen: '2000',
+      entryStartMs: 0,
+      stake: '10',
+    });
+    const later = stepCandlePosition(opened, candle('2000', '1999', 0)).state;
+    expect(liquidateCandlePosition(later, 300_000).close).toMatchObject({
+      cause: 'expiry',
+      exitPrice: '1999',
+      resultCents: 750,
+      won: true,
+    });
+    expect(liquidateCandlePosition(later, 299_999).close).toMatchObject({
+      cause: 'window_close',
+      won: true,
+    });
+    const ticks = openTickPosition({
+      contract: { contract_type: 'PUT', duration: { duration: 5, duration_unit: 'm' } },
+      costs: { payout: '17.5' },
+      entry: { fromRecovery: false, price: '2000', sourceTimeMs: 0 },
+      latencyMs: 0,
+      purchaseMs: 0,
+      stake: '10',
+    }).state;
+    expect(() => liquidateCandlePosition(ticks, 300_000)).toThrow(/ticks/u);
   });
 });
 

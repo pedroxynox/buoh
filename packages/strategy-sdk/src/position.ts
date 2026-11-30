@@ -616,6 +616,34 @@ export function sellCandlePositionAtClose(state: PositionState): PositionStep {
 }
 
 /**
+ * Liquida al cerrar la ventana una posición con velas de Deriv (ADR-0024 §3 y §6), con el cierre
+ * de la última vela que recibió: un multiplicador, con la causa `window_close`; y un sube/baja, que
+ * todavía no recibió la vela que termina en su vencimiento, con la causa `expiry` si ese
+ * vencimiento ya pasó en `windowCloseMs`.
+ */
+export function liquidateCandlePosition(state: PositionState, windowCloseMs: number): PositionStep {
+  assertOpen(state);
+  checkTime(windowCloseMs, 'El cierre de la ventana');
+  if (state.kind !== 'candle_multiplier' && state.kind !== 'candle_callput') {
+    throw new RangeError('Esta posición es de ticks.');
+  }
+  if (state.lastCandle === null) {
+    throw new RangeError('La posición todavía no recibió su vela de entrada.');
+  }
+  const { close: price, endMs } = state.lastCandle;
+  const closed =
+    state.kind === 'candle_multiplier'
+      ? close('window_close', multiplierPnl(state, parseFixed(price)), price, endMs)
+      : expiryClose(
+          state,
+          price,
+          endMs,
+          state.expiryMs <= windowCloseMs ? 'expiry' : 'window_close',
+        );
+  return { close: closed, state: { ...state, closed } };
+}
+
+/**
  * El resultado de un multiplicador abierto con su último precio, en centavos redondeados al par:
  * el que suma la curva de resultados para la caída máxima (§5). Con velas de Deriv, el del extremo
  * adverso de la última vela. `null` si está cerrada o es un
