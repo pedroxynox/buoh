@@ -831,9 +831,9 @@ function entryObstacle(
   if (state.entriesToday.day === dayOf(instantMs) && state.entriesToday.count >= maxPerDay) {
     return 'max_entries_per_day';
   }
-  const atPurchase = statusAt(state, purchaseMs);
-  if (atPurchase !== 'open') {
-    return atPurchase === 'closed' ? 'market_closed' : 'schedule_unknown';
+  // Como el vencimiento de abajo, solo una compra con el mercado cerrado según el horario guardado.
+  if (statusAt(state, purchaseMs) === 'closed') {
+    return 'market_closed';
   }
   if ('duration' in contract && contract.duration.duration_unit !== 't') {
     const unit = contract.duration.duration_unit === 's' ? 1000 : 60_000;
@@ -841,9 +841,10 @@ function entryObstacle(
     if (windowToMs !== null && expiry > windowToMs) {
       return 'window_closing';
     }
-    const atExpiry = statusAt(state, expiry);
-    if (atExpiry !== 'open') {
-      return atExpiry === 'closed' ? 'market_closed' : 'schedule_unknown';
+    // Solo un vencimiento con el mercado cerrado según el horario guardado: el de un día sin
+    // horario todavía, como el siguiente antes del paso de los lotes (ADR-0024 §4), no la omite.
+    if (statusAt(state, expiry) === 'closed') {
+      return 'market_closed';
     }
   }
   return null;

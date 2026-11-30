@@ -338,6 +338,7 @@ describe('vectores strategy-evaluator/v1', () => {
       'liquidar:stop_out',
       'liquidar:take_profit',
       'liquidar:window_close',
+      'detener:connection_lost',
       'detener:data_stale',
       'detener:drift',
       'detener:event_gap_unresolved',
