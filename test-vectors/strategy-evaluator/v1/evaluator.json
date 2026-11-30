@@ -10049,7 +10049,7 @@
       "strategy_id": "vector-evaluador",
       "strategy_schema_version": "1.0.0"
     },
-    "description": "En el oro, cerrado de los 400 s a los 700 s, un CALL de 5 minutos decidido a los 200 s vencería a los 501 s, con el mercado cerrado: queda omitido con market_closed.",
+    "description": "En el oro, cerrado de los 500,5 s a los 700 s, un CALL de 5 minutos decidido a los 200 s, con la compra a los 201 s, vencería a los 501 s, con el mercado cerrado: queda omitido con market_closed. Contado desde la decisión vencería a los 500 s, abierto.",
     "events": [
       {
         "date": "2026-01-05",
@@ -10058,7 +10058,7 @@
         "intervals": [
           [
             1767571200000,
-            1767571600000
+            1767571700500
           ],
           [
             1767571900000,
@@ -10504,5 +10504,242 @@
       "latency_ms": 1000
     },
     "name": "health_degraded_on_unknown_day"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "1",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Con la continuidad pendiente, el stop out llega con un tick que trae la historia: la caída llega a su tope y da detener por max_drawdown, que va antes que pending_continuity. La salud healthy después no la reanuda.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.36",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571200000,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "a",
+        "instant_ms": 1767571201000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "999",
+        "profile": "declared",
+        "source_time_ms": 1767571201000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571202000,
+        "kind": "window_open",
+        "window_to_ms": null
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571202000,
+            "place": "b",
+            "purchase_ms": 1767571203000,
+            "signal_expires_ms": 1767571208000
+          }
+        ],
+        "id": "b",
+        "instant_ms": 1767571202000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1000",
+        "profile": "declared",
+        "source_time_ms": 1767571202000
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "c",
+        "instant_ms": 1767571203000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1000",
+        "profile": "declared",
+        "source_time_ms": 1767571203000
+      },
+      {
+        "expected": [
+          {
+            "cause": "pending_continuity",
+            "decision": "detener",
+            "instant_ms": 1767571203500,
+            "place": null
+          }
+        ],
+        "failure": null,
+        "instant_ms": 1767571203500,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": true,
+        "service_health": "recovering"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [
+          {
+            "cause": "stop_out",
+            "decision": "liquidar",
+            "instant_ms": 1767571204500,
+            "place": "d",
+            "position": {
+              "applied": "0.36",
+              "entry_price": "1000",
+              "estimated": false,
+              "exit_place": "d",
+              "exit_price": "990",
+              "liquidated_at_window_close": false,
+              "won": null
+            },
+            "position_number": 0,
+            "result_cents": -1000
+          },
+          {
+            "cause": "max_drawdown",
+            "decision": "detener",
+            "instant_ms": 1767571204500,
+            "place": "d"
+          }
+        ],
+        "id": "d",
+        "instant_ms": 1767571204500,
+        "kind": "tick",
+        "origin": "history_recovery",
+        "price": "990",
+        "profile": "declared",
+        "source_time_ms": 1767571204000
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571204500,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "max_drawdown_over_pending_continuity"
   }
 ]
