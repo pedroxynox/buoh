@@ -5,7 +5,11 @@ import type { StrategyDefinition } from '@buoh/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  deferTickSales,
   evaluate,
+  liquidateTickPosition,
+  openTickPosition,
+  stepTickPosition,
   initialEvaluatorState,
   nextDeadline,
   STRATEGY_EVALUATOR_VERSION,
@@ -16,7 +20,7 @@ import {
 } from '../src/index.js';
 
 // Vectores compartidos con el motor de investigación (ADR-0022 §11). Las decisiones esperadas se
-// escribieron a mano desde ADR-0022 §5 a §8, ADR-0024 §3 a §6 y ADR-0026 §4 y §5, no desde este
+// escribieron a mano desde ADR-0022 §5 a §8, ADR-0024 §3 a §6 y ADR-0026 §2 a §5, no desde este
 // paquete.
 const root = new URL('../../../test-vectors/strategy-evaluator/v1/', import.meta.url);
 const read = (name: string): Buffer => readFileSync(new URL(name, root));
@@ -316,7 +320,7 @@ describe('vectores strategy-evaluator/v1', () => {
     }
   });
 
-  it('cubre cada causa de omisión, de detención y de cierre que puede dar con ticks', () => {
+  it('los vectores dan cada causa de cierre y de detención y las omisiones del backtest y de shadow', () => {
     const seen = new Set(
       cases.flatMap((vector) =>
         vector.events.flatMap((event) =>
@@ -330,13 +334,21 @@ describe('vectores strategy-evaluator/v1', () => {
       'liquidar:exit_rule',
       'liquidar:expiry',
       'liquidar:stop_loss',
+      'liquidar:max_duration',
       'liquidar:stop_out',
+      'liquidar:take_profit',
       'liquidar:window_close',
       'detener:data_stale',
+      'detener:drift',
+      'detener:event_gap_unresolved',
       'detener:health_not_healthy',
+      'detener:integrity_incident',
+      'detener:log_not_derivable',
       'detener:max_drawdown',
+      'detener:owner_pause',
       'detener:pending_continuity',
       'detener:profile_mismatch',
+      'detener:schema_incompatible',
       'reanudar:data_policy_met',
       'reanudar:owner_resume',
       'omitir:candle_incomplete',
@@ -344,6 +356,9 @@ describe('vectores strategy-evaluator/v1', () => {
       'omitir:engine_unavailable',
       'omitir:market_closed',
       'omitir:max_entries_per_day',
+      'omitir:min_seconds_between_entries',
+      'omitir:schedule_unknown',
+      'omitir:signal_pending',
       'omitir:signal_expired',
       'omitir:stop_loss_below_minimum',
       'omitir:take_profit_below_minimum',
@@ -442,5 +457,79 @@ describe('evaluador: lo que rechaza', () => {
     });
     expect(evaluate(vector.definition, state, later).decisions).toEqual([]);
     expect(nextDeadline(vector.definition, state)).toBeNull();
+  });
+});
+
+describe('posición: la liquidación al cerrar la ventana y la falta del motor', () => {
+  const multiplier = {
+    contract_type: 'MULTUP',
+    max_duration_ms: 1000,
+    multiplier: 100,
+    stop_loss: null,
+    take_profit: null,
+  } as const;
+  const entry = { fromRecovery: false, price: '1000', sourceTimeMs: 2000 };
+  const tick = (price: string, sourceTimeMs: number) => ({
+    fromRecovery: false,
+    price,
+    sourceTimeMs,
+  });
+
+  it('un multiplicador se liquida con su último tick y window_close', () => {
+    const opened = openTickPosition({
+      contract: multiplier,
+      costs: { commission: '0.36' },
+      entry,
+      latencyMs: 0,
+      purchaseMs: 2000,
+      stake: '10',
+    }).state;
+    const later = stepTickPosition(opened, tick('1001', 2500)).state;
+    expect(liquidateTickPosition(later, 9000).close).toEqual({
+      cause: 'window_close',
+      exitPrice: '1001',
+      exitTimeMs: 2500,
+      resultCents: 64,
+    });
+  });
+
+  it('un sube/baja de tiempo sale con el tick a su vencimiento o antes: expiry si ya venció', () => {
+    const call = { contract_type: 'CALL', duration: { duration: 15, duration_unit: 's' } } as const;
+    const opened = openTickPosition({
+      contract: call,
+      costs: { payout: '19.5' },
+      entry,
+      latencyMs: 0,
+      purchaseMs: 2000,
+      stake: '10',
+    }).state;
+    const atExpiry = stepTickPosition(opened, tick('1000.5', 17000)).state;
+    expect(liquidateTickPosition(atExpiry, 17000).close).toMatchObject({
+      cause: 'expiry',
+      exitPrice: '1000.5',
+      won: true,
+    });
+    expect(liquidateTickPosition(atExpiry, 16999).close).toMatchObject({
+      cause: 'window_close',
+      exitPrice: '1000.5',
+    });
+  });
+
+  it('la falta del motor retrasa el tiempo máximo hasta su vuelta más la latencia', () => {
+    const opened = openTickPosition({
+      contract: multiplier,
+      costs: { commission: '0.36' },
+      entry,
+      latencyMs: 500,
+      purchaseMs: 2000,
+      stake: '10',
+    }).state;
+    const deferred = deferTickSales(opened, 6000);
+    // Sin la falta, cerraría a las 3,5 s (entrada, tiempo máximo y latencia).
+    expect(stepTickPosition(opened, tick('1000', 3500)).close?.cause).toBe('max_duration');
+    expect(stepTickPosition(deferred, tick('1000', 6499)).close).toBeNull();
+    expect(stepTickPosition(deferred, tick('1000', 6500)).close?.cause).toBe('max_duration');
+    // Una falta más corta no adelanta la vuelta ya fijada.
+    expect(deferTickSales(deferred, 4000)).toEqual(deferred);
   });
 });

@@ -182,7 +182,8 @@ export type EvaluatorEvent =
       /** `window_from_utc`, con `window_to_utc` para omitir lo que vencería después (ADR-0024 §3). */
       readonly kind: 'window_open';
       readonly instantMs: number;
-      readonly windowToMs: number;
+      /** `null` en `shadow`, que sigue sin cerrar la ventana. */
+      readonly windowToMs: number | null;
     }
   | { readonly kind: 'window_close'; readonly instantMs: number }
   | { readonly kind: 'resume'; readonly instantMs: number }
@@ -192,7 +193,15 @@ export type EvaluatorEvent =
       readonly instantMs: number;
       readonly cause: 'integrity_incident' | 'log_not_derivable';
     }
-  | { readonly kind: 'engine_unavailable'; readonly instantMs: number; readonly untilMs: number };
+  | {
+      /**
+       * La falta del motor `shadow` (ADR-0026 §5): llega con el instante de su inicio, el del último
+       * evento aplicado antes, y `untilMs`, su vuelta.
+       */
+      readonly kind: 'engine_unavailable';
+      readonly instantMs: number;
+      readonly untilMs: number;
+    };
 
 /** Lo que guarda `BacktestPosition` de cada posición, al liquidarla. */
 export interface EvaluatorPosition {
@@ -347,6 +356,10 @@ const TAKE_PROFIT_MINIMUM = parseFixed('0.1');
 /** El stop loss mínimo es la comisión cotizada más un centavo (§13, PR 3b y PR 3c). */
 const STOP_LOSS_MARGIN = parseFixed('0.01');
 
+/**
+ * La identidad de cada definición, para no recalcular su SHA-256 en cada evento. Una definición es
+ * un valor que no cambia (§9): otra versión es otro objeto.
+ */
 const versionIds = new WeakMap<StrategyDefinition, string>();
 
 function versionIdOf(definition: StrategyDefinition): string {
@@ -391,7 +404,7 @@ export function initialEvaluatorState(
   }
   const empty = definition.indicators.map(() => null);
   return {
-    dataCause: 'health_not_healthy',
+    dataCause: null,
     drawdown: initialDrawdownState(0),
     engineUnavailableUntilMs: null,
     entriesToday: { count: 0, day: -1 },
@@ -415,7 +428,7 @@ export function initialEvaluatorState(
     quote: null,
     realizedCents: 0,
     schedules: [],
-    stopCause: 'health_not_healthy',
+    stopCause: null,
     strategyVersionId: validation.version_id,
     values: empty,
     version: STRATEGY_EVALUATOR_VERSION,
@@ -534,8 +547,9 @@ function policyAt(
   const stale = !(instantMs - base <= maxAge);
   const health = healthCause(state.health);
   if (health !== null && inGrace && state.healthDegradedWhileClosed) {
-    // Una salud que empezó con el mercado cerrado no la detiene durante la gracia: no decide.
-    return { blockCause: 'market_closed', dataCause: null };
+    // Una salud que empezó con el mercado cerrado no la detiene durante la gracia: no decide, y la
+    // causa de datos no cambia, como fuera del horario.
+    return { blockCause: 'market_closed', dataCause: state.dataCause };
   }
   return { blockCause: null, dataCause: health ?? (stale ? 'data_stale' : null) };
 }
@@ -827,8 +841,9 @@ function entryObstacle(
     if (windowToMs !== null && expiry > windowToMs) {
       return 'window_closing';
     }
-    if (statusAt(state, expiry) === 'closed') {
-      return 'market_closed';
+    const atExpiry = statusAt(state, expiry);
+    if (atExpiry !== 'open') {
+      return atExpiry === 'closed' ? 'market_closed' : 'schedule_unknown';
     }
   }
   return null;
@@ -867,10 +882,10 @@ export function evaluate(
       onTick(definition, draft, event);
       break;
     case 'health': {
-      // La degradación empieza al pasar de `healthy` a otra salud; un cambio entre dos saludes
-      // degradadas conserva cuándo empezó (precisión de ADR-0026 §4).
+      // La degradación empieza al pasar de `healthy`, o de ninguna, a otra salud; un cambio entre
+      // dos saludes degradadas conserva cuándo empezó (precisión de ADR-0026 §4).
       const degraded = healthCause(event.health) !== null;
-      const wasDegraded = draft.state.health === null || healthCause(draft.state.health) !== null;
+      const wasDegraded = draft.state.health !== null && healthCause(draft.state.health) !== null;
       const whileClosed = wasDegraded
         ? draft.state.healthDegradedWhileClosed
         : statusAt(draft.state, instant) !== 'open';
@@ -923,9 +938,11 @@ export function evaluate(
       if (state.window !== 'before') {
         throw new RangeError('La ventana se abre una sola vez.');
       }
-      checkTime(event.windowToMs, 'El cierre de la ventana');
-      if (!(event.windowToMs > instant)) {
-        throw new RangeError('La ventana no puede estar vacía.');
+      if (event.windowToMs !== null) {
+        checkTime(event.windowToMs, 'El cierre de la ventana');
+        if (!(event.windowToMs > instant)) {
+          throw new RangeError('La ventana no puede estar vacía.');
+        }
       }
       applyPolicy(definition, draft, instant, null);
       draft.state = { ...draft.state, window: 'open', windowToMs: event.windowToMs };
