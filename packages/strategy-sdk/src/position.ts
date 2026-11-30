@@ -143,6 +143,11 @@ export interface OpenCandlePositionInput {
   /** La apertura de la vela siguiente a la decisión, con la que empieza la posición. */
   readonly entryOpen: string;
   readonly entryStartMs: number;
+  /**
+   * La compra, desde la que vence un sube/baja (ADR-0024 §6): la decisión, sin latencia. Si falta,
+   * el inicio de la vela de entrada, que es la compra cuando no falta la vela siguiente.
+   */
+  readonly purchaseMs?: number;
   readonly stake: string;
 }
 
@@ -493,7 +498,12 @@ function checkCandle(candle: PositionCandle): Record<'close' | 'high' | 'low' | 
  */
 export function openCandlePosition(input: OpenCandlePositionInput): PositionState {
   const { contract, entryOpen, entryStartMs, stake } = input;
+  const purchaseMs = input.purchaseMs ?? entryStartMs;
   checkTime(entryStartMs, 'El inicio de la vela de entrada');
+  checkTime(purchaseMs, 'La compra');
+  if (entryStartMs < purchaseMs) {
+    throw new RangeError('La vela de entrada empieza en la compra o después.');
+  }
   positive(entryOpen, 'La apertura');
   const costs = costsFor(contract, input.costs, stake);
   const common = {
@@ -511,10 +521,14 @@ export function openCandlePosition(input: OpenCandlePositionInput): PositionStat
   if (contract.duration.duration_unit !== 'm') {
     throw new RangeError('Con velas de Deriv, un sube/baja dura 1 minuto o más.');
   }
+  const expiryMs = purchaseMs + contract.duration.duration * MINUTE_MS;
+  if (entryStartMs >= expiryMs) {
+    throw new RangeError('La vela de entrada empieza antes del vencimiento.');
+  }
   return {
     ...common,
     contract,
-    expiryMs: entryStartMs + contract.duration.duration * MINUTE_MS,
+    expiryMs,
     kind: 'candle_callput',
     payout: costs.payout,
   };
@@ -612,6 +626,34 @@ export function sellCandlePositionAtClose(state: PositionState): PositionStep {
   }
   const { close: price, endMs } = state.lastCandle;
   const closed = close('exit_rule', multiplierPnl(state, parseFixed(price)), price, endMs);
+  return { close: closed, state: { ...state, closed } };
+}
+
+/**
+ * Liquida al cerrar la ventana una posición con velas de Deriv (ADR-0024 §3 y §6), con el cierre
+ * de la última vela que recibió: un multiplicador, con la causa `window_close`; y un sube/baja, que
+ * todavía no recibió la vela que termina en su vencimiento, con la causa `expiry` si ese
+ * vencimiento ya pasó en `windowCloseMs`.
+ */
+export function liquidateCandlePosition(state: PositionState, windowCloseMs: number): PositionStep {
+  assertOpen(state);
+  checkTime(windowCloseMs, 'El cierre de la ventana');
+  if (state.kind !== 'candle_multiplier' && state.kind !== 'candle_callput') {
+    throw new RangeError('Esta posición es de ticks.');
+  }
+  if (state.lastCandle === null) {
+    throw new RangeError('La posición todavía no recibió su vela de entrada.');
+  }
+  const { close: price, endMs } = state.lastCandle;
+  const closed =
+    state.kind === 'candle_multiplier'
+      ? close('window_close', multiplierPnl(state, parseFixed(price)), price, endMs)
+      : expiryClose(
+          state,
+          price,
+          endMs,
+          state.expiryMs <= windowCloseMs ? 'expiry' : 'window_close',
+        );
   return { close: closed, state: { ...state, closed } };
 }
 

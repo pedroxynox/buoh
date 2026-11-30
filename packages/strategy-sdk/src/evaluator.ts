@@ -7,8 +7,9 @@
  * ADR-0024), que arma las velas de buoh, filtra las cotizaciones y pasa el paso del tiempo con
  * `nextDeadline`.
  *
- * Este PR (3c1) cubre las estrategias sobre `ticks`, las únicas que pueden ir a `shadow` (§2). Las
- * de `deriv_candles`, solo para investigar, llegan con el 3c2.
+ * Cubre las estrategias sobre `ticks` (PR 3c1), las únicas que pueden ir a `shadow` (§2), y las de
+ * `deriv_candles` (PR 3c2), solo para investigar, que reciben cada vela de 1 minuto de Deriv con el
+ * agregado que cierra.
  */
 import {
   deriveStrategyVersionId,
@@ -29,10 +30,14 @@ import {
   deferTickSales,
   drawdownReached,
   initialDrawdownState,
+  liquidateCandlePosition,
   liquidateTickPosition,
+  openCandlePosition,
   openTickPosition,
   positionMarkCents,
   requestTickSale,
+  sellCandlePositionAtClose,
+  stepCandlePosition,
   stepDrawdown,
   stepTickPosition,
   type DrawdownState,
@@ -107,7 +112,10 @@ export interface EvaluatorProfile {
   readonly sha256: string;
 }
 
-/** Una vela de buoh que el anfitrión cierra con el tick que la acompaña (ADR-0024 §3). */
+/**
+ * Una vela de buoh que el anfitrión cierra con el tick que la acompaña, o un agregado de 5, 15 o 60
+ * minutos de las velas de Deriv, que cierra en su fin (ADR-0024 §3 y §4).
+ */
 export interface EvaluatorCandle {
   readonly startMs: number;
   readonly endMs: number;
@@ -125,6 +133,20 @@ export interface EvaluatorTick {
   readonly origin: 'stream' | 'history_recovery' | 'history_download';
   readonly place: Omit<EvaluatorPlace, 'sourceTimeMs'>;
   /** La marca `after_unrecorded` (ADR-0024 §2): hubo un intervalo sin datos desde el tick usado anterior. */
+  readonly afterUnrecorded: boolean;
+}
+
+/** Una vela de 1 minuto de Deriv (`MarketCandle`), con su lugar y su marca (ADR-0024 §4 y §5). */
+export interface EvaluatorDerivCandle {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly open: string;
+  readonly high: string;
+  readonly low: string;
+  readonly close: string;
+  /** El lugar de su frame; su hora de la fuente es su apertura (`Place`). */
+  readonly place: Omit<EvaluatorPlace, 'sourceTimeMs'>;
+  /** Hubo un intervalo sin datos desde la vela usada anterior, como una vela que falta (ADR-0024 §5). */
   readonly afterUnrecorded: boolean;
 }
 
@@ -159,6 +181,16 @@ export type EvaluatorEvent =
       /** El perfil del dato, y si el anfitrión lo declara equivalente al declarado (ADR-0024 §4). */
       readonly profile: EvaluatorProfile & { readonly equivalent: boolean };
       /** Con velas de buoh, la vela que cierra este tick; si no, `null`. */
+      readonly closedCandle: EvaluatorCandle | null;
+    }
+  | {
+      /** Con `deriv_candles`, en el fin de una vela, que es su instante (ADR-0024 §4). */
+      readonly kind: 'deriv_candle';
+      readonly instantMs: number;
+      /** La vela de 1 minuto que termina en este instante, o `null` si solo cierra un agregado. */
+      readonly candle: EvaluatorDerivCandle | null;
+      readonly profile: EvaluatorProfile & { readonly equivalent: boolean };
+      /** Con 5, 15 o 60 minutos, el agregado que cierra en este instante; si no, `null`. */
       readonly closedCandle: EvaluatorCandle | null;
     }
   | { readonly kind: 'health'; readonly instantMs: number; readonly health: EvaluatorHealth }
@@ -212,7 +244,8 @@ export interface EvaluatorPosition {
   readonly exit: {
     readonly cause: PositionCloseCause;
     readonly place: EvaluatorPlace;
-    readonly price: string;
+    /** `null` si una vela de Deriv tocó un umbral y vale el umbral exacto. */
+    readonly price: string | null;
   };
   readonly resultCents: number;
   readonly won: boolean | null;
@@ -242,7 +275,8 @@ export type EvaluatorDecision =
       readonly place: EvaluatorPlace;
       readonly contract: StrategyDefinition['contract'];
       readonly purchaseMs: number;
-      readonly signalExpiresMs: number;
+      /** `null` con velas de Deriv, que entran sin latencia con la vela siguiente. */
+      readonly signalExpiresMs: number | null;
     })
   | (DecisionCommon & {
       readonly decision: 'salir';
@@ -278,7 +312,7 @@ interface OpenPosition {
   readonly purchaseMs: number;
   readonly entryPlace: EvaluatorPlace;
   readonly lastPlace: EvaluatorPlace;
-  /** En un sube/baja de tiempo, el último tick usado a la hora del vencimiento o antes. */
+  /** En un sube/baja de tiempo, el último tick o la última vela a la hora del vencimiento o antes. */
   readonly placeAtOrBeforeExpiry: EvaluatorPlace;
   readonly costs: EvaluatorPosition['costs'];
   readonly offerBasis: EvaluatorPosition['offerBasis'];
@@ -289,7 +323,13 @@ interface PendingSignal {
   readonly decisionMs: number;
   readonly decidingSourceTimeMs: number;
   readonly purchaseMs: number;
-  readonly expiresMs: number;
+  /** `null` con velas de Deriv. */
+  readonly expiresMs: number | null;
+  /** Con velas de Deriv, la cotización y la oferta de la decisión, que es la compra. */
+  readonly atPurchase: {
+    readonly quote: EvaluatorQuote;
+    readonly offerBasis: EvaluatorPosition['offerBasis'];
+  } | null;
 }
 
 export interface EvaluatorState {
@@ -302,9 +342,13 @@ export interface EvaluatorState {
   readonly indicators: readonly IndicatorState[];
   readonly values: readonly (number | null)[];
   readonly previousValues: readonly (number | null)[];
-  readonly lastTick: {
+  /**
+   * El último dato usado. `timeMs` es su hora, desde la que se cuenta su antigüedad: la hora de la
+   * fuente de un tick, o el fin de una vela de Deriv, cuando se conoce su cierre.
+   */
+  readonly lastData: {
     readonly price: string;
-    readonly sourceTimeMs: number;
+    readonly timeMs: number;
     readonly place: EvaluatorPlace;
   } | null;
   readonly profile: EvaluatorProfile;
@@ -351,6 +395,20 @@ const STOP_ORDER: readonly EvaluatorStopCause[] = [
   ...EVALUATOR_MANUAL_STOP_CAUSES,
   ...EVALUATOR_DATA_STOP_CAUSES,
 ];
+const MINUTE_MS = 60_000;
+/**
+ * Los eventos de una estrategia sobre velas de Deriv: solo de backtest, porque no va a `shadow`
+ * (§2), y sin salud en vivo (ADR-0024 §5).
+ */
+const CANDLE_EVENTS: ReadonlySet<EvaluatorEvent['kind']> = new Set([
+  'deriv_candle',
+  'offer',
+  'quote',
+  'schedule',
+  'time',
+  'window_close',
+  'window_open',
+]);
 /** El mínimo de un take profit de Deriv, en USD (`validation_params` de `proposal`; §13, PR 3b). */
 const TAKE_PROFIT_MINIMUM = parseFixed('0.1');
 /** El stop loss mínimo es la comisión cotizada más un centavo (§13, PR 3b y PR 3c). */
@@ -392,9 +450,6 @@ export function initialEvaluatorState(
     );
   }
   const definition = validation.definition;
-  if (definition.market.data !== 'ticks') {
-    throw new RangeError('Las estrategias sobre deriv_candles llegan con el PR 3c2.');
-  }
   checkTime(execution.latencyMs, 'La latencia');
   if (execution.latencyMs > 5000) {
     throw new RangeError('La latencia va de 0 a 5000 ms.');
@@ -413,8 +468,8 @@ export function initialEvaluatorState(
     healthDegradedWhileClosed: false,
     indicators: definition.indicators.map((indicator) => initialIndicatorState(indicator)),
     lastEntryDecisionMs: null,
+    lastData: null,
     lastInstantMs: null,
-    lastTick: null,
     manualCauses: [],
     offer: null,
     pending: null,
@@ -543,9 +598,11 @@ function policyAt(
   const maxAge = maxDataAgeMs(definition);
   const reopen = reopenAt(state, instantMs);
   const inGrace = reopen !== null && instantMs <= reopen + maxAge;
-  const base = Math.max(state.lastTick?.sourceTimeMs ?? -Infinity, reopen ?? -Infinity);
+  const base = Math.max(state.lastData?.timeMs ?? -Infinity, reopen ?? -Infinity);
   const stale = !(instantMs - base <= maxAge);
-  const health = healthCause(state.health);
+  // Las velas de Deriv no tienen salud en vivo: un tramo sin datos las detiene por datos viejos
+  // (ADR-0024 §5).
+  const health = definition.market.data === 'ticks' ? healthCause(state.health) : null;
   if (health !== null && inGrace && state.healthDegradedWhileClosed) {
     // Una salud que empezó con el mercado cerrado no la detiene durante la gracia: no decide, y la
     // causa de datos no cambia, como fuera del horario.
@@ -703,13 +760,6 @@ function latchManual(draft: Draft, cause: EvaluatorManualStopCause): void {
   }
 }
 
-function exitPriceOf(close: PositionClose): string {
-  if (close.exitPrice === null) {
-    throw new RangeError('Con ticks, cada salida tiene su precio.');
-  }
-  return close.exitPrice;
-}
-
 /** Liquida y suma el resultado a la curva; si la caída llega a su tope, la detiene (§5). */
 function settle(
   definition: StrategyDefinition,
@@ -729,7 +779,7 @@ function settle(
     costs: open.costs,
     entry: { place: open.entryPlace, price: open.state.entryPrice },
     estimated: open.estimated,
-    exit: { cause: close.cause, place: exitPlace, price: exitPriceOf(close) },
+    exit: { cause: close.cause, place: exitPlace, price: close.exitPrice },
     liquidatedAtWindowClose: atWindowClose,
     offerBasis: open.offerBasis,
     positionNumber: open.number,
@@ -838,7 +888,10 @@ function entryObstacle(
   if ('duration' in contract && contract.duration.duration_unit !== 't') {
     const unit = contract.duration.duration_unit === 's' ? 1000 : 60_000;
     const expiry = purchaseMs + contract.duration.duration * unit;
-    if (windowToMs !== null && expiry > windowToMs) {
+    // Con velas de Deriv, la vela que termina en el cierre de la ventana llega en ese instante, fuera
+    // de ella: un sube/baja que vencería en el cierre tampoco se abre.
+    const candles = definition.market.data === 'deriv_candles';
+    if (windowToMs !== null && (candles ? expiry >= windowToMs : expiry > windowToMs)) {
       return 'window_closing';
     }
     // Solo un vencimiento con el mercado cerrado según el horario guardado: el de un día sin
@@ -876,11 +929,22 @@ export function evaluate(
   if (state.window === 'closed') {
     return { decisions: [], state: draft.state };
   }
+  const candles = definition.market.data === 'deriv_candles';
+  if (candles ? !CANDLE_EVENTS.has(event.kind) : event.kind === 'deriv_candle') {
+    throw new RangeError(
+      candles
+        ? `Con velas de Deriv, que no van a shadow ni tienen salud en vivo, no hay eventos ${event.kind}.`
+        : 'Una estrategia sobre ticks no recibe velas de Deriv.',
+    );
+  }
   draft.state = { ...draft.state, schedules: pruneSchedules(draft.state, event.instantMs) };
   const instant = event.instantMs;
   switch (event.kind) {
     case 'tick':
       onTick(definition, draft, event);
+      break;
+    case 'deriv_candle':
+      onDerivCandle(definition, draft, event);
       break;
     case 'health': {
       // La degradación empieza al pasar de `healthy`, o de ninguna, a otra salud; un cambio entre
@@ -938,6 +1002,9 @@ export function evaluate(
     case 'window_open': {
       if (state.window !== 'before') {
         throw new RangeError('La ventana se abre una sola vez.');
+      }
+      if (event.windowToMs === null && candles) {
+        throw new RangeError('Con velas de Deriv, la ventana se cierra: no van a shadow.');
       }
       if (event.windowToMs !== null) {
         checkTime(event.windowToMs, 'El cierre de la ventana');
@@ -1000,6 +1067,21 @@ function placeOf(tick: EvaluatorTick): EvaluatorPlace {
   return { ...tick.place, sourceTimeMs: tick.sourceTimeMs };
 }
 
+/** El perfil del dato: uno que no es el declarado ni equivalente la detiene hasta una reanudación (§7). */
+function applyProfile(
+  definition: StrategyDefinition,
+  draft: Draft,
+  profile: EvaluatorProfile & { readonly equivalent: boolean },
+): void {
+  const declared =
+    profile.id === definition.market.quality_profile_id &&
+    profile.sha256 === definition.market.quality_profile_sha256;
+  draft.state = { ...draft.state, profile: { id: profile.id, sha256: profile.sha256 } };
+  if (!declared && !profile.equivalent) {
+    latchManual(draft, 'profile_mismatch');
+  }
+}
+
 function stepPosition(
   definition: StrategyDefinition,
   draft: Draft,
@@ -1012,9 +1094,9 @@ function stepPosition(
     return;
   }
   let estimated = open.estimated;
-  const previous = draft.state.lastTick;
+  const previous = draft.state.lastData;
   if (tick.afterUnrecorded && previous !== null && !estimated) {
-    const from = previous.sourceTimeMs;
+    const from = previous.timeMs;
     const to = tick.sourceTimeMs;
     if (overlapsHours(draft.state, from, to)) {
       const positionState = open.state;
@@ -1051,76 +1133,8 @@ function stepPosition(
   }
 }
 
-function onTick(
-  definition: StrategyDefinition,
-  draft: Draft,
-  event: Extract<EvaluatorEvent, { kind: 'tick' }>,
-): void {
-  const { tick, instantMs } = event;
-  checkTime(tick.sourceTimeMs, 'La hora de la fuente');
-  decimalToBinary64(tick.price);
-  if (draft.state.lastTick !== null && tick.sourceTimeMs < draft.state.lastTick.sourceTimeMs) {
-    throw new RangeError('Los ticks llegan en el orden de su hora de la fuente.');
-  }
-  const interval = TIMEFRAME_MS[definition.market.timeframe] ?? 0;
-  if (interval === 0 && event.closedCandle !== null) {
-    throw new RangeError('Con la temporalidad tick no hay velas.');
-  }
-  const place = placeOf(tick);
-  const declared =
-    event.profile.id === definition.market.quality_profile_id &&
-    event.profile.sha256 === definition.market.quality_profile_sha256;
-  draft.state = { ...draft.state, profile: { id: event.profile.id, sha256: event.profile.sha256 } };
-  if (!declared && !event.profile.equivalent) {
-    latchManual(draft, 'profile_mismatch');
-  }
-
-  // 1. La posición abierta sigue con cada tick, también detenida (§7).
-  stepPosition(definition, draft, tick, place, instantMs);
-  draft.state = {
-    ...draft.state,
-    lastTick: { place, price: tick.price, sourceTimeMs: tick.sourceTimeMs },
-  };
-  markDrawdown(definition, draft);
-
-  // 2. La política, con el tick ya usado: un dato fresco la reanuda y decide con él (ADR-0024 §5).
-  applyPolicy(definition, draft, instantMs, place);
-
-  // 3. La señal pendiente: vence o abre en su tick de entrada (ADR-0024 §3 y §6).
-  const pending = draft.state.pending;
-  if (pending !== null && tick.origin !== 'history_recovery') {
-    if (tick.sourceTimeMs > pending.expiresMs) {
-      omitPending(draft, 'signal_expired', instantMs, place);
-    } else if (tick.sourceTimeMs >= pending.purchaseMs) {
-      openPosition(definition, draft, pending, tick, place, instantMs);
-    }
-  }
-  // Una entrada que cierra al abrir puede llevar la caída a su tope: la política otra vez.
-  const policyAfter = applyPolicy(definition, draft, instantMs, place);
-
-  // 4. Los indicadores, con cada tick o con la vela que cierra, siempre (§7).
-  const candle = event.closedCandle;
-  let point: IndicatorPoint | null = null;
-  if (interval === 0) {
-    const price = decimalToBinary64(tick.price);
-    point = { close: price, high: price, instantMs, low: price };
-  } else if (candle !== null) {
-    if (candle.endMs - candle.startMs !== interval || candle.startMs % interval !== 0) {
-      throw new RangeError('La vela no es de la temporalidad de la estrategia.');
-    }
-    if (tick.sourceTimeMs < candle.endMs) {
-      throw new RangeError('La vela la cierra el primer tick de un intervalo posterior.');
-    }
-    point = {
-      close: decimalToBinary64(candle.close),
-      high: decimalToBinary64(candle.high),
-      instantMs,
-      low: decimalToBinary64(candle.low),
-    };
-  }
-  if (point === null) {
-    return;
-  }
+/** Los indicadores, con cada tick, con la vela que cierra o con la de Deriv, siempre (§7). */
+function stepIndicators(definition: StrategyDefinition, draft: Draft, point: IndicatorPoint): void {
   const steps = definition.indicators.map((indicator, index) => {
     const current = draft.state.indicators[index];
     if (current === undefined) {
@@ -1134,8 +1148,256 @@ function onTick(
     previousValues: draft.state.values,
     values: steps.map((step) => step.value),
   };
+}
+
+function onTick(
+  definition: StrategyDefinition,
+  draft: Draft,
+  event: Extract<EvaluatorEvent, { kind: 'tick' }>,
+): void {
+  const { tick, instantMs } = event;
+  checkTime(tick.sourceTimeMs, 'La hora de la fuente');
+  decimalToBinary64(tick.price);
+  if (draft.state.lastData !== null && tick.sourceTimeMs < draft.state.lastData.timeMs) {
+    throw new RangeError('Los ticks llegan en el orden de su hora de la fuente.');
+  }
+  const interval = TIMEFRAME_MS[definition.market.timeframe] ?? 0;
+  if (interval === 0 && event.closedCandle !== null) {
+    throw new RangeError('Con la temporalidad tick no hay velas.');
+  }
+  const place = placeOf(tick);
+  applyProfile(definition, draft, event.profile);
+
+  // 1. La posición abierta sigue con cada tick, también detenida (§7).
+  stepPosition(definition, draft, tick, place, instantMs);
+  draft.state = {
+    ...draft.state,
+    lastData: { place, price: tick.price, timeMs: tick.sourceTimeMs },
+  };
+  markDrawdown(definition, draft);
+
+  // 2. La política, con el tick ya usado: un dato fresco la reanuda y decide con él (ADR-0024 §5).
+  applyPolicy(definition, draft, instantMs, place);
+
+  // 3. La señal pendiente: vence o abre en su tick de entrada (ADR-0024 §3 y §6).
+  const pending = draft.state.pending;
+  if (pending !== null && tick.origin !== 'history_recovery') {
+    if (pending.expiresMs !== null && tick.sourceTimeMs > pending.expiresMs) {
+      omitPending(draft, 'signal_expired', instantMs, place);
+    } else if (tick.sourceTimeMs >= pending.purchaseMs) {
+      openPosition(definition, draft, pending, tick, place, instantMs);
+    }
+  }
+  // Una entrada que cierra al abrir puede llevar la caída a su tope: la política otra vez.
+  const policyAfter = applyPolicy(definition, draft, instantMs, place);
+
+  // 4. Los indicadores, con cada tick o con la vela que cierra, siempre (§7).
+  const candle = event.closedCandle;
+  if (interval === 0) {
+    const price = decimalToBinary64(tick.price);
+    stepIndicators(definition, draft, { close: price, high: price, instantMs, low: price });
+  } else if (candle !== null) {
+    if (candle.endMs - candle.startMs !== interval || candle.startMs % interval !== 0) {
+      throw new RangeError('La vela no es de la temporalidad de la estrategia.');
+    }
+    if (tick.sourceTimeMs < candle.endMs) {
+      throw new RangeError('La vela la cierra el primer tick de un intervalo posterior.');
+    }
+    stepIndicators(definition, draft, {
+      close: decimalToBinary64(candle.close),
+      high: decimalToBinary64(candle.high),
+      instantMs,
+      low: decimalToBinary64(candle.low),
+    });
+  } else {
+    return;
+  }
 
   // 5. Decide, si está en la ventana (ADR-0024 §3).
+  decide(definition, draft, instantMs, place, policyAfter, candle?.incomplete === true);
+}
+
+/** Valida los precios de una vela: decimales canónicos, y el máximo y el mínimo la contienen. */
+function checkCandlePrices(candle: {
+  readonly open: string;
+  readonly high: string;
+  readonly low: string;
+  readonly close: string;
+}): void {
+  for (const value of [candle.open, candle.high, candle.low, candle.close]) {
+    decimalToBinary64(value);
+  }
+  const open = parseFixed(candle.open);
+  const high = parseFixed(candle.high);
+  const low = parseFixed(candle.low);
+  const close = parseFixed(candle.close);
+  const top = open > close ? open : close;
+  const bottom = open < close ? open : close;
+  if (low <= 0n || high < top || low > bottom) {
+    throw new RangeError(
+      'Los precios de la vela son positivos y su máximo y su mínimo la contienen.',
+    );
+  }
+}
+
+/**
+ * Con velas de Deriv (§5 y ADR-0024 §6): el mismo orden que con un tick (precisión del PR 3c en
+ * §13), con la vela de 1 minuto que llega en su fin. La posición recibe cada una, y la señal
+ * pendiente entra con la apertura de la primera que llega, sin latencia.
+ */
+function onDerivCandle(
+  definition: StrategyDefinition,
+  draft: Draft,
+  event: Extract<EvaluatorEvent, { kind: 'deriv_candle' }>,
+): void {
+  const { candle, closedCandle, instantMs } = event;
+  const interval = TIMEFRAME_MS[definition.market.timeframe] ?? 0;
+  if (candle === null && closedCandle === null) {
+    throw new RangeError('El evento trae la vela de 1 minuto, el agregado que cierra o los dos.');
+  }
+  if (interval === MINUTE_MS && (candle === null || closedCandle !== null)) {
+    throw new RangeError('Con 1 minuto, el evento trae su vela de 1 minuto y ningún agregado.');
+  }
+  if (candle !== null) {
+    if (
+      candle.endMs !== instantMs ||
+      candle.endMs - candle.startMs !== MINUTE_MS ||
+      candle.startMs % MINUTE_MS !== 0
+    ) {
+      throw new RangeError('La vela de Deriv es de 1 minuto, alineada, y llega en su fin.');
+    }
+    checkCandlePrices(candle);
+    if (draft.state.lastData !== null && candle.startMs < draft.state.lastData.timeMs) {
+      throw new RangeError('Las velas llegan en orden y sin solaparse.');
+    }
+  }
+  if (closedCandle !== null) {
+    if (
+      closedCandle.endMs !== instantMs ||
+      closedCandle.endMs - closedCandle.startMs !== interval ||
+      closedCandle.startMs % interval !== 0
+    ) {
+      throw new RangeError(
+        'El agregado es de la temporalidad de la estrategia y cierra en su fin.',
+      );
+    }
+    checkCandlePrices(closedCandle);
+  }
+  applyProfile(definition, draft, event.profile);
+
+  // 1. La posición abierta recibe la vela, también detenida (§7).
+  let place: EvaluatorPlace;
+  if (candle !== null) {
+    place = { ...candle.place, sourceTimeMs: candle.startMs };
+    stepCandle(definition, draft, candle, place, instantMs);
+    draft.state = {
+      ...draft.state,
+      lastData: { place, price: candle.close, timeMs: candle.endMs },
+    };
+    markDrawdown(definition, draft);
+  } else {
+    // Un agregado sin la vela de su último minuto lo decide la última vela usada, que es suya.
+    const last = draft.state.lastData;
+    if (last === null || closedCandle === null || last.timeMs <= closedCandle.startMs) {
+      throw new RangeError('Un agregado cierra después de alguna de sus velas de 1 minuto.');
+    }
+    place = last.place;
+  }
+
+  // 2. La política, con la vela ya usada.
+  applyPolicy(definition, draft, instantMs, place);
+
+  // 3. La señal pendiente entra con la apertura de esta vela, salvo un sube/baja que ya habría
+  // vencido: vence a su duración desde la compra (ADR-0024 §6), y sin su precio de entrada queda
+  // omitido.
+  const pending = draft.state.pending;
+  if (pending !== null && candle !== null) {
+    const contract = definition.contract;
+    if (
+      'duration' in contract &&
+      candle.startMs >= pending.purchaseMs + contract.duration.duration * MINUTE_MS
+    ) {
+      omitPending(draft, 'signal_expired', instantMs, place);
+    } else {
+      openCandle(definition, draft, pending, candle, place, instantMs);
+    }
+  }
+  const policyAfter = applyPolicy(definition, draft, instantMs, place);
+
+  // 4. Los indicadores, con la vela de 1 minuto o con el agregado que cierra.
+  const point = interval === MINUTE_MS ? candle : closedCandle;
+  if (point === null) {
+    return;
+  }
+  stepIndicators(definition, draft, {
+    close: decimalToBinary64(point.close),
+    high: decimalToBinary64(point.high),
+    instantMs,
+    low: decimalToBinary64(point.low),
+  });
+
+  // 5. Decide, si está en la ventana.
+  decide(definition, draft, instantMs, place, policyAfter, closedCandle?.incomplete === true);
+}
+
+function stepCandle(
+  definition: StrategyDefinition,
+  draft: Draft,
+  candle: EvaluatorDerivCandle,
+  place: EvaluatorPlace,
+  instantMs: number,
+): void {
+  const open = draft.state.position;
+  if (open === null) {
+    return;
+  }
+  const expiry = open.state.kind === 'candle_callput' ? open.state.expiryMs : null;
+  let estimated = open.estimated;
+  const previous = draft.state.lastData;
+  if (candle.afterUnrecorded && previous !== null && !estimated) {
+    // El intervalo sin datos va del fin de la vela usada anterior a la apertura de esta. Un sube/baja
+    // solo es estimado si dentro falta la vela que termina en su vencimiento (ADR-0024 §5).
+    if (overlapsHours(draft.state, previous.timeMs - 1, candle.startMs)) {
+      estimated = expiry === null || (previous.timeMs < expiry && expiry <= candle.startMs);
+    }
+  }
+  const step = stepCandlePosition(open.state, {
+    close: candle.close,
+    endMs: candle.endMs,
+    high: candle.high,
+    low: candle.low,
+    open: candle.open,
+    startMs: candle.startMs,
+  });
+  const atOrBefore = expiry !== null && candle.endMs <= expiry ? place : open.placeAtOrBeforeExpiry;
+  draft.state = {
+    ...draft.state,
+    position: {
+      ...open,
+      estimated,
+      lastPlace: place,
+      placeAtOrBeforeExpiry: atOrBefore,
+      state: step.state,
+    },
+  };
+  if (step.close !== null) {
+    const exitPlace = step.close.cause === 'expiry' ? atOrBefore : place;
+    settle(definition, draft, step.close, exitPlace, instantMs, place, false);
+  }
+}
+
+/**
+ * Decide con el dato que llega, si está en la ventana (ADR-0024 §3): la salida por reglas de la
+ * posición abierta o la entrada, cada una omitida con su causa si no se puede dar.
+ */
+function decide(
+  definition: StrategyDefinition,
+  draft: Draft,
+  instantMs: number,
+  place: EvaluatorPlace,
+  policy: Policy,
+  incomplete: boolean,
+): void {
   if (draft.state.window !== 'open') {
     return;
   }
@@ -1143,23 +1405,24 @@ function onTick(
     draft.state.engineUnavailableUntilMs !== null &&
     instantMs < draft.state.engineUnavailableUntilMs
       ? 'engine_unavailable'
-      : (draft.state.stopCause ??
-        policyAfter.blockCause ??
-        (candle?.incomplete === true ? 'candle_incomplete' : null));
+      : (draft.state.stopCause ?? policy.blockCause ?? (incomplete ? 'candle_incomplete' : null));
   const open = draft.state.position;
   if (open !== null) {
+    const positionState = open.state;
+    const sellable =
+      positionState.kind === 'candle_multiplier' ||
+      (positionState.kind === 'tick_multiplier' && positionState.saleAtMs === null);
     if (
       definition.exit !== null &&
-      open.state.kind === 'tick_multiplier' &&
-      open.state.saleAtMs === null &&
+      sellable &&
       groupHolds(definition.exit.conditions, draft.state.values, draft.state.previousValues)
     ) {
       if (block !== null) {
         emit(draft, { cause: block, decision: 'omitir', omitted: 'salir' }, instantMs, place);
-      } else {
+      } else if (positionState.kind === 'tick_multiplier') {
         draft.state = {
           ...draft.state,
-          position: { ...open, state: requestTickSale(open.state, tick.sourceTimeMs) },
+          position: { ...open, state: requestTickSale(positionState, place.sourceTimeMs) },
         };
         emit(
           draft,
@@ -1167,6 +1430,20 @@ function onTick(
           instantMs,
           place,
         );
+      } else {
+        // Con velas de Deriv, sale con el cierre de la vela en que se decide (ADR-0024 §6).
+        emit(
+          draft,
+          { cause: 'exit_rule', decision: 'salir', positionNumber: open.number },
+          instantMs,
+          place,
+        );
+        const step = sellCandlePositionAtClose(positionState);
+        if (step.close !== null) {
+          // El cierre no está por debajo del extremo adverso de la vela, que ya contó, así que la
+          // caída no crece; el máximo de la curva lo sube el evento siguiente, antes que nada.
+          settle(definition, draft, step.close, open.lastPlace, instantMs, place, false);
+        }
       }
     }
     return;
@@ -1187,17 +1464,23 @@ function onTick(
     );
     return;
   }
-  const purchaseMs = tick.sourceTimeMs + draft.state.execution.latencyMs;
+  // Con velas de Deriv, la compra es el fin de la vela que decide, sin latencia ni vencimiento de
+  // la señal: entra con la apertura de la vela siguiente (§5).
+  const candles = definition.market.data === 'deriv_candles';
+  const purchaseMs = candles ? instantMs : place.sourceTimeMs + draft.state.execution.latencyMs;
   const obstacle = entryObstacle(definition, draft.state, instantMs, purchaseMs);
   if (obstacle !== null) {
     emit(draft, { cause: obstacle, decision: 'omitir', omitted: 'entrar' }, instantMs, place);
     return;
   }
-  const expiresMs = purchaseMs + definition.signals.signal_expiry_ms;
+  const expiresMs = candles ? null : purchaseMs + definition.signals.signal_expiry_ms;
+  const { offer, quote } = draft.state;
   draft.state = {
     ...draft.state,
     pending: {
-      decidingSourceTimeMs: tick.sourceTimeMs,
+      atPurchase:
+        candles && offer !== null && quote !== null ? { offerBasis: offer.basis, quote } : null,
+      decidingSourceTimeMs: place.sourceTimeMs,
       decisionMs: instantMs,
       expiresMs,
       purchaseMs,
@@ -1217,6 +1500,52 @@ function onTick(
   );
 }
 
+/** Abre la posición de la señal pendiente, que cuenta en los límites de frecuencia (ADR-0024 §6). */
+function startPosition(
+  definition: StrategyDefinition,
+  draft: Draft,
+  pending: PendingSignal,
+  entry: {
+    readonly place: EvaluatorPlace;
+    readonly state: PositionState;
+    readonly quote: EvaluatorQuote;
+    readonly offerBasis: EvaluatorPosition['offerBasis'];
+    readonly applied: string;
+    readonly estimated: boolean;
+  },
+): void {
+  const day = dayOf(pending.decisionMs);
+  const entriesToday =
+    draft.state.entriesToday.day === day
+      ? { count: draft.state.entriesToday.count + 1, day }
+      : { count: 1, day };
+  const number = draft.state.positionCount;
+  draft.state = {
+    ...draft.state,
+    entriesToday,
+    lastEntryDecisionMs: pending.decisionMs,
+    pending: null,
+    position: {
+      costs: {
+        applied: entry.applied,
+        basis: entry.quote.basis,
+        kind: 'multiplier' in definition.contract ? 'commission' : 'payout',
+        quote: entry.quote.ref,
+        quoted: entry.quote.amount,
+      },
+      entryPlace: entry.place,
+      estimated: entry.estimated,
+      lastPlace: entry.place,
+      number,
+      offerBasis: entry.offerBasis,
+      placeAtOrBeforeExpiry: entry.place,
+      purchaseMs: pending.purchaseMs,
+      state: entry.state,
+    },
+    positionCount: number + 1,
+  };
+}
+
 function openPosition(
   definition: StrategyDefinition,
   draft: Draft,
@@ -1231,10 +1560,9 @@ function openPosition(
     throw new RangeError('Falta la cotización o la oferta del contrato al abrir la posición.');
   }
   const applied = appliedCost(definition, quote.amount, draft.state.execution.costScale);
-  const multiplier = 'multiplier' in definition.contract;
   const step = openTickPosition({
     contract: definition.contract,
-    costs: multiplier ? { commission: applied } : { payout: applied },
+    costs: 'multiplier' in definition.contract ? { commission: applied } : { payout: applied },
     entry: {
       fromRecovery: tick.origin === 'history_recovery',
       price: tick.price,
@@ -1244,39 +1572,60 @@ function openPosition(
     purchaseMs: pending.purchaseMs,
     stake: definition.position.stake,
   });
-  const day = dayOf(pending.decisionMs);
-  const entriesToday =
-    draft.state.entriesToday.day === day
-      ? { count: draft.state.entriesToday.count + 1, day }
-      : { count: 1, day };
-  const number = draft.state.positionCount;
-  draft.state = {
-    ...draft.state,
-    entriesToday,
-    lastEntryDecisionMs: pending.decisionMs,
-    pending: null,
-    position: {
-      costs: {
-        applied,
-        basis: quote.basis,
-        kind: multiplier ? 'commission' : 'payout',
-        quote: quote.ref,
-        quoted: quote.amount,
-      },
-      entryPlace: place,
-      estimated: false,
-      lastPlace: place,
-      number,
-      offerBasis: offer.basis,
-      placeAtOrBeforeExpiry: place,
-      purchaseMs: pending.purchaseMs,
-      state: step.state,
-    },
-    positionCount: number + 1,
-  };
+  startPosition(definition, draft, pending, {
+    applied,
+    estimated: false,
+    offerBasis: offer.basis,
+    place,
+    quote,
+    state: step.state,
+  });
   if (step.close !== null) {
     settle(definition, draft, step.close, place, instantMs, place, false);
   }
+  markDrawdown(definition, draft);
+}
+
+/**
+ * Abre con velas de Deriv, con la apertura de la vela que llega, la primera después de la decisión,
+ * y la cotización y la oferta de la compra. Si no empieza en la compra, porque faltan velas en medio,
+ * Deriv habría entrado a un precio que buoh no tiene, y el resultado es estimado (ADR-0024 §5).
+ */
+function openCandle(
+  definition: StrategyDefinition,
+  draft: Draft,
+  pending: PendingSignal,
+  candle: EvaluatorDerivCandle,
+  place: EvaluatorPlace,
+  instantMs: number,
+): void {
+  const atPurchase = pending.atPurchase;
+  if (atPurchase === null) {
+    throw new RangeError('Falta la cotización de la compra.');
+  }
+  if (candle.startMs < pending.purchaseMs) {
+    throw new RangeError('La vela de entrada empieza en la compra o después.');
+  }
+  const applied = appliedCost(definition, atPurchase.quote.amount, draft.state.execution.costScale);
+  const state = openCandlePosition({
+    contract: definition.contract,
+    costs: 'multiplier' in definition.contract ? { commission: applied } : { payout: applied },
+    entryOpen: candle.open,
+    entryStartMs: candle.startMs,
+    purchaseMs: pending.purchaseMs,
+    stake: definition.position.stake,
+  });
+  startPosition(definition, draft, pending, {
+    applied,
+    estimated: candle.startMs > pending.purchaseMs,
+    offerBasis: atPurchase.offerBasis,
+    place,
+    quote: atPurchase.quote,
+    state,
+  });
+  // La vela de entrada es la primera que recibe la posición: su apertura ya aplica los cierres. El
+  // último dato usado ya es ella, así que no cuenta otro intervalo sin datos.
+  stepCandle(definition, draft, candle, place, instantMs);
   markDrawdown(definition, draft);
 }
 
@@ -1287,10 +1636,29 @@ function onWindowClose(definition: StrategyDefinition, draft: Draft, instantMs: 
   omitPending(draft, 'window_closing', instantMs, null);
   const open = draft.state.position;
   if (open !== null) {
-    const step = liquidateTickPosition(open.state, instantMs);
+    const positionState = open.state;
+    const candles =
+      positionState.kind === 'candle_multiplier' || positionState.kind === 'candle_callput';
+    const step = candles
+      ? liquidateCandlePosition(positionState, instantMs)
+      : liquidateTickPosition(positionState, instantMs);
+    const last = draft.state.lastData;
+    if (candles && last !== null && !open.estimated) {
+      // Cada vela llega en su fin, así que al cerrar ya se sabe si falta una anterior: la del
+      // vencimiento de un sube/baja, o cualquiera desde la última usada en un multiplicador. Dentro
+      // del horario, el resultado es estimado (ADR-0024 §5).
+      const until =
+        positionState.kind === 'candle_callput'
+          ? positionState.expiryMs
+          : Math.floor((instantMs - 1) / MINUTE_MS) * MINUTE_MS;
+      if (last.timeMs < until && overlapsHours(draft.state, last.timeMs - 1, until)) {
+        draft.state = { ...draft.state, position: { ...open, estimated: true } };
+      }
+    }
     if (step.close !== null) {
       const exitPlace =
-        open.state.kind === 'tick_callput' && open.state.expiryMs !== null
+        positionState.kind === 'candle_callput' ||
+        (positionState.kind === 'tick_callput' && positionState.expiryMs !== null)
           ? open.placeAtOrBeforeExpiry
           : open.lastPlace;
       settle(definition, draft, step.close, exitPlace, instantMs, null, true);
@@ -1322,7 +1690,7 @@ export function nextDeadline(definition: StrategyDefinition, state: EvaluatorSta
   if (statusAt(state, now) === 'open') {
     const maxAge = maxDataAgeMs(definition);
     const reopen = reopenAt(state, now);
-    const base = Math.max(state.lastTick?.sourceTimeMs ?? -Infinity, reopen ?? -Infinity);
+    const base = Math.max(state.lastData?.timeMs ?? -Infinity, reopen ?? -Infinity);
     if (Number.isFinite(base)) {
       candidates.push(base + maxAge + 1);
     }
