@@ -1642,6 +1642,19 @@ function onWindowClose(definition: StrategyDefinition, draft: Draft, instantMs: 
     const step = candles
       ? liquidateCandlePosition(positionState, instantMs)
       : liquidateTickPosition(positionState, instantMs);
+    const last = draft.state.lastData;
+    if (candles && last !== null && !open.estimated) {
+      // Cada vela llega en su fin, así que al cerrar ya se sabe si falta una anterior: la del
+      // vencimiento de un sube/baja, o cualquiera desde la última usada en un multiplicador. Dentro
+      // del horario, el resultado es estimado (ADR-0024 §5).
+      const until =
+        positionState.kind === 'candle_callput'
+          ? positionState.expiryMs
+          : Math.floor((instantMs - 1) / MINUTE_MS) * MINUTE_MS;
+      if (last.timeMs < until && overlapsHours(draft.state, last.timeMs - 1, until)) {
+        draft.state = { ...draft.state, position: { ...open, estimated: true } };
+      }
+    }
     if (step.close !== null) {
       const exitPlace =
         positionState.kind === 'candle_callput' ||

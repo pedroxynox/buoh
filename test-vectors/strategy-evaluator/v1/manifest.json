@@ -1,14 +1,14 @@
 {
   "files": [
     {
-      "bytes": 98891,
+      "bytes": 98913,
       "path": "candles.json",
-      "sha256": "ad80e3ddb1873e9dcf4e6ce58869509c964b78a5905273d4fdd96278d5606309"
+      "sha256": "7b068d429382f0fe5fc12c17d58ccae7510d1cc15a92258152dae8ca83c15177"
     },
     {
-      "bytes": 279930,
+      "bytes": 286240,
       "path": "evaluator.json",
-      "sha256": "95a11a539e62bf75732dd1b73765a7b538715647a8894c69bd176982d162b505"
+      "sha256": "8b1a5868562ab02609d9dcc0ba68893401d18b8d6bebbba85b09e46f04e7a232"
     }
   ],
   "schema_version": "1.0.0",

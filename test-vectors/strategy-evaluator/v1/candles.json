@@ -2246,7 +2246,7 @@
       "strategy_id": "vector-evaluador-velas",
       "strategy_schema_version": "1.0.0"
     },
-    "description": "Un sube/baja de 5 minutos cruza una vela que falta, que no es la de su vencimiento, y no es estimado; la estrategia se detiene por datos viejos y vuelve sola; falta también la vela de su vencimiento, y al cerrar la ventana, después de él, se liquida con el cierre de la última vela usada, con la causa expiry.",
+    "description": "Un sube/baja de 5 minutos cruza una vela que falta, que no es la de su vencimiento, y no es estimado; la estrategia se detiene por datos viejos y vuelve sola; falta también la vela de su vencimiento, y al cerrar la ventana, después de él, se liquida con el cierre de la última vela usada, con la causa expiry y el resultado estimado.",
     "events": [
       {
         "date": "2026-01-05",
@@ -2418,7 +2418,7 @@
             "position": {
               "applied": "17.5",
               "entry_price": "2000",
-              "estimated": false,
+              "estimated": true,
               "exit_place": "c5",
               "exit_price": "2002",
               "liquidated_at_window_close": true,
@@ -2433,7 +2433,7 @@
       },
       {
         "candle": {
-          "after_unrecorded": false,
+          "after_unrecorded": true,
           "close": "2002",
           "end_ms": 1767571680000,
           "high": "2002",
@@ -3312,7 +3312,7 @@
         "expected": [],
         "instant_ms": 1767571500000,
         "kind": "window_open",
-        "window_to_ms": 1767574800000
+        "window_to_ms": 1767572820000
       },
       {
         "candle": {
