@@ -1509,7 +1509,7 @@
       "strategy_id": "vector-evaluador",
       "strategy_schema_version": "1.0.0"
     },
-    "description": "CALL de 15 s comprado a las 3 s: vence a las 18 s, y el tick de las 18 s es su salida, que se sabe con el primer tick posterior. Gana el pago de 19,5 menos la apuesta. Ese tick da otra señal, que el cierre de la ventana omite.",
+    "description": "CALL de 15 s comprado a las 3 s: vence a las 18 s, y el tick de las 18 s es su salida, que se sabe con el primer tick posterior. Gana el pago de 19,5 menos la apuesta. Ese tick da otra señal, que vencería después del cierre de la ventana, a las 21 s, y queda omitida.",
     "events": [
       {
         "date": "2026-01-05",
@@ -1563,7 +1563,7 @@
         "expected": [],
         "instant_ms": 1767571202000,
         "kind": "window_open",
-        "window_to_ms": 1767571260000
+        "window_to_ms": 1767571221000
       },
       {
         "after_unrecorded": false,
@@ -1668,12 +1668,11 @@
             "result_cents": 950
           },
           {
-            "cause": "entry_rule",
-            "decision": "entrar",
+            "cause": "window_closing",
+            "decision": "omitir",
             "instant_ms": 1767571219000,
-            "place": "h",
-            "purchase_ms": 1767571220000,
-            "signal_expires_ms": 1767571225000
+            "omitted": "entrar",
+            "place": "h"
           }
         ],
         "id": "h",
@@ -1685,15 +1684,7 @@
         "source_time_ms": 1767571219000
       },
       {
-        "expected": [
-          {
-            "cause": "window_closing",
-            "decision": "omitir",
-            "instant_ms": 1767571221000,
-            "omitted": "entrar",
-            "place": null
-          }
-        ],
+        "expected": [],
         "instant_ms": 1767571221000,
         "kind": "window_close"
       }
@@ -2745,7 +2736,7 @@
         "expected": [],
         "instant_ms": 1767571202000,
         "kind": "window_open",
-        "window_to_ms": 1767571260000
+        "window_to_ms": 1767571222500
       },
       {
         "after_unrecorded": false,
@@ -3025,7 +3016,7 @@
         "expected": [],
         "instant_ms": 1767571202000,
         "kind": "window_open",
-        "window_to_ms": 1767571260000
+        "window_to_ms": 1767571225500
       },
       {
         "after_unrecorded": false,
@@ -8911,7 +8902,7 @@
       "strategy_id": "vector-evaluador",
       "strategy_schema_version": "1.0.0"
     },
-    "description": "CALL de 60 minutos decidido a las 23:30: vence a las 00:30 del día siguiente, que todavía no tiene horario, como antes del paso de los lotes (ADR-0024 §4). Solo omite un vencimiento con el mercado cerrado según el horario guardado, así que entra.",
+    "description": "En shadow, sin cierre de la ventana, un CALL de 60 minutos decidido a las 23:30 vence a las 00:30 del día siguiente, cuyo horario todavía no llegó. Solo omite un vencimiento con el mercado cerrado según el horario guardado, así que entra.",
     "events": [
       {
         "date": "2026-01-05",
@@ -8965,7 +8956,7 @@
         "expected": [],
         "instant_ms": 1767655799500,
         "kind": "window_open",
-        "window_to_ms": 1767661200000
+        "window_to_ms": null
       },
       {
         "after_unrecorded": false,
@@ -8987,19 +8978,6 @@
         "price": "1001",
         "profile": "declared",
         "source_time_ms": 1767655800000
-      },
-      {
-        "expected": [
-          {
-            "cause": "window_closing",
-            "decision": "omitir",
-            "instant_ms": 1767655800500,
-            "omitted": "entrar",
-            "place": null
-          }
-        ],
-        "instant_ms": 1767655800500,
-        "kind": "window_close"
       }
     ],
     "execution": {
@@ -9517,7 +9495,7 @@
       "position": {
         "currency": "USD",
         "initial_capital": "1000",
-        "max_drawdown_percent": "1",
+        "max_drawdown_percent": "50",
         "stake": "10"
       },
       "promoted_from": null,
@@ -9532,7 +9510,7 @@
       "strategy_id": "vector-evaluador",
       "strategy_schema_version": "1.0.0"
     },
-    "description": "Cada causa nueva va antes que todas las anteriores y da su detener: datos viejos, salud no healthy, continuidad pendiente, hueco sin recuperar, conexión perdida, caída máxima (con un stop out que trae la historia), deriva, pausa del propietario, incidente de integridad, perfil distinto, esquema incompatible y log que no se deriva.",
+    "description": "Cada causa de datos nueva va antes que las anteriores y da su detener: datos viejos, salud no healthy, continuidad pendiente, un hueco sin recuperar con otra continuidad pendiente y una conexión perdida con ese hueco abierto.",
     "events": [
       {
         "date": "2026-01-05",
@@ -9578,7 +9556,7 @@
         "instant_ms": 1767571201000,
         "kind": "tick",
         "origin": "stream",
-        "price": "999",
+        "price": "1000",
         "profile": "declared",
         "source_time_ms": 1767571201000
       },
@@ -9591,30 +9569,9 @@
       {
         "after_unrecorded": false,
         "candle": null,
-        "expected": [
-          {
-            "cause": "entry_rule",
-            "decision": "entrar",
-            "instant_ms": 1767571202000,
-            "place": "b",
-            "purchase_ms": 1767571203000,
-            "signal_expires_ms": 1767571208000
-          }
-        ],
-        "id": "b",
-        "instant_ms": 1767571202000,
-        "kind": "tick",
-        "origin": "stream",
-        "price": "1000",
-        "profile": "declared",
-        "source_time_ms": 1767571202000
-      },
-      {
-        "after_unrecorded": false,
-        "candle": null,
         "deadline": 1767571208001,
         "expected": [],
-        "id": "c",
+        "id": "b",
         "instant_ms": 1767571203000,
         "kind": "tick",
         "origin": "stream",
@@ -9702,6 +9659,182 @@
         ],
         "pending_continuity": false,
         "service_health": "degraded"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "data_causes_chain"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "1",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Cada causa a mano nueva va antes que las anteriores y da su detener: caída máxima, deriva, pausa del propietario, incidente de integridad, perfil distinto, esquema incompatible y log que no se deriva.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.36",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571200000,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "a",
+        "instant_ms": 1767571201000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "999",
+        "profile": "declared",
+        "source_time_ms": 1767571201000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571202000,
+        "kind": "window_open",
+        "window_to_ms": null
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767571202000,
+            "place": "b",
+            "purchase_ms": 1767571203000,
+            "signal_expires_ms": 1767571208000
+          }
+        ],
+        "id": "b",
+        "instant_ms": 1767571202000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1000",
+        "profile": "declared",
+        "source_time_ms": 1767571202000
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "c",
+        "instant_ms": 1767571203000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1000",
+        "profile": "declared",
+        "source_time_ms": 1767571203000
       },
       {
         "after_unrecorded": false,
@@ -9710,7 +9843,7 @@
           {
             "cause": "stop_out",
             "decision": "liquidar",
-            "instant_ms": 1767571210500,
+            "instant_ms": 1767571204000,
             "place": "d",
             "position": {
               "applied": "0.36",
@@ -9727,17 +9860,17 @@
           {
             "cause": "max_drawdown",
             "decision": "detener",
-            "instant_ms": 1767571210500,
+            "instant_ms": 1767571204000,
             "place": "d"
           }
         ],
         "id": "d",
-        "instant_ms": 1767571210500,
+        "instant_ms": 1767571204000,
         "kind": "tick",
-        "origin": "history_recovery",
+        "origin": "stream",
         "price": "990",
         "profile": "declared",
-        "source_time_ms": 1767571210400
+        "source_time_ms": 1767571204000
       },
       {
         "cause": "drift",
@@ -9745,11 +9878,11 @@
           {
             "cause": "drift",
             "decision": "detener",
-            "instant_ms": 1767571211000,
+            "instant_ms": 1767571204500,
             "place": null
           }
         ],
-        "instant_ms": 1767571211000,
+        "instant_ms": 1767571204500,
         "kind": "pause"
       },
       {
@@ -9758,11 +9891,11 @@
           {
             "cause": "owner_pause",
             "decision": "detener",
-            "instant_ms": 1767571211500,
+            "instant_ms": 1767571205000,
             "place": null
           }
         ],
-        "instant_ms": 1767571211500,
+        "instant_ms": 1767571205000,
         "kind": "pause"
       },
       {
@@ -9771,11 +9904,11 @@
           {
             "cause": "integrity_incident",
             "decision": "detener",
-            "instant_ms": 1767571212000,
+            "instant_ms": 1767571205500,
             "place": null
           }
         ],
-        "instant_ms": 1767571212000,
+        "instant_ms": 1767571205500,
         "kind": "integrity"
       },
       {
@@ -9785,39 +9918,39 @@
           {
             "cause": "profile_mismatch",
             "decision": "detener",
-            "instant_ms": 1767571212500,
+            "instant_ms": 1767571206000,
             "place": "e",
             "profile": "other"
           },
           {
             "cause": "profile_mismatch",
             "decision": "omitir",
-            "instant_ms": 1767571212500,
+            "instant_ms": 1767571206000,
             "omitted": "entrar",
             "place": "e",
             "profile": "other"
           }
         ],
         "id": "e",
-        "instant_ms": 1767571212500,
+        "instant_ms": 1767571206000,
         "kind": "tick",
         "origin": "stream",
         "price": "991",
         "profile": "other",
-        "source_time_ms": 1767571212500
+        "source_time_ms": 1767571206000
       },
       {
         "expected": [
           {
             "cause": "schema_incompatible",
             "decision": "detener",
-            "instant_ms": 1767571213000,
+            "instant_ms": 1767571206500,
             "place": null,
             "profile": "other"
           }
         ],
         "failure": "schema_incompatible",
-        "instant_ms": 1767571213000,
+        "instant_ms": 1767571206500,
         "kind": "health",
         "open_condition_types": [],
         "pending_continuity": false,
@@ -9828,13 +9961,13 @@
           {
             "cause": "log_not_derivable",
             "decision": "detener",
-            "instant_ms": 1767571213500,
+            "instant_ms": 1767571207000,
             "place": null,
             "profile": "other"
           }
         ],
         "failure": "log_not_derivable",
-        "instant_ms": 1767571213500,
+        "instant_ms": 1767571207000,
         "kind": "health",
         "open_condition_types": [],
         "pending_continuity": false,
@@ -9845,6 +9978,531 @@
       "cost_scale": "1",
       "latency_ms": 1000
     },
-    "name": "stop_causes_chain"
+    "name": "manual_causes_chain"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "CALL",
+        "duration": {
+          "duration": 5,
+          "duration_unit": "m"
+        }
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-measurement-v2-frxXAUUSD",
+        "quality_profile_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "En el oro, cerrado de los 400 s a los 700 s, un CALL de 5 minutos decidido a los 200 s vencería a los 501 s, con el mercado cerrado: queda omitido con market_closed.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767571600000
+          ],
+          [
+            1767571900000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "19.5",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571200000,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "a",
+        "instant_ms": 1767571394000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "2000",
+        "profile": "declared",
+        "source_time_ms": 1767571394000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767571395000,
+        "kind": "window_open",
+        "window_to_ms": 1767572100000
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "b",
+        "instant_ms": 1767571399000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "2000",
+        "profile": "declared",
+        "source_time_ms": 1767571399000
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [
+          {
+            "cause": "market_closed",
+            "decision": "omitir",
+            "instant_ms": 1767571400000,
+            "omitted": "entrar",
+            "place": "c"
+          }
+        ],
+        "id": "c",
+        "instant_ms": 1767571400000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "2001",
+        "profile": "declared",
+        "source_time_ms": 1767571400000
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "call_expiry_market_closed"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "En shadow, una señal a las 23:59:59,5 compra a las 00:00:00,5 del día siguiente, cuyo horario todavía no llegó: entra, porque solo omite una compra con el mercado cerrado según el horario guardado.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.36",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571200000,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "a",
+        "instant_ms": 1767657597000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1000",
+        "profile": "declared",
+        "source_time_ms": 1767657597000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767657597500,
+        "kind": "window_open",
+        "window_to_ms": null
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "deadline": 1767657600000,
+        "expected": [
+          {
+            "cause": "entry_rule",
+            "decision": "entrar",
+            "instant_ms": 1767657599500,
+            "place": "b",
+            "purchase_ms": 1767657600500,
+            "signal_expires_ms": 1767657605500
+          }
+        ],
+        "id": "b",
+        "instant_ms": 1767657599500,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "1001",
+        "profile": "declared",
+        "source_time_ms": 1767657599500
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767657600000,
+        "kind": "time"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "purchase_next_day_without_schedule"
+  },
+  {
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-measurement-v2-frxXAUUSD",
+        "quality_profile_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "La salud paused llega a las 00:00:00,1 de un día sin horario todavía. El horario de ese día abre a las 00:00:05: es una reapertura, y la salud degradada desde el día sin horario no la detiene durante la gracia.",
+    "events": [
+      {
+        "date": "2026-01-05",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "basis": "offer",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "amount": "0.18",
+        "basis": "quote",
+        "expected": [],
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "ref": "q1"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767571200000,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "a",
+        "instant_ms": 1767657598000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "2000",
+        "profile": "declared",
+        "source_time_ms": 1767657598000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767657598500,
+        "kind": "window_open",
+        "window_to_ms": null
+      },
+      {
+        "after_unrecorded": false,
+        "candle": null,
+        "expected": [],
+        "id": "b",
+        "instant_ms": 1767657599000,
+        "kind": "tick",
+        "origin": "stream",
+        "price": "2000",
+        "profile": "declared",
+        "source_time_ms": 1767657599000
+      },
+      {
+        "expected": [],
+        "instant_ms": 1767657600000,
+        "kind": "time"
+      },
+      {
+        "expected": [],
+        "failure": null,
+        "instant_ms": 1767657600100,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "paused"
+      },
+      {
+        "date": "2026-01-06",
+        "expected": [],
+        "instant_ms": 1767657601000,
+        "intervals": [
+          [
+            1767657605000,
+            1767744000000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "deadline": 1767657610001,
+        "expected": [],
+        "instant_ms": 1767657605000,
+        "kind": "time"
+      }
+    ],
+    "execution": {
+      "cost_scale": "1",
+      "latency_ms": 1000
+    },
+    "name": "health_degraded_on_unknown_day"
   }
 ]
