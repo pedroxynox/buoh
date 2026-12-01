@@ -1,0 +1,699 @@
+"""El bucle compilado con los vectores de `test-vectors/strategy-evaluator/v1` y contra el
+evaluador del PR 2c, su referencia (PR 4a de ADR-0023 §14)."""
+
+import copy
+import dataclasses
+from collections.abc import Sequence
+from typing import Any, Final, Literal
+
+import numpy as np
+import pytest
+
+from buoh_research import compiled_loop as loop
+from buoh_research import evaluator as ev
+from buoh_research import position_kernels as kernels
+from tests.test_evaluator import (
+    CASES,
+    EXECUTION,
+    FIRST,
+    PROFILES,
+    execution_of,
+    project,
+    reopen_events,
+    to_event,
+)
+
+
+def _compiled(vector: dict[str, Any]) -> loop.CompiledEvaluation:
+    definition = vector["definition"]
+    events = [to_event(definition, raw) for raw in vector["events"]]
+    return loop.evaluate(definition, execution_of(vector), events)
+
+
+@pytest.mark.parametrize("vector", CASES, ids=[vector["name"] for vector in CASES])
+def test_vector(vector: dict[str, Any]) -> None:
+    definition = vector["definition"]
+    result = _compiled(vector)
+    assert len(result.decisions) == len(vector["events"])
+    for index, (raw, decisions) in enumerate(zip(vector["events"], result.decisions, strict=True)):
+        assert {"event": index, "decisions": [project(definition, d) for d in decisions]} == {
+            "event": index,
+            "decisions": raw["expected"],
+        }
+
+
+@pytest.mark.parametrize("vector", CASES, ids=[vector["name"] for vector in CASES])
+def test_igual_que_la_referencia(vector: dict[str, Any]) -> None:
+    definition = vector["definition"]
+    events = [to_event(definition, raw) for raw in vector["events"]]
+    reference = ev.evaluate(definition, execution_of(vector), events)
+    result = loop.evaluate(definition, execution_of(vector), events)
+    assert result.decisions == tuple(step.decisions for step in reference)
+
+
+def test_el_bucle_compilado_decide_todos_los_vectores() -> None:
+    assert [vector["name"] for vector in CASES if not _compiled(vector).compiled] == []
+
+
+def test_cerca_de_un_umbral_repite_el_evento_con_el_punto_fijo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un sube/baja con el mismo precio de salida y de entrada no se decide en binario64 y lo
+    deciden los decimales (precisión del PR 2b): el bucle pide esa respuesta, repite el evento
+    con ella y sigue compilado."""
+    asked: list[int] = []
+    exact = loop._exact_answer
+
+    def counted(*args: Any) -> tuple[int, int, int] | None:
+        answer = exact(*args)
+        asked.append(0 if answer is None else answer[0])
+        return answer
+
+    monkeypatch.setattr(loop, "_exact_answer", counted)
+    vector = next(vector for vector in CASES if vector["name"] == "put_ticks_tie")
+    assert _compiled(vector).compiled
+    assert asked == [0]  # una sola respuesta: perdió (`LOST`)
+
+
+# ---------------------------------------------------------------------------------------------
+# Series y candidatas al azar, con su semilla, contra la referencia
+
+DAY: Final = 86_400_000
+START: Final = 1_767_571_200_000  # 2026-01-05, un lunes
+TICK_TEMPLATE: Final = next(c for c in CASES if c["definition"]["market"]["data"] == "ticks")
+CANDLE_TEMPLATE: Final = next(
+    c for c in CASES if c["definition"]["market"]["data"] == "deriv_candles"
+)
+OPERATORS: Final = ("gt", "gte", "lt", "lte", "crosses_above", "crosses_below")
+HEALTH_STATES: Final[tuple[Literal["degraded", "recovering", "healthy"], ...]] = (
+    "degraded",
+    "recovering",
+    "healthy",
+)
+
+
+def _choice[T](rng: np.random.Generator, items: Sequence[T]) -> T:
+    return items[int(rng.integers(len(items)))]
+
+
+def _definition(rng: np.random.Generator, candles: bool) -> dict[str, Any]:
+    template = CANDLE_TEMPLATE if candles else TICK_TEMPLATE
+    definition: dict[str, Any] = copy.deepcopy(template["definition"])
+    market = definition["market"]
+    market["timeframe"] = _choice(rng, ("1m", "5m") if candles else ("tick", "tick", "5s", "1m"))
+    if rng.random() < 0.6:
+        definition["contract"] = {
+            "contract_type": _choice(rng, ("MULTUP", "MULTDOWN")),
+            "max_duration_ms": int(rng.integers(1000, 300_000)),
+            "multiplier": _choice(rng, (1, 10, 100, 400, 1000)),
+            "stop_loss": _choice(rng, (None, None, "0.5", "1.2", "3", "5")),
+            "take_profit": _choice(rng, (None, None, "0.05", "0.5", "2")),
+        }
+    else:
+        unit = _choice(rng, ("m", "m", "s") if candles else ("t", "s", "m"))
+        definition["contract"] = {
+            "contract_type": _choice(rng, ("CALL", "PUT")),
+            "duration": {"duration": int(rng.integers(1, 8)), "duration_unit": unit},
+        }
+    definition["data_policy"] = {"max_data_age_ms": int(rng.integers(1000, 10_000))}
+    definition["signals"] = {
+        "signal_expiry_ms": int(rng.integers(1000, 10_000)),
+        "min_seconds_between_entries": int(rng.integers(0, 30)),
+        "max_entries_per_day": int(rng.integers(1, 12)),
+    }
+    definition["position"]["max_drawdown_percent"] = _choice(rng, ("50", "5", "1", "0.5"))
+    definition["indicators"] = [{"indicator": "return", "n": 1}]
+
+    def condition() -> dict[str, Any]:
+        value = _choice(rng, ("0", "0.0001", "-0.0001", "0.0005"))
+        return {
+            "left": 0,
+            "operator": _choice(rng, OPERATORS),
+            "right": {"kind": "constant", "value": value},
+        }
+
+    definition["entry"] = {
+        "groups": [[condition()] for _ in range(int(rng.integers(1, 3)))],
+        "hours_utc": None,
+        "weekdays_utc": None,
+    }
+    definition["exit"] = None if rng.random() < 0.3 else {"conditions": [condition()]}
+    return definition
+
+
+def _schedule(rng: np.random.Generator, day: int, instant: int) -> ev.ScheduleEvent | None:
+    start = START + day * DAY
+    shape = rng.random()
+    if shape < 0.1:
+        return None
+    if shape < 0.55:
+        intervals: tuple[tuple[int, int], ...] = ((start, start + DAY),)
+    else:
+        gap = start + int(rng.integers(0, 3_600_000))
+        intervals = ((start, gap), (gap + int(rng.integers(60_000, 900_000)), start + DAY))
+        intervals = tuple((a, b) for a, b in intervals if a < b)
+    return ev.ScheduleEvent(
+        instant_ms=instant, date=ev._date_of(START // DAY + day), intervals=intervals
+    )
+
+
+def _health(rng: np.random.Generator, instant: int) -> ev.HealthEvent:
+    roll = rng.random()
+    if roll < 0.5:
+        health = ev.EvaluatorHealth("healthy", (), False, None)
+    elif roll < 0.97:
+        conditions = tuple(
+            cause for cause in ("connection_lost", "event_gap_unresolved") if rng.random() < 0.3
+        )
+        state = _choice(rng, HEALTH_STATES)
+        health = ev.EvaluatorHealth(state, conditions, bool(rng.random() < 0.3), None)
+    else:
+        health = ev.EvaluatorHealth("failed", (), False, "log_not_derivable")
+    return ev.HealthEvent(instant_ms=instant, health=health)
+
+
+def _quote(rng: np.random.Generator, definition: dict[str, Any], instant: int) -> ev.QuoteEvent:
+    multiplier = "multiplier" in definition["contract"]
+    amount = _choice(rng, ("0.36", "0.1", "1.25", "0") if multiplier else ("19.5", "18.73", "12"))
+    return ev.QuoteEvent(
+        instant_ms=instant,
+        quote=ev.EvaluatorQuote(
+            amount=amount,
+            basis=_choice(rng, ("quote", "first_quote_backwards")),
+            ref=ev.QuoteRef("lotes_cotizaciones", 1, f"q{instant}", instant),
+        ),
+    )
+
+
+def _profile(rng: np.random.Generator, definition: dict[str, Any]) -> ev.DataProfile:
+    if rng.random() < 0.995:
+        market = definition["market"]
+        return ev.DataProfile(market["quality_profile_id"], market["quality_profile_sha256"], False)
+    return _choice(rng, tuple(PROFILES.values()))
+
+
+def _ticks(
+    rng: np.random.Generator, definition: dict[str, Any], grid: bool
+) -> list[tuple[int, int, Any]]:
+    """Los ticks, con sus velas de buoh si la temporalidad las pide: (instante, orden, evento).
+    Con `grid`, las horas van en segundos enteros, para caer en los bordes de cada plazo."""
+    interval = ev._TIMEFRAME_MS[definition["market"]["timeframe"]]
+    out: list[tuple[int, int, Any]] = []
+    source = START + int(rng.integers(0, 600_000))
+    instant = source
+    price = 100_000
+    candle: list[int] | None = None
+    for index in range(int(rng.integers(60, 260))):
+        gap = int(rng.integers(200, 3000))
+        if rng.random() < 0.05:
+            gap = int(rng.integers(10_000, 400_000))
+        if grid:
+            gap = max(1000, gap // 1000 * 1000)
+        source += gap
+        price = max(1, price + int(rng.integers(-40, 41)))
+        instant = max(instant, source + (0 if grid else int(rng.integers(0, 600))))
+        if rng.random() < 0.03:
+            instant += int(rng.integers(1, 20)) * 1000
+        closed = None
+        if interval > 0:
+            start = source // interval * interval
+            if candle is not None and candle[0] < start:
+                closed = ev.EvaluatorCandle(
+                    start_ms=candle[0],
+                    end_ms=candle[0] + interval,
+                    open=_decimal(candle[1]),
+                    high=_decimal(candle[2]),
+                    low=_decimal(candle[3]),
+                    close=_decimal(candle[4]),
+                    incomplete=bool(rng.random() < 0.1),
+                )
+                candle = None
+            if candle is None:
+                candle = [start, price, price, price, price]
+            else:
+                candle[2], candle[3], candle[4] = (
+                    max(candle[2], price),
+                    min(candle[3], price),
+                    price,
+                )
+        tick = ev.EvaluatorTick(
+            price=_decimal(price),
+            source_time_ms=source,
+            origin=_choice(rng, ("stream",) * 12 + ("history_recovery", "history_download")),
+            place=ev.ObservationRef(definition["market"]["symbol"], 1, f"t{index}"),
+            after_unrecorded=bool(rng.random() < 0.08),
+        )
+        event = ev.TickEvent(
+            instant_ms=instant, tick=tick, profile=_profile(rng, definition), closed_candle=closed
+        )
+        out.append((instant, 1, event))
+    return out
+
+
+def _deriv_candles(
+    rng: np.random.Generator, definition: dict[str, Any]
+) -> list[tuple[int, int, Any]]:
+    """Las velas de 1 minuto de Deriv, con huecos, y los agregados que cierran."""
+    interval = ev._TIMEFRAME_MS[definition["market"]["timeframe"]]
+    out: list[tuple[int, int, Any]] = []
+    minute = START // 60_000 + int(rng.integers(0, 30))
+    price = 100_000
+    aggregate: list[int] | None = None
+    missing = False
+    for index in range(int(rng.integers(40, 200))):
+        start = minute * 60_000
+        end = start + 60_000
+        minute += 1
+        if rng.random() < 0.08:
+            missing = True
+            present = False
+        else:
+            present = True
+        candle = None
+        if present:
+            open_ = max(1, price + int(rng.integers(-30, 31)))
+            close = max(1, open_ + int(rng.integers(-60, 61)))
+            high = max(open_, close) + int(rng.integers(0, 40))
+            low = max(1, min(open_, close) - int(rng.integers(0, 40)))
+            price = close
+            candle = ev.EvaluatorDerivCandle(
+                start_ms=start,
+                end_ms=end,
+                open=_decimal(open_),
+                high=_decimal(high),
+                low=_decimal(low),
+                close=_decimal(close),
+                place=ev.ObservationRef("lotes_velas", 1, f"c{index}"),
+                after_unrecorded=missing,
+            )
+            missing = False
+            if interval > 60_000:
+                if aggregate is None or aggregate[0] != start // interval * interval:
+                    aggregate = [start // interval * interval, open_, high, low, close]
+                else:
+                    aggregate[2] = max(aggregate[2], high)
+                    aggregate[3] = min(aggregate[3], low)
+                    aggregate[4] = close
+        closed = None
+        if interval > 60_000 and end % interval == 0 and aggregate is not None:
+            if aggregate[0] == end - interval:
+                closed = ev.EvaluatorCandle(
+                    start_ms=aggregate[0],
+                    end_ms=end,
+                    open=_decimal(aggregate[1]),
+                    high=_decimal(aggregate[2]),
+                    low=_decimal(aggregate[3]),
+                    close=_decimal(aggregate[4]),
+                    incomplete=bool(rng.random() < 0.2),
+                )
+            aggregate = None
+        if candle is None and closed is None:
+            continue
+        if interval == 60_000 and candle is None:
+            continue
+        event = ev.DerivCandleEvent(
+            instant_ms=end, candle=candle, profile=_profile(rng, definition), closed_candle=closed
+        )
+        out.append((end, 1, event))
+    return out
+
+
+def _decimal(units: int) -> str:
+    text = f"{units / 100:.2f}".rstrip("0").rstrip(".")
+    return text
+
+
+def _series(
+    rng: np.random.Generator, definition: dict[str, Any], grid: bool = False
+) -> list[ev.EvaluatorEvent]:
+    candles = definition["market"]["data"] == "deriv_candles"
+    data = _deriv_candles(rng, definition) if candles else _ticks(rng, definition, grid)
+    first, last = data[0][0], data[-1][0]
+    items: list[tuple[int, int, Any]] = [*data]
+    begin = START - 1
+    for day in range(-1, 3):
+        schedule = _schedule(rng, day, begin)
+        if schedule is not None:
+            items.append((begin, 0, schedule))
+    items.append((begin, 0, ev.OfferEvent(instant_ms=begin, offered=True, basis="offer")))
+    items.append((begin, 0, _quote(rng, definition, begin)))
+    if not candles:
+        items.append((begin, 0, _health(rng, begin)))
+    span = max(1, last - first)
+    for _ in range(int(rng.integers(0, 6))):
+        instant = first + int(rng.integers(0, span))
+        roll = rng.random()
+        if roll < 0.25:
+            items.append((instant, 0, _quote(rng, definition, instant)))
+        elif roll < 0.35:
+            basis = _choice(rng, ("offer", "first_offer_backwards"))
+            offered = bool(rng.random() < 0.7)
+            items.append((instant, 0, ev.OfferEvent(instant, offered, basis)))  # type: ignore[arg-type]
+        elif roll < 0.45:
+            schedule = _schedule(rng, int((instant - START) // DAY), instant)
+            if schedule is not None:
+                items.append((instant, 0, schedule))
+        elif roll < 0.6:
+            items.append((instant, 0, ev.TimeEvent(instant_ms=instant)))
+        elif not candles:
+            kind = rng.random()
+            if kind < 0.5:
+                items.append((instant, 0, _health(rng, instant)))
+            elif kind < 0.65:
+                until = instant + int(rng.integers(0, 30)) * 1000
+                items.append((instant, 0, ev.EngineUnavailableEvent(instant, until)))
+            elif kind < 0.8:
+                items.append((instant, 0, ev.PauseEvent(instant, "owner_pause")))
+            elif kind < 0.9:
+                items.append((instant, 0, ev.ResumeEvent(instant_ms=instant)))
+            else:
+                items.append((instant, 0, ev.IntegrityEvent(instant, "integrity_incident")))
+    open_at = first + int(rng.integers(0, max(1, span // 3)))
+    window_to: int | None = last + int(rng.integers(1, 5000))
+    if not candles and rng.random() < 0.15:
+        window_to = None
+    items.append((open_at, 0, ev.WindowOpenEvent(instant_ms=open_at, window_to_ms=window_to)))
+    if window_to is not None:
+        items.append((window_to, -1, ev.WindowCloseEvent(instant_ms=window_to)))
+    items.sort(key=lambda item: (item[0], item[1]))
+    return [event for _, _, event in items]
+
+
+SEEDS: Final = range(400)
+
+
+def test_al_azar_igual_que_la_referencia(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Las series al azar dan las mismas decisiones, y los mismos errores, que la referencia, y
+    piden en punto fijo respuestas de los cuatro núcleos."""
+    kernels: set[int] = set()
+    exact = loop._exact_answer
+
+    def counted(*args: Any) -> tuple[int, int, int] | None:
+        kernels.add(int(args[2][loop._S_REQUEST + loop.R_KERNEL]))
+        return exact(*args)
+
+    monkeypatch.setattr(loop, "_exact_answer", counted)
+    compiled = 0
+    for seed in SEEDS:
+        rng = np.random.default_rng(seed)
+        definition = _definition(rng, candles=seed % 4 == 3)
+        grid = seed % 3 == 1
+        latency = int(rng.integers(0, 2000))
+        execution = ev.EvaluatorExecution(
+            latency_ms=latency // 1000 * 1000 if grid else latency,
+            cost_scale=_choice(rng, ("1", "1.5", "2")),
+        )
+        events = _series(rng, definition, grid)
+        # Lo que la referencia rechaza, el bucle lo rechaza igual, con el mismo error.
+        try:
+            reference: object = tuple(
+                step.decisions for step in ev.evaluate(definition, execution, events)
+            )
+        except ValueError as error:
+            reference = str(error)
+        try:
+            result = loop.evaluate(definition, execution, events)
+        except ValueError as error:
+            assert (seed, str(error)) == (seed, reference)
+            continue
+        assert (seed, result.decisions) == (seed, reference)
+        compiled += result.compiled
+    # Casi todas las decide el bucle compilado; las demás, la referencia, que da su error.
+    assert compiled >= 0.9 * len(SEEDS)
+    assert kernels == {
+        loop.KERNEL_TICK,
+        loop.KERNEL_CANDLE,
+        loop.KERNEL_CENTS,
+        loop.KERNEL_CALL_PUT,
+    }
+
+
+def test_con_pocas_filas_las_dobla(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loop, "_FIRST_ROWS", loop._ROW_MARGIN + 1)
+    for vector in CASES:
+        definition = vector["definition"]
+        events = [to_event(definition, raw) for raw in vector["events"]]
+        reference = ev.evaluate(definition, execution_of(vector), events)
+        result = loop.evaluate(definition, execution_of(vector), events)
+        assert result.compiled
+        assert result.decisions == tuple(step.decisions for step in reference)
+
+
+def test_un_evento_que_la_referencia_rechaza_da_su_error() -> None:
+    definition = FIRST["definition"]
+    events = [to_event(definition, raw) for raw in FIRST["events"]]
+    tick = next(index for index, event in enumerate(events) if isinstance(event, ev.TickEvent))
+    later = next(event for event in events[tick + 1 :] if isinstance(event, ev.TickEvent))
+    assert isinstance(later, ev.TickEvent)
+    # Un tick con una hora de la fuente anterior a la del último usado.
+    early = dataclasses.replace(later, tick=dataclasses.replace(later.tick, source_time_ms=0))
+    changed = [*events]
+    changed[events.index(later)] = early
+    assert loop.compile_series(definition, EXECUTION, changed) is None
+    with pytest.raises(ValueError, match="orden de su hora de la fuente"):
+        ev.evaluate(definition, EXECUTION, changed)
+    with pytest.raises(ValueError, match="orden de su hora de la fuente"):
+        loop.evaluate(definition, EXECUTION, changed)
+
+
+def test_la_candidata_y_las_reglas_son_de_la_serie() -> None:
+    definition = FIRST["definition"]
+    events = [to_event(definition, raw) for raw in FIRST["events"]]
+    series = loop.compile_series(definition, EXECUTION, events)
+    assert series is not None
+    rules = ev._rules(definition, events)
+    other = {**definition, "data_policy": {"max_data_age_ms": 6000}}
+    with pytest.raises(ValueError, match="no es del grupo"):
+        loop.run_candidate(series, other, rules)
+    short = ev._rules(definition, events[: len(events) // 2])
+    with pytest.raises(ValueError, match="no son de la serie"):
+        loop.run_candidate(series, definition, short)
+
+
+def test_una_salud_degradada_con_el_mercado_abierto_igual_que_la_referencia() -> None:
+    events = reopen_events()
+    reference = ev.evaluate(FIRST["definition"], EXECUTION, events)
+    result = loop.evaluate(FIRST["definition"], EXECUTION, events)
+    assert result.compiled
+    assert result.decisions == tuple(step.decisions for step in reference)
+
+
+def test_un_stop_loss_exacto_lo_decide_el_punto_fijo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin comisión, de 1000 a 995 el multiplicador de 100 pierde 5 USD exactos, su stop loss:
+    el binario64 no lo decide, y el punto fijo cierra con −500 centavos."""
+    asked: list[tuple[int, int, int] | None] = []
+    exact = loop._exact_answer
+
+    def counted(*args: Any) -> tuple[int, int, int] | None:
+        answer = exact(*args)
+        asked.append(answer)
+        return answer
+
+    monkeypatch.setattr(loop, "_exact_answer", counted)
+    definition = copy.deepcopy(FIRST["definition"])
+    definition["contract"] = {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 600_000,
+        "multiplier": 100,
+        "stop_loss": "5",
+        "take_profit": None,
+    }
+    definition["exit"] = None
+    market = definition["market"]
+    profile = ev.DataProfile(market["quality_profile_id"], market["quality_profile_sha256"], False)
+    ref = ev.QuoteRef("lotes_cotizaciones", 1, "q", START)
+
+    def tick(second: int, price: str) -> ev.TickEvent:
+        place = ev.ObservationRef("R_100", 1, f"t{second}")
+        source = START + second * 1000
+        return ev.TickEvent(
+            source, ev.EvaluatorTick(price, source, "stream", place, False), profile, None
+        )
+
+    events: list[ev.EvaluatorEvent] = [
+        ev.ScheduleEvent(START, ev._date_of(START // DAY), ((START, START + DAY),)),
+        ev.OfferEvent(START, True, "offer"),
+        ev.QuoteEvent(START, ev.EvaluatorQuote("0", "quote", ref)),
+        ev.HealthEvent(START, ev.EvaluatorHealth("healthy", (), False, None)),
+        ev.WindowOpenEvent(START, START + 60_000),
+        tick(1, "999"),
+        tick(2, "1000"),
+        tick(3, "1000"),
+        tick(4, "995"),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    reference = ev.evaluate(definition, EXECUTION, events)
+    result = loop.evaluate(definition, EXECUTION, events)
+    assert result.compiled
+    assert result.decisions == tuple(step.decisions for step in reference)
+    settled = [item for item in result.decisions[8] if item.decision == "liquidar"]
+    assert [(item.cause, item.result_cents) for item in settled] == [("stop_loss", -500)]
+    assert asked == [(kernels.STOP_LOSS, -500, 0)]
+
+
+@pytest.mark.parametrize("vector", CASES, ids=[vector["name"] for vector in CASES])
+def test_los_vectores_con_otros_supuestos_igual_que_la_referencia(vector: dict[str, Any]) -> None:
+    """Cada vector con otras latencias y otros costos, contra la referencia: los plazos que
+    mueve la latencia y los umbrales que mueve el costo."""
+    definition = vector["definition"]
+    events = [to_event(definition, raw) for raw in vector["events"]]
+    for latency in (0, 500, 1000, 2500, 5000):
+        for scale in ("1", "1.5", "2"):
+            execution = ev.EvaluatorExecution(latency_ms=latency, cost_scale=scale)
+            try:
+                reference: object = tuple(
+                    step.decisions for step in ev.evaluate(definition, execution, events)
+                )
+            except ValueError as error:
+                reference = str(error)
+            try:
+                result: object = loop.evaluate(definition, execution, events).decisions
+            except ValueError as error:
+                result = str(error)
+            assert (latency, scale, result) == (latency, scale, reference)
+
+
+def _ticks_case(
+    contract: dict[str, Any], data_age_ms: int = 5000
+) -> tuple[dict[str, Any], Any, list[ev.EvaluatorEvent]]:
+    """Una definición de ticks del primer vector con otro contrato, un constructor de ticks y los
+    eventos del principio: la oferta, una cotización sin comisión y la salud."""
+    definition = copy.deepcopy(FIRST["definition"])
+    definition["contract"] = contract
+    definition["data_policy"] = {"max_data_age_ms": data_age_ms}
+    market = definition["market"]
+    profile = ev.DataProfile(market["quality_profile_id"], market["quality_profile_sha256"], False)
+
+    def tick(
+        source: int, price: str, instant: int | None = None, after: bool = False
+    ) -> ev.TickEvent:
+        place = ev.ObservationRef("R_100", 1, f"t{source}")
+        return ev.TickEvent(
+            source if instant is None else instant,
+            ev.EvaluatorTick(price, source, "stream", place, after),
+            profile,
+            None,
+        )
+
+    amount = "0" if "multiplier" in contract else "19"
+    ref = ev.QuoteRef("lotes_cotizaciones", 1, "q", START - DAY)
+    start: list[ev.EvaluatorEvent] = [
+        ev.OfferEvent(START - DAY, True, "offer"),
+        ev.QuoteEvent(START - DAY, ev.EvaluatorQuote(amount, "quote", ref)),
+        ev.HealthEvent(START - DAY, ev.EvaluatorHealth("healthy", (), False, None)),
+    ]
+    return definition, tick, start
+
+
+def _same(definition: dict[str, Any], events: list[ev.EvaluatorEvent]) -> loop.CompiledEvaluation:
+    reference = ev.evaluate(definition, EXECUTION, events)
+    result = loop.evaluate(definition, EXECUTION, events)
+    assert result.compiled
+    assert result.decisions == tuple(step.decisions for step in reference)
+    return result
+
+
+def _open_day(day_ms: int) -> ev.ScheduleEvent:
+    return ev.ScheduleEvent(START - DAY, ev._date_of(day_ms // DAY), ((day_ms, day_ms + DAY),))
+
+
+def test_la_vuelta_del_motor_mas_la_latencia_retrasa_la_venta() -> None:
+    """Tras la falta del motor, una venta por reglas espera a su vuelta más la latencia
+    (precisión de ADR-0026 §5 en ADR-0022 §8)."""
+    definition, tick, events = _ticks_case(
+        {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 600_000,
+            "multiplier": 100,
+            "stop_loss": None,
+            "take_profit": None,
+        }
+    )
+    t = START + 1000
+    events = [
+        _open_day(START),
+        *events,
+        ev.WindowOpenEvent(START, START + 60_000),
+        tick(t, "999"),
+        tick(t + 1000, "1000"),  # entra
+        tick(t + 2000, "1000"),  # abre
+        tick(t + 3000, "999.5"),  # decide salir: la venta, desde t + 4000
+        ev.EngineUnavailableEvent(t + 3100, t + 3500),  # la venta, desde t + 4500
+        tick(t + 4000, "999.6"),
+        tick(t + 5000, "999.7"),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    result = _same(definition, events)
+    sold = [
+        (item.instant_ms - t, item.cause)
+        for step in result.decisions
+        for item in step
+        if item.decision == "liquidar"
+    ]
+    assert sold == [(5000, "exit_rule")]
+
+
+def test_un_tick_a_la_hora_del_vencimiento_no_deja_estimado_el_sube_baja() -> None:
+    """Un intervalo sin datos que empieza en el vencimiento no lo contiene: el sube/baja sale con
+    ese tick y no es estimado (ADR-0024 §5)."""
+    definition, tick, events = _ticks_case(
+        {"contract_type": "CALL", "duration": {"duration": 5, "duration_unit": "s"}}
+    )
+    t = START + 1000
+    events = [
+        _open_day(START),
+        *events,
+        ev.WindowOpenEvent(START, START + 60_000),
+        tick(t, "999"),
+        tick(t + 1000, "1000"),  # entra: la compra en t + 2000 y el vencimiento en t + 7000
+        tick(t + 2000, "1000"),  # abre
+        tick(t + 7000, "1001"),  # a la hora del vencimiento
+        tick(t + 30_000, "1002", after=True),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    result = _same(definition, events)
+    positions = [
+        item.position
+        for step in result.decisions
+        for item in step
+        if item.decision == "liquidar" and item.position is not None
+    ]
+    assert [(p.exit_price, p.won, p.estimated) for p in positions] == [("1001", True, False)]
+
+
+def test_la_compra_de_un_tick_retenido_usa_el_horario_del_dia_anterior() -> None:
+    """El horario del día anterior sigue guardado: la compra de un tick retenido de antes de
+    medianoche cae con el mercado cerrado de ese día."""
+    definition, tick, events = _ticks_case(
+        {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 600_000,
+            "multiplier": 100,
+            "stop_loss": None,
+            "take_profit": None,
+        },
+        data_age_ms=60_000,
+    )
+    yesterday = START - DAY
+    events = [
+        ev.ScheduleEvent(yesterday, ev._date_of(yesterday // DAY), ((yesterday, START - 60_000),)),
+        _open_day(START),
+        *events,
+        ev.WindowOpenEvent(START - 600_000, START + 60_000),
+        tick(START - 600_000, "999"),
+        tick(START - 30_000, "1000", instant=START + 10_000),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    result = _same(definition, events)
+    assert [(item.decision, item.cause) for item in result.decisions[-2]] == [
+        ("omitir", "market_closed")
+    ]
+
+
+def test_el_bucle_no_usa_fastmath() -> None:
+    compiled = [value for value in vars(loop).values() if hasattr(value, "targetoptions")]
+    assert len(compiled) >= 20
+    for function in compiled:
+        options = function.targetoptions
+        assert options.get("fastmath", False) is False, function
+        assert options.get("parallel", False) is False, function

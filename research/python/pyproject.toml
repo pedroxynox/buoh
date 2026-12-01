@@ -47,12 +47,13 @@ allowed-confusables = ["−", "α", "·"]
 # Los núcleos de Numba reciben sus escalares por posición, para llamarlos igual desde otro núcleo.
 "buoh_research/position_kernels.py" = ["PLR0917"]
 "buoh_research/rules.py" = ["PLR0917"]
+"buoh_research/compiled_loop.py" = ["PLR0917"]
 
 [tool.mypy]
 python_version = "3.14"
 strict = true
 warn_unreachable = true
-files = ["buoh_research", "tests"]
+files = ["buoh_research", "scripts", "tests"]
 
 [[tool.mypy.overrides]]
 # jsonschema no trae tipos: el validador se tipa en `buoh_research.contracts`.

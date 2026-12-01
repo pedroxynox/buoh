@@ -33,3 +33,21 @@ def compiled[F: Callable[..., object]](function: F) -> F:
             parallel=PARALLEL,
         ),
     )
+
+
+def compiled_inline[F: Callable[..., object]](function: F) -> F:
+    """Como `compiled`, y Numba la inserta entera en cada función compilada que la llama
+    (`inline="always"`): sin el costo de la llamada, para las funciones pequeñas que el bucle de la
+    búsqueda llama en cada evento (`buoh_research.compiled_loop`)."""
+    return cast(
+        F,
+        numba.njit(
+            function,
+            cache=False,
+            error_model="numpy",
+            fastmath=FASTMATH,
+            inline="always",
+            nogil=True,
+            parallel=PARALLEL,
+        ),
+    )
