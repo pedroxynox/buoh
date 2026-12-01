@@ -17,8 +17,8 @@ bucle no cubre decide la referencia entera, con el mismo resultado (`evaluate` l
 importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, o un dato
 que la referencia rechaza o que el anfitrión no da, como un día que no es del calendario. Una serie
 con un evento que la referencia rechaza en su paso, o que el anfitrión no da, no se compila
-(`compile_series` da `None`); un valor que solo rechaza la posición, como un precio de 0, deja
-decidir a la referencia desde `run_candidate`.
+(`compile_series` da `None`); lo que la referencia solo rechaza al entrar o con la posición, como
+una entrada sin cotización o un precio de 0, deja decidir a la referencia desde `run_candidate`.
 
 No calcula el próximo plazo (`next_deadline`): lo usa el anfitrión para pasar el tiempo, y depende
 solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
@@ -44,6 +44,9 @@ _MINUTE_MS: Final = 60_000
 _ONE: Final = 10**18
 # El último día con margen para `_date_of` de la referencia, que falla después de 10^8 días.
 _MAX_DAY: Final = 99_999_990
+# El último instante, el 9999-12-31: la referencia poda los horarios comparando sus fechas como
+# texto, y desde el año 10000 `_date_of` las escribe con seis cifras y signo, y deja de podar.
+_MAX_INSTANT_DAY: Final = 2_932_896
 _SAFE: Final = MAX_SAFE_INTEGER
 
 # Los tipos de evento.
@@ -1875,8 +1878,8 @@ def _profile_ok(market: Mapping[str, Any], profile: ev.DataProfile) -> int:
 
 class _Encoder:
     """Pasa los eventos a arrays y los comprueba como el paso de cada evento de la referencia, en el
-    mismo orden: uno que rechazaría deja la serie sin compilar. Lo que solo rechaza la posición,
-    como un precio de 0, queda marcado para `run_candidate`."""
+    mismo orden: uno que rechazaría deja la serie sin compilar. Lo que solo rechaza al entrar o
+    con la posición, como una entrada sin cotización o un precio de 0, lo ve `run_candidate`."""
 
     def __init__(
         self,
@@ -1904,7 +1907,11 @@ class _Encoder:
         last_instant = -1
         for index, event in enumerate(events):
             instant = event.instant_ms
-            if not _time_ok(instant) or instant < last_instant or instant // _DAY_MS > _MAX_DAY:
+            if (
+                not _time_ok(instant)
+                or instant < last_instant
+                or instant // _DAY_MS > _MAX_INSTANT_DAY
+            ):
                 return False
             last_instant = instant
             kind = _KINDS.get(type(event))
@@ -2116,7 +2123,12 @@ def compile_series(
     ev._check_definition(definition)
     ev._check_execution(execution)
     encoder = _Encoder(definition, execution, events)
-    if not encoder.encode(events):
+    try:
+        encoded = encoder.encode(events)
+    except AttributeError, KeyError, TypeError, ValueError:
+        # Un evento que no es de su tipo: la referencia da su error, en su orden.
+        return None
+    if not encoded:
         return None
     day_from = (min(encoder.days) - 2) if encoder.days else 0
     days = (max(encoder.days) - day_from + 3) if encoder.days else 1

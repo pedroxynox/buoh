@@ -787,3 +787,77 @@ def test_un_evento_cuyo_kind_no_es_el_de_su_clase_no_se_compila() -> None:
         assert not result.compiled
         result = result.decisions
     assert result == reference
+
+
+def test_un_instante_del_anno_10000_lo_decide_la_referencia() -> None:
+    """Desde el año 10000, la referencia deja de podar los horarios, que compara como texto: el
+    bucle no compila esa serie, y las decisiones son las de la referencia."""
+    definition, tick, events = _ticks_case(
+        {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 600_000,
+            "multiplier": 100,
+            "stop_loss": None,
+            "take_profit": None,
+        }
+    )
+    schedule = ev.ScheduleEvent(
+        START - DAY,
+        ev._date_of(START // DAY),
+        ((START, START + 5000), (START + 60_000, START + DAY)),
+    )
+
+    def series(far: int) -> list[ev.EvaluatorEvent]:
+        t = START + 1000
+        return [
+            schedule,
+            *events,
+            ev.WindowOpenEvent(START, None),
+            tick(t, "999"),
+            tick(t + 1000, "1000"),
+            tick(START + 3000, "1000", instant=far),
+            tick(START + 5000, "1001", instant=far + 1000),
+            tick(START + 50_000, "1002", instant=far + 2000, after=True),
+            ev.WindowCloseEvent(far + 3000),
+        ]
+
+    last = (loop._MAX_INSTANT_DAY + 1) * DAY - 5000
+    assert loop.compile_series(definition, EXECUTION, series(last)) is not None
+    far = 3_000_000 * DAY
+    assert loop.compile_series(definition, EXECUTION, series(far)) is None
+    for instant in (last, far):
+        reference = ev.evaluate(definition, EXECUTION, series(instant))
+        result = loop.evaluate(definition, EXECUTION, series(instant))
+        assert result.decisions == tuple(step.decisions for step in reference)
+
+
+def test_un_evento_que_no_es_de_su_tipo_da_el_error_de_la_referencia() -> None:
+    """Un evento fuera de su tipo no se compila, y la referencia da su primer error: aquí, una
+    entrada sin cotización antes de una salud sin sus condiciones."""
+    definition, tick, events = _ticks_case(
+        {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 600_000,
+            "multiplier": 100,
+            "stop_loss": None,
+            "take_profit": None,
+        }
+    )
+    without_quote = [event for event in events if not isinstance(event, ev.QuoteEvent)]
+    t = START + 1000
+    conditions: Any = None
+    odd = ev.HealthEvent(t + 2000, ev.EvaluatorHealth("healthy", conditions, False, None))
+    changed = [
+        _open_day(START),
+        *without_quote,
+        ev.WindowOpenEvent(START, START + 60_000),
+        tick(t, "999"),
+        tick(t + 1000, "1000"),
+        odd,
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    assert loop.compile_series(definition, EXECUTION, changed) is None
+    with pytest.raises(ValueError, match="Falta la cotización"):
+        ev.evaluate(definition, EXECUTION, changed)
+    with pytest.raises(ValueError, match="Falta la cotización"):
+        loop.evaluate(definition, EXECUTION, changed)
