@@ -44,6 +44,8 @@ allowed-confusables = ["−", "α", "·"]
 [tool.ruff.lint.per-file-ignores]
 # Cada llamada prohibida va en una lambda, para buscar la función después de las guardas.
 "tests/test_guards.py" = ["PLW0108"]
+# Los núcleos de Numba reciben sus escalares por posición, para llamarlos igual desde otro núcleo.
+"buoh_research/position_kernels.py" = ["PLR0917"]
 
 [tool.mypy]
 python_version = "3.14"
