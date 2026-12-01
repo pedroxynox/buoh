@@ -44,6 +44,24 @@ export {
   type EvaluatorTick,
 } from './evaluator.js';
 export {
+  advanceHost,
+  hostInputInstant,
+  hostStep,
+  initialHostState,
+  mergeHostInputs,
+  missingScheduleDays,
+  prepareHost,
+  STRATEGY_HOST_VERSION,
+  type HostConfig,
+  type HostInput,
+  type HostItem,
+  type HostPlace,
+  type HostPrelude,
+  type HostQuotedContract,
+  type HostState,
+  type HostStep,
+} from './host.js';
+export {
   deferTickSales,
   drawdownReached,
   initialDrawdownState,
