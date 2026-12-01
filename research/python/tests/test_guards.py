@@ -33,12 +33,15 @@ FORBIDDEN: list[Callable[[], object]] = [
     lambda: random.Random(),
     lambda: random.SystemRandom(),
     lambda: secrets.token_hex(4),
+    lambda: secrets.SystemRandom(),
+    lambda: socket.gethostbyname_ex("example.com"),
     lambda: os.urandom(4),
     lambda: uuid.uuid1(),
     lambda: uuid.uuid4(),
     lambda: uuid.uuid7(),
     lambda: np.random.random(),
     lambda: np.random.normal(),
+    lambda: np.random.mtrand.normal(),
     lambda: np.random.permutation(3),
     lambda: np.random.default_rng(),
     lambda: np.random.RandomState(),
@@ -76,4 +79,4 @@ def test_el_motor_importa_los_modulos_guardados_y_no_sus_nombres() -> None:
             if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
                 root = node.module.split(".")[0]
                 assert root not in GUARDED_MODULES, f"{source.name}: from {node.module} import"
-                assert node.module not in {"numpy.random"}, f"{source.name}: from numpy.random"
+                assert not node.module.startswith("numpy.random"), f"{source.name}: {node.module}"

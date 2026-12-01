@@ -26,6 +26,7 @@ SCHEMA_DIRECTORY: Final = (
 )
 
 _SCHEMA_NAME: Final = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_UNSUPPORTED_ESCAPES: Final = frozenset({r"\s", r"\S", r"\p", r"\P"})
 
 
 @functools.cache
@@ -35,8 +36,10 @@ def ecmascript_pattern(pattern: str) -> re.Pattern[str]:
     En ECMAScript, `$` solo casa al final del texto, y `\\d` solo con las cifras ASCII; en Python,
     `$` casa también antes de un salto de línea final, y `\\d` con cifras de cualquier alfabeto.
     Por eso cada `$` fuera de una clase pasa a `\\Z`, y el patrón se compila con `re.ASCII`, que
-    no cambia las clases escritas con `\\u`. Los patrones de `packages/contracts` no usan `\\s`,
-    `\\w`, `\\b` ni otras banderas.
+    no cambia las clases escritas con `\\u`. Lo que significa otra cosa en Python, o no existe en
+    él, se rechaza en lugar de validar distinto sin aviso: `.`, `[]`, `[^]`, `\\s`, `\\S`,
+    `\\p{…}`, `\\P{…}` y los grupos con nombre `(?<nombre>…)`. Ningún patrón de
+    `packages/contracts` los usa hoy.
     """
     translated: list[str] = []
     index = 0
@@ -44,15 +47,24 @@ def ecmascript_pattern(pattern: str) -> re.Pattern[str]:
     while index < len(pattern):
         character = pattern[index]
         if character == "\\":
-            translated.append(pattern[index : index + 2])
+            escape = pattern[index : index + 2]
+            if escape in _UNSUPPORTED_ESCAPES:
+                raise ValueError(f"El patrón usa {escape}, que no se traduce a Python.")
+            translated.append(escape)
             index += 2
             continue
         if in_class:
             in_class = character != "]"
         elif character == "[":
+            if pattern.startswith(("[]", "[^]"), index):
+                raise ValueError("El patrón usa una clase vacía, que no se traduce a Python.")
             in_class = True
         elif character == "$":
             character = r"\Z"
+        elif character == ".":
+            raise ValueError("El patrón usa `.`, que no se traduce a Python.")
+        elif pattern.startswith("(?<", index) and not pattern.startswith(("(?<=", "(?<!"), index):
+            raise ValueError("El patrón usa un grupo con nombre, que no se traduce a Python.")
         translated.append(character)
         index += 1
     return re.compile("".join(translated), re.ASCII)

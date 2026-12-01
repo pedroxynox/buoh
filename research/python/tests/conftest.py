@@ -79,10 +79,20 @@ class _SeededRandomState(np.random.RandomState):
 
 @pytest.fixture(autouse=True)
 def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `raising=False`: algunas solo existen en Linux, como `sendmsg`, `os.getrandom` o
+    # `time.clock_gettime`; CI y el VPS son Linux.
     for name in ("connect", "connect_ex", "sendto", "sendmsg", "bind"):
-        monkeypatch.setattr(socket.socket, name, _forbidden("La red"))
-    for name in ("create_connection", "getaddrinfo", "gethostbyname", "socketpair"):
-        monkeypatch.setattr(socket, name, _forbidden("La red"))
+        monkeypatch.setattr(socket.socket, name, _forbidden("La red"), raising=False)
+    for name in (
+        "create_connection",
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+        "socketpair",
+    ):
+        monkeypatch.setattr(socket, name, _forbidden("La red"), raising=False)
 
     for name in (
         "time",
@@ -95,7 +105,7 @@ def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
         "clock_gettime",
         "clock_gettime_ns",
     ):
-        monkeypatch.setattr(time, name, _forbidden("El reloj real"))
+        monkeypatch.setattr(time, name, _forbidden("El reloj real"), raising=False)
     monkeypatch.setattr(datetime, "datetime", _GuardedDatetime)
     monkeypatch.setattr(datetime, "date", _GuardedDate)
 
@@ -105,18 +115,20 @@ def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.setattr(random, name, _forbidden("El azar del módulo random"))
     monkeypatch.setattr(random, "Random", _seeded(random.Random, "random.Random"))
     monkeypatch.setattr(random, "SystemRandom", _forbidden("El azar del sistema"))
+    monkeypatch.setattr(secrets, "SystemRandom", _forbidden("El azar del sistema"))
     for name in ("token_bytes", "token_hex", "token_urlsafe", "randbelow", "randbits", "choice"):
         monkeypatch.setattr(secrets, name, _forbidden("El azar de secrets"))
     monkeypatch.setattr(os, "urandom", _forbidden("El azar del sistema"))
-    monkeypatch.setattr(os, "getrandom", _forbidden("El azar del sistema"))
+    monkeypatch.setattr(os, "getrandom", _forbidden("El azar del sistema"), raising=False)
     for name in ("uuid1", "uuid4", "uuid6", "uuid7", "uuid8"):
         monkeypatch.setattr(uuid, name, _forbidden(f"El azar de {name}"))
 
     # Todas las funciones del generador global de NumPy, y los generadores nuevos sin semilla.
     legacy = np.random.mtrand._rand
-    for name in dir(np.random):
-        if getattr(getattr(np.random, name), "__self__", None) is legacy:
-            monkeypatch.setattr(np.random, name, _forbidden("El azar global de NumPy"))
+    for module in (np.random, np.random.mtrand):
+        for name in dir(module):
+            if getattr(getattr(module, name), "__self__", None) is legacy:
+                monkeypatch.setattr(module, name, _forbidden("El azar global de NumPy"))
     for name in _NUMPY_SEEDED:
         factory = getattr(np.random, name)
         monkeypatch.setattr(np.random, name, _seeded(factory, f"numpy.random.{name}"))

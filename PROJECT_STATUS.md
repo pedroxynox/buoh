@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 145
-updated_at_utc: "2026-12-01T15:45:00.000Z"
+updated_at_utc: "2026-12-01T16:05:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -52,6 +52,7 @@ Quedan abiertos de las entregas hechas:
 - el conjunto de datasets de una búsqueda, que crece con las cotizaciones y los horarios y pasaría de los 10 000 en unos 3 años: otra versión tendrá que acotarlo (PR 3b de ADR-0023; contratos de dominio, «Mensajes de la API»);
 - sustituir una publicación mal escrita: un dataset de `lotes_cotizaciones` o `lotes_horarios` que vuelve a fallar su verificación después de un commit que arregla su causa detiene los registros de búsquedas del motor (precisión del PR #170 de [ADR-0020](docs/arquitectura/adr/0020-datasets-vivos.md) §8; contratos de dominio, «Mensajes de la API»);
 - un resumen de búsqueda con más de unas 500 finalistas, que no cabe en los 64 KiB del cuerpo de las rutas del motor aunque su contrato admite 1000 (PR 3c de ADR-0023; contratos de dominio, «Mensajes de la API»);
+- la validación de `research/python`, que comprueba la forma de los contratos con su JSON Schema, sin `format: uri` ni las reglas entre campos de `StrategyDefinition`: el PR 4 de ADR-0023 las cumple al generar las candidatas (precisión del PR 2a de ADR-0023 §14);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado

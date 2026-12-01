@@ -3,6 +3,7 @@
 Los vectores son los de `test-vectors/strategy-definition/v1`, que comprueba también TypeScript.
 """
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,37 @@ def test_los_patrones_se_leen_como_en_ecmascript() -> None:
     # Un `$` escapado o dentro de una clase sigue siendo el carácter.
     assert ecmascript_pattern(r"^a\$[$]$").search("a$$") is not None
     assert ecmascript_pattern(r"^[^\u0000-\u001F]*$").search("caf\u00e9") is not None
+
+
+def test_cada_patron_de_los_contratos_se_traduce() -> None:
+    patterns: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("pattern"), str):
+                patterns.add(node["pattern"])
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    for path in sorted(SCHEMA_DIRECTORY.glob("*.schema.json")):
+        walk(json.loads(path.read_text(encoding="utf-8")))
+    assert len(patterns) > 20
+    for pattern in patterns:
+        ecmascript_pattern(pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern", [r"^a.b$", "^[]$", "^[^]$", r"^\s$", r"^\S$", r"^\p{L}$", r"^(?<x>a)$"]
+)
+def test_lo_que_no_se_traduce_se_rechaza(pattern: str) -> None:
+    with pytest.raises(ValueError, match="no se traduce"):
+        ecmascript_pattern(pattern)
+    # Un punto dentro de una clase, o escapado, sigue valiendo.
+    assert ecmascript_pattern(r"^[a.]\.$").search("..") is not None
+    assert ecmascript_pattern(r"^[a.]\.$").search(".x") is None
 
 
 @pytest.mark.parametrize(
