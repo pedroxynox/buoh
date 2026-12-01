@@ -2000,6 +2000,8 @@ class _Encoder:
             return False
         if tick.origin not in _ORIGINS:
             return False
+        # La referencia arma el lugar de cada tick que usa: uno fuera de su tipo la hace fallar.
+        ev._place_of(tick.place, source)
         candle = event.closed_candle
         if self.interval == 0:
             if candle is not None:
@@ -2051,6 +2053,7 @@ class _Encoder:
         ):
             return False
         if candle is not None:
+            ev._place_of(candle.place, candle.start_ms)
             row[E_HAS_MINUTE] = 1
             row[E_SRC] = candle.start_ms
             row[E_MINUTE_END] = candle.end_ms
@@ -2092,7 +2095,8 @@ class _Encoder:
 
     def _quote(self, index: int, event: ev.QuoteEvent) -> bool:
         row = self.integers[index]
-        amount = event.quote.amount
+        # La referencia guarda la base y el lugar de la cotización con la posición.
+        amount, _, _ = event.quote.amount, event.quote.basis, event.quote.ref
         try:
             commission = parse_fixed(amount)
         except ValueError:

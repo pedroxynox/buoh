@@ -4,6 +4,7 @@ evaluador del PR 2c, su referencia (PR 4a de ADR-0023 §14)."""
 import copy
 import dataclasses
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -861,3 +862,50 @@ def test_un_evento_que_no_es_de_su_tipo_da_el_error_de_la_referencia() -> None:
         ev.evaluate(definition, EXECUTION, changed)
     with pytest.raises(ValueError, match="Falta la cotización"):
         loop.evaluate(definition, EXECUTION, changed)
+
+
+def _without_place(event: ev.EvaluatorEvent) -> ev.EvaluatorEvent | None:
+    missing: Any = None
+    if isinstance(event, ev.TickEvent):
+        return dataclasses.replace(event, tick=dataclasses.replace(event.tick, place=missing))
+    if isinstance(event, ev.DerivCandleEvent) and event.candle is not None:
+        return dataclasses.replace(event, candle=dataclasses.replace(event.candle, place=missing))
+    return None
+
+
+def _outcome(
+    definition: dict[str, Any],
+    execution: ev.EvaluatorExecution,
+    events: list[ev.EvaluatorEvent],
+    compiled: bool,
+) -> object:
+    """Las decisiones de cada evento, o el tipo y el mensaje del error."""
+    try:
+        if compiled:
+            return loop.evaluate(definition, execution, events).decisions
+        return tuple(step.decisions for step in ev.evaluate(definition, execution, events))
+    except (AttributeError, TypeError, ValueError) as error:
+        return (type(error).__name__, str(error))
+
+
+def test_un_lugar_o_una_cotizacion_fuera_de_su_tipo_dan_el_error_de_la_referencia() -> None:
+    """La referencia arma el lugar de cada dato que usa y guarda la base y el lugar de cada
+    cotización: con uno fuera de su tipo, el bucle da lo mismo que ella, en cada dato de cada
+    vector."""
+    for vector in CASES:
+        definition = vector["definition"]
+        execution = execution_of(vector)
+        events = [to_event(definition, raw) for raw in vector["events"]]
+        for index, event in enumerate(events):
+            odd: Any = _without_place(event)
+            if odd is None and isinstance(event, ev.QuoteEvent):
+                quote: Any = SimpleNamespace(amount=event.quote.amount)
+                odd = dataclasses.replace(event, quote=quote)
+            if odd is None:
+                continue
+            changed = [*events[:index], odd, *events[index + 1 :]]
+            assert (vector["name"], index, _outcome(definition, execution, changed, True)) == (
+                vector["name"],
+                index,
+                _outcome(definition, execution, changed, False),
+            )
