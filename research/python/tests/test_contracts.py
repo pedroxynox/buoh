@@ -126,7 +126,7 @@ def test_cada_patron_de_los_contratos_se_traduce() -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern", [r"^a.b$", "^[]$", "^[^]$", r"^\s$", r"^\S$", r"^\p{L}$", r"^(?<x>a)$"]
+    "pattern", [r"^a.b$", "^[]$", "^[^]$", r"^\s$", r"^\S$", r"^\p{L}$", r"^\P{L}$", r"^(?<x>a)$"]
 )
 def test_lo_que_no_se_traduce_se_rechaza(pattern: str) -> None:
     with pytest.raises(ValueError, match="no se traduce"):

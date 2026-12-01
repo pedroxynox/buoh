@@ -79,8 +79,8 @@ class _SeededRandomState(np.random.RandomState):
 
 @pytest.fixture(autouse=True)
 def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
-    # `raising=False`: algunas solo existen en Linux, como `sendmsg`, `os.getrandom` o
-    # `time.clock_gettime`; CI y el VPS son Linux.
+    # `raising=False`: algunas no existen en todos los sistemas, como `sendmsg`, `os.getrandom` o
+    # `time.clock_gettime` en Windows. CI y el VPS son Linux.
     for name in ("connect", "connect_ex", "sendto", "sendmsg", "bind"):
         monkeypatch.setattr(socket.socket, name, _forbidden("La red"), raising=False)
     for name in (
@@ -133,3 +133,6 @@ def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
         factory = getattr(np.random, name)
         monkeypatch.setattr(np.random, name, _seeded(factory, f"numpy.random.{name}"))
     monkeypatch.setattr(np.random, "RandomState", _SeededRandomState)
+    monkeypatch.setattr(np.random.mtrand, "RandomState", _SeededRandomState)
+    seed_sequence = _seeded(np.random.bit_generator.SeedSequence, "numpy SeedSequence")
+    monkeypatch.setattr(np.random.bit_generator, "SeedSequence", seed_sequence)

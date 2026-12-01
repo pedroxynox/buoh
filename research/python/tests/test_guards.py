@@ -47,6 +47,8 @@ FORBIDDEN: list[Callable[[], object]] = [
     lambda: np.random.RandomState(),
     lambda: np.random.PCG64(),
     lambda: np.random.SeedSequence(),
+    lambda: np.random.mtrand.RandomState(),
+    lambda: np.random.bit_generator.SeedSequence(),
 ]
 
 
