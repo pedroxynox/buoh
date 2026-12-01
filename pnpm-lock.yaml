@@ -237,6 +237,15 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
 
+  apps/backtest:
+    dependencies:
+      '@buoh/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@buoh/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+
   apps/desktop:
     devDependencies:
       '@buoh/web':
