@@ -258,7 +258,7 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    - `research:python` instala primero con la orden del VPS (§2), que falla si tiene que construir un paquete.
 
    (Precisión del PR 2b.) La cota de §3 está en `research/python/buoh_research/position_kernels.py`: con la apuesta de 10 USD, cualquier multiplicador de `StrategyDefinition` y un precio de hasta el doble del de entrada, el error del binario64 en el resultado de un multiplicador no pasa de unos 1,8·10^−10 USD, más de tres órdenes por debajo del margen. Precisa también, sin cambiar ninguna decisión:
-   - cada cálculo en binario64 suma su cota en cada paso, y si pasa de la mitad del margen, decide el punto fijo, también con un precio que no es un binario64 normal y finito;
+   - cada cálculo en binario64 suma su cota en cada paso, y si pasa de la mitad del margen, decide el punto fijo, también, en un multiplicador, con un precio que no es un binario64 normal y finito;
    - el margen del medio centavo vale para cada resultado en centavos, también el del multiplicador abierto que suma la curva de la caída. La caída máxima se compara en centavos enteros, exactos, y no necesita margen;
    - un sube/baja cuyos precios de salida y de entrada dan el mismo binario64 se decide con los decimales;
    - un resultado abierto que no cabe en centavos enteros seguros falla ya al abrir la posición o en su paso; en TypeScript falla al pedir ese resultado para la curva.

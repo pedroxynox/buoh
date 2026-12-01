@@ -101,7 +101,7 @@ class _Amount:
 def _amount(value: str) -> _Amount:
     fixed = parse_fixed(value)
     # `float` redondea al más cercano, como `Number()`; un valor enorme da un infinito, que los
-    # núcleos no deciden.
+    # núcleos de un multiplicador no deciden.
     return _Amount(fixed=fixed, binary64=float(value))
 
 

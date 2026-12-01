@@ -249,8 +249,8 @@ class TestElMargen:
         assert step[0] == kernels.UNDECIDED
 
     def test_una_entrada_que_da_un_infinito_la_decide_el_punto_fijo(self) -> None:
-        # Un decimal de 309 cifras da un infinito en binario64; con un precio finito, el resultado
-        # y su cota saldrían finitos sin la guarda.
+        # Un decimal desde unos 1,8·10^308 da un infinito en binario64; con un precio finito, el
+        # resultado y su cota saldrían finitos sin la guarda.
         entry, price = float("2" + "0" * 308), 1e308
         assert entry == math.inf
         assert kernels.multiplier_pnl(True, 10.0, 1.0, 1.0, entry, price)[1] == math.inf

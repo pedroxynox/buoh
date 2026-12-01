@@ -24,9 +24,9 @@ multiplicador más alto que admite `StrategyDefinition` (10 000) y un precio de 
 de entrada, la cota no pasa de unos 1,8·10^−10 USD, más de tres órdenes por debajo del margen; con
 los multiplicadores de los mercados de hoy, de 500 como mucho, de unos 9·10^−12. Las pruebas lo
 miden con entradas al azar.
-Fuera del margen, el binario64 y el punto fijo deciden igual. Un precio o una entrada por debajo
-del menor binario64 normal (unos 2,2·10^−308), donde el error relativo deja de valer `u`, no se
-decide aquí, ni uno que no es finito.
+Fuera del margen, el binario64 y el punto fijo deciden igual. En un multiplicador, un precio o una
+entrada por debajo del menor binario64 normal (unos 2,2·10^−308), donde el error relativo deja de
+valer `u`, no se decide aquí, ni uno que no es finito.
 
 Un sube/baja compara el precio de salida con el de entrada. Pasar a binario64 conserva el orden
 (redondear al más cercano es monótono), así que dos binario64 distintos deciden como sus decimales,
