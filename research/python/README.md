@@ -2,7 +2,7 @@
 
 El motor de investigación de buoh ([ADR-0023](../../docs/arquitectura/adr/0023-motor-de-investigacion.md)). Busca estrategias de reglas y nunca opera: nada de lo que calcula es evidencia hasta que lo repite `packages/strategy-sdk`.
 
-Hoy trae la validación con el JSON Schema de `packages/contracts`, el JCS y la biblioteca de indicadores 1.0.0 con Numba, con los vectores de `test-vectors/` (PR 2a de ADR-0023 §14).
+Hoy trae la validación con el JSON Schema de `packages/contracts`, el JCS, la biblioteca de indicadores 1.0.0 con Numba y los importes y la posición, en binario64 con Numba y en punto fijo cerca de un umbral, con los vectores de `test-vectors/` (PR 2a y 2b de ADR-0023 §14).
 
 Con uv, en la versión de `required-version` de `pyproject.toml`, desde este directorio:
 
