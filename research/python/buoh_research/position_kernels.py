@@ -26,7 +26,7 @@ los multiplicadores de los mercados de hoy, de 500 como mucho, de unos 9·10^−
 miden con entradas al azar.
 Fuera del margen, el binario64 y el punto fijo deciden igual. Un precio o una entrada por debajo
 del menor binario64 normal (unos 2,2·10^−308), donde el error relativo deja de valer `u`, no se
-decide aquí.
+decide aquí, ni uno que no es finito.
 
 Un sube/baja compara el precio de salida con el de entrada. Pasar a binario64 conserva el orden
 (redondear al más cercano es monótono), así que dos binario64 distintos deciden como sus decimales,
@@ -57,7 +57,7 @@ _CENTS_MARGIN: Final = 1e-4
 
 _U: Final = 2.0**-53
 _MIN_NORMAL: Final = 2.2250738585072014e-308
-_TWO_52: Final = 2.0**52
+_MAX_FINITE: Final = 1.7976931348623157e308
 _MAX_SAFE: Final = float(MAX_SAFE_INTEGER)
 
 _ONE: Final = 10**18
@@ -71,7 +71,7 @@ def multiplier_pnl(
 
     `apuesta·multiplicador·(x / x_entrada − 1)` en `MULTUP`, con el signo contrario en
     `MULTDOWN`, menos la comisión, en el orden de `packages/strategy-sdk`. La cota es infinita si
-    un precio no es un binario64 normal.
+    un precio no es un binario64 normal y finito: un decimal enorme da un infinito.
     """
     ratio = price / entry
     move = ratio - 1.0 if up else 1.0 - ratio
@@ -79,7 +79,7 @@ def multiplier_pnl(
     exposure = stake * multiplier
     bound = 4.0 * _U * (exposure * (ratio + abs(move)) + abs(commission) + abs(pnl))
     bound = bound + exposure * 1e-18
-    if not (entry >= _MIN_NORMAL and price >= _MIN_NORMAL):
+    if not (_MIN_NORMAL <= entry <= _MAX_FINITE and _MIN_NORMAL <= price <= _MAX_FINITE):
         bound = math.inf
     return pnl, bound
 
@@ -103,11 +103,12 @@ def to_cents(value: float, bound: float) -> tuple[bool, int]:
     """El valor en centavos, redondeado al más cercano, si se decide aquí.
 
     No se decide a menos de `MARGIN_USD` de un medio centavo, donde decide el redondeo al par, ni
-    si el error pasa de la mitad del margen o el valor no cabe en centavos enteros seguros.
+    si el error pasa de la mitad del margen. Eso ya deja fuera un valor de más de unos 2·10^11
+    centavos, así que cada centavo que sale cabe en un entero seguro.
     """
     scaled = value * 100.0
     error = 100.0 * bound + 2.0 * _U * abs(scaled)
-    if not (error <= _CENTS_MARGIN / 2.0 and abs(scaled) < _TWO_52):
+    if not error <= _CENTS_MARGIN / 2.0:
         return False, 0
     low = math.floor(scaled)
     fraction = scaled - low

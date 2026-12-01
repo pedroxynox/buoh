@@ -235,7 +235,7 @@ class TestElMargen:
         if decided:
             assert cents == exact
 
-    def test_un_valor_que_no_cabe_en_centavos_seguros_no_se_decide(self) -> None:
+    def test_un_valor_enorme_no_se_decide_porque_su_error_pasa_del_margen(self) -> None:
         assert kernels.to_cents(2.0**51, 0.0) == (False, 0)
         assert kernels.to_cents(math.nan, 0.0) == (False, 0)
 
@@ -247,6 +247,18 @@ class TestElMargen:
             True, 10.0, 100.0, 0.36, math.nan, math.nan, 1000.0, math.inf, kernels.OPEN
         )
         assert step[0] == kernels.UNDECIDED
+
+    def test_una_entrada_que_da_un_infinito_la_decide_el_punto_fijo(self) -> None:
+        # Un decimal de 309 cifras da un infinito en binario64; con un precio finito, el resultado
+        # y su cota saldrían finitos sin la guarda.
+        entry, price = float("2" + "0" * 308), 1e308
+        assert entry == math.inf
+        assert kernels.multiplier_pnl(True, 10.0, 1.0, 1.0, entry, price)[1] == math.inf
+        for up in (True, False):
+            step = kernels.tick_multiplier_step(
+                up, 10.0, 1.0, 1.0, math.nan, math.nan, entry, price, kernels.OPEN
+            )
+            assert step[0] == kernels.UNDECIDED
 
     def test_dos_decimales_con_el_mismo_binario64_los_decide_el_punto_fijo(self) -> None:
         entry, exit_ = "1", "1.00000000000000001"

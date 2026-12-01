@@ -14,7 +14,8 @@ el anterior, y el cierre si lo hubo. El evaluador (PR 2c de ADR-0023) decide cu�
 vender por reglas y qué hacer con un hueco, el mercado cerrado o el fin de la ventana.
 
 A diferencia de TypeScript, el estado guarda el resultado abierto ya en centavos, así que un
-resultado abierto que no cabe en centavos enteros seguros falla en el paso, y no al pedir su marca.
+resultado abierto que no cabe en centavos enteros seguros falla al abrir o en el paso, y no al
+pedir su marca.
 """
 
 import dataclasses
@@ -284,7 +285,7 @@ class CandleCallPutState:
 
 
 type PositionState = (
-    TickMultiplierState | TickCallPutState | CandleMultiplierState | (CandleCallPutState)
+    TickMultiplierState | TickCallPutState | CandleMultiplierState | CandleCallPutState
 )
 
 
@@ -592,7 +593,7 @@ def liquidate_tick_position(state: PositionState, window_close_ms: int) -> Posit
     else:
         price, time_ms = state.last_at_or_before_expiry
         cause: PositionCloseCause = (
-            "expiry" if state.expiry_ms <= window_close_ms else ("window_close")
+            "expiry" if state.expiry_ms <= window_close_ms else "window_close"
         )
         closed = _settle(state, price, time_ms, cause)
     return PositionStep(close=closed, state=dataclasses.replace(state, closed=closed))
@@ -791,7 +792,7 @@ def liquidate_candle_position(state: PositionState, window_close_ms: int) -> Pos
         )
     else:
         cause: PositionCloseCause = (
-            "expiry" if state.expiry_ms <= window_close_ms else ("window_close")
+            "expiry" if state.expiry_ms <= window_close_ms else "window_close"
         )
         closed = _settle(state, price, end_ms, cause)
     return PositionStep(close=closed, state=dataclasses.replace(state, closed=closed))

@@ -258,10 +258,10 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    - `research:python` instala primero con la orden del VPS (§2), que falla si tiene que construir un paquete.
 
    (Precisión del PR 2b.) La cota de §3 está en `research/python/buoh_research/position_kernels.py`: con la apuesta de 10 USD, cualquier multiplicador de `StrategyDefinition` y un precio de hasta el doble del de entrada, el error del binario64 en el resultado de un multiplicador no pasa de unos 1,8·10^−10 USD, más de tres órdenes por debajo del margen. Precisa también, sin cambiar ninguna decisión:
-   - cada cálculo en binario64 suma su cota en cada paso, y si pasa de la mitad del margen, decide el punto fijo, también con un precio que no es un binario64 normal;
+   - cada cálculo en binario64 suma su cota en cada paso, y si pasa de la mitad del margen, decide el punto fijo, también con un precio que no es un binario64 normal y finito;
    - el margen del medio centavo vale para cada resultado en centavos, también el del multiplicador abierto que suma la curva de la caída. La caída máxima se compara en centavos enteros, exactos, y no necesita margen;
    - un sube/baja cuyos precios de salida y de entrada dan el mismo binario64 se decide con los decimales;
-   - un resultado abierto que no cabe en centavos enteros seguros falla ya en el paso de la posición; en TypeScript falla al pedir ese resultado para la curva.
+   - un resultado abierto que no cabe en centavos enteros seguros falla ya al abrir la posición o en su paso; en TypeScript falla al pedir ese resultado para la curva.
 3. **La API del motor**, después del PR 2 de ADR-0022, que trae `StrategyDefinition`: los contratos de §5, §6 y §10 en `packages/contracts`, salvo el de la congelación, que llega con F2.8 (§6), con su JSON Schema y su semántica en los contratos de dominio; la migración de sus tablas; `cuenta motor crear` y `cuenta motor revocar`; las rutas con su dirección, sus límites y sus comprobaciones; la auditoría; y el OpenAPI. En producción no hace nada mientras no exista `BUOH_API_MOTOR_IPS`.
 
    (Precisión de [ADR-0025](0025-protocolo-estadistico.md) §3.) Trae en sus contratos, ya en la versión 1.0.0, `validation_finalists` por serie en `ResearchSearchSpec`, y los estadísticos suficientes por serie y la PBO en `ResearchSearchSummary`, para que toda búsqueda de producción cuente en su familia desde el principio.

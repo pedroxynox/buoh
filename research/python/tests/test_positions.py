@@ -438,6 +438,23 @@ class TestLaPosicionRechazaLoQueNoPuedePasar:
             initial_drawdown_state(float("nan"))  # type: ignore[arg-type]
 
 
+def test_una_entrada_enorme_la_decide_el_punto_fijo() -> None:
+    # La entrada da un infinito en binario64. En punto fijo, 10·1·(10^308 / (2·10^308) − 1) − 1 =
+    # −6 USD en MULTUP, y 4 en MULTDOWN, sin cierre.
+    for kind, cents in (("MULTUP", -600), ("MULTDOWN", 400)):
+        opened = open_tick_position(
+            contract=_multiplier(contract_type=kind, multiplier=1, max_duration_ms=3_600_000),
+            costs={"commission": "1"},
+            entry=PositionTick("2" + "0" * 308, 2000, False),
+            latency_ms=1000,
+            purchase_ms=1000,
+            stake="10",
+        )
+        step = _step(opened.state, "1" + "0" * 308, 3000)
+        assert step.close is None
+        assert position_mark_cents(step.state) == cents
+
+
 class TestLaLiquidacionYLaFaltaDelMotor:
     """Lo que los vectores de la posición no recorren y sí el evaluador (ADR-0024 §3 y precisión
     de ADR-0026 §5 en ADR-0022 §8), con los resultados calculados a mano desde la ADR."""
