@@ -3100,5 +3100,166 @@
       []
     ],
     "until_ms": 1767571203000
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571201000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571203000
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del anfitrión.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-anfitrion",
+      "strategy_schema_version": "1.0.0"
+    },
+    "expected": [
+      {
+        "basis": "offer",
+        "instant_ms": 1767571200200,
+        "kind": "offer",
+        "offered": false
+      },
+      {
+        "date": "2026-01-05",
+        "instant_ms": 1767571200200,
+        "intervals": [
+          [
+            1767571200000,
+            1767657600000
+          ]
+        ],
+        "kind": "schedule"
+      },
+      {
+        "amount": "0.36",
+        "basis": "quote",
+        "instant_ms": 1767571201000,
+        "kind": "quote",
+        "received_ms": 1767571200200,
+        "ref": "q"
+      },
+      {
+        "instant_ms": 1767571201500,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "instant_ms": 1767571202000,
+        "kind": "window_open",
+        "window_to_ms": 1767571203000
+      },
+      {
+        "instant_ms": 1767571203000,
+        "kind": "window_close"
+      }
+    ],
+    "name": "principio_con_una_cotizacion",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571201500,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767657600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "q",
+          "kind": "quote",
+          "received_ms": 1767571200200,
+          "stake": "10"
+        }
+      ]
+    ],
+    "until_ms": 1767571203000
   }
 ]

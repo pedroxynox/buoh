@@ -157,6 +157,9 @@ export type HostInput =
 export interface HostItem {
   readonly input: HostInput;
   readonly instantMs: number;
+}
+
+interface Head extends HostItem {
   readonly rank: number;
 }
 
@@ -228,9 +231,9 @@ function rankOf(input: HostInput): number {
  */
 export function* mergeHostInputs(sources: readonly Iterable<HostInput>[]): Generator<HostItem> {
   const iterators = sources.map((source) => source[Symbol.iterator]());
-  const heads: (HostItem | null)[] = [];
+  const heads: (Head | null)[] = [];
   const lastInstants: (number | null)[] = sources.map(() => null);
-  const advance = (index: number): HostItem | null => {
+  const advance = (index: number): Head | null => {
     const iterator = iterators[index];
     const next = iterator?.next();
     if (next === undefined || next.done === true) {
@@ -266,7 +269,7 @@ export function* mergeHostInputs(sources: readonly Iterable<HostInput>[]): Gener
     if (chosen === null || chosen === undefined) {
       return;
     }
-    yield chosen;
+    yield { input: chosen.input, instantMs: chosen.instantMs };
     heads[best] = advance(best);
   }
 }
@@ -689,6 +692,8 @@ function offerNow(
 }
 
 function emitOffer(definition: StrategyDefinition, draft: Draft, instantMs: number): void {
+  // Con el primer evento, el contrato va antes que el horario, también si lo cambia un registro.
+  start(definition, draft, instantMs);
   const offer = offerNow(definition, draft.state);
   const last = draft.state.lastOffer;
   if (last !== null && last.offered === offer.offered && last.basis === offer.basis) {
@@ -1141,7 +1146,9 @@ function checkState(definition: StrategyDefinition, state: HostState): void {
 }
 
 /**
- * Aplica un registro de `mergeHostInputs`: pasa antes lo que ocurre sin registros hasta su instante
+ * Aplica un registro, en el orden de `mergeHostInputs` en un backtest o con el instante de ADR-0026 §3
+ * en `shadow`. Uno con un instante anterior al último lleva el del último (ADR-0024 §3). Pasa antes
+ * lo que ocurre sin registros hasta su instante
  * (la ventana, los horarios desde las 00:00, el principio de los indicadores, un agregado sin su
  * último minuto y el paso del tiempo en cada plazo) y después lo que el registro da al evaluador.
  */
@@ -1152,23 +1159,23 @@ export function hostStep(
 ): HostStep {
   checkState(definition, state);
   checkTime(item.instantMs, 'El instante');
-  // En un backtest, `mergeHostInputs` da también el orden con el mismo instante; en `shadow`, un
-  // registro lleva el mayor entre su hora y el instante del último aplicado (ADR-0026 §3).
-  if (state.lastInstantMs !== null && item.instantMs < state.lastInstantMs) {
-    throw new RangeError('Los registros llegan en el orden de su instante.');
-  }
+  // El reloj de la serie nunca retrocede. En un backtest, `mergeHostInputs` da también el orden con
+  // el mismo instante; en `shadow`, el lugar de un registro en ese orden puede ir antes que el del
+  // último aplicado.
+  const instantMs = Math.max(item.instantMs, state.lastInstantMs ?? 0);
+  const rank = rankOf(item.input);
   const draft: Draft = {
     decisions: [],
     events: [],
-    state: { ...state, lastInstantMs: item.instantMs },
+    state: { ...state, lastInstantMs: instantMs },
   };
   if (state.windowClosed) {
     return { decisions: [], events: [], state: draft.state };
   }
-  runSyntheticBefore(definition, draft, item.instantMs, item.rank, item.input);
+  runSyntheticBefore(definition, draft, instantMs, rank, item.input);
   if (!draft.state.windowClosed) {
-    draft.state = pruneSchedules(draft.state, item.instantMs);
-    onRecord(definition, draft, item.input, item.instantMs);
+    draft.state = pruneSchedules(draft.state, instantMs);
+    onRecord(definition, draft, item.input, instantMs);
   }
   return { decisions: draft.decisions, events: draft.events, state: draft.state };
 }

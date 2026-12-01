@@ -419,28 +419,35 @@ describe('el anfitrión', () => {
         ],
       ]),
     ];
-    expect(merged.map((item) => [item.input.kind, item.instantMs, item.rank])).toEqual([
-      ['quote', 1500, 5],
-      ['session', 2000, 1],
-      ['view_tick', 2000, 4],
-      ['view_tick', 2000, 4],
+    expect(merged.map((item) => [item.input.kind, item.instantMs])).toEqual([
+      ['quote', 1500],
+      ['session', 2000],
+      ['view_tick', 2000],
+      ['view_tick', 2000],
     ]);
   });
 
-  it('rechaza un registro fuera del orden de mergeHostInputs', () => {
-    const all = items(vector);
-    const first = all[0];
-    const later = all.at(-1);
-    if (first === undefined || later === undefined || !(later.instantMs > first.instantMs)) {
+  it('un registro con un instante anterior al último lleva el del último (ADR-0024 §3)', () => {
+    const later = items(vector).at(-1);
+    if (later === undefined) {
       throw new Error('Faltan registros.');
     }
     const state = hostStep(definition, prepare(vector), later).state;
-    expect(() => hostStep(definition, state, first)).toThrow(RangeError);
-    // También uno que no pasa ningún evento al evaluador.
-    const gap = toInput(definition, { from_ms: 0, kind: 'unrecorded', to_ms: first.instantMs });
-    expect(() =>
-      hostStep(definition, state, { input: gap, instantMs: first.instantMs, rank: 4 }),
-    ).toThrow(RangeError);
+    const early = toInput(definition, {
+      after_unrecorded: false,
+      id: 'early',
+      instant_ms: later.instantMs - 6000,
+      kind: 'view_tick',
+      log: 2,
+      origin: 'stream',
+      price: '107',
+      profile: 'declared',
+      source_time_ms: later.instantMs + 500,
+    });
+    const step = hostStep(definition, state, { input: early, instantMs: later.instantMs - 6000 });
+    expect(step.events.map((event) => [event.kind, event.instantMs])).toEqual([
+      ['tick', later.instantMs],
+    ]);
   });
 
   it('en shadow, tras el plazo que da el reloj del motor, admite registros con su instante', () => {
@@ -457,12 +464,13 @@ describe('el anfitrión', () => {
     expect(advanced.events.map((event) => [event.kind, event.instantMs])).toEqual([
       ['time', t0 + 7001],
     ]);
-    // ADR-0026 §3: un tick ya recibido que se ve después del plazo, y un registro de los lotes con
-    // el instante del último evento aplicado, aunque su lugar en el orden de §3 vaya antes.
+    // ADR-0026 §3: un tick ya recibido que se ve después del plazo lleva el instante del plazo, y un
+    // registro de los lotes, el del último evento aplicado, aunque su lugar en el orden de §3 vaya
+    // antes.
     const tick = toInput(shadow.definition, {
       after_unrecorded: false,
       id: 'late',
-      instant_ms: t0 + 7001,
+      instant_ms: t0 + 6950,
       kind: 'view_tick',
       log: 1,
       origin: 'stream',
@@ -472,8 +480,7 @@ describe('el anfitrión', () => {
     });
     const afterTick = hostStep(shadow.definition, advanced.state, {
       input: tick,
-      instantMs: t0 + 7001,
-      rank: 4,
+      instantMs: t0 + 6950,
     });
     expect(afterTick.events.map((event) => [event.kind, event.instantMs])).toEqual([
       ['tick', t0 + 7001],
@@ -488,7 +495,6 @@ describe('el anfitrión', () => {
       hostStep(shadow.definition, afterTick.state, {
         input: record,
         instantMs: t0 + 7001,
-        rank: 1,
       }),
     ).not.toThrow();
     expect(() => advanceHost(shadow.definition, afterTick.state, t0 + 7000)).toThrow(RangeError);
