@@ -131,6 +131,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'packages/strategy-sdk/src/indicators.ts',
       'docs/arquitectura/adr/0022-modelo-de-estrategia.md',
     ],
+    ['packages/strategy-sdk/src/host.ts', 'docs/arquitectura/adr/0024-semantica-del-backtest.md'],
     ['infra/compose.yaml', 'docs/arquitectura/adr/0004-pipeline-y-reproduccion-de-datos-fase-1.md'],
     ['render.yaml', 'docs/operacion/despliegue-en-render.md'],
     ['render.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],

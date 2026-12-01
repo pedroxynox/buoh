@@ -56,9 +56,12 @@
     },
     {
       "id": "strategy-sdk",
-      "description": "El modelo de estrategia, sus indicadores y su evaluador deben seguir su ADR.",
+      "description": "El modelo de estrategia, sus indicadores, su evaluador y su anfitrión deben seguir sus ADR.",
       "includes": ["packages/strategy-sdk/**"],
-      "requires_any": ["docs/arquitectura/adr/0022-modelo-de-estrategia.md"]
+      "requires_any": [
+        "docs/arquitectura/adr/0022-modelo-de-estrategia.md",
+        "docs/arquitectura/adr/0024-semantica-del-backtest.md"
+      ]
     },
     {
       "id": "infrastructure",

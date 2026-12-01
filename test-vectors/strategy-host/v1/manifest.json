@@ -1,0 +1,14 @@
+{
+  "files": [
+    {
+      "bytes": 81677,
+      "path": "host.json",
+      "sha256": "bcbb3d3e6006e1925b33f5c4488b696fecce5e93e5bd6cc2786f431c6fa65f15"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "strategy_evaluator_version": "strategy-evaluator-1.0.0",
+  "strategy_host_version": "strategy-host-1.0.0",
+  "strategy_schema_version": "1.0.0",
+  "vector_id": "strategy-host-v1"
+}
