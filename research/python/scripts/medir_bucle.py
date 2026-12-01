@@ -1,7 +1,7 @@
 """Mide en local cuántas candidatas evalúa por hora el bucle compilado (PR 4a de ADR-0023 §14).
 
 No es el criterio de ADR-0023 §11, que mide el PR 7 en el VPS con la búsqueda entera: mide solo
-el bucle, con un día sintético de ticks, sin datos de Deriv, sobre velas de buoh de 1 minuto. Las
+el bucle, con días sintéticos de ticks, sin datos de Deriv, sobre velas de buoh de 1 minuto. Las
 candidatas comparten la serie, como en la búsqueda, y cada una calcula sus indicadores y sus reglas
 y recorre todos los eventos. Compara también con el evaluador del PR 2c, su referencia.
 
@@ -186,11 +186,16 @@ def main() -> None:
         raise SystemExit("La serie no se compila.")
     points = _series(events, definitions[0])
 
+    fallbacks = 0
+
     def candidate(definition: Mapping[str, Any]) -> tuple[int, int]:
+        nonlocal fallbacks
         indicators = [compute_indicator(item, points) for item in definition["indicators"]]
         rules = compute_rules(definition, indicators, points.instant_ms)
         rows = loop.run_candidate(series, definition, rules)
         if rows is None:
+            # La decidiría la referencia: la medición no vale si pasa.
+            fallbacks += 1
             return 0, 0
         settled = rows[rows[:, loop.O_KIND] == loop.D_SETTLE]
         return len(rows), len(settled)
@@ -220,6 +225,7 @@ def main() -> None:
                 "reference_s_per_candidate": round(reference_seconds, 3),
                 "decisions": decisions,
                 "positions": positions,
+                "fallbacks": fallbacks,
             },
             indent=2,
         )

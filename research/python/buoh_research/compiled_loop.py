@@ -10,11 +10,13 @@ referencia, pero recorre los eventos de una ventana con Numba. Se divide en dos 
 - **La candidata** (`run_candidate`): las señales, la posición, la caída máxima y las decisiones,
   con las reglas ya calculadas (`buoh_research.rules`).
 
-Cuando la referencia decidiría con algo que este bucle no calcula, la candidata vuelve a la
-referencia (`evaluate` lo hace sola): cerca de un umbral o de un medio centavo, donde decide el
-punto fijo, que no cabe en Numba (ADR-0023 §3); con una apuesta o un multiplicador que no caben en
-los núcleos de binario64; o con un dato que la referencia rechazaría. Una serie con un evento que la
-referencia rechaza no se compila (`compile_series` da `None`), y la referencia da su error.
+Cerca de un umbral o de un medio centavo decide el punto fijo, que no cabe en Numba (ADR-0023 §3):
+el bucle para en ese evento, `run_candidate` calcula la respuesta con los gemelos exactos de
+`buoh_research.position_kernels` y el evento se repite desde su principio con ella. En lo que el
+bucle no cubre decide la referencia entera, con el mismo resultado (`evaluate` lo hace sola): un
+importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, o un dato
+que la referencia rechaza o que el anfitrión no da, como un día que no es del calendario. Una serie
+con un evento así no se compila (`compile_series` da `None`).
 
 No calcula el próximo plazo (`next_deadline`): lo usa el anfitrión para pasar el tiempo, y depende
 solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
@@ -1851,7 +1853,7 @@ def _profile_ok(market: Mapping[str, Any], profile: ev.DataProfile) -> int:
         profile.id == market["quality_profile_id"]
         and profile.sha256 == market["quality_profile_sha256"]
     )
-    return 1 if declared or profile.equivalent is True else 0
+    return 1 if declared or profile.equivalent else 0
 
 
 class _Encoder:
@@ -1961,7 +1963,8 @@ class _Encoder:
         row = self.integers[index]
         tick = event.tick
         source = tick.source_time_ms
-        if not _time_ok(source):
+        # Después del día 10^8, la referencia falla al buscar el horario de un intervalo sin datos.
+        if not _time_ok(source) or source // _DAY_MS > _MAX_DAY:
             return False
         try:
             price = decimal_to_binary64(tick.price)
@@ -2089,8 +2092,8 @@ def compile_series(
     execution: ev.EvaluatorExecution,
     events: Sequence[ev.EvaluatorEvent],
 ) -> CompiledSeries | None:
-    """La serie de una ventana para el grupo de `definition`, o `None` si la referencia
-    rechazaría alguno de sus eventos: entonces decide la referencia, que da su error."""
+    """La serie de una ventana para el grupo de `definition`, o `None` si alguno de sus eventos
+    no se compila: entonces decide la referencia, con el mismo resultado o el mismo error."""
     ev._check_definition(definition)
     ev._check_execution(execution)
     encoder = _Encoder(definition, execution, events)

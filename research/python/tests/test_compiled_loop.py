@@ -697,3 +697,61 @@ def test_el_bucle_no_usa_fastmath() -> None:
         options = function.targetoptions
         assert options.get("fastmath", False) is False, function
         assert options.get("parallel", False) is False, function
+
+
+def test_una_hora_de_la_fuente_despues_del_dia_10_8_la_decide_la_referencia() -> None:
+    """Con una posición abierta, un intervalo sin datos hasta después del último día de `Date`
+    hace fallar a la referencia al buscar su horario: el bucle no compila esa serie y da el mismo
+    error (precisión del PR 2c en ADR-0023 §14)."""
+    definition, tick, events = _ticks_case(
+        {"contract_type": "CALL", "duration": {"duration": 5, "duration_unit": "t"}}
+    )
+    source = 99_999_000 * DAY
+    far = 100_000_001 * DAY
+    t = START + 1000
+    events = [
+        _open_day(START),
+        *events,
+        ev.WindowOpenEvent(START, START + 60_000),
+        tick(source, "999", instant=t),
+        tick(source + 1000, "1000", instant=t + 1000),
+        tick(source + 2000, "1000", instant=t + 2000),
+        tick(far, "1001", instant=t + 3000),
+        tick(far + 5000, "1002", instant=t + 4000, after=True),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    assert loop.compile_series(definition, EXECUTION, events) is None
+    with pytest.raises(ValueError, match="no cabe en una fecha"):
+        ev.evaluate(definition, EXECUTION, events)
+    with pytest.raises(ValueError, match="no cabe en una fecha"):
+        loop.evaluate(definition, EXECUTION, events)
+
+
+def test_un_perfil_equivalente_es_el_que_la_referencia_da_por_verdadero() -> None:
+    definition, tick, events = _ticks_case(
+        {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 600_000,
+            "multiplier": 100,
+            "stop_loss": None,
+            "take_profit": None,
+        }
+    )
+    equivalent: Any = 1
+    other = ev.DataProfile("deriv_options-history-v1-R_100", "ab" * 32, equivalent)
+    t = START + 1000
+    first = tick(t, "999")
+    odd = ev.TickEvent(
+        t + 1000, ev.EvaluatorTick("1000", t + 1000, "stream", first.tick.place, False), other, None
+    )
+    events = [
+        _open_day(START),
+        *events,
+        ev.WindowOpenEvent(START, START + 60_000),
+        first,
+        odd,
+        tick(t + 2000, "1000"),
+        ev.WindowCloseEvent(START + 60_000),
+    ]
+    result = _same(definition, events)
+    assert [item.decision for item in result.decisions[-3]] == ["entrar"]
