@@ -206,6 +206,10 @@ describe('el manifiesto', () => {
     ['el normalizador', { normalizer_version: '9.9.9' }],
     ['la segmentación', { segment_policy_version: '9.9.9' }],
     ['un contrato', { source_event_schema_version: '9.9.9' }],
+    ['las condiciones', { condition_event_schema_version: '9.9.9' }],
+    ['los ticks de los lotes', { market_tick_schema_version: '1.1.0' }],
+    ['las incidencias', { incident_schema_version: '9.9.9' }],
+    ['las incidencias de otras reglas', { incident_schema_version: '3.0.0' }],
   ])('rechaza una versión de %s que no conoce, sin adivinar (§7)', async (_name, change) => {
     const reader = new MemoryReader();
     const dataset = publishLive(reader, [liveLog().events], { first_segment: 0, log_number: 1 });
@@ -218,15 +222,20 @@ describe('el manifiesto', () => {
     expect(code).toBe('version_unsupported');
   });
 
-  it('rechaza un dataset de los lotes con la segmentación de la captura', async () => {
+  it.each([
+    ['la segmentación de la captura', { segment_policy_version: '1.0.0' }],
+    ['los ticks de la captura', { market_tick_schema_version: '1.0.0' }],
+    ['las ofertas', { contract_offer_schema_version: '9.9.9' }],
+    ['las cotizaciones', { contract_quote_schema_version: '9.9.9' }],
+    ['las velas', { market_candle_schema_version: '9.9.9' }],
+    ['los horarios', { trading_session_schema_version: '9.9.9' }],
+  ])('rechaza un dataset de los lotes con una versión de %s', async (_name, change) => {
     const reader = new MemoryReader();
     const dataset = publishHistory(reader, { end: 7, endSecond: 7, start: 0, ticks: [0, 2, 6] });
     const code = await codeOf(
       readDatasetManifest(
         reader,
-        resigned(reader, dataset, (core) =>
-          Object.assign(core, { segment_policy_version: '1.0.0' }),
-        ),
+        resigned(reader, dataset, (core) => Object.assign(core, change)),
       ),
     );
     expect(code).toBe('version_unsupported');
@@ -241,9 +250,9 @@ describe('una parte', () => {
   function part(
     reader: MemoryReader,
     logical: Buffer,
-    options: { records?: number; logicalSha?: string; size?: number } = {},
+    options: { records?: number; logicalSha?: string; size?: number; plain?: boolean } = {},
   ): { object: StorageObjectRef; artifact: LogicalArtifactRef } {
-    const bytes = gzipSync(logical);
+    const bytes = options.plain === true ? logical : gzipSync(logical);
     const objectSha = sha256Hex(bytes);
     reader.objects.set(`datasets/sha256/${objectSha}`, bytes);
     const logicalSha = options.logicalSha ?? sha256Hex(logical);
@@ -258,15 +267,16 @@ describe('una parte', () => {
       },
       object: {
         artifact_id: 'source_events:000000',
-        compression: 'gzip',
+        compression: options.plain === true ? 'none' : 'gzip',
         logical_content_sha256: logicalSha,
         media_type: 'application/x-ndjson',
         object_bytes_sha256: objectSha,
         role: 'source_events',
         size_bytes: options.size ?? bytes.byteLength,
         uri: `s3://synthetic/datasets/sha256/${objectSha}`,
-        writer_name: 'node:zlib',
-        writer_version: 'synthetic',
+        ...(options.plain === true
+          ? {}
+          : { writer_name: 'node:zlib', writer_version: 'synthetic' }),
       },
     };
   }
@@ -311,6 +321,27 @@ describe('una parte', () => {
       at(1),
     ).events[0] as unknown as JsonValue;
     expect(await codeFor(Buffer.from(`${canonicalJson(frame)}\n`), { records: 1 })).toBe(
+      'part_integrity_failed',
+    );
+  });
+
+  it('falla con un número sin JCS, como 1e400, con gzip o sin él', async () => {
+    const logical = Buffer.from('{"a":1e400}\n');
+    expect(await codeFor(logical)).toBe('part_integrity_failed');
+    expect(await codeFor(logical, { plain: true })).toBe('part_integrity_failed');
+  });
+
+  it('admite una línea de 64 KiB justos, sin su salto, y no una de un byte más', async () => {
+    const frame = (filler: number) =>
+      canonicalJson(
+        new Log().raw(A, `{"msg_type":"ping","x":"${'a'.repeat(filler)}"}`, at(1))
+          .events[0] as unknown as JsonValue,
+      );
+    const base = Buffer.byteLength(frame(0));
+    const lineOf = (length: number) => Buffer.from(`${frame(length - base)}\n`);
+    expect(lineOf(PART_MAX_LINE_BYTES).byteLength).toBe(PART_MAX_LINE_BYTES + 1);
+    expect(await codeFor(lineOf(PART_MAX_LINE_BYTES), { records: 1 })).toBe('ok');
+    expect(await codeFor(lineOf(PART_MAX_LINE_BYTES + 1), { records: 1 })).toBe(
       'part_integrity_failed',
     );
   });

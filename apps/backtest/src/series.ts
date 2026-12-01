@@ -217,10 +217,10 @@ const SECOND_MS = 1000;
 
 /**
  * La historia descargada llega hasta el primer tick en vivo (ADR-0021 §4), que la API no puede
- * comprobar: el primer tick del log 1 en vivo es el del segundo siguiente a `end_epoch`, el último
- * de su perfil, y el último dataset de la historia lo cubre. Lo cubre si un `tick_gap` de su
- * símbolo termina en ese segundo o si, desde su último tick, quedan menos segundos sin ticks que su
- * umbral: así no le falta una cola publicada después, que el anfitrión no vería como un intervalo
+ * comprobar: el primer tick del log 1 en vivo es de su símbolo y del segundo siguiente a
+ * `end_epoch`, el último de su perfil, la historia no tiene ticks después y su último dataset llega
+ * a `end_epoch`. Llega si un `tick_gap` de su símbolo termina en `end_epoch` o si, desde su último
+ * tick, quedan menos segundos sin ticks que su umbral: así no le falta una cola publicada después, que el anfitrión no vería como un intervalo
  * sin datos registrados (precisión del PR 4a de ADR-0024 §12, «La historia y la captura»).
  */
 async function checkHistoryJoin(

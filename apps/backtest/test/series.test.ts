@@ -129,9 +129,9 @@ describe('la forma de la serie', () => {
   });
 
   it('falla con un dataset cuyo lugar en el log no es válido o que aparece dos veces', () => {
-    expect(layoutCode({ ...base, R_100: [live(1, 0), { ...live(1, 2), last_segment: 1 }] })).toBe(
-      'series_not_contiguous',
-    );
+    expect(
+      layoutCode({ ...base, R_100: [live(1, 0, 1), { ...live(1, 2), last_segment: 1 }] }),
+    ).toBe('series_not_contiguous');
     expect(layoutCode({ ...base, R_100: [{ ...live(1, 0), log_number: 0 }] })).toBe(
       'series_not_contiguous',
     );

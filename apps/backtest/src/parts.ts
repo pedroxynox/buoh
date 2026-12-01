@@ -8,7 +8,6 @@ import {
   contractQuoteSchema,
   dataQualityIncidentSchema,
   datasetManifestSchema,
-  INCIDENT_SCHEMA_VERSIONS,
   isBatchManifestCore,
   marketCandleSchema,
   marketTickSchema,
@@ -268,17 +267,20 @@ async function decodeLines(
 /** Una línea del NDJSON: JSON en JCS, como la escribe la publicación. */
 function canonicalValue(line: string, artifactId: string, index: number): unknown {
   let value: unknown;
+  let canonical: string;
   try {
     value = JSON.parse(line);
+    // Un número que no cabe en binario64, como 1e400, no tiene JCS.
+    canonical = canonicalJson(value as JsonValue);
   } catch (error) {
     fail(
       'part_integrity_failed',
-      'Una línea no es JSON.',
+      'Una línea no es JSON en JCS.',
       { artifact_id: artifactId, index },
       error,
     );
   }
-  if (canonicalJson(value as JsonValue) !== line) {
+  if (canonical !== line) {
     fail('part_integrity_failed', 'Una línea no está en JCS.', { artifact_id: artifactId, index });
   }
   return value;
@@ -434,11 +436,8 @@ function unsupportedVersions(manifest: DatasetManifest): string[] {
   const rules = batch
     ? batchRuleSetFor(core.quality_rule_version)
     : ruleSetFor(core.quality_rule_version);
-  if (
-    rules === null ||
-    !(INCIDENT_SCHEMA_VERSIONS as readonly string[]).includes(core.incident_schema_version) ||
-    rules.incident_schema_version !== core.incident_schema_version
-  ) {
+  // Cada conjunto de reglas emite un solo esquema de incidencias, que es uno de los conocidos.
+  if (rules?.incident_schema_version !== core.incident_schema_version) {
     mismatches.push('quality_rule_version');
   }
   if (rules !== null && rules.normalizer_version !== core.normalizer_version) {
