@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 147
-updated_at_utc: "2026-12-01T18:15:00.000Z"
+updated_at_utc: "2026-12-01T18:16:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
