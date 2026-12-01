@@ -1522,6 +1522,18 @@
           "received_ms": 1767571202000
         },
         {
+          "amount": "0.72",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "q4",
+          "kind": "quote",
+          "received_ms": 1767571203000,
+          "stake": "20"
+        },
+        {
           "amount": "0.36",
           "contract": {
             "category": "multiplier",
@@ -1532,18 +1544,6 @@
           "kind": "quote",
           "received_ms": 1767571205000,
           "stake": "10"
-        },
-        {
-          "amount": "0.72",
-          "contract": {
-            "category": "multiplier",
-            "contract_type": "MULTUP",
-            "multiplier": "100"
-          },
-          "id": "q4",
-          "kind": "quote",
-          "received_ms": 1767571205500,
-          "stake": "20"
         },
         {
           "amount": "0.72",
@@ -1698,6 +1698,18 @@
         "offered": false
       },
       {
+        "basis": "offer",
+        "instant_ms": 1767571206500,
+        "kind": "offer",
+        "offered": true
+      },
+      {
+        "basis": "offer",
+        "instant_ms": 1767571207000,
+        "kind": "offer",
+        "offered": false
+      },
+      {
         "instant_ms": 1767571208000,
         "kind": "window_close"
       }
@@ -1739,6 +1751,44 @@
             {
               "contract_category": "callput",
               "contract_type": "CALL",
+              "expiry_type": "tick",
+              "max_contract_duration": {
+                "duration": 500,
+                "duration_unit": "t"
+              },
+              "min_contract_duration": {
+                "duration": 1,
+                "duration_unit": "t"
+              }
+            }
+          ],
+          "received_ms": 1767571206000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "callput",
+              "contract_type": "CALL",
+              "expiry_type": "intraday",
+              "max_contract_duration": {
+                "duration": 1,
+                "duration_unit": "d"
+              },
+              "min_contract_duration": {
+                "duration": 1,
+                "duration_unit": "m"
+              }
+            }
+          ],
+          "received_ms": 1767571206500
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "callput",
+              "contract_type": "CALL",
               "expiry_type": "intraday",
               "max_contract_duration": {
                 "duration": 1,
@@ -1750,7 +1800,7 @@
               }
             }
           ],
-          "received_ms": 1767571206000
+          "received_ms": 1767571207000
         }
       ],
       [
@@ -1883,13 +1933,13 @@
     "expected": [
       {
         "basis": "offer",
-        "instant_ms": 1767571260000,
+        "instant_ms": 1767571200000,
         "kind": "offer",
         "offered": false
       },
       {
         "date": "2026-01-05",
-        "instant_ms": 1767571260000,
+        "instant_ms": 1767571200000,
         "intervals": [
           [
             1767571200000,
@@ -1897,6 +1947,14 @@
           ]
         ],
         "kind": "schedule"
+      },
+      {
+        "amount": "0.20",
+        "basis": "first_quote_backwards",
+        "instant_ms": 1767571200000,
+        "kind": "quote",
+        "received_ms": 1767571800000,
+        "ref": "qg"
       },
       {
         "candle": {
@@ -2079,6 +2137,14 @@
         "instant_ms": 1767571800000,
         "kind": "deriv_candle",
         "profile": "history"
+      },
+      {
+        "amount": "0.20",
+        "basis": "quote",
+        "instant_ms": 1767571800000,
+        "kind": "quote",
+        "received_ms": 1767571800000,
+        "ref": "qg"
       },
       {
         "candle": {
@@ -2496,7 +2562,20 @@
           "received_ms": 1768003200000
         }
       ],
-      []
+      [
+        {
+          "amount": "0.20",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "qg",
+          "kind": "quote",
+          "received_ms": 1767571800000,
+          "stake": "10"
+        }
+      ]
     ],
     "until_ms": 1767573000000
   },
@@ -2681,7 +2760,7 @@
             ]
           ],
           "kind": "session",
-          "received_ms": 1767744000000
+          "received_ms": 1767571200500
         }
       ],
       []
@@ -2878,5 +2957,148 @@
       []
     ],
     "until_ms": 1767571500000
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200500,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571203000
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "CALL",
+        "duration": {
+          "duration": 5,
+          "duration_unit": "m"
+        }
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del anfitrión.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": null,
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-anfitrion",
+      "strategy_schema_version": "1.0.0"
+    },
+    "expected": [
+      {
+        "basis": "first_offer_backwards",
+        "instant_ms": 1767571200100,
+        "kind": "offer",
+        "offered": false
+      },
+      {
+        "instant_ms": 1767571200100,
+        "kind": "health",
+        "open_condition_types": [],
+        "pending_continuity": false,
+        "service_health": "healthy"
+      },
+      {
+        "basis": "offer",
+        "instant_ms": 1767571201000,
+        "kind": "offer",
+        "offered": false
+      },
+      {
+        "instant_ms": 1767571202000,
+        "kind": "window_open",
+        "window_to_ms": 1767571203000
+      },
+      {
+        "instant_ms": 1767571203000,
+        "kind": "window_close"
+      }
+    ],
+    "name": "sin_cotizacion_del_contrato",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200100,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        }
+      ],
+      [
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "callput",
+              "contract_type": "CALL",
+              "expiry_type": "intraday",
+              "max_contract_duration": {
+                "duration": 1,
+                "duration_unit": "d"
+              },
+              "min_contract_duration": {
+                "duration": 1,
+                "duration_unit": "m"
+              }
+            }
+          ],
+          "received_ms": 1767571201000
+        }
+      ],
+      []
+    ],
+    "until_ms": 1767571203000
   }
 ]

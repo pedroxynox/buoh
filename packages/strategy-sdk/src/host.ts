@@ -510,8 +510,8 @@ export interface HostState {
   readonly config: HostConfig;
   readonly prelude: HostPrelude;
   readonly evaluator: EvaluatorState;
-  /** El último registro, por su instante y su lugar en el orden de §3. */
-  readonly lastKey: readonly [number, number] | null;
+  /** El instante del último registro aplicado, o hasta el que se pasó el tiempo. */
+  readonly lastInstantMs: number | null;
   readonly started: boolean;
   readonly windowOpened: boolean;
   readonly windowClosed: boolean;
@@ -571,7 +571,7 @@ export function initialHostState(
     indicatorsStarted: false,
     lastDerivEndMs: null,
     lastDerivProfile: null,
-    lastKey: null,
+    lastInstantMs: null,
     lastOffer: null,
     lastTickHistory: null,
     lastTickMs: null,
@@ -1152,17 +1152,15 @@ export function hostStep(
 ): HostStep {
   checkState(definition, state);
   checkTime(item.instantMs, 'El instante');
-  const last = state.lastKey;
-  if (
-    last !== null &&
-    (item.instantMs < last[0] || (item.instantMs === last[0] && item.rank < last[1]))
-  ) {
-    throw new RangeError('Los registros llegan en el orden de mergeHostInputs.');
+  // En un backtest, `mergeHostInputs` da también el orden con el mismo instante; en `shadow`, un
+  // registro lleva el mayor entre su hora y el instante del último aplicado (ADR-0026 §3).
+  if (state.lastInstantMs !== null && item.instantMs < state.lastInstantMs) {
+    throw new RangeError('Los registros llegan en el orden de su instante.');
   }
   const draft: Draft = {
     decisions: [],
     events: [],
-    state: { ...state, lastKey: [item.instantMs, item.rank] },
+    state: { ...state, lastInstantMs: item.instantMs },
   };
   if (state.windowClosed) {
     return { decisions: [], events: [], state: draft.state };
@@ -1177,7 +1175,8 @@ export function hostStep(
 
 /**
  * Pasa lo que ocurre sin registros hasta `untilMs`, incluido: al terminar la serie de un backtest,
- * hasta `window_to_utc`, que cierra la ventana; en `shadow`, hasta el reloj del motor.
+ * hasta `window_to_utc`, que cierra la ventana; en `shadow`, hasta el plazo que el reloj del motor
+ * da por cumplido (ADR-0026 §2). Después admite registros con ese instante o uno posterior.
  */
 export function advanceHost(
   definition: StrategyDefinition,
@@ -1186,10 +1185,13 @@ export function advanceHost(
 ): HostStep {
   checkState(definition, state);
   checkTime(untilMs, 'El instante');
-  const draft: Draft = { decisions: [], events: [], state };
   if (state.windowClosed) {
     return { decisions: [], events: [], state };
   }
+  if (state.lastInstantMs !== null && untilMs < state.lastInstantMs) {
+    throw new RangeError('El tiempo no retrocede.');
+  }
+  const draft: Draft = { decisions: [], events: [], state };
   runSyntheticBefore(definition, draft, untilMs, Number.POSITIVE_INFINITY, null);
   if (!draft.state.windowClosed && draft.state.started) {
     for (;;) {
@@ -1200,7 +1202,6 @@ export function advanceHost(
       apply(definition, draft, { instantMs: deadline, kind: 'time' });
     }
   }
-  // Lo que llega después tiene que ser posterior a `untilMs`: lo de ese instante ya pasó.
-  draft.state = { ...draft.state, lastKey: [untilMs, Number.MAX_SAFE_INTEGER] };
+  draft.state = { ...draft.state, lastInstantMs: untilMs };
   return { decisions: draft.decisions, events: draft.events, state: draft.state };
 }

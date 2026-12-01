@@ -436,6 +436,62 @@ describe('el anfitrión', () => {
     }
     const state = hostStep(definition, prepare(vector), later).state;
     expect(() => hostStep(definition, state, first)).toThrow(RangeError);
+    // También uno que no pasa ningún evento al evaluador.
+    const gap = toInput(definition, { from_ms: 0, kind: 'unrecorded', to_ms: first.instantMs });
+    expect(() =>
+      hostStep(definition, state, { input: gap, instantMs: first.instantMs, rank: 4 }),
+    ).toThrow(RangeError);
+  });
+
+  it('en shadow, tras el plazo que da el reloj del motor, admite registros con su instante', () => {
+    const shadow = cases.find((item) => item.name === 'shadow_sin_cierre');
+    if (shadow === undefined) {
+      throw new Error('Falta el vector shadow_sin_cierre.');
+    }
+    const t0 = 1767571200000;
+    let state = prepare(shadow);
+    for (const item of items(shadow).filter((entry) => entry.instantMs <= t0 + 2000)) {
+      state = hostStep(shadow.definition, state, item).state;
+    }
+    const advanced = advanceHost(shadow.definition, state, t0 + 7001);
+    expect(advanced.events.map((event) => [event.kind, event.instantMs])).toEqual([
+      ['time', t0 + 7001],
+    ]);
+    // ADR-0026 §3: un tick ya recibido que se ve después del plazo, y un registro de los lotes con
+    // el instante del último evento aplicado, aunque su lugar en el orden de §3 vaya antes.
+    const tick = toInput(shadow.definition, {
+      after_unrecorded: false,
+      id: 'late',
+      instant_ms: t0 + 7001,
+      kind: 'view_tick',
+      log: 1,
+      origin: 'stream',
+      price: '101',
+      profile: 'declared',
+      source_time_ms: t0 + 6900,
+    });
+    const afterTick = hostStep(shadow.definition, advanced.state, {
+      input: tick,
+      instantMs: t0 + 7001,
+      rank: 4,
+    });
+    expect(afterTick.events.map((event) => [event.kind, event.instantMs])).toEqual([
+      ['tick', t0 + 7001],
+    ]);
+    const record = toInput(shadow.definition, {
+      date: '2026-01-06',
+      intervals: [],
+      kind: 'session',
+      received_ms: t0 + 7001,
+    });
+    expect(() =>
+      hostStep(shadow.definition, afterTick.state, {
+        input: record,
+        instantMs: t0 + 7001,
+        rank: 1,
+      }),
+    ).not.toThrow();
+    expect(() => advanceHost(shadow.definition, afterTick.state, t0 + 7000)).toThrow(RangeError);
   });
 
   it('un tick de la historia con otro perfil no es equivalente', () => {

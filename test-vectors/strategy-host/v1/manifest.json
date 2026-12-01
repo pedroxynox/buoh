@@ -1,9 +1,9 @@
 {
   "files": [
     {
-      "bytes": 72047,
+      "bytes": 77709,
       "path": "host.json",
-      "sha256": "7403299818ed4502ec9bdf900ef72579f018d76ff4c65dd21df2d8bada930a4e"
+      "sha256": "ada307b03d918f87f9cf29687710f87fab0b719c07b3a46a342e5732353ef900"
     }
   ],
   "schema_version": "1.0.0",
