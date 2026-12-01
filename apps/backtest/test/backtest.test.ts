@@ -380,7 +380,7 @@ describe('runBacktests (ADR-0024 §1 y §10)', () => {
     ]);
   });
 
-  it('una estrategia de la historia, de otro símbolo o de velas no se soporta (§4)', async () => {
+  it('un perfil que no es el declarado, otro símbolo o velas de Deriv no se soportan (§4)', async () => {
     const { datasets, reader, series } = scenario();
     const cases = [
       definitionWith({ quality_profile_id: 'otro-perfil' }),
@@ -565,6 +565,30 @@ describe('runBacktests (ADR-0024 §1 y §10)', () => {
       store: new MemoryResultStore(),
     });
     expect(output?.result.error_code).toBe('version_unsupported');
+  });
+
+  it('una versión del BacktestSpec que no conoce da version_unsupported solo a ese (§7)', async () => {
+    const { datasets, reader, series } = scenario();
+    const definition = definitionWith();
+    const good = specOf(definition, series);
+    const unknown = {
+      ...good,
+      versions: { ...good.versions, strategy_host: 'strategy-host-9.0.0' },
+    } as unknown as BacktestSpec;
+    const outputs = await runBacktests({
+      backtests: [
+        { definition, spec: unknown },
+        { definition, spec: good },
+      ],
+      datasets,
+      environment: ENVIRONMENT,
+      reader,
+      store: new MemoryResultStore(),
+    });
+    expect(outputs.map((output) => [output.result.status, output.result.error_code])).toEqual([
+      ['failed', 'version_unsupported'],
+      ['completed', null],
+    ]);
   });
 
   it('rechaza una estrategia que no es la del BacktestSpec y series distintas', async () => {

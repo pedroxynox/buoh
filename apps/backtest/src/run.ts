@@ -282,6 +282,11 @@ export class SpecRun {
   private readonly assumptionDecisions = new Map<Assumption, number>();
   private lastEntry: { number: number; purchaseMs: number } | null = null;
   private windowOpen = false;
+  /** Lo que el anfitrión pasó al evaluador hasta ahora: la base de la oferta y de la cotización. */
+  private offerBasis: 'offer' | 'first_offer_backwards' | null = null;
+  private quoteBasis: 'quote' | 'first_quote_backwards' | null = null;
+  /** El perfil del último dato, o el declarado antes del primero. */
+  private profile: EvaluatorProfile;
   private failure: BacktestErrorCode | null = null;
   private output: BacktestOutput | null = null;
 
@@ -312,6 +317,10 @@ export class SpecRun {
     this.rows = new DecisionRows(this.decisions);
     this.metrics = new MetricsAccumulator(from, this.windowToMs);
     this.stake = definition.position.stake;
+    this.profile = {
+      id: definition.market.quality_profile_id,
+      sha256: definition.market.quality_profile_sha256,
+    };
   }
 
   /** Terminó: su ventana se cerró o falló. */
@@ -348,20 +357,24 @@ export class SpecRun {
     }
   }
 
-  private assumptionsNow(instantMs: number): Assumption[] {
-    const evaluator = this.state.evaluator;
+  /**
+   * Los supuestos en vigor con el estado del evaluador después de un evento (§4 y §6; precisión
+   * del PR 4c en §12): la oferta y la cotización que le pasó el anfitrión, el perfil del último
+   * dato, el día y, con velas de Deriv, siempre el precio de la decisión.
+   */
+  private assumptionsNow(instantMs: number, profile: EvaluatorProfile): Assumption[] {
     const { definition, historyProfile, prelude } = this.input;
     const now: Assumption[] = [];
     if (definition.market.data === 'deriv_candles') {
       now.push('deriv_candles_decision_price');
     }
-    if (evaluator.offer?.basis === 'first_offer_backwards') {
+    if (this.offerBasis === 'first_offer_backwards') {
       now.push('first_offer_backwards');
     }
-    if (evaluator.quote?.basis === 'first_quote_backwards') {
+    if (this.quoteBasis === 'first_quote_backwards') {
       now.push('first_quote_backwards');
     }
-    if (sameProfile(evaluator.profile, historyProfile)) {
+    if (sameProfile(profile, historyProfile)) {
       now.push('history_profile');
     }
     if (
@@ -373,20 +386,30 @@ export class SpecRun {
     return now;
   }
 
+  /**
+   * Lo que da un paso, evento a evento: cada decisión se escribe y se cuenta con el estado del
+   * evento que la dio, no con el del final del paso, que puede traer otra cotización u otra oferta.
+   */
   private record(step: HostStep, previousCount: number): void {
+    const stepInstant = this.state.lastInstantMs ?? 0;
+    // Una posición se abre con el registro que la deja entrar, en su instante.
+    for (let number = previousCount; number < this.state.evaluator.positionCount; number += 1) {
+      this.openedAt.set(number, stepInstant);
+    }
+    let next = 0;
     let closedThisStep = false;
-    for (const event of step.events) {
+    for (const [index, event] of step.events.entries()) {
+      if (event.kind === 'offer') {
+        this.offerBasis = event.basis;
+      } else if (event.kind === 'quote') {
+        this.quoteBasis = event.quote.basis;
+      } else if (event.kind === 'tick' || event.kind === 'deriv_candle') {
+        this.profile = { id: event.profile.id, sha256: event.profile.sha256 };
+      }
       if (event.kind === 'window_open') {
         this.windowOpen = true;
         this.metrics.equity(0, event.instantMs);
-        continue;
-      }
-      if (event.kind === 'window_close') {
-        this.windowOpen = false;
-        closedThisStep = true;
-        continue;
-      }
-      if (this.windowOpen) {
+      } else if (event.kind !== 'window_close' && this.windowOpen) {
         const kind =
           event.kind === 'tick'
             ? 'tick'
@@ -395,63 +418,71 @@ export class SpecRun {
               : 'other';
         this.metrics.event(kind, event.instantMs);
       }
-    }
-    const instantMs = closedThisStep ? this.windowToMs : (this.state.lastInstantMs ?? 0);
-    // Una posición se abre con el registro que la deja entrar, en su instante.
-    for (let number = previousCount; number < this.state.evaluator.positionCount; number += 1) {
-      this.openedAt.set(number, this.state.lastInstantMs ?? instantMs);
-    }
-    const inWindow = this.windowOpen || closedThisStep;
-    if (inWindow) {
-      for (const assumption of this.assumptionsNow(instantMs)) {
-        this.assumptionsInForce.add(assumption);
-      }
-    }
-    for (const decision of step.decisions) {
-      const number = this.rows.add(decision, this.stake);
-      for (const assumption of this.assumptionsNow(decision.instantMs)) {
-        this.assumptionsInForce.add(assumption);
-        this.assumptionDecisions.set(
-          assumption,
-          (this.assumptionDecisions.get(assumption) ?? 0) + 1,
-        );
-      }
-      switch (decision.decision) {
-        case 'entrar':
-          this.lastEntry = { number, purchaseMs: decision.purchaseMs };
-          break;
-        case 'liquidar': {
-          const entry = this.lastEntry;
-          if (entry?.purchaseMs !== decision.position.purchaseMs) {
-            throw new TypeError('La posición no viene de la última entrada.');
-          }
-          const row = positionRow(decision.position, this.stake, entry.number, number);
-          this.positions.add(row);
-          const opened = this.openedAt.get(decision.positionNumber) ?? decision.instantMs;
-          this.openedAt.delete(decision.positionNumber);
-          this.metrics.position(row, opened, decision.instantMs);
-          break;
+      if (this.windowOpen) {
+        for (const assumption of this.assumptionsNow(event.instantMs, this.profile)) {
+          this.assumptionsInForce.add(assumption);
         }
-        case 'omitir':
-          this.metrics.omit(decision.cause as OmitCause);
-          break;
-        case 'detener':
-          this.metrics.stop(decision.cause as StopCause, decision.instantMs);
-          break;
-        case 'reanudar':
-          this.metrics.resume(decision.instantMs);
-          break;
-        case 'salir':
-          break;
       }
-      if (this.rows.count() + this.positions.rowCount() > MAX_ROWS) {
-        throw new PartLimitError('El resultado pasa de 1 000 000 de filas.');
+      for (; next < step.decisions.length && step.decisionEvents[next] === index; next += 1) {
+        const decision = step.decisions[next];
+        if (decision !== undefined) {
+          this.decide(decision);
+        }
+      }
+      if (event.kind === 'window_close') {
+        this.windowOpen = false;
+        closedThisStep = true;
       }
     }
-    if (inWindow) {
+    if (next !== step.decisions.length) {
+      throw new TypeError('Una decisión no tiene su evento.');
+    }
+    if (this.windowOpen || closedThisStep) {
       const evaluator = this.state.evaluator;
       const mark = evaluator.position === null ? null : positionMarkCents(evaluator.position.state);
-      this.metrics.equity(evaluator.realizedCents + (mark ?? 0), instantMs);
+      this.metrics.equity(
+        evaluator.realizedCents + (mark ?? 0),
+        closedThisStep ? this.windowToMs : stepInstant,
+      );
+    }
+  }
+
+  private decide(decision: EvaluatorDecision): void {
+    const number = this.rows.add(decision, this.stake);
+    for (const assumption of this.assumptionsNow(decision.instantMs, decision.profile)) {
+      this.assumptionsInForce.add(assumption);
+      this.assumptionDecisions.set(assumption, (this.assumptionDecisions.get(assumption) ?? 0) + 1);
+    }
+    switch (decision.decision) {
+      case 'entrar':
+        this.lastEntry = { number, purchaseMs: decision.purchaseMs };
+        break;
+      case 'liquidar': {
+        const entry = this.lastEntry;
+        if (entry?.purchaseMs !== decision.position.purchaseMs) {
+          throw new TypeError('La posición no viene de la última entrada.');
+        }
+        const row = positionRow(decision.position, this.stake, entry.number, number);
+        this.positions.add(row);
+        const opened = this.openedAt.get(decision.positionNumber) ?? decision.instantMs;
+        this.openedAt.delete(decision.positionNumber);
+        this.metrics.position(row, opened, decision.instantMs);
+        break;
+      }
+      case 'omitir':
+        this.metrics.omit(decision.cause as OmitCause);
+        break;
+      case 'detener':
+        this.metrics.stop(decision.cause as StopCause, decision.instantMs);
+        break;
+      case 'reanudar':
+        this.metrics.resume(decision.instantMs);
+        break;
+      case 'salir':
+        break;
+    }
+    if (this.rows.count() + this.positions.rowCount() > MAX_ROWS) {
+      throw new PartLimitError('El resultado pasa de 1 000 000 de filas.');
     }
   }
 

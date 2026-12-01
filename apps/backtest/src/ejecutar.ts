@@ -35,8 +35,8 @@ const MIB = 1024 * 1024;
  * del padre mide su memoria residente cada 100 ms y lo termina si pasa de 180 MiB, y
  * `oom_score_adj` vale 1000. Los tamaños de V8 y el plazo los fijó la medición del PR 4c de
  * ADR-0024 §12, con 30 días sintéticos de R_100 (`scripts/evidencia-f2-7/medir-memoria-backtest.mjs`):
- * con estos tamaños, los 6 backtests de una réplica llegaron a 156,9 MiB, por debajo del techo, y el
- * plazo deja margen para un año de historia en el medio CPU del plan Starter.
+ * con estos tamaños, los 6 backtests de una réplica llegaron a 156,9 MiB, por debajo del techo. El
+ * plazo es un supuesto que se revisa con la primera réplica en el Starter (F2.8).
  */
 export const REPLICA_CHILD_LIMITS = {
   maxResidentBytes: 180 * MIB,

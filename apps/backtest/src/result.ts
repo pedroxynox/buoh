@@ -87,15 +87,16 @@ export class PartSequence {
       this.logical = createHash('sha256');
       this.object = createHash('sha256');
     }
+    // Un miembro no pasa de 256 KiB: si la fila no cabe, sale antes lo acumulado.
+    if (this.pendingBytes + size > MEMBER_BYTES) {
+      this.compress();
+    }
     this.pending.push(line);
     this.pendingBytes += size;
     this.logicalBytes += size;
     this.rows += 1;
     if (this.logicalBytes > PART_MAX_LOGICAL_BYTES) {
       throw new PartLimitError('Una parte pasa de 64 MiB.');
-    }
-    if (this.pendingBytes >= MEMBER_BYTES) {
-      this.compress();
     }
   }
 

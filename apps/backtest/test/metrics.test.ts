@@ -135,6 +135,34 @@ describe('las cuentas de las métricas', () => {
     expect(out.commissions_paid_cents).toBe(0);
   });
 
+  it('los empates de la exposición, la comisión y el pago medio van al par', () => {
+    // 1 ms de 512: 195 312,5 millonésimas de %, que van a 195 312; 3 ms, 585 937,5, a 585 938.
+    for (const [ms, expected] of [
+      [1, '0.195312'],
+      [3, '0.585938'],
+    ] as const) {
+      const metrics = new MetricsAccumulator(0, 512);
+      metrics.position(position(-1), 0, ms);
+      const out = metrics.finish(new Map());
+      expect(out.exposure_percent).toBe(expected);
+      // Una comisión de 0,365 USD son 36,5 centavos: 36.
+      expect(out.commissions_paid_cents).toBe(36);
+    }
+    const metrics = new MetricsAccumulator(0, 1000);
+    metrics.position(
+      position(850, {
+        contract: { contract_type: 'CALL', duration: { duration: 15, duration_unit: 'm' } },
+        costs: { ...position(0).costs, applied: '18.505', kind: 'payout', quoted: '18.505' },
+        exit: { ...position(0).exit, cause: 'expiry' },
+        won: true,
+      }),
+      0,
+      1,
+    );
+    // 18,505 USD son 1850,5 centavos: 1850.
+    expect(metrics.finish(new Map()).mean_quoted_payout_cents).toBe(1850);
+  });
+
   it('la peor caída de varias, con su máximo, su valle y sin recuperar', () => {
     const metrics = new MetricsAccumulator(0, 10);
     for (const [cents, at] of [

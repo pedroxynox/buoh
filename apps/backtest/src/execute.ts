@@ -1,4 +1,6 @@
 import {
+  BACKTEST_SCHEMA_VERSION,
+  BACKTEST_VERSIONS,
   backtestSpecSchema,
   canonicalJson,
   deriveBacktestId,
@@ -75,6 +77,21 @@ type Checked =
   | { readonly ok: true; readonly spec: BacktestSpec; readonly definition: StrategyDefinition }
   | { readonly ok: false; readonly spec: BacktestSpec; readonly code: BacktestErrorCode };
 
+/** Si el `BacktestSpec` nombra una versión que no es la que conoce este código. */
+function unknownVersion(spec: BacktestSpec): boolean {
+  const value = spec as unknown as Record<string, unknown>;
+  const versions = value['versions'];
+  if (value['schema_version'] !== BACKTEST_SCHEMA_VERSION) {
+    return true;
+  }
+  if (typeof versions !== 'object' || versions === null) {
+    return false;
+  }
+  return Object.entries(BACKTEST_VERSIONS).some(
+    ([name, known]) => (versions as Record<string, unknown>)[name] !== known,
+  );
+}
+
 /** Lo que llega: cada `BacktestSpec` válido, con su estrategia, y todos de la misma serie. */
 function checkRequests(backtests: readonly BacktestRequest[]): Checked[] {
   if (backtests.length < 1 || backtests.length > MAX_BACKTESTS_PER_RUN) {
@@ -83,6 +100,11 @@ function checkRequests(backtests: readonly BacktestRequest[]): Checked[] {
   const ids = new Set<string>();
   let series: string | null = null;
   return backtests.map(({ definition, spec: raw }) => {
+    // Una versión del `BacktestSpec` o de sus piezas que el código no conoce se rechaza, sin
+    // adivinar (§7): ese backtest falla, y los demás siguen.
+    if (unknownVersion(raw)) {
+      return { code: 'version_unsupported', ok: false, spec: raw };
+    }
     const parsed = backtestSpecSchema.safeParse(raw);
     if (!parsed.success) {
       throw new TypeError(`Un BacktestSpec no es válido: ${parsed.error.message}`);

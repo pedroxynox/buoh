@@ -626,6 +626,11 @@ export interface HostStep {
   /** Los eventos que pasó al evaluador, en orden. */
   readonly events: readonly EvaluatorEvent[];
   readonly decisions: readonly EvaluatorDecision[];
+  /**
+   * El índice en `events` del evento que dio cada decisión, en el orden de `decisions` (precisión
+   * del PR 4c de ADR-0024 §12): el backtest cuenta cada una con el estado de ese evento.
+   */
+  readonly decisionEvents: readonly number[];
 }
 
 /** El estado antes del primer registro. */
@@ -675,6 +680,7 @@ interface Draft {
   state: HostState;
   readonly events: EvaluatorEvent[];
   readonly decisions: EvaluatorDecision[];
+  readonly decisionEvents: number[];
 }
 
 /**
@@ -698,6 +704,7 @@ function apply(definition: StrategyDefinition, draft: Draft, event: EvaluatorEve
   draft.state = { ...draft.state, evaluator: step.state };
   draft.events.push(event);
   draft.decisions.push(...step.decisions);
+  draft.decisionEvents.push(...step.decisions.map(() => draft.events.length - 1));
   if (event.kind === 'schedule') {
     const schedules = draft.state.schedules.filter((item) => item.date !== event.date);
     schedules.push({
@@ -1244,19 +1251,25 @@ export function hostStep(
   const instantMs = Math.max(item.instantMs, state.lastInstantMs ?? 0);
   const rank = rankOf(item.input);
   const draft: Draft = {
+    decisionEvents: [],
     decisions: [],
     events: [],
     state: { ...state, lastInstantMs: instantMs },
   };
   if (state.windowClosed) {
-    return { decisions: [], events: [], state: draft.state };
+    return { decisionEvents: [], decisions: [], events: [], state: draft.state };
   }
   runSyntheticBefore(definition, draft, instantMs, rank, item.input);
   if (!draft.state.windowClosed) {
     draft.state = pruneSchedules(draft.state, instantMs);
     onRecord(definition, draft, item.input, instantMs);
   }
-  return { decisions: draft.decisions, events: draft.events, state: draft.state };
+  return {
+    decisionEvents: draft.decisionEvents,
+    decisions: draft.decisions,
+    events: draft.events,
+    state: draft.state,
+  };
 }
 
 /**
@@ -1272,12 +1285,12 @@ export function advanceHost(
   checkState(definition, state);
   checkTime(untilMs, 'El instante');
   if (state.windowClosed) {
-    return { decisions: [], events: [], state };
+    return { decisionEvents: [], decisions: [], events: [], state };
   }
   if (state.lastInstantMs !== null && untilMs < state.lastInstantMs) {
     throw new RangeError('El tiempo no retrocede.');
   }
-  const draft: Draft = { decisions: [], events: [], state };
+  const draft: Draft = { decisionEvents: [], decisions: [], events: [], state };
   runSyntheticBefore(definition, draft, untilMs, Number.POSITIVE_INFINITY, null);
   if (!draft.state.windowClosed && draft.state.started) {
     for (;;) {
@@ -1289,5 +1302,10 @@ export function advanceHost(
     }
   }
   draft.state = { ...draft.state, lastInstantMs: untilMs };
-  return { decisions: draft.decisions, events: draft.events, state: draft.state };
+  return {
+    decisionEvents: draft.decisionEvents,
+    decisions: draft.decisions,
+    events: draft.events,
+    state: draft.state,
+  };
 }

@@ -83,6 +83,15 @@ function toInput(definition: StrategyDefinition, raw: Json): HostInput {
         sourceTimeMs: field('source_time_ms'),
         symbol,
       };
+    case 'history_tick':
+      return {
+        kind: 'history_tick',
+        place: { logNumber: 1, observationId: field('id'), sequence: 'lotes_historia_r_100' },
+        price: field('price'),
+        profile: profileOf(definition, field('profile')),
+        sourceTimeMs: field('source_time_ms'),
+        symbol,
+      };
     case 'health':
       return {
         health: {
@@ -201,7 +210,7 @@ describe('vectores backtest/v1 (ADR-0024 §11)', () => {
     expect(result.assumptions).toEqual(vector.expected.assumptions);
   });
 
-  it('todos los casos en un mismo recorrido dan lo mismo que solos (§1)', async () => {
+  it('los tres primeros casos, de la misma serie, en un mismo recorrido dan lo mismo que solos (§1)', async () => {
     // Los de la misma serie: los tres primeros comparten sus registros.
     const [first, ...rest] = cases.slice(0, 3);
     if (first === undefined) {
