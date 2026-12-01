@@ -70,6 +70,12 @@
       "requires_any": ["docs/arquitectura/adr/0024-semantica-del-backtest.md"]
     },
     {
+      "id": "research-python",
+      "description": "El motor de investigación, sus bibliotecas, su evaluador acelerado y su paridad deben seguir su ADR.",
+      "includes": ["research/python/**"],
+      "requires_any": ["docs/arquitectura/adr/0023-motor-de-investigacion.md"]
+    },
+    {
       "id": "infrastructure",
       "description": "Persistencia y despliegue requieren revisar arquitectura u operación.",
       "includes": ["infra/**"],
