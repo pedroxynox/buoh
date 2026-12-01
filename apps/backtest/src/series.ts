@@ -206,7 +206,6 @@ function historyProfileOf(bytes: Uint8Array, datasetId: string): HistoryProfile 
     !Number.isSafeInteger(end) ||
     !Number.isSafeInteger(gap) ||
     (gap as number) <= 0 ||
-    (gap as number) % 1000 !== 0 ||
     typeof symbol !== 'string'
   ) {
     notContiguous('El perfil de la historia no dice hasta dónde llega.', { dataset_id: datasetId });

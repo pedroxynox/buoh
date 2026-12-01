@@ -28,10 +28,12 @@ import {
   type TradingSession,
 } from '@buoh/contracts';
 import {
+  BATCH_SEGMENT_POLICY,
   batchRuleSetFor,
   CANONICALIZATION_VERSION,
   CONTRACT_SCHEMA_VERSION,
   ruleSetFor,
+  SEGMENT_POLICY_VERSION,
 } from '@buoh/domain';
 
 import { BacktestError, fail } from './errors.js';
@@ -170,9 +172,9 @@ async function physicalBytes(reader: ObjectReader, object: StorageObjectRef): Pr
 }
 
 /**
- * Los bytes lógicos de un objeto, en trozos de 64 KiB como mucho: los mismos si no está
- * comprimido, o los del gzip descomprimido en flujo. Un gzip roto es `part_integrity_failed`; un
- * error de `onChunk` sale tal cual.
+ * Los bytes lógicos de un objeto: los mismos, en un trozo, si no está comprimido, o los del gzip
+ * descomprimido en flujo, en trozos de 64 KiB como mucho. Un gzip roto, o cualquier otro error al
+ * descomprimirlo, es `part_integrity_failed`; un `BacktestError` de `onChunk` sale tal cual.
  */
 async function eachLogicalChunk(
   bytes: Uint8Array,
@@ -390,9 +392,10 @@ export async function readDocument(
 }
 
 /**
- * Las versiones que el backtest no conoce, como las que exige el replay en sus dos modos: un core
- * 1.0.0 de la captura con sus reglas en vivo o un core 1.1.0 de los lotes con las suyas, sus
- * contratos en las versiones que leen sus esquemas y el esquema de incidencias de sus reglas.
+ * Las versiones que el backtest no conoce, como las que exige el replay, también en su
+ * recomputación: un core 1.0.0 de la captura con sus reglas en vivo o un core 1.1.0 de los lotes
+ * con las suyas, sus contratos en las versiones que leen sus esquemas, y el esquema de incidencias,
+ * el normalizador y la segmentación de sus reglas.
  */
 function unsupportedVersions(manifest: DatasetManifest): string[] {
   const core = manifest.manifest_core;
@@ -437,6 +440,14 @@ function unsupportedVersions(manifest: DatasetManifest): string[] {
     rules.incident_schema_version !== core.incident_schema_version
   ) {
     mismatches.push('quality_rule_version');
+  }
+  if (rules !== null && rules.normalizer_version !== core.normalizer_version) {
+    mismatches.push('normalizer_version');
+  }
+  // Los logs de los lotes se segmentan con la política 2.0.0; los de la captura, con la 1.0.0.
+  const policy = batch ? BATCH_SEGMENT_POLICY.version : SEGMENT_POLICY_VERSION;
+  if (core.segment_policy_version !== policy) {
+    mismatches.push('segment_policy_version');
   }
   return mismatches.sort();
 }

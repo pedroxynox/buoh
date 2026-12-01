@@ -18,6 +18,7 @@ import {
   readPart,
   readParts,
   type BacktestErrorCode,
+  type SeriesDataset,
 } from '../src/index.js';
 import { A, at, Log, MemoryReader, publishHistory, publishLive } from './support/datasets.js';
 
@@ -162,32 +163,73 @@ describe('el manifiesto', () => {
     expect(await codeOf(readDatasetManifest(reader, dataset))).toBe('part_too_large');
   });
 
-  it('rechaza una versión que no conoce, sin adivinar (§7)', async () => {
-    const reader = new MemoryReader();
-    const dataset = publishLive(reader, [liveLog().events], { first_segment: 0, log_number: 1 });
+  /** El manifiesto del dataset con su core cambiado, firmado otra vez, con su nuevo `dataset_id`. */
+  function resigned(
+    reader: MemoryReader,
+    dataset: SeriesDataset,
+    change: (core: Record<string, unknown>) => void,
+  ) {
     const manifest = JSON.parse(
       Buffer.from(reader.objects.get(dataset.manifest.manifest_key) ?? []).toString('utf8'),
     ) as { manifest_core: Record<string, unknown>; dataset_id: string };
-    manifest.manifest_core['normalizer_version'] = '3.0.0';
-    manifest.manifest_core['quality_rule_version'] = '9.0.0';
-    const core = canonicalJson(manifest.manifest_core as JsonValue);
-    manifest.dataset_id = `sha256:${sha256Hex(core)}`;
+    change(manifest.manifest_core);
+    manifest.dataset_id = `sha256:${sha256Hex(canonicalJson(manifest.manifest_core as JsonValue))}`;
     const bytes = Buffer.from(canonicalJson(manifest as unknown as JsonValue));
     const digest = sha256Hex(bytes);
     const key = `datasets/manifests/${digest}.json`;
     reader.objects.set(key, bytes);
+    return {
+      dataset_id: manifest.dataset_id,
+      manifest: {
+        manifest_document_sha256: digest,
+        manifest_key: key,
+        manifest_object_bytes_sha256: digest,
+      },
+    };
+  }
+
+  it('lee el manifiesto firmado otra vez sin cambios, la base de los casos siguientes', async () => {
+    const reader = new MemoryReader();
+    const dataset = publishLive(reader, [liveLog().events], { first_segment: 0, log_number: 1 });
     expect(
       await codeOf(
-        readDatasetManifest(reader, {
-          dataset_id: manifest.dataset_id,
-          manifest: {
-            manifest_document_sha256: digest,
-            manifest_key: key,
-            manifest_object_bytes_sha256: digest,
-          },
-        }),
+        readDatasetManifest(
+          reader,
+          resigned(reader, dataset, () => undefined),
+        ),
       ),
-    ).toBe('version_unsupported');
+    ).toBe('ok');
+  });
+
+  it.each([
+    ['las reglas', { normalizer_version: '9.0.0', quality_rule_version: '9.0.0' }],
+    ['el normalizador', { normalizer_version: '9.9.9' }],
+    ['la segmentación', { segment_policy_version: '9.9.9' }],
+    ['un contrato', { source_event_schema_version: '9.9.9' }],
+  ])('rechaza una versión de %s que no conoce, sin adivinar (§7)', async (_name, change) => {
+    const reader = new MemoryReader();
+    const dataset = publishLive(reader, [liveLog().events], { first_segment: 0, log_number: 1 });
+    const code = await codeOf(
+      readDatasetManifest(
+        reader,
+        resigned(reader, dataset, (core) => Object.assign(core, change)),
+      ),
+    );
+    expect(code).toBe('version_unsupported');
+  });
+
+  it('rechaza un dataset de los lotes con la segmentación de la captura', async () => {
+    const reader = new MemoryReader();
+    const dataset = publishHistory(reader, { end: 7, endSecond: 7, start: 0, ticks: [0, 2, 6] });
+    const code = await codeOf(
+      readDatasetManifest(
+        reader,
+        resigned(reader, dataset, (core) =>
+          Object.assign(core, { segment_policy_version: '1.0.0' }),
+        ),
+      ),
+    );
+    expect(code).toBe('version_unsupported');
   });
 });
 

@@ -299,7 +299,7 @@ function batchFrame(text: string, receivedSecond: number): SourceEvent {
 }
 
 /**
- * Publica una historia de ticks de `SYMBOL` (reglas 4.1.0, PR 6b de ADR-0021): el horario de su
+ * Publica una historia de ticks de `SYMBOL`, u otro símbolo (reglas 4.1.0, PR 6b de ADR-0021): el horario de su
  * día, abierto todo el día, y una página de `start` a `end` (en segundos desde T0) con ticks en
  * los segundos `ticks`. Su perfil termina en `endSecond`, y su umbral es de 2 s.
  */
@@ -312,13 +312,15 @@ export function publishHistory(
     readonly endSecond: number;
     readonly log_number?: number;
     readonly first_segment?: number;
+    readonly symbol?: string;
   },
 ): SeriesDataset {
+  const symbol = input.symbol ?? SYMBOL;
   const day = new Date(T0 * 1000).toISOString().slice(0, 10);
-  const session = `{"echo_req":{"req_id":1,"trading_times":"${day}"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["23:59:59"],"open":["00:00:00"]},"underlying_symbol":"${SYMBOL}"}]}]}]}}`;
+  const session = `{"echo_req":{"req_id":1,"trading_times":"${day}"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["23:59:59"],"open":["00:00:00"]},"underlying_symbol":"${symbol}"}]}]}]}}`;
   const times = input.ticks.map((second) => String(T0 + second)).join(',');
   const prices = input.ticks.map(() => '100.5').join(',');
-  const page = `{"echo_req":{"end":"${String(T0 + input.end)}","req_id":8,"start":${String(T0 + input.start)},"style":"ticks","ticks_history":"${SYMBOL}"},"history":{"prices":[${prices}],"times":[${times}]},"msg_type":"history","pip_size":2,"req_id":8}`;
+  const page = `{"echo_req":{"end":"${String(T0 + input.end)}","req_id":8,"start":${String(T0 + input.start)},"style":"ticks","ticks_history":"${symbol}"},"history":{"prices":[${prices}],"times":[${times}]},"msg_type":"history","pip_size":2,"req_id":8}`;
   const received = T0 + input.end + 60;
   const profile = {
     block_seconds: 14_400,
@@ -329,7 +331,7 @@ export function publishHistory(
     quality_rule_version: '4.1.0',
     source: 'deriv_options',
     start_epoch: T0,
-    symbol: SYMBOL,
+    symbol,
     tranche_seconds: 900,
   };
   const publication = buildBatchDatasetPublication({

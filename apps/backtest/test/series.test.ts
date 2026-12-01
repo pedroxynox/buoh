@@ -128,6 +128,23 @@ describe('la forma de la serie', () => {
     );
   });
 
+  it('falla con un dataset cuyo lugar en el log no es válido o que aparece dos veces', () => {
+    expect(layoutCode({ ...base, R_100: [live(1, 0), { ...live(1, 2), last_segment: 1 }] })).toBe(
+      'series_not_contiguous',
+    );
+    expect(layoutCode({ ...base, R_100: [{ ...live(1, 0), log_number: 0 }] })).toBe(
+      'series_not_contiguous',
+    );
+    expect(
+      layoutCode({ ...base, R_100: [live(1, 0)] }, [
+        ...quotes,
+        ...sessions,
+        live(1, 0),
+        live(1, 0),
+      ]),
+    ).toBe('series_not_contiguous');
+  });
+
   it('falla si los registros de los lotes no empiezan en su log 1', () => {
     expect(
       layoutCode({
@@ -232,6 +249,18 @@ describe('la historia hasta el primer tick en vivo', () => {
     expect(await joinCode({ end: 7, endSecond: 20, start: 0, ticks: [0, 2, 6] }, 21)).toBe(
       'series_not_contiguous',
     );
+  });
+
+  it('falla si la historia tiene ticks después del final de su perfil', async () => {
+    expect(await joinCode({ end: 7, endSecond: 5, start: 0, ticks: [0, 2, 6] }, 6)).toBe(
+      'series_not_contiguous',
+    );
+  });
+
+  it('falla si la historia es de otro símbolo que la captura', async () => {
+    expect(
+      await joinCode({ end: 7, endSecond: 7, start: 0, symbol: 'SYNTH_OTRO', ticks: [0, 2, 6] }, 8),
+    ).toBe('series_not_contiguous');
   });
 
   it('falla si el primer tick en vivo no es el del segundo siguiente al final de la historia', async () => {

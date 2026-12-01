@@ -2,7 +2,7 @@
 
 El backtest de [ADR-0024](../../docs/arquitectura/adr/0024-semantica-del-backtest.md) (F2.7), que corre en el VPS del motor de investigación y, desde F2.8, en la API como réplica (§9). Hoy trae lo del PR 4b de su §12: la lectura por partes, las comprobaciones de la serie y la vista de cada dataset para el motor. El backtest con sus métricas, su resultado y sus encargos llega con el 4c.
 
-No trae ningún cliente de red ni lee reloj, azar o archivos: lee los objetos con el `ObjectReader` que le pasa quien lo lanza, como el almacenamiento de la API o la caché del VPS, y `test/no-network.test.ts` lo comprueba sobre el JavaScript compilado.
+No trae ningún cliente de red, y `test/no-network.test.ts` lo comprueba sobre el JavaScript compilado. Tampoco lee reloj, azar ni archivos: lee los objetos con el `ObjectReader` que le pasa quien lo lanza, como el almacenamiento de la API o la caché del VPS.
 
 ## Lo que hay
 

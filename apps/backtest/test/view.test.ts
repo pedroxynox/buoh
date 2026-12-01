@@ -299,6 +299,16 @@ describe('la vista de cada dataset', () => {
     );
   });
 
+  it('el final del log es el del último dataset que se aplicó', async () => {
+    const reader = new MemoryReader();
+    const [first, second] = publishLog(reader, logSegments());
+    const write = () => undefined;
+    const { saved } = await writeDatasetView({ dataset: first, reader, saved: null, write });
+    await expect(
+      writeLogEndView({ dataset: second, instant_utc: END, reader, saved, write }),
+    ).rejects.toThrow(TypeError);
+  });
+
   it('da el instante del primer evento de un log', async () => {
     const reader = new MemoryReader();
     const [first, second] = publishLog(reader, logSegments());

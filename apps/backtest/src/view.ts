@@ -86,8 +86,9 @@ class ViewPartWriter {
     }
     const line = `${canonicalJson(event as unknown as JsonValue)}\n`;
     const size = Buffer.byteLength(line);
-    if (size > PART_MAX_LINE_BYTES) {
-      fail('part_too_large', 'Un evento de la vista pasa de 64 KiB.');
+    // Como al leer: 64 KiB por línea sin su salto. Un evento de la vista no llega ni de lejos.
+    if (size - 1 > PART_MAX_LINE_BYTES) {
+      throw new TypeError('Un evento de la vista pasa de 64 KiB.');
     }
     if (this.rows.length === BACKTEST_PART_ROWS) {
       await this.flush();
@@ -99,13 +100,14 @@ class ViewPartWriter {
 
   async flush(): Promise<number> {
     if (this.rows.length > 0) {
+      // 50 000 eventos de la vista quedan muy por debajo de los dos topes.
       if (this.logicalBytes > PART_MAX_LOGICAL_BYTES) {
-        fail('part_too_large', 'Una parte de la vista pasa de 64 MiB.');
+        throw new TypeError('Una parte de la vista pasa de 64 MiB.');
       }
       const logical = Buffer.from(this.rows.join(''), 'utf8');
       const bytes = gzipSync(logical, { level: 9 });
       if (bytes.byteLength > VIEW_PART_MAX_OBJECT_BYTES) {
-        fail('part_too_large', 'Una parte de la vista pasa de 16 MiB.');
+        throw new TypeError('Una parte de la vista pasa de 16 MiB.');
       }
       await this.sink({
         bytes,
