@@ -755,7 +755,11 @@ def test_un_perfil_equivalente_es_el_que_la_referencia_da_por_verdadero() -> Non
         tick(t + 2000, "1000"),
         ev.WindowCloseEvent(START + 60_000),
     ]
-    result = _same(definition, events)
+    reference = ev.evaluate(definition, EXECUTION, events)
+    result = loop.evaluate(definition, EXECUTION, events)
+    # `equivalent` no es un `bool`: decide la referencia, que lo da por verdadero y entra.
+    assert not result.compiled
+    assert result.decisions == tuple(step.decisions for step in reference)
     assert [item.decision for item in result.decisions[-3]] == ["entrar"]
 
 
@@ -864,13 +868,41 @@ def test_un_evento_que_no_es_de_su_tipo_da_el_error_de_la_referencia() -> None:
         loop.evaluate(definition, EXECUTION, changed)
 
 
-def _without_place(event: ev.EvaluatorEvent) -> ev.EvaluatorEvent | None:
+def _odd(event: ev.EvaluatorEvent) -> list[ev.EvaluatorEvent]:
+    """El evento con un campo fuera de su tipo, de las formas que la referencia trata distinto:
+    un lugar o una cotización a los que les falta un campo, un perfil sin su huella, un entero
+    como `float` y una tupla como un iterador de un solo uso."""
+    odd: list[Any] = []
     missing: Any = None
     if isinstance(event, ev.TickEvent):
-        return dataclasses.replace(event, tick=dataclasses.replace(event.tick, place=missing))
-    if isinstance(event, ev.DerivCandleEvent) and event.candle is not None:
-        return dataclasses.replace(event, candle=dataclasses.replace(event.candle, place=missing))
-    return None
+        tick = event.tick
+        odd.append(dataclasses.replace(event, tick=dataclasses.replace(tick, place=missing)))
+        profile: Any = SimpleNamespace(id=event.profile.id, equivalent=event.profile.equivalent)
+        odd.append(dataclasses.replace(event, profile=profile))
+        source: Any = float(tick.source_time_ms)
+        odd.append(
+            dataclasses.replace(event, tick=dataclasses.replace(tick, source_time_ms=source))
+        )
+    elif isinstance(event, ev.DerivCandleEvent) and event.candle is not None:
+        candle = event.candle
+        odd.append(dataclasses.replace(event, candle=dataclasses.replace(candle, place=missing)))
+        end: Any = float(candle.end_ms)
+        odd.append(dataclasses.replace(event, candle=dataclasses.replace(candle, end_ms=end)))
+    elif isinstance(event, ev.QuoteEvent):
+        quote: Any = SimpleNamespace(amount=event.quote.amount)
+        odd.append(dataclasses.replace(event, quote=quote))
+    elif isinstance(event, ev.ScheduleEvent):
+        intervals: Any = iter(event.intervals)
+        odd.append(dataclasses.replace(event, intervals=intervals))
+    elif isinstance(event, ev.HealthEvent) and event.health.open_condition_types:
+        conditions: Any = iter(event.health.open_condition_types)
+        health = dataclasses.replace(event.health, open_condition_types=conditions)
+        odd.append(dataclasses.replace(event, health=health))
+    return odd
+
+
+def _with(events: list[ev.EvaluatorEvent], index: int, variant: int) -> list[ev.EvaluatorEvent]:
+    return [*events[:index], _odd(events[index])[variant], *events[index + 1 :]]
 
 
 def _outcome(
@@ -888,24 +920,28 @@ def _outcome(
         return (type(error).__name__, str(error))
 
 
-def test_un_lugar_o_una_cotizacion_fuera_de_su_tipo_dan_el_error_de_la_referencia() -> None:
-    """La referencia arma el lugar de cada dato que usa y guarda la base y el lugar de cada
-    cotización: con uno fuera de su tipo, el bucle da lo mismo que ella, en cada dato de cada
-    vector."""
-    for vector in CASES:
+def test_un_campo_fuera_de_su_tipo_da_lo_mismo_que_la_referencia() -> None:
+    """Con un campo de un evento fuera de su tipo, la serie no se compila y decide la referencia,
+    en cada evento de cada vector y en una ventana de shadow sin cierre."""
+    shadow = copy.deepcopy(FIRST)
+    shadow["name"] = "shadow"
+    shadow["events"] = [
+        {**raw, "window_to_ms": None} if raw["kind"] == "window_open" else raw
+        for raw in shadow["events"]
+        if raw["kind"] != "window_close"
+    ]
+    for vector in [*CASES, shadow]:
         definition = vector["definition"]
         execution = execution_of(vector)
         events = [to_event(definition, raw) for raw in vector["events"]]
         for index, event in enumerate(events):
-            odd: Any = _without_place(event)
-            if odd is None and isinstance(event, ev.QuoteEvent):
-                quote: Any = SimpleNamespace(amount=event.quote.amount)
-                odd = dataclasses.replace(event, quote=quote)
-            if odd is None:
-                continue
-            changed = [*events[:index], odd, *events[index + 1 :]]
-            assert (vector["name"], index, _outcome(definition, execution, changed, True)) == (
-                vector["name"],
-                index,
-                _outcome(definition, execution, changed, False),
-            )
+            for variant in range(len(_odd(event))):
+                # Un iterador se gasta: cada uso recibe el suyo.
+                assert (
+                    loop.compile_series(definition, execution, _with(events, index, variant))
+                    is None
+                )
+                key = (vector["name"], index, variant)
+                compiled = _outcome(definition, execution, _with(events, index, variant), True)
+                reference = _outcome(definition, execution, _with(events, index, variant), False)
+                assert (*key, compiled) == (*key, reference)

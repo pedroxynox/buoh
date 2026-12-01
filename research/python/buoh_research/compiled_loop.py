@@ -1868,6 +1868,127 @@ def _candle_ok(candle: ev.EvaluatorCandle | ev.EvaluatorDerivCandle) -> bool:
     return True
 
 
+# ---------------------------------------------------------------------------------------------
+# Los tipos exactos de cada evento. Un valor de otro tipo, que el anfitrión no da, deja la serie
+# sin compilar: la referencia lo trata a su manera, o da su error, y el bucle no tiene que imitarla.
+
+
+def _int(value: object) -> bool:
+    return type(value) is int
+
+
+def _str(value: object) -> bool:
+    return type(value) is str
+
+
+def _bool(value: object) -> bool:
+    return type(value) is bool
+
+
+def _ref_typed(ref: object) -> bool:
+    return (
+        type(ref) is ev.ObservationRef
+        and _str(ref.sequence)
+        and _int(ref.log_number)
+        and _str(ref.observation_id)
+    )
+
+
+def _profile_typed(profile: object) -> bool:
+    return (
+        type(profile) is ev.DataProfile
+        and _str(profile.id)
+        and _str(profile.sha256)
+        and _bool(profile.equivalent)
+    )
+
+
+def _candle_typed(candle: object) -> bool:
+    if candle is None:
+        return True
+    if type(candle) is ev.EvaluatorCandle:
+        extra = _bool(candle.incomplete)
+    elif type(candle) is ev.EvaluatorDerivCandle:
+        extra = _ref_typed(candle.place) and _bool(candle.after_unrecorded)
+    else:
+        return False
+    return (
+        extra
+        and _int(candle.start_ms)
+        and _int(candle.end_ms)
+        and all(_str(value) for value in (candle.open, candle.high, candle.low, candle.close))
+    )
+
+
+def _typed(event: ev.EvaluatorEvent) -> bool:
+    """Si cada campo del evento es del tipo exacto que declara su clase."""
+    if not _int(event.instant_ms) or not _str(event.kind):
+        return False
+    match event:
+        case ev.TickEvent():
+            tick = event.tick
+            return (
+                type(tick) is ev.EvaluatorTick
+                and _str(tick.price)
+                and _int(tick.source_time_ms)
+                and _str(tick.origin)
+                and _ref_typed(tick.place)
+                and _bool(tick.after_unrecorded)
+                and _profile_typed(event.profile)
+                and (event.closed_candle is None or type(event.closed_candle) is ev.EvaluatorCandle)
+                and _candle_typed(event.closed_candle)
+            )
+        case ev.DerivCandleEvent():
+            return (
+                (event.candle is None or type(event.candle) is ev.EvaluatorDerivCandle)
+                and _candle_typed(event.candle)
+                and (event.closed_candle is None or type(event.closed_candle) is ev.EvaluatorCandle)
+                and _candle_typed(event.closed_candle)
+                and _profile_typed(event.profile)
+            )
+        case ev.HealthEvent():
+            health = event.health
+            return (
+                type(health) is ev.EvaluatorHealth
+                and _str(health.service_health)
+                and type(health.open_condition_types) is tuple
+                and all(_str(value) for value in health.open_condition_types)
+                and _bool(health.pending_continuity)
+                and (health.failure is None or _str(health.failure))
+            )
+        case ev.ScheduleEvent():
+            return (
+                _str(event.date)
+                and type(event.intervals) is tuple
+                and all(
+                    type(item) is tuple and len(item) == 2 and _int(item[0]) and _int(item[1])
+                    for item in event.intervals
+                )
+            )
+        case ev.OfferEvent():
+            return _bool(event.offered) and _str(event.basis)
+        case ev.QuoteEvent():
+            quote = event.quote
+            ref = quote.ref if type(quote) is ev.EvaluatorQuote else None
+            return (
+                type(quote) is ev.EvaluatorQuote
+                and _str(quote.amount)
+                and _str(quote.basis)
+                and type(ref) is ev.QuoteRef
+                and _str(ref.sequence)
+                and _int(ref.log_number)
+                and _str(ref.observation_id)
+                and _int(ref.received_at_ms)
+            )
+        case ev.WindowOpenEvent():
+            return event.window_to_ms is None or _int(event.window_to_ms)
+        case ev.EngineUnavailableEvent():
+            return _int(event.until_ms)
+        case ev.PauseEvent() | ev.IntegrityEvent():
+            return _str(event.cause)
+    return True
+
+
 def _profile_ok(market: Mapping[str, Any], profile: ev.DataProfile) -> int:
     declared = (
         profile.id == market["quality_profile_id"]
@@ -1916,7 +2037,7 @@ class _Encoder:
             last_instant = instant
             kind = _KINDS.get(type(event))
             # La referencia filtra por `kind` y decide por la clase: tienen que coincidir.
-            if kind is None or event.kind != _KIND_NAMES[kind]:
+            if kind is None or event.kind != _KIND_NAMES[kind] or not _typed(event):
                 return False
             row = self.integers[index]
             row[E_KIND] = kind
