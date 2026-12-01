@@ -46,6 +46,7 @@ allowed-confusables = ["−", "α", "·"]
 "tests/test_guards.py" = ["PLW0108"]
 # Los núcleos de Numba reciben sus escalares por posición, para llamarlos igual desde otro núcleo.
 "buoh_research/position_kernels.py" = ["PLR0917"]
+"buoh_research/rules.py" = ["PLR0917"]
 
 [tool.mypy]
 python_version = "3.14"

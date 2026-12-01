@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
-status_version: 146
-updated_at_utc: "2026-12-01T16:45:00.000Z"
+status_version: 147
+updated_at_utc: "2026-12-01T18:16:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -41,7 +41,7 @@ Transformar una hipótesis en una estrategia viva, explicable y no ejecutora, pa
 | F2.5b Mercados reales | En curso: hechos los PR 2 a 5 de [ADR-0021](docs/arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md), el 5 en seis partes, del 5a al 5f, y el 6 en cinco, del 6a al 6e. La historia quedó pedida y publicada el 2026-11-29, y ese día el propietario borró `buoh-historia`. Siguen los PR 7 y 8 (ADR-0021 §9; «Siguiente tarea autorizada») | [Evidencia del PR 2d](docs/operacion/evidencia-memoria-f2-5b.md) |
 | F2.6 Estrategias | Hecha, con el PR 3c2 de [ADR-0022](docs/arquitectura/adr/0022-modelo-de-estrategia.md): `StrategyDefinition` 1.0.0 en `packages/contracts`, la biblioteca de indicadores, los importes, la posición y el evaluador, sobre ticks y sobre velas de Deriv, en `packages/strategy-sdk`, el registro de estrategias en la API, vacío hasta F2.8, y la sección Laboratorio en la web (ADR-0022 §13) | [Contratos de dominio](docs/arquitectura/contratos-de-dominio.md#strategydefinition) |
 | F2.7 Backtest | En curso: hechos el PR 2 de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la vista de cada instante en `packages/domain`; el 3, sus contratos en `packages/contracts`; el 4a, el anfitrión en `packages/strategy-sdk`; el 4b, `apps/backtest` con la lectura por partes, las comprobaciones de la serie y la vista de cada dataset para el motor; y el 4c, el backtest, con sus métricas, su resultado y la ruta de la réplica. Siguen los PR 5 a 7, después del PR 5 de ADR-0023 (ADR-0024 §12) | [Contratos de dominio](docs/arquitectura/contratos-de-dominio.md#backtest) |
-| F2.6b Motor de investigación | En curso: hechos los PR 2a y 2b de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md), la base de `research/python` con los indicadores en Numba, y los importes y la posición, y los PR 3a a 3c, sus contratos en `packages/contracts` y la API del motor, con el resumen de cada búsqueda. Siguen los PR 2c y 4 (ADR-0023 §14) | [Contratos de dominio](docs/arquitectura/contratos-de-dominio.md#investigación) |
+| F2.6b Motor de investigación | En curso: hechos los PR 2a a 2c de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md), la base de `research/python` con los indicadores en Numba, los importes y la posición, y el evaluador, y los PR 3a a 3c, sus contratos en `packages/contracts` y la API del motor, con el resumen de cada búsqueda. Sigue el PR 4 (ADR-0023 §14) | [Contratos de dominio](docs/arquitectura/contratos-de-dominio.md#investigación) |
 | F2.8 a F2.10 | Sin empezar: las cinco ADR del laboratorio, de ADR-0022 a ADR-0026, están fusionadas | — |
 | F2.11 Puerta de salida | Sin empezar | — |
 
@@ -53,6 +53,7 @@ Quedan abiertos de las entregas hechas:
 - sustituir una publicación mal escrita: un dataset de `lotes_cotizaciones` o `lotes_horarios` que vuelve a fallar su verificación después de un commit que arregla su causa detiene los registros de búsquedas del motor (precisión del PR #170 de [ADR-0020](docs/arquitectura/adr/0020-datasets-vivos.md) §8; contratos de dominio, «Mensajes de la API»);
 - un resumen de búsqueda con más de unas 500 finalistas, que no cabe en los 64 KiB del cuerpo de las rutas del motor aunque su contrato admite 1000 (PR 3c de ADR-0023; contratos de dominio, «Mensajes de la API»);
 - la validación de `research/python`, que comprueba la forma de los contratos con su JSON Schema, sin `format` (de los contratos de hoy, solo dos campos `uri` no llevan además un `pattern`) ni las reglas entre campos de `StrategyDefinition`, que el PR 4 de ADR-0023 cumple al generar las candidatas (precisión del PR 2a de ADR-0023 §14);
+- dos casos del evaluador que los vectores de `strategy-evaluator/v1` no separan, y que solo prueba Python (`research/python/tests/test_rules.py` y `test_evaluator.py`): una ventana de horas de la entrada que rechaza un instante, y una salud degradada con el mercado abierto que cambia de causa durante el cierre y detiene en la gracia de la reapertura. `packages/strategy-sdk/test/evaluator.test.ts` no los cubre (PR 2c de ADR-0023);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado
@@ -66,7 +67,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 **Próximos pasos, en orden** (desde el 2026-11-26: plan de Fase 2, §9; [decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Orden del código desde el 2026-11-26»). El detalle de cada incremento está en su ADR.
 
 1. **2026-12-02 a las 00:00:03 UTC:** vence el log 1, y el agente comprueba su borrado (runbook de ingesta, «Operaciones (`buoh-operaciones`)», «El primer borrado»). Vuelve a contar los objetos de `logs/000002/`, que tienen que ser los 317 068 de la [evidencia de producción de F2.2](docs/operacion/evidencia-produccion-f2-2.md). Ese día, el agente le pide además al propietario el uso de `buoh-operaciones` en la facturación de Render, para saber si el cron job pasa del mínimo de 1 USD al mes con lo que suman los datasets vivos ([evidencia de los datasets vivos](docs/operacion/evidencia-datasets-f2-5.md), «El costo»).
-2. **El código siguiente:** de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md), el 2c y el 4 (§14).
+2. **El código siguiente:** de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md), el 4 (§14).
 3. **El PR 7 de ADR-0021**, los umbrales y la publicación del oro, en su fecha, sin esperar al paso 2 (ADR-0021 §2): fija los umbrales desde el 2026-12-02 a las 05:09:43.577 UTC, a los 7 días del primer tick del oro, y tiene que estar en producción antes del 2026-12-23, 7 días antes de que venza, hacia el 2026-12-30, el primer log del oro, que se corta el lunes 2026-11-30 (runbook de ingesta, «El oro (PR 3 de ADR-0021)»).
 4. **El PR 8 de ADR-0021**, y después el VPS, el PR 5 de ADR-0023.
 
