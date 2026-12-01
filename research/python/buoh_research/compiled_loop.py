@@ -14,8 +14,9 @@ Cerca de un umbral o de un medio centavo decide el punto fijo, que no cabe en Nu
 el bucle para en ese evento, `run_candidate` calcula la respuesta con los gemelos exactos de
 `buoh_research.position_kernels` y el evento se repite desde su principio con ella. En lo que el
 bucle no cubre decide la referencia entera, con el mismo resultado (`evaluate` lo hace sola): un
-importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, o un dato
-que la referencia rechaza o que el anfitrión no da, como un día que no es del calendario. Una serie
+importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, un valor de
+un tipo distinto del declarado, o un dato que la referencia rechaza o que el anfitrión no da, como
+un día que no es del calendario. Una serie
 con un evento que la referencia rechaza en su paso, o que el anfitrión no da, no se compila
 (`compile_series` da `None`); lo que la referencia solo rechaza al entrar o con la posición, como
 una entrada sin cotización o un precio de 0, deja decidir a la referencia desde `run_candidate`.
@@ -2286,6 +2287,19 @@ def compile_series(
 # La candidata
 
 
+def _has_float(value: object) -> bool:
+    """Si la definición tiene algún `float`. `StrategyDefinition` no tiene campos `number`, pero
+    su JSON Schema acepta como `integer` un `float` sin decimales, como `60000.0`, que la
+    referencia usa con su tipo."""
+    if isinstance(value, float):
+        return True
+    if isinstance(value, Mapping):
+        return any(_has_float(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_has_float(item) for item in value)
+    return False
+
+
 def _split(value: int) -> tuple[int, int] | None:
     whole, fraction = divmod(value, _ONE)
     return None if abs(whole) >= _WHOLE_LIMIT else (whole, fraction)
@@ -2296,6 +2310,8 @@ def _candidate(
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]] | None:
     """Los parámetros de la candidata, o `None` si sus importes no caben en los núcleos de
     binario64 o la referencia los rechazaría: entonces decide la referencia."""
+    if _has_float(definition):
+        return None
     integers = np.zeros(_P_COLUMNS, dtype=np.int64)
     numbers = np.full(_CF_COLUMNS, np.nan, dtype=np.float64)
     contract: Mapping[str, Any] = definition["contract"]

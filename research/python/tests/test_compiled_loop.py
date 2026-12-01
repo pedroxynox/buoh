@@ -945,3 +945,37 @@ def test_un_campo_fuera_de_su_tipo_da_lo_mismo_que_la_referencia() -> None:
                 compiled = _outcome(definition, execution, _with(events, index, variant), True)
                 reference = _outcome(definition, execution, _with(events, index, variant), False)
                 assert (*key, compiled) == (*key, reference)
+
+
+def _integer_paths(value: object, path: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    if isinstance(value, dict):
+        return [
+            found for key, item in value.items() for found in _integer_paths(item, (*path, key))
+        ]
+    if isinstance(value, list):
+        return [
+            found
+            for index, item in enumerate(value)
+            for found in _integer_paths(item, (*path, index))
+        ]
+    return [path] if type(value) is int else []
+
+
+def test_un_entero_de_la_definicion_como_float_lo_decide_la_referencia() -> None:
+    """El JSON Schema acepta como `integer` un `float` sin decimales, que la referencia usa con su
+    tipo: con uno, decide la referencia, en cada entero de la definición de cada vector."""
+    for vector in CASES:
+        definition = vector["definition"]
+        execution = execution_of(vector)
+        events = [to_event(definition, raw) for raw in vector["events"]]
+        for path in _integer_paths(definition):
+            changed = copy.deepcopy(definition)
+            target = changed
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = float(target[path[-1]])
+            key = (vector["name"], path)
+            compiled = _outcome(changed, execution, events, True)
+            reference = _outcome(changed, execution, events, False)
+            assert (*key, compiled) == (*key, reference)
+            assert (*key, repr(compiled)) == (*key, repr(reference))
