@@ -59,8 +59,7 @@ def test_despues_del_ultimo_date_ninguna_ventana_se_cumple(
     hours: list[int] | None, weekdays: list[int] | None
 ) -> None:
     # En 8,64·10^15 ms son las 0 del sábado, el día 5. Después, `getUTCHours` da `NaN`, así que una
-    # ventana no se cumple; sin
-    # ventana, la entrada no lo mira.
+    # ventana no se cumple; sin ventana, la entrada no lo mira.
     instants = np.array([MAX_DATE_MS, MAX_DATE_MS + 1], dtype=np.int64)
     rules = compute_rules(_definition(hours=hours, weekdays=weekdays), _positive(2), instants)
     expected = [True, True] if hours is None and weekdays is None else [True, False]

@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 147
-updated_at_utc: "2026-12-01T19:00:00.000Z"
+updated_at_utc: "2026-12-01T18:15:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -53,6 +53,7 @@ Quedan abiertos de las entregas hechas:
 - sustituir una publicación mal escrita: un dataset de `lotes_cotizaciones` o `lotes_horarios` que vuelve a fallar su verificación después de un commit que arregla su causa detiene los registros de búsquedas del motor (precisión del PR #170 de [ADR-0020](docs/arquitectura/adr/0020-datasets-vivos.md) §8; contratos de dominio, «Mensajes de la API»);
 - un resumen de búsqueda con más de unas 500 finalistas, que no cabe en los 64 KiB del cuerpo de las rutas del motor aunque su contrato admite 1000 (PR 3c de ADR-0023; contratos de dominio, «Mensajes de la API»);
 - la validación de `research/python`, que comprueba la forma de los contratos con su JSON Schema, sin `format` (de los contratos de hoy, solo dos campos `uri` no llevan además un `pattern`) ni las reglas entre campos de `StrategyDefinition`, que el PR 4 de ADR-0023 cumple al generar las candidatas (precisión del PR 2a de ADR-0023 §14);
+- dos casos del evaluador que los vectores de `strategy-evaluator/v1` no separan, y que solo prueba Python (`research/python/tests/test_rules.py` y `test_evaluator.py`): una ventana de horas de la entrada que rechaza un instante, y una salud degradada con el mercado abierto que cambia de causa durante el cierre y detiene en la gracia de la reapertura. `packages/strategy-sdk/test/evaluator.test.ts` no los cubre (PR 2c de ADR-0023);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado
