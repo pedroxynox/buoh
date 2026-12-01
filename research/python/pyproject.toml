@@ -1,0 +1,57 @@
+# El motor de investigación (ADR-0023). Proyecto virtual: uv no lo construye ni lo instala, y el
+# motor corre su código desde la copia de su versión (ADR-0023 §2).
+[project]
+name = "buoh-research"
+version = "0.0.0"
+description = "Motor de investigación de buoh: busca estrategias de reglas y nunca opera."
+requires-python = "==3.14.*"
+dependencies = [
+  "jsonschema==4.26.0",
+  "numba==0.68.1",
+  "numpy==2.5.5",
+  "rfc8785==0.1.4",
+]
+
+[dependency-groups]
+# Las pruebas, en CI y en el VPS, en un entorno aparte (ADR-0023 §2 y §9).
+test = ["pytest==9.2.0"]
+# Solo para desarrollar y en CI.
+dev = ["mypy==2.4.1", "ruff==0.17.6"]
+
+[tool.uv]
+package = false
+required-version = "==0.13.9"
+# Cada versión, publicada hace al menos 7 días (ADR-0023 §2). Un PR que sube una versión mueve
+# esta fecha.
+exclude-newer = "2026-11-24T00:00:00Z"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
+xfail_strict = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "N"]
+ignore = ["PLR2004", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
+# Las fórmulas de las ADR, en los comentarios, usan el signo menos, letras griegas y el punto medio.
+allowed-confusables = ["−", "α", "·"]
+
+[tool.ruff.lint.per-file-ignores]
+# Cada llamada prohibida va en una lambda, para buscar la función después de las guardas.
+"tests/test_guards.py" = ["PLW0108"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+files = ["buoh_research", "tests"]
+
+[[tool.mypy.overrides]]
+# jsonschema no trae tipos: el validador se tipa en `buoh_research.contracts`.
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true

@@ -82,3 +82,39 @@ jobs:
       - name: Detener servicios
         if: always()
         run: docker compose -f infra/compose.yaml down --volumes
+
+  # El motor de investigación (ADR-0023 §2 y §13): Python, uv y cada paquete, fijados con su hash.
+  research-python:
+    name: research:python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: research/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv 0.13.9, el de `required-version` en pyproject.toml, con el SHA-256 de su versión de Linux.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          working-directory: research/python
+          checksum: a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
+          enable-cache: false
+
+      # La orden del VPS: solo paquetes ya construidos. Falla si tuviera que construir alguno.
+      - run: uv sync --locked --no-build --no-dev
+
+      # Las pruebas en el entorno de las del VPS: lo de ejecución y el grupo `test`, sin `dev`.
+      - run: uv sync --locked --no-build --no-dev --group test
+
+      - run: uv run --no-sync pytest
+
+      - run: uv sync --locked --no-build --group test
+
+      - run: uv run --no-sync ruff format --check .
+
+      - run: uv run --no-sync ruff check .
+
+      - run: uv run --no-sync mypy

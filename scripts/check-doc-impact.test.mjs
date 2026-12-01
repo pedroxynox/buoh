@@ -99,6 +99,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'api',
       'strategy-sdk',
       'backtest',
+      'research-python',
       'infrastructure',
       'render',
       'render-datos',
@@ -134,6 +135,10 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     ],
     ['packages/strategy-sdk/src/host.ts', 'docs/arquitectura/adr/0024-semantica-del-backtest.md'],
     ['apps/backtest/src/series.ts', 'docs/arquitectura/adr/0024-semantica-del-backtest.md'],
+    [
+      'research/python/buoh_research/indicators.py',
+      'docs/arquitectura/adr/0023-motor-de-investigacion.md',
+    ],
     ['infra/compose.yaml', 'docs/arquitectura/adr/0004-pipeline-y-reproduccion-de-datos-fase-1.md'],
     ['render.yaml', 'docs/operacion/despliegue-en-render.md'],
     ['render.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],
