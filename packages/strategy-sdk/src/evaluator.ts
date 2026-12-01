@@ -561,8 +561,11 @@ function maxDataAgeMs(definition: StrategyDefinition): number {
 }
 
 function healthCause(health: EvaluatorHealth | null): EvaluatorDataStopCause | null {
+  // Sin ninguna salud todavía, como en la historia descargada, que no tiene salud en vivo (ADR-0024
+  // §5), la política solo mira la antigüedad de los datos. En la captura no llega un tick sin su
+  // salud: la vista da la del log con su primer evento (precisión del PR 4c de ADR-0024 §12).
   if (health === null) {
-    return 'health_not_healthy';
+    return null;
   }
   if (health.openConditionTypes.includes('connection_lost')) {
     return 'connection_lost';

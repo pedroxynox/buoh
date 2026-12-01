@@ -245,6 +245,9 @@ importers:
       '@buoh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@buoh/strategy-sdk':
+        specifier: workspace:*
+        version: link:../../packages/strategy-sdk
 
   apps/desktop:
     devDependencies:

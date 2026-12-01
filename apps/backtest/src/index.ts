@@ -34,3 +34,17 @@ export {
   type ViewPart,
   type ViewPartSink,
 } from './view.js';
+export {
+  backtestEnvironment,
+  MAX_BACKTESTS_PER_RUN,
+  MemoryResultStore,
+  REPLICA_CHILD_LIMITS,
+  RESULT_PART_MAX_OBJECT_BYTES,
+  runBacktests,
+  type BacktestEnvironment,
+  type BacktestOutput,
+  type BacktestRequest,
+  type ResultPartWriter,
+  type ResultStore,
+  type RunBacktestsInput,
+} from './ejecutar.js';

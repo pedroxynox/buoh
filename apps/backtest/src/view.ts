@@ -182,7 +182,7 @@ async function pipelineProfileOf(
 }
 
 /** Un dataset de la captura y su manifiesto, con el perfil de su log. */
-async function openLiveDataset(
+export async function openLiveDataset(
   reader: ObjectReader,
   dataset: SeriesDataset,
   saved: SavedLogView | null,
@@ -219,7 +219,7 @@ async function openLiveDataset(
   return { manifest, profile };
 }
 
-function viewOf(profile: PipelineProfile, state: DataViewState | undefined): DataView {
+export function viewOf(profile: PipelineProfile, state: DataViewState | undefined): DataView {
   try {
     return new DataView(profile, state);
   } catch (error) {
@@ -231,7 +231,7 @@ function viewOf(profile: PipelineProfile, state: DataViewState | undefined): Dat
  * Aplica a la vista los source events de un dataset de la captura, de parte en parte y en el orden
  * del log, y da sus eventos. Un log que no se deriva hace fallar la vista (`log_not_derivable`).
  */
-async function* datasetViewEvents(
+export async function* datasetViewEvents(
   reader: ObjectReader,
   dataset: SeriesDataset,
   manifest: DatasetManifest,

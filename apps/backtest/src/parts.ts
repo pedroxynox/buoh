@@ -102,10 +102,11 @@ const ROLE_SCHEMAS: { readonly [R in ReadableRole]: RecordSchema<RoleRecords[R]>
 
 /**
  * De un dataset de la captura solo se leen sus `source_events`, nunca `normalized_ticks`, cuyas
- * marcas son las del dataset derivado desde el estado vacío (§2 y §8); de uno de los lotes, sus
+ * marcas son las del dataset derivado desde el estado vacío (§2 y §8), y sus incidencias, que solo
+ * se cuentan para las métricas (§10; precisión del PR 4c de §12); de uno de los lotes, sus
  * registros normalizados y sus incidencias.
  */
-const LIVE_ROLES: readonly ReadableRole[] = ['source_events'];
+const LIVE_ROLES: readonly ReadableRole[] = ['source_events', 'quality_incidents'];
 const BATCH_ROLES: readonly ReadableRole[] = [
   'contract_offers',
   'contract_quotes',

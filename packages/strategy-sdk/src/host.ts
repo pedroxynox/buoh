@@ -274,6 +274,62 @@ export function* mergeHostInputs(sources: readonly Iterable<HostInput>[]): Gener
   }
 }
 
+/**
+ * `mergeHostInputs` sobre fuentes que se leen por partes (precisión del PR 4c de ADR-0024 §12):
+ * el mismo orden, con un registro adelantado de cada fuente como mucho.
+ */
+export async function* mergeHostInputsAsync(
+  sources: readonly AsyncIterable<HostInput>[],
+): AsyncGenerator<HostItem> {
+  const iterators = sources.map((source) => source[Symbol.asyncIterator]());
+  const heads: (Head | null)[] = [];
+  const lastInstants: (number | null)[] = sources.map(() => null);
+  const advance = async (index: number): Promise<Head | null> => {
+    const iterator = iterators[index];
+    const next = await iterator?.next();
+    if (next === undefined || next.done === true) {
+      return null;
+    }
+    const raw = hostInputInstant(next.value);
+    checkTime(raw, 'El instante');
+    const previous = lastInstants[index] ?? null;
+    const instantMs = previous !== null && raw < previous ? previous : raw;
+    lastInstants[index] = instantMs;
+    return { input: next.value, instantMs, rank: rankOf(next.value) };
+  };
+  try {
+    for (let index = 0; index < iterators.length; index += 1) {
+      heads.push(await advance(index));
+    }
+    for (;;) {
+      let best = -1;
+      for (let index = 0; index < heads.length; index += 1) {
+        const head = heads[index];
+        const current = best === -1 ? null : heads[best];
+        if (
+          head !== null &&
+          head !== undefined &&
+          (current === null ||
+            current === undefined ||
+            head.instantMs < current.instantMs ||
+            (head.instantMs === current.instantMs && head.rank < current.rank))
+        ) {
+          best = index;
+        }
+      }
+      const chosen = best === -1 ? null : heads[best];
+      if (chosen === null || chosen === undefined) {
+        return;
+      }
+      yield { input: chosen.input, instantMs: chosen.instantMs };
+      heads[best] = await advance(best);
+    }
+  } finally {
+    // Quien deja de leer antes del final cierra cada fuente, para que suelte lo que tenga abierto.
+    await Promise.all(iterators.map((iterator) => Promise.resolve(iterator.return?.())));
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Lo que el anfitrión sabe antes de empezar (ADR-0024 §4)
 
@@ -404,20 +460,25 @@ function sessionOf(input: Extract<HostInput, { kind: 'session' }>): DaySession {
 }
 
 /**
- * Recorre los registros de los lotes (`session`, `offer`, `quote` y `rejection`, en su orden; los
- * demás no cuentan) y da lo que el anfitrión aplica hacia atrás o desde las 00:00 (ADR-0024 §4).
+ * `prepareHost` de registro en registro, para quien los lee por partes (precisión del PR 4c de
+ * ADR-0024 §12): `add` recibe cada uno en su orden, `quoteKnown` dice si ya llegó la primera
+ * cotización del contrato, después de la cual las cotizaciones y los rechazos ya no cambian nada, y
+ * `finish` da lo mismo que `prepareHost` con esos registros.
  */
-export function prepareHost(
-  definition: StrategyDefinition,
-  records: Iterable<HostInput>,
-): HostPrelude {
+export interface HostPreludeBuilder {
+  add(input: HostInput): void;
+  quoteKnown(): boolean;
+  finish(): HostPrelude;
+}
+
+export function createHostPrelude(definition: StrategyDefinition): HostPreludeBuilder {
   const symbol = definition.market.symbol;
   const sessions = new Map<string, DaySession>();
   let firstReceiptDay: number | null = null;
   let firstQuote: EvaluatorQuote | null = null;
   let firstOffer: boolean | null = null;
   let firstMultiplierQuoted: boolean | null = null;
-  for (const input of records) {
+  const add = (input: HostInput): void => {
     switch (input.kind) {
       case 'session': {
         if (input.symbol !== symbol) {
@@ -454,12 +515,30 @@ export function prepareHost(
       case 'deriv_candle':
         break;
     }
+  };
+  const finish = (): HostPrelude => {
+    const receiptFromDay = firstReceiptDay === null ? null : firstReceiptDay + 1;
+    const before = [...sessions.values()]
+      .filter((item) => receiptFromDay === null || dayOfDate(item.date) < receiptFromDay)
+      .sort((left, right) => (left.date < right.date ? -1 : 1));
+    return { firstMultiplierQuoted, firstOffer, firstQuote, receiptFromDay, sessions: before };
+  };
+  return { add, finish, quoteKnown: () => firstQuote !== null };
+}
+
+/**
+ * Recorre los registros de los lotes (`session`, `offer`, `quote` y `rejection`, en su orden; los
+ * demás no cuentan) y da lo que el anfitrión aplica hacia atrás o desde las 00:00 (ADR-0024 §4).
+ */
+export function prepareHost(
+  definition: StrategyDefinition,
+  records: Iterable<HostInput>,
+): HostPrelude {
+  const builder = createHostPrelude(definition);
+  for (const input of records) {
+    builder.add(input);
   }
-  const receiptFromDay = firstReceiptDay === null ? null : firstReceiptDay + 1;
-  const before = [...sessions.values()]
-    .filter((item) => receiptFromDay === null || dayOfDate(item.date) < receiptFromDay)
-    .sort((left, right) => (left.date < right.date ? -1 : 1));
-  return { firstMultiplierQuoted, firstOffer, firstQuote, receiptFromDay, sessions: before };
+  return builder.finish();
 }
 
 /**
@@ -547,6 +626,11 @@ export interface HostStep {
   /** Los eventos que pasó al evaluador, en orden. */
   readonly events: readonly EvaluatorEvent[];
   readonly decisions: readonly EvaluatorDecision[];
+  /**
+   * El índice en `events` del evento que dio cada decisión, en el orden de `decisions` (precisión
+   * del PR 4c de ADR-0024 §12): el backtest cuenta cada una con el estado de ese evento.
+   */
+  readonly decisionEvents: readonly number[];
 }
 
 /** El estado antes del primer registro. */
@@ -596,6 +680,7 @@ interface Draft {
   state: HostState;
   readonly events: EvaluatorEvent[];
   readonly decisions: EvaluatorDecision[];
+  readonly decisionEvents: number[];
 }
 
 /**
@@ -619,6 +704,7 @@ function apply(definition: StrategyDefinition, draft: Draft, event: EvaluatorEve
   draft.state = { ...draft.state, evaluator: step.state };
   draft.events.push(event);
   draft.decisions.push(...step.decisions);
+  draft.decisionEvents.push(...step.decisions.map(() => draft.events.length - 1));
   if (event.kind === 'schedule') {
     const schedules = draft.state.schedules.filter((item) => item.date !== event.date);
     schedules.push({
@@ -1165,19 +1251,25 @@ export function hostStep(
   const instantMs = Math.max(item.instantMs, state.lastInstantMs ?? 0);
   const rank = rankOf(item.input);
   const draft: Draft = {
+    decisionEvents: [],
     decisions: [],
     events: [],
     state: { ...state, lastInstantMs: instantMs },
   };
   if (state.windowClosed) {
-    return { decisions: [], events: [], state: draft.state };
+    return { decisionEvents: [], decisions: [], events: [], state: draft.state };
   }
   runSyntheticBefore(definition, draft, instantMs, rank, item.input);
   if (!draft.state.windowClosed) {
     draft.state = pruneSchedules(draft.state, instantMs);
     onRecord(definition, draft, item.input, instantMs);
   }
-  return { decisions: draft.decisions, events: draft.events, state: draft.state };
+  return {
+    decisionEvents: draft.decisionEvents,
+    decisions: draft.decisions,
+    events: draft.events,
+    state: draft.state,
+  };
 }
 
 /**
@@ -1193,12 +1285,12 @@ export function advanceHost(
   checkState(definition, state);
   checkTime(untilMs, 'El instante');
   if (state.windowClosed) {
-    return { decisions: [], events: [], state };
+    return { decisionEvents: [], decisions: [], events: [], state };
   }
   if (state.lastInstantMs !== null && untilMs < state.lastInstantMs) {
     throw new RangeError('El tiempo no retrocede.');
   }
-  const draft: Draft = { decisions: [], events: [], state };
+  const draft: Draft = { decisionEvents: [], decisions: [], events: [], state };
   runSyntheticBefore(definition, draft, untilMs, Number.POSITIVE_INFINITY, null);
   if (!draft.state.windowClosed && draft.state.started) {
     for (;;) {
@@ -1210,5 +1302,10 @@ export function advanceHost(
     }
   }
   draft.state = { ...draft.state, lastInstantMs: untilMs };
-  return { decisions: draft.decisions, events: draft.events, state: draft.state };
+  return {
+    decisionEvents: draft.decisionEvents,
+    decisions: draft.decisions,
+    events: draft.events,
+    state: draft.state,
+  };
 }

@@ -7,7 +7,8 @@
     "types": ["node", "vitest/globals"],
     "paths": {
       "@buoh/contracts": ["../../packages/contracts/src/index.ts"],
-      "@buoh/domain": ["../../packages/domain/src/index.ts"]
+      "@buoh/domain": ["../../packages/domain/src/index.ts"],
+      "@buoh/strategy-sdk": ["../../packages/strategy-sdk/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]

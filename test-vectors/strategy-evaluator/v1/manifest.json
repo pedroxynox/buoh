@@ -6,9 +6,9 @@
       "sha256": "c41cf932db6bdf3726350e368c5e893b5f270623b5c8f3544f824414767ca4dc"
     },
     {
-      "bytes": 292008,
+      "bytes": 297173,
       "path": "evaluator.json",
-      "sha256": "ea10fb77d373e5881048694a0579582dd2448ff7b2206ecd0304a951fa0765ea"
+      "sha256": "0a17e394b5a9bb07103734f80f7f584c80ebaae093d0b5ff42faa94c92f56905"
     }
   ],
   "schema_version": "1.0.0",

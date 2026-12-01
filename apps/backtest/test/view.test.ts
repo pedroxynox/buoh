@@ -218,7 +218,8 @@ describe('la vista de cada dataset', () => {
     }
   });
 
-  it('parte cada 50 000 filas, salvo la última', async () => {
+  // Escribe más de 50 000 eventos: en un runner lento de CI tardó 6,6 s el 2026-12-01.
+  it('parte cada 50 000 filas, salvo la última', { timeout: 60_000 }, async () => {
     const view = new DataView(liveProfile());
     const log = new Log().opened(A, null, at(0)).tick(A, 1);
     const [tick] = log.events
