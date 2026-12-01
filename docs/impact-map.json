@@ -64,6 +64,12 @@
       ]
     },
     {
+      "id": "backtest",
+      "description": "El backtest, su lectura por partes, sus comprobaciones de la serie y la vista de cada dataset deben seguir la semántica del backtest.",
+      "includes": ["apps/backtest/**"],
+      "requires_any": ["docs/arquitectura/adr/0024-semantica-del-backtest.md"]
+    },
+    {
       "id": "infrastructure",
       "description": "Persistencia y despliegue requieren revisar arquitectura u operación.",
       "includes": ["infra/**"],
