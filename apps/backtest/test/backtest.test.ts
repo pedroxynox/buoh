@@ -187,7 +187,9 @@ function rowsOf(
     });
 }
 
-describe('runBacktests (ADR-0024 §1 y §10)', () => {
+// Publican y leen datasets enteros: en un runner lento de CI pasan de los 5 s por defecto (el
+// 2026-12-01, el de los hashes lógicos tardó 5,3 s).
+describe('runBacktests (ADR-0024 §1 y §10)', { timeout: 60_000 }, () => {
   it('da un resultado completo con sus partes, sus decisiones y sus posiciones', async () => {
     const { datasets, reader, series } = scenario();
     const definition = definitionWith();
