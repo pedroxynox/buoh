@@ -2248,6 +2248,9 @@ def compile_series(
     no se compila: entonces decide la referencia, con el mismo resultado o el mismo error."""
     ev._check_definition(definition)
     ev._check_execution(execution)
+    # Los eventos son una lista o una tupla, como los da el anfitrión: se recorren más de una vez.
+    if type(events) not in (list, tuple):
+        return None
     encoder = _Encoder(definition, execution, events)
     try:
         encoded = encoder.encode(events)
@@ -2674,6 +2677,10 @@ def evaluate(
     Valida y rechaza lo mismo que la referencia, en el mismo orden: la definición, los supuestos,
     las reglas y, si un evento no se compila, la referencia con todos.
     """
+    if type(events) not in (list, tuple):
+        # Un iterable de otro tipo se recorre una sola vez: lo recorre la referencia entera.
+        steps = ev.evaluate(definition, execution, events)
+        return CompiledEvaluation(decisions=tuple(step.decisions for step in steps), compiled=False)
     ev._check_definition(definition)
     ev._check_execution(execution)
     rules = ev._rules(definition, events)

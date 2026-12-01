@@ -979,3 +979,67 @@ def test_un_entero_de_la_definicion_como_float_lo_decide_la_referencia() -> None
             reference = _outcome(changed, execution, events, False)
             assert (*key, compiled) == (*key, reference)
             assert (*key, repr(compiled)) == (*key, repr(reference))
+
+
+class _Iterable:
+    """Unos eventos que se recorren, sin `len` ni índices."""
+
+    def __init__(self, events: list[ev.EvaluatorEvent]) -> None:
+        self.events = events
+
+    def __iter__(self) -> Any:
+        return iter(self.events)
+
+
+class _Sized(_Iterable):
+    def __len__(self) -> int:
+        return len(self.events)
+
+
+def test_unos_eventos_que_no_son_una_lista_los_recorre_la_referencia() -> None:
+    definition = FIRST["definition"]
+    events = [to_event(definition, raw) for raw in FIRST["events"]]
+    variants: list[Any] = [_Iterable(events), _Sized(events)]
+    for odd in variants:
+        assert loop.compile_series(definition, EXECUTION, odd) is None
+        reference = ev.evaluate(definition, EXECUTION, odd)
+        result = loop.evaluate(definition, EXECUTION, odd)
+        assert not result.compiled
+        assert result.decisions == tuple(step.decisions for step in reference)
+    # Un generador se gasta al recorrerlo: la referencia calcula con él las reglas y no le queda
+    # ningún evento.
+    generator: Any = (event for event in events)
+    assert loop.evaluate(definition, EXECUTION, generator).decisions == ()
+
+
+def test_las_candidatas_de_un_grupo_comparten_su_serie() -> None:
+    """Como en la búsqueda: una serie y varias candidatas del grupo, cada una con sus reglas, con
+    las decisiones de la referencia."""
+    compiled = 0
+    for seed in range(40):
+        rng = np.random.default_rng(10_000 + seed)
+        base = _definition(rng, candles=seed % 4 == 3)
+        execution = ev.EvaluatorExecution(latency_ms=int(rng.integers(0, 2000)), cost_scale="1")
+        events = _series(rng, base)
+        series = loop.compile_series(base, execution, events)
+        assert series is not None
+        for _ in range(4):
+            other = _definition(rng, candles=seed % 4 == 3)
+            definition = {
+                **other,
+                "market": base["market"],
+                "data_policy": base["data_policy"],
+                "contract": base["contract"],
+            }
+            try:
+                reference: object = tuple(
+                    step.decisions for step in ev.evaluate(definition, execution, events)
+                )
+            except ValueError:
+                continue
+            rows = loop.run_candidate(series, definition, ev._rules(definition, events))
+            if rows is None:
+                continue
+            compiled += 1
+            assert (seed, loop.decode(series, definition, rows)) == (seed, reference)
+    assert compiled >= 100
