@@ -11,6 +11,7 @@ import pytest
 from buoh_research.contracts import (
     SCHEMA_DIRECTORY,
     ContractValidator,
+    ecmascript_pattern,
     load_validator,
     strategy_version_id,
 )
@@ -91,6 +92,33 @@ def test_el_json_schema_rechaza_cada_error_de_forma(
 ) -> None:
     assert validator.errors(vector["input"]) != []
     assert not validator.is_valid(vector["input"])
+
+
+def test_los_patrones_se_leen_como_en_ecmascript() -> None:
+    # En Python, `$` casa también antes de un salto de línea final, y `\d` con otras cifras.
+    assert ecmascript_pattern(r"^[0-9]+$").search("12\n") is None
+    assert ecmascript_pattern(r"^\d+$").search("1\u0662") is None
+    assert ecmascript_pattern(r"^\d+$").search("12") is not None
+    # Un `$` escapado o dentro de una clase sigue siendo el carácter.
+    assert ecmascript_pattern(r"^a\$[$]$").search("a$$") is not None
+    assert ecmascript_pattern(r"^[^\u0000-\u001F]*$").search("caf\u00e9") is not None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("strategy_id", "busqueda-1f1f-c0\n"),
+        ("semantic_version", "1.0.0\n"),
+        ("semantic_version", "1.0.\u0661"),
+        ("responsible", "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f\n"),
+    ],
+)
+def test_un_salto_de_linea_final_o_una_cifra_no_ascii_no_valen(
+    validator: ContractValidator, field: str, value: str
+) -> None:
+    definition = dict(VALID[0]["definition"])
+    definition[field] = value
+    assert not validator.is_valid(definition)
 
 
 def test_rechaza_un_nombre_de_esquema_que_no_es_de_la_lista(tmp_path: Path) -> None:

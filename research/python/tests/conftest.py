@@ -1,12 +1,19 @@
 """Las guardas de todas las pruebas: sin red, sin reloj real y sin azar sin semilla.
 
-Son las de TypeScript (`F1-VECTOR-001`, ADR-0023 §13): cada prueba que llame a una de estas
-funciones falla. Lo que se lee del disco son los vectores y los esquemas del repositorio.
+Son las de TypeScript (`F1-VECTOR-001`, ADR-0023 §13), algo más amplias: cada prueba que pida la
+red, la fecha o la hora del sistema, o un número al azar sin una semilla explícita, falla. Los
+contadores de duración, como `time.monotonic` o `time.perf_counter`, no dan una fecha y quedan
+fuera, como `performance.now` en TypeScript.
+
+Las guardas sustituyen los atributos de cada módulo, así que no ven un nombre importado antes
+(`from time import time`). Por eso el código del motor importa los módulos, no sus nombres, y
+`test_guards.py` lo comprueba.
 """
 
 import datetime
 import os
 import random
+import secrets
 import socket
 import time
 import uuid
@@ -19,6 +26,17 @@ import pytest
 def _forbidden(what: str) -> Callable[..., object]:
     def call(*_args: object, **_kwargs: object) -> object:
         raise AssertionError(f"{what} no está permitido en las pruebas del motor.")
+
+    return call
+
+
+def _seeded[T](factory: Callable[..., T], what: str) -> Callable[..., T]:
+    """La fábrica, solo con una semilla explícita como primer argumento."""
+
+    def call(seed: object = None, *args: object, **kwargs: object) -> T:
+        if seed is None:
+            raise AssertionError(f"{what} sin semilla no está permitido en las pruebas del motor.")
+        return factory(seed, *args, **kwargs)
 
     return call
 
@@ -45,47 +63,61 @@ class _GuardedDate(datetime.date):
         raise AssertionError("El reloj real no está permitido en las pruebas del motor.")
 
 
-_real_default_rng = np.random.default_rng
+# Los generadores de NumPy que, sin semilla, la toman del sistema. `RandomState` va aparte, como
+# subclase, porque `default_rng` lo usa en `isinstance`.
+_NUMPY_SEEDED = ("default_rng", "SeedSequence", "MT19937", "PCG64", "PCG64DXSM", "Philox", "SFC64")
 
 
-def _seeded_rng(seed: object = None, *args: object) -> np.random.Generator:
-    """`numpy.random.default_rng` solo con una semilla explícita."""
-    if seed is None:
-        raise AssertionError("El azar sin semilla no está permitido en las pruebas del motor.")
-    return _real_default_rng(seed, *args)  # type: ignore[arg-type]
+class _SeededRandomState(np.random.RandomState):
+    def __init__(self, seed: object = None) -> None:
+        if seed is None:
+            raise AssertionError(
+                "numpy.random.RandomState sin semilla no está permitido en las pruebas del motor."
+            )
+        super().__init__(seed)  # type: ignore[arg-type]
 
 
 @pytest.fixture(autouse=True)
 def _sin_red_reloj_ni_azar(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("connect", "connect_ex", "sendto", "bind"):
+    for name in ("connect", "connect_ex", "sendto", "sendmsg", "bind"):
         monkeypatch.setattr(socket.socket, name, _forbidden("La red"))
-    monkeypatch.setattr(socket, "create_connection", _forbidden("La red"))
-    monkeypatch.setattr(socket, "getaddrinfo", _forbidden("La red"))
+    for name in ("create_connection", "getaddrinfo", "gethostbyname", "socketpair"):
+        monkeypatch.setattr(socket, name, _forbidden("La red"))
 
-    for name in ("time", "time_ns", "localtime", "gmtime", "ctime", "asctime", "strftime"):
+    for name in (
+        "time",
+        "time_ns",
+        "localtime",
+        "gmtime",
+        "ctime",
+        "asctime",
+        "strftime",
+        "clock_gettime",
+        "clock_gettime_ns",
+    ):
         monkeypatch.setattr(time, name, _forbidden("El reloj real"))
     monkeypatch.setattr(datetime, "datetime", _GuardedDatetime)
     monkeypatch.setattr(datetime, "date", _GuardedDate)
 
-    for name in (
-        "random",
-        "randint",
-        "randrange",
-        "choice",
-        "choices",
-        "shuffle",
-        "sample",
-        "uniform",
-        "gauss",
-        "getrandbits",
-        "randbytes",
-        "seed",
-    ):
-        monkeypatch.setattr(random, name, _forbidden("El azar del módulo random"))
+    # Todas las funciones del generador global de `random`, y uno nuevo sin semilla.
+    for name in dir(random):
+        if getattr(getattr(random, name), "__self__", None) is random._inst:
+            monkeypatch.setattr(random, name, _forbidden("El azar del módulo random"))
+    monkeypatch.setattr(random, "Random", _seeded(random.Random, "random.Random"))
+    monkeypatch.setattr(random, "SystemRandom", _forbidden("El azar del sistema"))
+    for name in ("token_bytes", "token_hex", "token_urlsafe", "randbelow", "randbits", "choice"):
+        monkeypatch.setattr(secrets, name, _forbidden("El azar de secrets"))
     monkeypatch.setattr(os, "urandom", _forbidden("El azar del sistema"))
-    monkeypatch.setattr(uuid, "uuid4", _forbidden("El azar de uuid4"))
-    monkeypatch.setattr(uuid, "uuid7", _forbidden("El azar de uuid7"))
-    # El generador global de NumPy, sin semilla registrada, y un generador nuevo sin semilla.
-    for name in ("random", "rand", "randn", "randint", "random_sample", "seed", "shuffle"):
-        monkeypatch.setattr(np.random, name, _forbidden("El azar global de NumPy"))
-    monkeypatch.setattr(np.random, "default_rng", _seeded_rng)
+    monkeypatch.setattr(os, "getrandom", _forbidden("El azar del sistema"))
+    for name in ("uuid1", "uuid4", "uuid6", "uuid7", "uuid8"):
+        monkeypatch.setattr(uuid, name, _forbidden(f"El azar de {name}"))
+
+    # Todas las funciones del generador global de NumPy, y los generadores nuevos sin semilla.
+    legacy = np.random.mtrand._rand
+    for name in dir(np.random):
+        if getattr(getattr(np.random, name), "__self__", None) is legacy:
+            monkeypatch.setattr(np.random, name, _forbidden("El azar global de NumPy"))
+    for name in _NUMPY_SEEDED:
+        factory = getattr(np.random, name)
+        monkeypatch.setattr(np.random, name, _seeded(factory, f"numpy.random.{name}"))
+    monkeypatch.setattr(np.random, "RandomState", _SeededRandomState)

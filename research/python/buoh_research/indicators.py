@@ -96,6 +96,10 @@ def indicator_key(indicator: Mapping[str, object]) -> str:
 def _checked(indicator: Mapping[str, object]) -> tuple[str, int | None, str | None]:
     """El nombre, `n` y `k` de un indicador de la biblioteca 1.0.0, o un error si no lo es."""
     name = indicator.get("indicator")
+    # En JSON, 20 y 20.0 son el mismo número, y la identidad de la definición no cambia (JCS).
+    n = indicator.get("n")
+    if isinstance(n, float) and n.is_integer():
+        indicator = {**indicator, "n": int(n)}
     if not isinstance(name, str) or name not in INDICATOR_NAMES:
         raise ValueError("El indicador no es de la biblioteca 1.0.0.")
     if name in _STATELESS:
@@ -320,6 +324,9 @@ def _wilder(
                 abs(low[index] - previous),
             )
             down = 0.0
+        # Como en TypeScript, un movimiento no finito no entra ni en la semilla.
+        if not (_usable(up) and _usable(down)):
+            return values, defined, False
         if index < n:
             seed_up[index - 1] = up
             seed_down[index - 1] = down

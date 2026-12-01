@@ -196,7 +196,7 @@ class TestLasEntradas:
             {"indicator": "rsi", "n": 101},
             {"indicator": "atr", "n": 1},
             {"indicator": "sma", "n": True},
-            {"indicator": "sma", "n": 20.0},
+            {"indicator": "sma", "n": 20.5},
             {"indicator": "sma", "n": 20, "k": "2"},
             {"indicator": "bollinger_pct", "n": 20},
             {"indicator": "bollinger_pct", "n": 20, "k": "4"},
@@ -222,6 +222,32 @@ class TestLasEntradas:
         )
         with pytest.raises(ValueError, match="no finito"):
             compute_indicator({"indicator": "sma", "n": 2}, series)
+
+    def test_un_movimiento_no_finito_falla_aunque_no_llegue_a_la_media(self) -> None:
+        # Como TypeScript, que guarda la semilla de Wilder en su estado y lo comprueba.
+        prices = np.array([-1.7e308, 1.7e308])
+        series = IndicatorSeries(
+            close=prices, high=prices, low=prices, instant_ms=np.array([0, 1], np.int64)
+        )
+        for name in ("rsi", "atr"):
+            with pytest.raises(ValueError, match="no finito"):
+                compute_indicator({"indicator": name, "n": 5}, series)
+
+    def test_una_media_de_wilder_no_finita_falla_aunque_el_rsi_de_100(self) -> None:
+        # Dos subidas finitas cuya suma desborda: el `rsi` sería 100, pero su estado no es finito.
+        prices = np.array([-1.7e308, 0.0, 1.7e308])
+        series = IndicatorSeries(
+            close=prices, high=prices, low=prices, instant_ms=np.array([0, 1, 2], np.int64)
+        )
+        with pytest.raises(ValueError, match="no finito"):
+            compute_indicator({"indicator": "rsi", "n": 2}, series)
+
+    def test_n_entero_escrito_con_decimales_es_el_mismo(self) -> None:
+        series = BY_NAME["r100_ticks"]
+        same = compute_indicator({"indicator": "sma", "n": 20.0}, series)
+        expected = compute_indicator({"indicator": "sma", "n": 20}, series)
+        assert np.array_equal(same.values, expected.values)
+        assert np.array_equal(same.defined, expected.defined)
 
     def test_una_serie_mas_corta_que_n_queda_indefinida(self) -> None:
         prices = np.array([1.0, 2.0, 3.0])

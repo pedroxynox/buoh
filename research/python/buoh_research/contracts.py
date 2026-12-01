@@ -9,6 +9,7 @@ La identidad de una definición es `sha256:` más el SHA-256 de su JSON canónic
 ADR-0022 §9), como en TypeScript.
 """
 
+import functools
 import hashlib
 import json
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import rfc8785
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError, validators
 
 # `research/python/buoh_research/contracts.py`: la raíz del repositorio está tres niveles arriba.
 SCHEMA_DIRECTORY: Final = (
@@ -25,6 +26,49 @@ SCHEMA_DIRECTORY: Final = (
 )
 
 _SCHEMA_NAME: Final = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+@functools.cache
+def ecmascript_pattern(pattern: str) -> re.Pattern[str]:
+    """Un `pattern` de JSON Schema, que es ECMAScript, con su significado en `re` de Python.
+
+    En ECMAScript, `$` solo casa al final del texto, y `\\d` solo con las cifras ASCII; en Python,
+    `$` casa también antes de un salto de línea final, y `\\d` con cifras de cualquier alfabeto.
+    Por eso cada `$` fuera de una clase pasa a `\\Z`, y el patrón se compila con `re.ASCII`, que
+    no cambia las clases escritas con `\\u`. Los patrones de `packages/contracts` no usan `\\s`,
+    `\\w`, `\\b` ni otras banderas.
+    """
+    translated: list[str] = []
+    index = 0
+    in_class = False
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "\\":
+            translated.append(pattern[index : index + 2])
+            index += 2
+            continue
+        if in_class:
+            in_class = character != "]"
+        elif character == "[":
+            in_class = True
+        elif character == "$":
+            character = r"\Z"
+        translated.append(character)
+        index += 1
+    return re.compile("".join(translated), re.ASCII)
+
+
+def _pattern(validator: Any, pattern: str, instance: object, _schema: object) -> Any:
+    if validator.is_type(instance, "string") and not ecmascript_pattern(pattern).search(
+        str(instance)
+    ):
+        yield ValidationError(f"{instance!r} no casa con {pattern!r}")
+
+
+# Draft 2020-12 con `pattern` de ECMAScript. `format` no se comprueba, como en `jsonschema` sin
+# `format_checker`: `StrategyDefinition` no lo usa, y los contratos que lo usan llevan también un
+# `pattern`, salvo `uri`.
+_Validator: Final[Any] = validators.extend(Draft202012Validator, {"pattern": _pattern})
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +86,7 @@ class ContractValidator:
         if schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
             raise ValueError("El esquema no es un JSON Schema 2020-12.")
         Draft202012Validator.check_schema(schema)
-        self._validator: Any = Draft202012Validator(schema)
+        self._validator: Any = _Validator(schema)
 
     def errors(self, document: object) -> list[ContractError]:
         """Los errores del documento, en el orden de su ruta; una lista vacía si es válido."""
