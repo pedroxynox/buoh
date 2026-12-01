@@ -13,6 +13,7 @@ from buoh_research import compiled_loop as loop
 from buoh_research import evaluator as ev
 from buoh_research import position_kernels as kernels
 from tests.test_evaluator import (
+    CANDLES,
     CASES,
     EXECUTION,
     FIRST,
@@ -755,3 +756,34 @@ def test_un_perfil_equivalente_es_el_que_la_referencia_da_por_verdadero() -> Non
     ]
     result = _same(definition, events)
     assert [item.decision for item in result.decisions[-3]] == ["entrar"]
+
+
+def test_un_evento_cuyo_kind_no_es_el_de_su_clase_no_se_compila() -> None:
+    """La referencia filtra los eventos de velas por su `kind` y los trata por su clase: un tick
+    que dice ser un paso del tiempo no se compila, y decide la referencia."""
+    definition = CANDLES["definition"]
+    events = [to_event(definition, raw) for raw in CANDLES["events"]]
+    odd = ev.TickEvent(
+        events[-1].instant_ms,
+        ev.EvaluatorTick("1000", 0, "stream", ev.ObservationRef("R_100", 1, "x"), False),
+        PROFILES["equivalent"],
+        None,
+        kind="time",  # type: ignore[arg-type]
+    )
+    changed = [*events[:-1], odd, events[-1]]
+    assert loop.compile_series(definition, EXECUTION, changed) is None
+    try:
+        reference: object = tuple(
+            step.decisions for step in ev.evaluate(definition, EXECUTION, changed)
+        )
+    except ValueError as error:
+        reference = str(error)
+    try:
+        result: object = loop.evaluate(definition, EXECUTION, changed)
+    except ValueError as error:
+        result = str(error)
+    else:
+        assert isinstance(result, loop.CompiledEvaluation)
+        assert not result.compiled
+        result = result.decisions
+    assert result == reference

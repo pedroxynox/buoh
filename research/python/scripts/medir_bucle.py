@@ -201,6 +201,7 @@ def main() -> None:
         return len(rows), len(settled)
 
     candidate(definitions[0])  # compila con Numba
+    fallbacks = 0
     began = time.perf_counter()
     decisions = positions = 0
     for definition in definitions:

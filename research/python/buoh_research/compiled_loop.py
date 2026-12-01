@@ -16,7 +16,9 @@ el bucle para en ese evento, `run_candidate` calcula la respuesta con los gemelo
 bucle no cubre decide la referencia entera, con el mismo resultado (`evaluate` lo hace sola): un
 importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, o un dato
 que la referencia rechaza o que el anfitrión no da, como un día que no es del calendario. Una serie
-con un evento así no se compila (`compile_series` da `None`).
+con un evento que la referencia rechaza en su paso, o que el anfitrión no da, no se compila
+(`compile_series` da `None`); un valor que solo rechaza la posición, como un precio de 0, deja
+decidir a la referencia desde `run_candidate`.
 
 No calcula el próximo plazo (`next_deadline`): lo usa el anfitrión para pasar el tiempo, y depende
 solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
@@ -1803,6 +1805,21 @@ _KINDS: Final[Mapping[type, int]] = {
     ev.IntegrityEvent: K_INTEGRITY,
     ev.EngineUnavailableEvent: K_ENGINE,
 }
+_KIND_NAMES: Final = (
+    "tick",
+    "deriv_candle",
+    "health",
+    "schedule",
+    "offer",
+    "quote",
+    "time",
+    "window_open",
+    "window_close",
+    "resume",
+    "pause",
+    "integrity",
+    "engine_unavailable",
+)
 _PAUSES: Final = frozenset({"owner_pause", "drift"})
 _INTEGRITY: Final = frozenset({"integrity_incident", "log_not_derivable"})
 _FAILURES: Final = frozenset({"log_not_derivable", "schema_incompatible"})
@@ -1857,8 +1874,9 @@ def _profile_ok(market: Mapping[str, Any], profile: ev.DataProfile) -> int:
 
 
 class _Encoder:
-    """Pasa los eventos a arrays y los comprueba como la referencia, en el mismo orden: un evento
-    que la referencia rechazaría deja la serie sin compilar."""
+    """Pasa los eventos a arrays y los comprueba como el paso de cada evento de la referencia, en el
+    mismo orden: uno que rechazaría deja la serie sin compilar. Lo que solo rechaza la posición,
+    como un precio de 0, queda marcado para `run_candidate`."""
 
     def __init__(
         self,
@@ -1890,7 +1908,8 @@ class _Encoder:
                 return False
             last_instant = instant
             kind = _KINDS.get(type(event))
-            if kind is None:
+            # La referencia filtra por `kind` y decide por la clase: tienen que coincidir.
+            if kind is None or event.kind != _KIND_NAMES[kind]:
                 return False
             row = self.integers[index]
             row[E_KIND] = kind
