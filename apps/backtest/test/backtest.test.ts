@@ -575,9 +575,16 @@ describe('runBacktests (ADR-0024 §1 y §10)', () => {
       ...good,
       versions: { ...good.versions, strategy_host: 'strategy-host-9.0.0' },
     } as unknown as BacktestSpec;
+    // Primero, y con otra serie: no decide la de los demás.
+    const otherSeries = {
+      ...unknown,
+      series: [{ dataset_ids: [`sha256:${'0'.repeat(64)}`], sequence: 'R_100' }],
+    };
+    const schema = { ...good, schema_version: '9.0.0' } as unknown as BacktestSpec;
     const outputs = await runBacktests({
       backtests: [
-        { definition, spec: unknown },
+        { definition, spec: otherSeries },
+        { definition, spec: schema },
         { definition, spec: good },
       ],
       datasets,
@@ -586,6 +593,7 @@ describe('runBacktests (ADR-0024 §1 y §10)', () => {
       store: new MemoryResultStore(),
     });
     expect(outputs.map((output) => [output.result.status, output.result.error_code])).toEqual([
+      ['failed', 'version_unsupported'],
       ['failed', 'version_unsupported'],
       ['completed', null],
     ]);

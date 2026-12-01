@@ -2,9 +2,9 @@
   "backtest_version": "backtest-1.0.0",
   "files": [
     {
-      "bytes": 97776,
+      "bytes": 108021,
       "path": "backtest.json",
-      "sha256": "1eda70965b1344d818d9afac67cee4eef5d04483f74d8449fc56ddd3ac24b5e0"
+      "sha256": "493e7e9c5ef9dae2a7de240aaedbb71fec3f4b2fb8ca566f85b44ecd3a4125ad"
     }
   ],
   "schema_version": "1.0.0",

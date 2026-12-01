@@ -257,8 +257,9 @@ export async function runBacktests(input: RunBacktestsInput): Promise<readonly B
     item.ok ? null : failedResult(item.spec, item.code, input.environment),
   );
   const valid = checked.flatMap((item, index) => (item.ok ? [{ ...item, index }] : []));
-  const first = checked[0];
-  if (valid.length === 0 || first === undefined) {
+  // La serie es la de los backtests válidos: uno rechazado por su versión no la decide (§1).
+  const first = valid[0];
+  if (first === undefined) {
     return outputs as BacktestOutput[];
   }
   const failAll = (code: BacktestErrorCode) => {

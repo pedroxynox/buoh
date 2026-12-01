@@ -3172,5 +3172,334 @@
         }
       ]
     ]
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": true,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571209500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Después de dos ticks de la historia, el primer tick en vivo llega a las 9 s. En su paso, antes que él, el paso del tiempo de las 7,001 s detiene la estrategia por datos viejos y omite la señal pendiente, con el perfil de la historia, que era el del último dato: cuentan en history_profile con la entrada de las 2 s. La reanudación, la entrada y la omisión del tick en vivo llevan el perfil declarado.",
+    "expected": {
+      "assumptions": [
+        {
+          "assumption": "history_profile",
+          "decisions": 3
+        }
+      ],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "lotes_historia_r_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-history-v1",
+          "quality_profile_sha256": "abababababababababababababababababababababababababababababababab",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "data_stale",
+          "decision": "detener",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:07.001Z",
+          "place": null,
+          "quality_profile_id": "deriv_options-history-v1",
+          "quality_profile_sha256": "abababababababababababababababababababababababababababababababab",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "data_stale",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:07.001Z",
+          "last_instant_utc": "2026-01-05T00:00:07.001Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-history-v1",
+          "quality_profile_sha256": "abababababababababababababababababababababababababababababababab",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "data_policy_met",
+          "decision": "reanudar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:09.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000003",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:09.000Z"
+          },
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:09.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000003",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:09.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:10.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:15.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_closing",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 5,
+          "instant_utc": "2026-01-05T00:00:09.500Z",
+          "last_instant_utc": "2026-01-05T00:00:09.500Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 0,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "0.000000",
+        "hit_rate_percent": null,
+        "losses": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        },
+        "max_drawdown": {
+          "peak_utc": null,
+          "percent": "0.000000",
+          "recovery_ms": null,
+          "trough_utc": null
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": 0,
+        "net_result_percent": "0.000000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "data_stale",
+            "count": 1
+          },
+          {
+            "cause": "window_closing",
+            "count": 1
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 3,
+          "used_candles": 0,
+          "used_ticks": 2
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [
+          {
+            "cause": "data_stale",
+            "ms": 1999
+          }
+        ],
+        "trade_count": 0,
+        "trades_by_close_cause": [],
+        "trades_per_day": "0.000000",
+        "window_close_positions": 0,
+        "wins": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        }
+      },
+      "positions": []
+    },
+    "name": "perfil_de_la_historia_en_el_paso_del_tiempo",
+    "sources": [
+      [
+        {
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "kind": "history_tick",
+          "price": "1000",
+          "profile": "history",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "kind": "history_tick",
+          "price": "1001",
+          "profile": "history",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571209000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571209000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
   }
 ]
