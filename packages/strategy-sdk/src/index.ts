@@ -45,10 +45,12 @@ export {
 } from './evaluator.js';
 export {
   advanceHost,
+  createHostPrelude,
   hostInputInstant,
   hostStep,
   initialHostState,
   mergeHostInputs,
+  mergeHostInputsAsync,
   missingScheduleDays,
   prepareHost,
   STRATEGY_HOST_VERSION,
@@ -57,6 +59,7 @@ export {
   type HostItem,
   type HostPlace,
   type HostPrelude,
+  type HostPreludeBuilder,
   type HostQuotedContract,
   type HostState,
   type HostStep,

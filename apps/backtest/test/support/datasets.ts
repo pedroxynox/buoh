@@ -67,7 +67,7 @@ export const gzipEncoder: ObjectEncoder = ({ logical_bytes, role }) =>
       };
 
 const BUCKET = 'synthetic';
-const locations = {
+export const locations = {
   locateManifest: ({
     dataset_id,
     manifest_document_sha256,
@@ -87,7 +87,7 @@ const keyOf = (uri: string) => uri.slice(`s3://${BUCKET}/`.length);
 let publications = 0;
 
 /** Guarda una publicación en el almacén y da su dataset con su lugar en el log. */
-function store(
+export function store(
   reader: MemoryReader,
   publication: Pick<
     DatasetPublication,
@@ -122,7 +122,7 @@ function store(
   };
 }
 
-function publicationId(): string {
+export function publicationId(): string {
   publications += 1;
   return `019b76da-a800-7000-8000-${publications.toString(16).padStart(12, '0')}`;
 }
@@ -139,12 +139,15 @@ const vectorRoot = resolve(import.meta.dirname, '../../../../test-vectors/market
 const sourceSchema = readFileSync(resolve(vectorRoot, 'source-schema.json'));
 
 /** El perfil de publicación de la captura sintética, con las reglas 3.0.0. */
-export function liveProfile(profileId = 'synthetic-backtest-3.0.0'): PipelineProfile {
+export function liveProfile(
+  profileId = 'synthetic-backtest-3.0.0',
+  symbol = SYMBOL,
+): PipelineProfile {
   return createPipelineProfile({
     connector_version: 'fixture-v1',
     quality_profile_bytes: Buffer.from(
       JSON.stringify({
-        allowed_symbols: [SYMBOL],
+        allowed_symbols: [symbol],
         gap_detection: 'after_reconnection',
         maximum_delivery_delay_ms: 3000,
         maximum_event_gap_ms: 2000,
@@ -154,9 +157,18 @@ export function liveProfile(profileId = 'synthetic-backtest-3.0.0'): PipelinePro
         source: 'synthetic',
       }),
     ),
-    source_schema_bytes: sourceSchema,
+    source_schema_bytes: symbol === SYMBOL ? sourceSchema : schemaFor(symbol),
     source_schema_release: 'synthetic-v1',
   });
+}
+
+/** El esquema de fuente sintético, con los ticks de otro símbolo. */
+function schemaFor(symbol: string): Uint8Array {
+  const schema = JSON.parse(sourceSchema.toString('utf8')) as {
+    properties: { tick: { properties: { symbol: { const: string } } } };
+  };
+  schema.properties.tick.properties.symbol.const = symbol;
+  return Buffer.from(JSON.stringify(schema));
 }
 
 export const A = '019b76da-a800-7000-8000-00000000a000';
@@ -166,7 +178,10 @@ export const B = '019b76da-a800-7000-8000-00000000b000';
 export class Log {
   readonly events: SourceEvent[] = [];
 
-  constructor(private readonly prefix = '019b76da-a800-7000-8000-0') {}
+  constructor(
+    private readonly prefix = '019b76da-a800-7000-8000-0',
+    readonly symbol = SYMBOL,
+  ) {}
 
   private id(): string {
     return `${this.prefix}${(this.events.length + 1).toString().padStart(11, '0')}`;
@@ -193,7 +208,7 @@ export class Log {
   tick(conn: string, second: number, quote = '100.125', delayMs = 100): this {
     return this.raw(
       conn,
-      `{"msg_type":"tick","tick":{"epoch":${String(T0 + second)},"pip_size":3,"quote":${quote},"symbol":"${SYMBOL}"}}`,
+      `{"msg_type":"tick","tick":{"epoch":${String(T0 + second)},"pip_size":3,"quote":${quote},"symbol":"${this.symbol}"}}`,
       at(second, delayMs),
     );
   }
@@ -216,7 +231,7 @@ export class Log {
   closed(conn: string, occurredAt: string, requested = false): this {
     this.events.push(
       connectionClosedSchema.parse({
-        affected_symbols: [SYMBOL],
+        affected_symbols: [this.symbol],
         closure_type: requested ? 'requested' : 'timeout',
         connection_id: conn,
         event_id: this.id(),
@@ -243,7 +258,7 @@ export class Log {
         schema_version: '1.0.0',
         source: 'synthetic',
         status: 'unavailable',
-        symbol: SYMBOL,
+        symbol: this.symbol,
         to_event_time_utc: at(to, -1),
       }),
     );
@@ -275,7 +290,7 @@ export function publishLive(
 }
 
 const OPEN_SCHEMA = '{"$schema":"http://json-schema.org/draft-04/schema#","type":"object"}';
-const batchSchema = batchSourceSchemaBytes(
+export const batchSchema = batchSourceSchemaBytes(
   Object.fromEntries(
     BATCH_SOURCE_SCHEMA_OPERATIONS.map((operation) => [operation, Buffer.from(OPEN_SCHEMA)]),
   ) as unknown as Parameters<typeof batchSourceSchemaBytes>[0],
@@ -283,7 +298,7 @@ const batchSchema = batchSourceSchemaBytes(
 
 let batchFrames = 0;
 
-function batchFrame(text: string, receivedSecond: number): SourceEvent {
+export function batchFrame(text: string, receivedSecond: number): SourceEvent {
   batchFrames += 1;
   return rawSourceFrameSchema.parse({
     connection_id: '019b76da-a800-7000-8000-00000000c000',
@@ -313,13 +328,15 @@ export function publishHistory(
     readonly log_number?: number;
     readonly first_segment?: number;
     readonly symbol?: string;
+    /** El precio de cada tick; `100.5` si no. */
+    readonly prices?: readonly string[];
   },
 ): SeriesDataset {
   const symbol = input.symbol ?? SYMBOL;
   const day = new Date(T0 * 1000).toISOString().slice(0, 10);
   const session = `{"echo_req":{"req_id":1,"trading_times":"${day}"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["23:59:59"],"open":["00:00:00"]},"underlying_symbol":"${symbol}"}]}]}]}}`;
   const times = input.ticks.map((second) => String(T0 + second)).join(',');
-  const prices = input.ticks.map(() => '100.5').join(',');
+  const prices = input.ticks.map((_, index) => input.prices?.[index] ?? '100.5').join(',');
   const page = `{"echo_req":{"end":"${String(T0 + input.end)}","req_id":8,"start":${String(T0 + input.start)},"style":"ticks","ticks_history":"${symbol}"},"history":{"prices":[${prices}],"times":[${times}]},"msg_type":"history","pip_size":2,"req_id":8}`;
   const received = T0 + input.end + 60;
   const profile = {

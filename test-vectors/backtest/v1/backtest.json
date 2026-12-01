@@ -1,0 +1,2412 @@
+[
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571205500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "La entrada, la venta por reglas con su latencia y la señal que omite el cierre (el primer caso de los vectores del evaluador) como filas, con la posición y sus métricas: la caída con el multiplicador abierto a su último precio, de −36 a −186 centavos, recuperada a los 500 ms con el resultado de +64, y la exposición de 2000 ms de 3500.",
+    "expected": {
+      "assumptions": [],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "exit_rule",
+          "decision": "salir",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:04.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000004",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:04.000Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "exit_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "liquidar",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:05.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:05.000Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "result_cents": 64,
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:05.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:05.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:06.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:11.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_closing",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:05.500Z",
+          "last_instant_utc": "2026-01-05T00:00:05.500Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 36,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "57.142857",
+        "hit_rate_percent": "100.000000",
+        "losses": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        },
+        "max_drawdown": {
+          "peak_utc": "2026-01-05T00:00:02.000Z",
+          "percent": "0.186000",
+          "recovery_ms": 500,
+          "trough_utc": "2026-01-05T00:00:04.500Z"
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": 64,
+        "net_result_percent": "0.064000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "window_closing",
+            "count": 1
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 5,
+          "used_candles": 0,
+          "used_ticks": 5
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [],
+        "trade_count": 1,
+        "trades_by_close_cause": [
+          {
+            "cause": "exit_rule",
+            "count": 1
+          }
+        ],
+        "trades_per_day": "1.000000",
+        "window_close_positions": 0,
+        "wins": {
+          "count": 1,
+          "largest_cents": 64,
+          "mean_cents": 64,
+          "median_cents": 64,
+          "sum_cents": 64
+        }
+      },
+      "positions": [
+        {
+          "close_decision_number": 2,
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "costs": {
+            "applied": "0.36",
+            "basis": "quote",
+            "kind": "commission",
+            "quote": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000051",
+              "received_at_utc": "2026-01-04T23:59:59.000Z",
+              "sequence": "lotes_cotizaciones"
+            },
+            "quoted": "0.36"
+          },
+          "entry": {
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000003",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:03.000Z"
+            },
+            "price": "1002"
+          },
+          "entry_decision_number": 0,
+          "estimated": false,
+          "exit": {
+            "cause": "exit_rule",
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000006",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:05.000Z"
+            },
+            "price": "1003"
+          },
+          "liquidated_at_window_close": false,
+          "offer_basis": "offer",
+          "position_number": 0,
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "result_cents": 64,
+          "schema_version": "1.0.0",
+          "stake": "10",
+          "stale_quote": false,
+          "won": null
+        }
+      ]
+    },
+    "name": "multiplicador_filas_y_metricas",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571203000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1002",
+          "profile": "declared",
+          "source_time_ms": 1767571203000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000004",
+          "instant_ms": 1767571204000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001.5",
+          "profile": "declared",
+          "source_time_ms": 1767571204000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000005",
+          "instant_ms": 1767571204500,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000.498",
+          "profile": "declared",
+          "source_time_ms": 1767571204500
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000006",
+          "instant_ms": 1767571205000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571205000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
+  },
+  {
+    "config": {
+      "cost_scale": "2",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571205500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "El mismo caso con cost_scale de 2: la comisión aplicada es 0,72, el resultado +28 y la peor caída −222.",
+    "expected": {
+      "assumptions": [],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "exit_rule",
+          "decision": "salir",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:04.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000004",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:04.000Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "exit_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "liquidar",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:05.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:05.000Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "result_cents": 28,
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:05.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:05.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:06.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:11.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_closing",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:05.500Z",
+          "last_instant_utc": "2026-01-05T00:00:05.500Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 72,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "57.142857",
+        "hit_rate_percent": "100.000000",
+        "losses": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        },
+        "max_drawdown": {
+          "peak_utc": "2026-01-05T00:00:02.000Z",
+          "percent": "0.222000",
+          "recovery_ms": 500,
+          "trough_utc": "2026-01-05T00:00:04.500Z"
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": 28,
+        "net_result_percent": "0.028000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "window_closing",
+            "count": 1
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 5,
+          "used_candles": 0,
+          "used_ticks": 5
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [],
+        "trade_count": 1,
+        "trades_by_close_cause": [
+          {
+            "cause": "exit_rule",
+            "count": 1
+          }
+        ],
+        "trades_per_day": "1.000000",
+        "window_close_positions": 0,
+        "wins": {
+          "count": 1,
+          "largest_cents": 28,
+          "mean_cents": 28,
+          "median_cents": 28,
+          "sum_cents": 28
+        }
+      },
+      "positions": [
+        {
+          "close_decision_number": 2,
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "costs": {
+            "applied": "0.72",
+            "basis": "quote",
+            "kind": "commission",
+            "quote": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000051",
+              "received_at_utc": "2026-01-04T23:59:59.000Z",
+              "sequence": "lotes_cotizaciones"
+            },
+            "quoted": "0.36"
+          },
+          "entry": {
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000003",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:03.000Z"
+            },
+            "price": "1002"
+          },
+          "entry_decision_number": 0,
+          "estimated": false,
+          "exit": {
+            "cause": "exit_rule",
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000006",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:05.000Z"
+            },
+            "price": "1003"
+          },
+          "liquidated_at_window_close": false,
+          "offer_basis": "offer",
+          "position_number": 0,
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "result_cents": 28,
+          "schema_version": "1.0.0",
+          "stake": "10",
+          "stale_quote": false,
+          "won": null
+        }
+      ]
+    },
+    "name": "variante_cost_scale_2",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571203000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1002",
+          "profile": "declared",
+          "source_time_ms": 1767571203000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000004",
+          "instant_ms": 1767571204000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001.5",
+          "profile": "declared",
+          "source_time_ms": 1767571204000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000005",
+          "instant_ms": 1767571204500,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000.498",
+          "profile": "declared",
+          "source_time_ms": 1767571204500
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000006",
+          "instant_ms": 1767571205000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571205000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 0,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571205500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "El mismo caso con una latencia de 0: entra con el tick siguiente, el de las 3 s, y la venta por reglas sale con el de las 4,5 s, con −186. La caída no se recupera y la exposición es de 1500 ms de 3500.",
+    "expected": {
+      "assumptions": [],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:02.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:07.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "exit_rule",
+          "decision": "salir",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:04.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000004",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:04.000Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "exit_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "liquidar",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:04.500Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000005",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:04.500Z"
+          },
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "result_cents": -186,
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:05.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:05.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:05.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:10.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_closing",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:05.500Z",
+          "last_instant_utc": "2026-01-05T00:00:05.500Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 36,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "42.857143",
+        "hit_rate_percent": "0.000000",
+        "losses": {
+          "count": 1,
+          "largest_cents": -186,
+          "mean_cents": -186,
+          "median_cents": -186,
+          "sum_cents": -186
+        },
+        "max_drawdown": {
+          "peak_utc": "2026-01-05T00:00:02.000Z",
+          "percent": "0.186000",
+          "recovery_ms": null,
+          "trough_utc": "2026-01-05T00:00:04.500Z"
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": -186,
+        "net_result_percent": "-0.186000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "window_closing",
+            "count": 1
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 5,
+          "used_candles": 0,
+          "used_ticks": 5
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [],
+        "trade_count": 1,
+        "trades_by_close_cause": [
+          {
+            "cause": "exit_rule",
+            "count": 1
+          }
+        ],
+        "trades_per_day": "1.000000",
+        "window_close_positions": 0,
+        "wins": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        }
+      },
+      "positions": [
+        {
+          "close_decision_number": 2,
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "costs": {
+            "applied": "0.36",
+            "basis": "quote",
+            "kind": "commission",
+            "quote": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000051",
+              "received_at_utc": "2026-01-04T23:59:59.000Z",
+              "sequence": "lotes_cotizaciones"
+            },
+            "quoted": "0.36"
+          },
+          "entry": {
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000003",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:03.000Z"
+            },
+            "price": "1002"
+          },
+          "entry_decision_number": 0,
+          "estimated": false,
+          "exit": {
+            "cause": "exit_rule",
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000005",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:04.500Z"
+            },
+            "price": "1000.498"
+          },
+          "liquidated_at_window_close": false,
+          "offer_basis": "offer",
+          "position_number": 0,
+          "purchase_utc": "2026-01-05T00:00:02.000Z",
+          "result_cents": -186,
+          "schema_version": "1.0.0",
+          "stake": "10",
+          "stale_quote": false,
+          "won": null
+        }
+      ]
+    },
+    "name": "variante_latencia_0",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571203000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1002",
+          "profile": "declared",
+          "source_time_ms": 1767571203000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000004",
+          "instant_ms": 1767571204000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001.5",
+          "profile": "declared",
+          "source_time_ms": 1767571204000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000005",
+          "instant_ms": 1767571204500,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000.498",
+          "profile": "declared",
+          "source_time_ms": 1767571204500
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000006",
+          "instant_ms": 1767571205000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571205000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571209500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Sin ticks, el paso del tiempo detiene la estrategia a las 7,001 s y omite la señal pendiente; el tick de las 9 s la reanuda y da otra señal, que omite el cierre. Sin operaciones: sin caída, sin tasa de acierto y 1999 ms detenida por datos viejos.",
+    "expected": {
+      "assumptions": [],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "data_stale",
+          "decision": "detener",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:07.001Z",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "data_stale",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:07.001Z",
+          "last_instant_utc": "2026-01-05T00:00:07.001Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "data_policy_met",
+          "decision": "reanudar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:09.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000003",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:09.000Z"
+          },
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:09.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000003",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:09.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:10.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:15.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_closing",
+          "count": 1,
+          "decision": "omitir",
+          "decision_number": 5,
+          "instant_utc": "2026-01-05T00:00:09.500Z",
+          "last_instant_utc": "2026-01-05T00:00:09.500Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 0,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "0.000000",
+        "hit_rate_percent": null,
+        "losses": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        },
+        "max_drawdown": {
+          "peak_utc": null,
+          "percent": "0.000000",
+          "recovery_ms": null,
+          "trough_utc": null
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": 0,
+        "net_result_percent": "0.000000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "data_stale",
+            "count": 1
+          },
+          {
+            "cause": "window_closing",
+            "count": 1
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 3,
+          "used_candles": 0,
+          "used_ticks": 2
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [
+          {
+            "cause": "data_stale",
+            "ms": 1999
+          }
+        ],
+        "trade_count": 0,
+        "trades_by_close_cause": [],
+        "trades_per_day": "0.000000",
+        "window_close_positions": 0,
+        "wins": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        }
+      },
+      "positions": []
+    },
+    "name": "detenida_por_datos_viejos",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571209000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571209000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571204500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "El horario llega el mismo día que describe, así que vale desde las 00:00, y la oferta y la cotización llegan después de la ventana, así que valen hacia atrás: los tres supuestos, con las dos decisiones. El multiplicador se liquida al cerrar la ventana con +64, con la cotización y la oferta supuestas.",
+    "expected": {
+      "assumptions": [
+        {
+          "assumption": "first_offer_backwards",
+          "decisions": 2
+        },
+        {
+          "assumption": "first_quote_backwards",
+          "decisions": 2
+        },
+        {
+          "assumption": "schedule_from_midnight",
+          "decisions": 2
+        }
+      ],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_close",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "liquidar",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:04.500Z",
+          "place": null,
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "result_cents": 64,
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 36,
+        "cost_assumption_positions": 1,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "60.000000",
+        "hit_rate_percent": "100.000000",
+        "losses": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        },
+        "max_drawdown": {
+          "peak_utc": "2026-01-05T00:00:02.000Z",
+          "percent": "0.036000",
+          "recovery_ms": 1000,
+          "trough_utc": "2026-01-05T00:00:03.000Z"
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": 64,
+        "net_result_percent": "0.064000",
+        "offer_assumption_positions": 1,
+        "omitted_by_cause": [],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 3,
+          "used_candles": 0,
+          "used_ticks": 3
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [],
+        "trade_count": 1,
+        "trades_by_close_cause": [
+          {
+            "cause": "window_close",
+            "count": 1
+          }
+        ],
+        "trades_per_day": "1.000000",
+        "window_close_positions": 1,
+        "wins": {
+          "count": 1,
+          "largest_cents": 64,
+          "mean_cents": 64,
+          "median_cents": 64,
+          "sum_cents": 64
+        }
+      },
+      "positions": [
+        {
+          "close_decision_number": 1,
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "costs": {
+            "applied": "0.36",
+            "basis": "first_quote_backwards",
+            "kind": "commission",
+            "quote": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000051",
+              "received_at_utc": "2026-01-05T00:01:40.000Z",
+              "sequence": "lotes_cotizaciones"
+            },
+            "quoted": "0.36"
+          },
+          "entry": {
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000003",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:03.000Z"
+            },
+            "price": "1000"
+          },
+          "entry_decision_number": 0,
+          "estimated": false,
+          "exit": {
+            "cause": "window_close",
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000004",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:04.000Z"
+            },
+            "price": "1001"
+          },
+          "liquidated_at_window_close": true,
+          "offer_basis": "first_offer_backwards",
+          "position_number": 0,
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "result_cents": 64,
+          "schema_version": "1.0.0",
+          "stake": "10",
+          "stale_quote": false,
+          "won": null
+        }
+      ]
+    },
+    "name": "supuestos_y_cierre_de_ventana",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "999",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571203000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571203000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000004",
+          "instant_ms": 1767571204000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571204000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767571200010
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767571300000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571300000,
+          "stake": "10"
+        }
+      ]
+    ]
+  },
+  {
+    "config": {
+      "cost_scale": "1",
+      "history_profile": false,
+      "indicators_from_ms": 1767571200000,
+      "latency_ms": 1000,
+      "window_from_ms": 1767571202000,
+      "window_to_ms": 1767571208500
+    },
+    "definition": {
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60000,
+        "multiplier": 100,
+        "stop_loss": null,
+        "take_profit": null
+      },
+      "data_policy": {
+        "max_data_age_ms": 5000
+      },
+      "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+      "entry": {
+        "groups": [
+          [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        ],
+        "hours_utc": null,
+        "weekdays_utc": null
+      },
+      "execution_mode": "disabled",
+      "exit": {
+        "conditions": [
+          {
+            "left": 0,
+            "operator": "lt",
+            "right": {
+              "kind": "constant",
+              "value": "0"
+            }
+          }
+        ]
+      },
+      "indicator_library_version": "1.0.0",
+      "indicators": [
+        {
+          "indicator": "return",
+          "n": 1
+        }
+      ],
+      "market": {
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "timeframe": "tick"
+      },
+      "origin": {
+        "candidate_number": 0,
+        "kind": "research_engine",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+      },
+      "position": {
+        "currency": "USD",
+        "initial_capital": "1000",
+        "max_drawdown_percent": "50",
+        "stake": "10"
+      },
+      "promoted_from": null,
+      "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+      "semantic_version": "1.0.0",
+      "side": "up",
+      "signals": {
+        "max_entries_per_day": 500,
+        "min_seconds_between_entries": 0,
+        "signal_expiry_ms": 5000
+      },
+      "strategy_id": "vector-evaluador",
+      "strategy_schema_version": "1.0.0"
+    },
+    "description": "Una salud degraded detiene la estrategia y omite la señal pendiente; las tres señales que da después, con la misma causa y sin otra decisión en medio, van en la misma fila, con 4 omisiones y su primer y su último instante. La salud healthy la reanuda; la posición siguiente se liquida al cerrar la ventana con −36, una pérdida sin recuperar.",
+    "expected": {
+      "assumptions": [],
+      "decisions": [
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 0,
+          "instant_utc": "2026-01-05T00:00:02.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000002",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:02.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:03.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:08.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "health_not_healthy",
+          "decision": "detener",
+          "decision_number": 1,
+          "instant_utc": "2026-01-05T00:00:02.500Z",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "health_not_healthy",
+          "count": 4,
+          "decision": "omitir",
+          "decision_number": 2,
+          "instant_utc": "2026-01-05T00:00:02.500Z",
+          "last_instant_utc": "2026-01-05T00:00:05.000Z",
+          "omitted": "entrar",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "data_policy_met",
+          "decision": "reanudar",
+          "decision_number": 3,
+          "instant_utc": "2026-01-05T00:00:05.500Z",
+          "place": null,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0"
+        },
+        {
+          "cause": "entry_rule",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "entrar",
+          "decision_number": 4,
+          "instant_utc": "2026-01-05T00:00:06.000Z",
+          "place": {
+            "log_number": 1,
+            "observation_id": "019b8b00-0000-7000-8000-000000000006",
+            "sequence": "R_100",
+            "source_time_utc": "2026-01-05T00:00:06.000Z"
+          },
+          "purchase_utc": "2026-01-05T00:00:07.000Z",
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "schema_version": "1.0.0",
+          "signal_expires_utc": "2026-01-05T00:00:12.000Z",
+          "stake": "10"
+        },
+        {
+          "cause": "window_close",
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "decision": "liquidar",
+          "decision_number": 5,
+          "instant_utc": "2026-01-05T00:00:08.500Z",
+          "place": null,
+          "position_number": 0,
+          "quality_profile_id": "deriv_options-publication-v1-R_100",
+          "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "result_cents": -36,
+          "schema_version": "1.0.0"
+        }
+      ],
+      "metrics": {
+        "commissions_paid_cents": 36,
+        "cost_assumption_positions": 0,
+        "dataset_incidents": [],
+        "estimated_positions": 0,
+        "exposure_percent": "23.076923",
+        "hit_rate_percent": "0.000000",
+        "losses": {
+          "count": 1,
+          "largest_cents": -36,
+          "mean_cents": -36,
+          "median_cents": -36,
+          "sum_cents": -36
+        },
+        "max_drawdown": {
+          "peak_utc": "2026-01-05T00:00:06.000Z",
+          "percent": "0.036000",
+          "recovery_ms": null,
+          "trough_utc": "2026-01-05T00:00:07.000Z"
+        },
+        "mean_quoted_payout_cents": null,
+        "net_result_cents": -36,
+        "net_result_percent": "-0.036000",
+        "offer_assumption_positions": 0,
+        "omitted_by_cause": [
+          {
+            "cause": "health_not_healthy",
+            "count": 4
+          }
+        ],
+        "sample": {
+          "days_with_data": 1,
+          "event_count": 8,
+          "used_candles": 0,
+          "used_ticks": 6
+        },
+        "stale_quote_positions": 0,
+        "stopped_ms_by_cause": [
+          {
+            "cause": "health_not_healthy",
+            "ms": 3000
+          }
+        ],
+        "trade_count": 1,
+        "trades_by_close_cause": [
+          {
+            "cause": "window_close",
+            "count": 1
+          }
+        ],
+        "trades_per_day": "1.000000",
+        "window_close_positions": 1,
+        "wins": {
+          "count": 0,
+          "largest_cents": null,
+          "mean_cents": null,
+          "median_cents": null,
+          "sum_cents": 0
+        }
+      },
+      "positions": [
+        {
+          "close_decision_number": 5,
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "costs": {
+            "applied": "0.36",
+            "basis": "quote",
+            "kind": "commission",
+            "quote": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000051",
+              "received_at_utc": "2026-01-04T23:59:59.000Z",
+              "sequence": "lotes_cotizaciones"
+            },
+            "quoted": "0.36"
+          },
+          "entry": {
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000007",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:07.000Z"
+            },
+            "price": "1006"
+          },
+          "entry_decision_number": 4,
+          "estimated": false,
+          "exit": {
+            "cause": "window_close",
+            "place": {
+              "log_number": 1,
+              "observation_id": "019b8b00-0000-7000-8000-000000000007",
+              "sequence": "R_100",
+              "source_time_utc": "2026-01-05T00:00:07.000Z"
+            },
+            "price": "1006"
+          },
+          "liquidated_at_window_close": true,
+          "offer_basis": "offer",
+          "position_number": 0,
+          "purchase_utc": "2026-01-05T00:00:07.000Z",
+          "result_cents": -36,
+          "schema_version": "1.0.0",
+          "stake": "10",
+          "stale_quote": false,
+          "won": null
+        }
+      ]
+    },
+    "name": "omisiones_agrupadas",
+    "sources": [
+      [
+        {
+          "instant_ms": 1767571200000,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000001",
+          "instant_ms": 1767571201000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1000",
+          "profile": "declared",
+          "source_time_ms": 1767571201000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000002",
+          "instant_ms": 1767571202000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1001",
+          "profile": "declared",
+          "source_time_ms": 1767571202000
+        },
+        {
+          "instant_ms": 1767571202500,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "degraded"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000003",
+          "instant_ms": 1767571203000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1002",
+          "profile": "declared",
+          "source_time_ms": 1767571203000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000004",
+          "instant_ms": 1767571204000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1003",
+          "profile": "declared",
+          "source_time_ms": 1767571204000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000005",
+          "instant_ms": 1767571205000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1004",
+          "profile": "declared",
+          "source_time_ms": 1767571205000
+        },
+        {
+          "instant_ms": 1767571205500,
+          "kind": "health",
+          "open_condition_types": [],
+          "pending_continuity": false,
+          "service_health": "healthy"
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000006",
+          "instant_ms": 1767571206000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1005",
+          "profile": "declared",
+          "source_time_ms": 1767571206000
+        },
+        {
+          "after_unrecorded": false,
+          "id": "019b8b00-0000-7000-8000-000000000007",
+          "instant_ms": 1767571207000,
+          "kind": "view_tick",
+          "log": 1,
+          "origin": "stream",
+          "price": "1006",
+          "profile": "declared",
+          "source_time_ms": 1767571207000
+        }
+      ],
+      [
+        {
+          "date": "2026-01-05",
+          "intervals": [
+            [
+              1767571200000,
+              1767657600000
+            ]
+          ],
+          "kind": "session",
+          "received_ms": 1767567600000
+        },
+        {
+          "kind": "offer",
+          "offers": [
+            {
+              "contract_category": "multiplier",
+              "contract_type": "MULTUP",
+              "expiry_type": "no_expiry"
+            }
+          ],
+          "received_ms": 1767567600000
+        }
+      ],
+      [
+        {
+          "amount": "0.36",
+          "contract": {
+            "category": "multiplier",
+            "contract_type": "MULTUP",
+            "multiplier": "100"
+          },
+          "id": "019b8b00-0000-7000-8000-000000000051",
+          "kind": "quote",
+          "received_ms": 1767571199000,
+          "stake": "10"
+        }
+      ]
+    ]
+  }
+]

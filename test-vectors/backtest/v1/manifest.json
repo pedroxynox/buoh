@@ -1,0 +1,15 @@
+{
+  "backtest_version": "backtest-1.0.0",
+  "files": [
+    {
+      "bytes": 74059,
+      "path": "backtest.json",
+      "sha256": "ff89a7c13cfa06dd1f3db963b20363f9b24481de96a430269f3990f4fb62de10"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "strategy_evaluator_version": "strategy-evaluator-1.0.0",
+  "strategy_host_version": "strategy-host-1.0.0",
+  "strategy_schema_version": "1.0.0",
+  "vector_id": "backtest-v1"
+}

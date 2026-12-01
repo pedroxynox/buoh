@@ -8,12 +8,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // `apps/backtest` no trae ningún cliente de red (ADR-0024 §9): en el VPS corre sin red ni
 // credenciales, y en la API lee con el almacenamiento que le pasa la API. Se prueba sobre el
 // JavaScript compilado, como la ruta `lectura` del worker: un proceso de Node aparte, con un
-// entorno vacío, importa el paquete por su nombre con un gancho de resolución
-// (`module.registerHooks`) que anota la URL de cada módulo que se resuelve. Que el gancho ve los
-// módulos de Node lo demuestra `node:zlib`, que el paquete sí carga.
+// entorno vacío, importa el paquete por su nombre, y su ruta `ejecutar`, la que carga el proceso
+// hijo de la API, con un gancho de resolución (`module.registerHooks`) que anota la URL de cada
+// módulo que se resuelve. Que el gancho ve los módulos de Node lo demuestra `node:zlib`, que el
+// paquete sí carga.
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '..');
-const INDEX_JS = resolve(PACKAGE_ROOT, 'dist/index.js');
+const ENTRIES = [
+  { name: '@buoh/backtest', path: resolve(PACKAGE_ROOT, 'dist/index.js') },
+  { name: '@buoh/backtest/ejecutar', path: resolve(PACKAGE_ROOT, 'dist/ejecutar.js') },
+];
 
 const PROBE = `
 import { registerHooks } from 'node:module';
@@ -42,31 +46,34 @@ const NETWORK = [
 ];
 const CLIENTS = /\/node_modules\/(@aws-sdk|fflate|pg|undici|ws)\//u;
 
-describe('@buoh/backtest sin red (ADR-0024 §9)', () => {
+describe.each(ENTRIES)('$name sin red (ADR-0024 §9)', ({ name, path }) => {
   let urls: readonly string[];
 
   beforeAll(() => {
-    expect(existsSync(INDEX_JS), 'ejecuta antes pnpm run build').toBe(true);
-    const run = spawnSync(
-      process.execPath,
-      ['--input-type=module', '--eval', PROBE, '@buoh/backtest'],
-      { cwd: PACKAGE_ROOT, encoding: 'utf8', env: {}, timeout: 60_000 },
-    );
+    expect(existsSync(path), 'ejecuta antes pnpm run build').toBe(true);
+    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', PROBE, name], {
+      cwd: PACKAGE_ROOT,
+      encoding: 'utf8',
+      env: {},
+      timeout: 60_000,
+    });
     expect(run.status, run.stderr).toBe(0);
     urls = JSON.parse(run.stdout) as string[];
   }, 120_000);
 
   it('importarlo no carga ningún módulo de red ni ningún cliente', () => {
-    expect(urls).toContain(pathToFileURL(INDEX_JS).href);
+    expect(urls).toContain(pathToFileURL(path).href);
     expect(urls).toContain('node:zlib');
     const loaded = urls
       .map((url) => (url.startsWith('node:') ? url : CLIENTS.exec(url)?.[1]))
       .filter(
-        (name) => name !== undefined && (NETWORK.includes(name) || !name.startsWith('node:')),
+        (item) => item !== undefined && (NETWORK.includes(item) || !item.startsWith('node:')),
       );
     expect(loaded).toEqual([]);
   });
+});
 
+describe('@buoh/backtest y sus dependencias', () => {
   it('solo depende de los paquetes de buoh', () => {
     const manifest = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
