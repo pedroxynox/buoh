@@ -303,13 +303,15 @@ def test_las_velas_de_deriv_barajadas_conservan_su_forma() -> None:
         )
         return hs.HostItem(record, (minute + 1) * 60_000)
 
+    # Precios de 5 decimales en niveles muy distintos: con las diferencias barajadas, una vela de
+    # 4 pasaría a 1 con su ancho, y sus cocientes cambiarían mucho.
     items = [
-        candle(0, ("1.1", "1.12", "1.09", "1.11")),
-        candle(1, ("1.11", "1.2", "1.1", "1.15")),
-        candle(2, ("1.16", "1.17", "1.13", "1.14")),
-        candle(3, ("1.14", "1.145", "1.12", "1.13")),
+        candle(0, ("1.10123", "1.12345", "1.09012", "1.11111")),
+        candle(1, ("1.11234", "1.2", "1.10001", "1.15432")),
+        candle(2, ("2.30864", "2.4", "2.25", "2.35")),
+        candle(3, ("4.75", "4.9", "4.61", "4.8")),
+        candle(4, ("4.79", "4.81", "4.5", "4.6")),
     ]
-    shuffled = se.shuffled_items(items, "frxEURUSD", np.random.default_rng(1))
 
     def shapes(values: list[hs.HostItem]) -> list[tuple[float, ...]]:
         out: list[tuple[float, ...]] = []
@@ -329,10 +331,16 @@ def test_las_velas_de_deriv_barajadas_conservan_su_forma() -> None:
             )
         return out
 
-    # Los cocientes de cada vela, salvo el redondeo a la milésima del precio.
-    for old, new in zip(sorted(shapes(items)), sorted(shapes(list(shuffled))), strict=True):
-        assert all(abs(a - b) <= 0.002 for a, b in zip(old, new, strict=True))
-    assert shuffled[0] == items[0]
+    # Los cocientes de cada vela, salvo el redondeo a la cienmilésima del precio, con varias
+    # semillas: la 1 deja las cuatro velas en su orden.
+    reordered = 0
+    for seed in range(6):
+        shuffled = list(se.shuffled_items(items, "frxEURUSD", np.random.default_rng(seed)))
+        reordered += shapes(shuffled) != shapes(items)
+        for old, new in zip(sorted(shapes(items)), sorted(shapes(shuffled)), strict=True):
+            assert all(abs(a - b) <= 1e-4 for a, b in zip(old, new, strict=True)), seed
+        assert shuffled[0] == items[0]
+    assert reordered == 5
 
 
 def test_una_busqueda_del_oro_con_sus_dos_controles_y_nsga2() -> None:
@@ -487,7 +495,7 @@ def _set(path: str, value: Any) -> Any:
         (_set("grammar/timeframes", ["tick", "1m"]), None),
         (_set("grammar/timeframes", ["5m", "1m"]), "grammar/timeframes"),
         (_set("grammar/indicators/1/n", None), "grammar/indicators/1/n"),
-        (_set("grammar/indicators/2/n", {"max": 501, "min": 2}), "grammar/indicators/2/n"),
+        (_set("grammar/indicators/2/n", {"max": 60, "min": 1}), "grammar/indicators/2/n"),
         (_set("grammar/indicators/0/k", ["2"]), "grammar/indicators/0/k"),
         (_set("grammar/operators", ["lt", "gt"]), "grammar/operators"),
         (_set("grammar/constants/0/max", "24"), "grammar/constants/0"),
