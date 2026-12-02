@@ -15,7 +15,8 @@ evalúan después, con la ventana entera, porque calculan los indicadores sobre 
 §3). Lo único que el anfitrión necesita del evaluador es el próximo plazo, que depende del instante
 del último evento, de los horarios, del último dato usado y de la antigüedad máxima, no de las
 reglas ni de la posición: lo calcula con `evaluator.policy_deadline`, la misma función del
-evaluador, con los horarios como los guarda el evaluador. Por eso los eventos no
+evaluador, con los horarios como los guarda el evaluador, sin los días desde la entrada de una
+posición, que no cambian el plazo. Por eso los eventos no
 dependen de los supuestos de ejecución, y unos mismos eventos sirven para las variantes de latencia
 y de costos de ADR-0024 §6 y para cada candidata con el mismo mercado, la misma política de datos,
 el mismo contrato y la misma apuesta.
@@ -605,7 +606,7 @@ class StrategyHost:
         self.aggregate: ev.EvaluatorCandle | None = None
         # Lo que el evaluador sabe para su próximo plazo: el instante del último evento, la hora
         # del último dato usado, si la ventana se cerró y sus horarios, que poda con el instante
-        # de cada evento y no con el del registro siguiente, como `schedules`.
+        # de cada evento, a diferencia de `schedules`, que se poda con el del registro que llega.
         self._event_ms: int | None = None
         self._evaluator_schedules: list[DaySession] = []
         self._last_data_ms: int | None = None
