@@ -1125,13 +1125,22 @@ export const researchDatasetsSchema = z
   })
   .meta({ id: 'ResearchDatasets', title: 'ResearchDatasets' });
 
+/** Un segmento de un log, desde 0, como `dataset_log_ranges.first_segment` y `last_segment`. */
+const researchSegmentSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
 /**
  * El manifiesto de un dataset del conjunto, para que el motor lo lea de `buoh-captura` y lo compare
  * (ADR-0023 §4): la clave de su objeto en el bucket, el SHA-256 de su documento canónico y el de los
- * bytes de su objeto, los de su publicación activa (`PublishedManifestRecord`).
+ * bytes de su objeto, los de su publicación activa (`PublishedManifestRecord`). (Precisión del PR
+ * 4b de ADR-0024 §12; PR 4d2 de ADR-0023 §14.) Lleva también su lugar en `dataset_log_ranges`: su
+ * secuencia, su log y sus segmentos, para que `apps/backtest` derive cada log desde su segmento 0.
  */
 const researchDatasetManifestSchema = z.strictObject({
   dataset_id: datasetIdSchema,
+  sequence: logSequenceNameSchema,
+  log_number: researchLogNumberSchema,
+  first_segment: researchSegmentSchema,
+  last_segment: researchSegmentSchema,
   manifest_key: z
     .string()
     .max(512)
@@ -1161,6 +1170,18 @@ function checkRegistration(
       path: ['datasets'],
     });
   }
+  const sequences = value.dataset_set.series.flatMap((item) =>
+    item.dataset_ids.map(() => item.sequence),
+  );
+  for (const [index, item] of value.datasets.entries()) {
+    if (item.sequence !== sequences[index] || item.last_segment < item.first_segment) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Cada manifiesto es de la secuencia de su serie, y sus segmentos van en orden.',
+        path: ['datasets', index],
+      });
+    }
+  }
   if (deriveResearchDatasetSetId(value.dataset_set) !== value.dataset_set_id) {
     context.addIssue({
       code: 'custom',
@@ -1171,33 +1192,41 @@ function checkRegistration(
 }
 
 /**
+ * La forma de `ResearchSearchRegistration`, para su JSON Schema, que lee `research/python` (PR 4d2
+ * de ADR-0023 §14): el JSON Schema no lleva las reglas entre campos.
+ */
+export const researchSearchRegistrationStructuralSchema = z
+  .strictObject(researchSearchRegistrationShape)
+  .meta({ id: 'ResearchSearchRegistration', title: 'ResearchSearchRegistration' });
+
+/**
  * La respuesta de `POST /api/v1/investigacion/busquedas` (ADR-0023 §5 y §6): la búsqueda registrada,
  * por su identidad (`deriveResearchSearchId`), con su hora y su conjunto de datasets, que la API
  * compone una sola vez, y los manifiestos de sus datasets. 201 la primera vez; 200, con lo mismo, si
  * ya estaba registrada.
  */
-export const researchSearchRegistrationSchema = z
-  .strictObject(researchSearchRegistrationShape)
-  .superRefine(checkRegistration)
-  .meta({ id: 'ResearchSearchRegistration', title: 'ResearchSearchRegistration' });
+export const researchSearchRegistrationSchema =
+  researchSearchRegistrationStructuralSchema.superRefine(checkRegistration);
+
+/** La forma de `ResearchSearch`, para su JSON Schema, como la del registro. */
+export const researchSearchStructuralSchema = z
+  .strictObject({ ...researchSearchRegistrationShape, spec: researchSearchSpecSchema })
+  .meta({ id: 'ResearchSearch', title: 'ResearchSearch' });
 
 /**
  * La respuesta de `GET /api/v1/investigacion/busquedas/{id}`: lo mismo que el registro, con la
  * especificación registrada, para que el motor siga tras un reinicio.
  */
-export const researchSearchSchema = z
-  .strictObject({ ...researchSearchRegistrationShape, spec: researchSearchSpecSchema })
-  .superRefine((value, context) => {
-    checkRegistration(value, context);
-    if (deriveResearchSearchId(value.spec) !== value.search_id) {
-      context.addIssue({
-        code: 'custom',
-        message: 'search_id es la identidad de la especificación.',
-        path: ['search_id'],
-      });
-    }
-  })
-  .meta({ id: 'ResearchSearch', title: 'ResearchSearch' });
+export const researchSearchSchema = researchSearchStructuralSchema.superRefine((value, context) => {
+  checkRegistration(value, context);
+  if (deriveResearchSearchId(value.spec) !== value.search_id) {
+    context.addIssue({
+      code: 'custom',
+      message: 'search_id es la identidad de la especificación.',
+      path: ['search_id'],
+    });
+  }
+});
 
 /** Los parámetros de ruta de `GET /api/v1/investigacion/busquedas/{id}`: la identidad de la búsqueda. */
 export const researchSearchParamsSchema = z.strictObject({ id: researchIdSchema });

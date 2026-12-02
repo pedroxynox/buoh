@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
+import {
+  apiErrorSchema,
+  researchDatasetsSchema,
+  researchSearchRegistrationStructuralSchema,
+  researchSearchStructuralSchema,
+  researchSearchSummaryRegistrationSchema,
+} from '../src/api.js';
 import { auditEventStructuralSchema } from '../src/audit.js';
 import {
   backtestDecisionStructuralSchema,
@@ -42,7 +49,10 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputDirectory = resolve(packageRoot, 'generated/json-schema');
 const checkOnly = process.argv.includes('--check');
 
+// Los mensajes de la API no tienen JSON Schema propio, salvo los de las rutas del motor de
+// investigación y el error, que valida `research/python` (PR 4d2 de ADR-0023 §14).
 const schemas = [
+  ['api-error.schema.json', apiErrorSchema],
   ['audit-event.schema.json', auditEventStructuralSchema],
   ['backtest-decision.schema.json', backtestDecisionStructuralSchema],
   ['backtest-position.schema.json', backtestPositionStructuralSchema],
@@ -63,9 +73,13 @@ const schemas = [
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
   ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
   ['research-dataset-set.schema.json', researchDatasetSetStructuralSchema],
+  ['research-datasets.schema.json', researchDatasetsSchema],
   ['research-engine-status.schema.json', researchEngineStatusStructuralSchema],
+  ['research-search-registration.schema.json', researchSearchRegistrationStructuralSchema],
   ['research-search-spec.schema.json', researchSearchSpecStructuralSchema],
+  ['research-search-summary-registration.schema.json', researchSearchSummaryRegistrationSchema],
   ['research-search-summary.schema.json', researchSearchSummaryStructuralSchema],
+  ['research-search.schema.json', researchSearchStructuralSchema],
   ['research-weekly-report.schema.json', researchWeeklyReportStructuralSchema],
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],

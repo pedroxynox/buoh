@@ -599,8 +599,20 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       dataset_set_id: deriveResearchDatasetSetId(set as never),
       dataset_set: set,
     });
+    // Cada manifiesto lleva su lugar en dataset_log_ranges (PR 4d2 de ADR-0023 §14).
+    expect(registration.datasets[3]).toMatchObject({
+      dataset_id: ids['Q2'],
+      sequence: 'lotes_cotizaciones',
+      log_number: 1,
+      first_segment: 1,
+      last_segment: 1,
+    });
     expect(registration.datasets[0]).toEqual({
       dataset_id: ids['R2'],
+      sequence: 'R_100',
+      log_number: 1,
+      first_segment: 0,
+      last_segment: 0,
       manifest_key: expect.stringMatching(/^datasets\/manifests\/sha256:/u) as string,
       manifest_document_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
       manifest_object_bytes_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,

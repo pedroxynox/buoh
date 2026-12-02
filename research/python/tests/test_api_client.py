@@ -1,0 +1,318 @@
+"""El cliente de la API del motor (PR 4d2 de ADR-0023 §14): solo las rutas del motor, en el origen
+de su configuración, con la credencial en `Authorization`, sin `Origin` ni redirecciones, y cada
+respuesta validada con su contrato (ADR-0023 §13). La API es un transporte falso, sin red."""
+
+import copy
+import hashlib
+import json
+from collections.abc import Mapping
+from typing import Any, Final
+
+import pytest
+
+from buoh_research import api_client as ac
+from buoh_research.contracts import canonical_json
+from tests.vectors import REPO_ROOT
+
+FIXTURES: Final = REPO_ROOT / "packages" / "contracts" / "test" / "fixtures"
+with (FIXTURES / "research-contracts.json").open("rb") as _file:
+    RESEARCH: Final[dict[str, Any]] = json.load(_file)
+SPEC: Final = RESEARCH["spec"]
+SEARCH_ID: Final = RESEARCH["search_id"]
+TOKEN: Final = "buoh_motor_" + "A" * 42 + "w"
+REQUEST_ID: Final = "00000000-0000-4000-8000-000000000001"
+
+
+def _registration() -> dict[str, Any]:
+    """El registro de la especificación de los contratos, con un manifiesto por dataset."""
+    datasets = []
+    for series in RESEARCH["dataset_set"]["series"]:
+        for segment, dataset_id in enumerate(series["dataset_ids"]):
+            datasets.append(
+                {
+                    "dataset_id": dataset_id,
+                    "sequence": series["sequence"],
+                    "log_number": 1,
+                    "first_segment": segment,
+                    "last_segment": segment,
+                    "manifest_key": f"datasets/manifests/{dataset_id}/0190/{'a' * 64}.json",
+                    "manifest_document_sha256": "b" * 64,
+                    "manifest_object_bytes_sha256": "b" * 64,
+                }
+            )
+    return {
+        "search_id": SEARCH_ID,
+        "registered_at_utc": "2026-12-02T12:00:00.000Z",
+        "dataset_set_id": RESEARCH["dataset_set_id"],
+        "dataset_set": RESEARCH["dataset_set"],
+        "datasets": datasets,
+    }
+
+
+class FakeApi:
+    """Un transporte que responde lo que le dicen y guarda cada petición."""
+
+    def __init__(self, *responses: tuple[int, object]) -> None:
+        self.responses = list(responses)
+        self.requests: list[tuple[str, str, dict[str, str], bytes | None]] = []
+
+    def request(
+        self, method: str, path: str, *, headers: Mapping[str, str], body: bytes | None
+    ) -> ac.Response:
+        self.requests.append((method, path, dict(headers), body))
+        status, document = self.responses.pop(0)
+        data = document if isinstance(document, bytes) else json.dumps(document).encode()
+        return ac.Response(status, data)
+
+
+def _set_id(dataset_set: object) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(dataset_set)).hexdigest()
+
+
+def _error(code: str, **extra: object) -> dict[str, object]:
+    return {"error": {"code": code, "request_id": REQUEST_ID, **extra}}
+
+
+def test_registra_la_busqueda_con_su_credencial_y_sin_origin() -> None:
+    api = FakeApi((201, _registration()), (200, _registration()))
+    client = ac.ApiClient(api, TOKEN)
+    registration, created = client.register_search(SPEC)
+    assert created
+    assert registration == _registration()
+    assert client.register_search(SPEC)[1] is False
+    method, path, headers, body = api.requests[0]
+    assert (method, path) == ("POST", "/api/v1/investigacion/busquedas")
+    assert body == canonical_json(SPEC)
+    assert headers == {
+        "Accept": "application/json",
+        "Accept-Encoding": "identity",
+        "Authorization": f"Bearer {TOKEN}",
+        "Content-Type": "application/json",
+    }
+    assert TOKEN not in repr(client)
+
+
+def _broken(edit: str) -> dict[str, Any]:
+    registration = _registration()
+    datasets = registration["datasets"]
+    match edit:
+        case "orden":
+            datasets[0], datasets[1] = datasets[1], datasets[0]
+        case "secuencia":
+            datasets[0]["sequence"] = datasets[-1]["sequence"]
+        case "segmentos":
+            datasets[0]["first_segment"] = 3
+        case "falta":
+            datasets.pop()
+        case "conjunto":
+            registration["dataset_set_id"] = "sha256:" + "0" * 64
+        case "busqueda":
+            registration["search_id"] = "sha256:" + "0" * 64
+        case "repetido":
+            # Solo el dataset repetido: el registro sigue el conjunto y su identidad.
+            series = registration["dataset_set"] = copy.deepcopy(registration["dataset_set"])
+            first = series["series"][0]
+            first["dataset_ids"].append(first["dataset_ids"][0])
+            datasets.insert(len(first["dataset_ids"]) - 1, dict(datasets[0]))
+            registration["dataset_set_id"] = _set_id(series)
+        case "series":
+            # Solo el orden de las series.
+            series = registration["dataset_set"] = copy.deepcopy(registration["dataset_set"])
+            series["series"].reverse()
+            order = [dataset_id for item in series["series"] for dataset_id in item["dataset_ids"]]
+            datasets.sort(key=lambda item: order.index(item["dataset_id"]))
+            registration["dataset_set_id"] = _set_id(series)
+        case "entero":
+            datasets[0]["log_number"] = 1.0
+        case "forma":
+            datasets[0]["log_number"] = 0
+        case "campo":
+            del datasets[0]["sequence"]
+    return registration
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "orden",
+        "secuencia",
+        "segmentos",
+        "falta",
+        "conjunto",
+        "busqueda",
+        "repetido",
+        "series",
+        "entero",
+        "forma",
+        "campo",
+    ],
+)
+def test_un_registro_que_no_es_el_de_la_especificacion_o_de_su_conjunto_no_vale(edit: str) -> None:
+    client = ac.ApiClient(FakeApi((201, _broken(edit))), TOKEN)
+    with pytest.raises(ac.ApiUnavailableError) as error:
+        client.register_search(SPEC)
+    assert error.value.cause == "response_invalid"
+    assert error.value.code == "api_unavailable"
+
+
+def test_un_error_de_la_api_lleva_su_codigo_su_motivo_y_su_espera() -> None:
+    api = FakeApi(
+        (422, _error("search_rejected", reason="datasets_not_covered")),
+        (429, _error("rate_limited", retry_after_seconds=30.0)),
+        (503, _error("not_ready")),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    rejected = []
+    for _ in range(3):
+        with pytest.raises(ac.ApiRejectedError) as error:
+            client.register_search(SPEC)
+        rejected.append(
+            (
+                error.value.status,
+                error.value.error,
+                error.value.reason,
+                error.value.retry_after_seconds,
+            )
+        )
+    assert rejected == [
+        (422, "search_rejected", "datasets_not_covered", None),
+        (429, "rate_limited", None, 30),
+        (503, "not_ready", None, None),
+    ]
+    assert error.value.code == "api_rejected"
+    assert all(type(item[3]) in {int, type(None)} for item in rejected)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        (302, b""),
+        (500, b"<html>error</html>"),
+        (422, _error("search_rejected", reason="otro")),
+        (200, b"\xff"),
+        (201, {"search_id": SEARCH_ID}),
+    ],
+)
+def test_una_respuesta_que_no_es_la_de_su_contrato_no_se_usa(response: tuple[int, object]) -> None:
+    client = ac.ApiClient(FakeApi(response), TOKEN)
+    with pytest.raises(ac.ApiUnavailableError) as error:
+        client.register_search(SPEC)
+    assert error.value.cause == "response_invalid"
+
+
+def test_sigue_una_busqueda_registrada_por_su_identidad() -> None:
+    search = {**_registration(), "spec": SPEC}
+    api = FakeApi((200, search), (404, _error("not_found")))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.search(SEARCH_ID) == search
+    assert api.requests[0][:2] == ("GET", f"/api/v1/investigacion/busquedas/{SEARCH_ID}")
+    assert api.requests[0][3] is None
+    assert "Content-Type" not in api.requests[0][2]
+    with pytest.raises(ac.ApiRejectedError) as error:
+        client.search(SEARCH_ID)
+    assert (error.value.status, error.value.error) == (404, "not_found")
+    other = "sha256:" + "f" * 64
+    with pytest.raises(ac.ApiUnavailableError):
+        ac.ApiClient(FakeApi((200, search)), TOKEN).search(other)
+    # Otra especificación con la misma identidad.
+    with pytest.raises(ac.ApiUnavailableError):
+        ac.ApiClient(FakeApi((200, {**search, "spec": {**SPEC, "seed": "2"}})), TOKEN).search(
+            SEARCH_ID
+        )
+    for value in ["sha256:abc", SEARCH_ID.removeprefix("sha256:"), f"{SEARCH_ID}/../datasets"]:
+        with pytest.raises(ValueError, match="identidad"):
+            client.search(value)
+    assert len(api.requests) == 2
+
+
+def test_registra_el_resumen_y_comprueba_su_identidad() -> None:
+    summary = RESEARCH["summary"]
+    summary_id = "sha256:" + hashlib.sha256(canonical_json(summary)).hexdigest()
+    answer = {
+        "search_id": SEARCH_ID,
+        "summary_id": summary_id,
+        "summarized_at_utc": "2026-12-02T13:00:00.000Z",
+    }
+    api = FakeApi((201, answer), (201, {**answer, "summary_id": "sha256:" + "0" * 64}))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.register_summary(SEARCH_ID, summary) == (answer, True)
+    assert api.requests[0][:2] == ("POST", f"/api/v1/investigacion/busquedas/{SEARCH_ID}/resumen")
+    assert api.requests[0][3] == canonical_json(summary)
+    with pytest.raises(ac.ApiUnavailableError):
+        client.register_summary(SEARCH_ID, summary)
+
+
+def test_da_los_tramos_de_los_datasets() -> None:
+    datasets = {
+        "sequences": [
+            {
+                "sequence": "R_100",
+                "data": "ticks",
+                "intervals": [
+                    {
+                        "first_log": 1,
+                        "last_log": 2,
+                        "dataset_count": 3,
+                        "from_utc": "2026-11-01T00:00:00.000Z",
+                        "to_utc": "2026-11-02T00:00:00.000Z",
+                    }
+                ],
+            }
+        ]
+    }
+    api = FakeApi((200, datasets), (200, {"sequences": [{"sequence": "R_100"}]}))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.datasets() == datasets
+    assert api.requests[0][:2] == ("GET", "/api/v1/investigacion/datasets")
+    with pytest.raises(ac.ApiUnavailableError):
+        client.datasets()
+
+
+def test_un_cuerpo_de_mas_de_64_kib_no_sale() -> None:
+    api = FakeApi()
+    with pytest.raises(ValueError, match="64 KiB"):
+        ac.ApiClient(api, TOKEN).register_search({**SPEC, "seed": "1" * ac.BODY_MAX_BYTES})
+    assert api.requests == []
+
+
+@pytest.mark.parametrize(
+    "token", ["", "buoh_motor_", "buoh_motor_" + "A" * 42, "buoh_sesion_" + "A" * 43, TOKEN + "\n"]
+)
+def test_la_credencial_es_la_del_motor(token: str) -> None:
+    with pytest.raises(ValueError, match="credencial"):
+        ac.ApiClient(FakeApi(), token)
+
+
+def test_el_transporte_solo_va_al_origen_de_su_configuracion() -> None:
+    transport = ac.UrllibTransport("https://buoh-api.onrender.com")
+    assert (transport.host, transport.port) == ("buoh-api.onrender.com", 443)
+    assert ac.check_origin("https://localhost:8443/") == ("localhost", 8443)
+    for path in [
+        "/api/v1/datos/catalogo",
+        "https://otro.example/api/v1/investigacion/datasets",
+        "/api/v1/investigacion/datasets?x=1",
+        "//otro.example/api/v1/investigacion/",
+        "/api/v1/investigacion/../datos/catalogo",
+        "/api/v1/investigacion/./datasets",
+        "/api/v1/investigacion/%2e%2e/datos/catalogo",
+    ]:
+        with pytest.raises(ValueError, match="rutas del motor"):
+            transport.request("GET", path, headers={}, body=None)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://buoh-api.onrender.com",
+        "https://buoh-api.onrender.com/api",
+        "https://usuario@buoh-api.onrender.com",
+        "https://buoh-api.onrender.com?x=1",
+        "https://buoh-api.onrender.com#x",
+        "https://buoh-api.onrender.com:puerto",
+        "https://",
+        "buoh-api.onrender.com",
+    ],
+)
+def test_el_origen_es_https_con_su_host_y_su_puerto(origin: str) -> None:
+    with pytest.raises(ValueError, match=r"origen|puerto"):
+        ac.UrllibTransport(origin)

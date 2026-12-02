@@ -93,6 +93,10 @@ function datasetOf(row: Row): ResearchStoredDataset {
     candles: spanOf(row.candle_from, row.candle_to, CANDLE_MS),
     manifest: {
       dataset_id: row.dataset_id,
+      sequence: row.sequence,
+      log_number: row.log_number,
+      first_segment: row.first_segment,
+      last_segment: row.last_segment,
       manifest_key: key,
       manifest_document_sha256: row.manifest_document_sha256,
       manifest_object_bytes_sha256: row.manifest_object_bytes_sha256,
