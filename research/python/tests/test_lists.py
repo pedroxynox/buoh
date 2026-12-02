@@ -129,3 +129,22 @@ def test_el_prefijo_es_permanente_o_temporal() -> None:
     with pytest.raises(ValueError, match="SHA-256"):
         ls.list_key("temporal", "sha256:" + "0" * 57)
     assert ls.list_key("temporal", "a" * 64) == "temporal/" + "a" * 64
+
+
+def test_las_partes_se_escriben_al_completarse_y_el_manifiesto_despues() -> None:
+    lists = [_list("market", "R_100", 3), _list("shuffled", "R_100", 2)]
+    bucket = MemoryBucket()
+    ls.write_parts(bucket, lists[0])
+    parts = [f"temporal/{part['object_sha256']}" for part in lists[0].manifest["parts"]]
+    assert bucket.writes == parts
+    with pytest.raises(ValueError, match="manifiesto"):
+        ls.write_parts(bucket, sr.CandidateList(lists[0].manifest, "0" * 64, lists[0].parts))
+    bucket.writes.clear()
+    ls.write_parts(bucket, lists[1])
+    ls.write_candidate_lists(bucket, lists, "permanente", parts_written=True)
+    _check_like_the_api(bucket, lists, "permanente")
+    # Con las partes ya escritas, no las escribe otra vez: solo las copia y escribe el manifiesto.
+    assert not any(
+        write.startswith("temporal/") and "->" not in write
+        for write in bucket.writes[len(lists[1].parts) :]
+    )

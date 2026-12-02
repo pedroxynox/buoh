@@ -7,8 +7,9 @@ sobre sus controles: la serie del mercado con sus retornos barajados y, en una
 búsqueda sobre los ticks del oro, los ticks de R_100. Da las listas de cada serie, con la
 métrica de cada candidata en millonésimas, sus estadísticos suficientes y la PBO, y lo que el
 resumen necesita de ellas. No mira el reloj ni la red: la lectura de los datos de R2, el registro en
-la API, los puntos de control, el tope de 48 horas y el resumen con sus horas son del servicio, el
-PR 4d.
+la API, los puntos de control, el tope de 48 horas y el resumen con sus horas son del servicio
+(`buoh_research.service`). La búsqueda le avisa después de cada lote (`on_batch`) y sigue desde lo
+que guardó un punto de control (`SearchRecord`).
 
 Es determinista: el azar sale de la semilla registrada, con un `Generator` PCG64 por etapa y los
 muestreadores de Optuna con su semilla; los lotes y las generaciones tienen el tamaño que fija la
@@ -38,7 +39,7 @@ import os
 import shutil
 from array import array
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -74,6 +75,8 @@ RANDOM_BATCH: Final = 4096
 PBO_STRUCTURES: Final = 50
 # Las filas de cada parte de una lista (`RESEARCH_PART_ROWS`).
 PART_ROWS: Final = 50_000
+# Lo que dura una búsqueda como mucho (ADR-0023 §6), del principio de su resumen a su fin.
+MAX_SEARCH_MS: Final = 48 * 3_600_000
 # Los grupos que tiene abiertos cada proceso: sus arrays y sus indicadores.
 GROUP_CACHE: Final = 8
 # Los bytes de los indicadores ya calculados que guarda cada grupo abierto: uno más grande no se
@@ -203,6 +206,57 @@ class SearchResult:
     # Las finalistas de la serie del mercado, con su versión (`deriveStrategyVersionId`).
     finalists: tuple[tuple[int, str], ...]
     pbo_micros: int | None
+
+
+# ---------------------------------------------------------------------------------------------
+# Lo que ya midió una búsqueda, para seguirla desde un punto de control (PR 4d3 de ADR-0023 §14)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedSeries:
+    """Lo medido en una serie: sus filas en orden, con su medición de entrenamiento y sin la de
+    validación; las finalistas medidas en validación, o `None` si todavía no se midieron; y, en la
+    serie del mercado, la PBO, si ya se calculó (`pbo_done`)."""
+
+    role: str
+    rows: tuple[CandidateRow, ...]
+    validation: tuple[tuple[int, Measurement], ...] | None
+    pbo_done: bool = False
+    pbo_micros: int | None = None
+
+    @property
+    def complete(self) -> bool:
+        """Si la serie terminó: ninguna de sus filas cambia ya."""
+        return self.validation is not None and (self.role != "market" or self.pbo_done)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchRecord:
+    """Lo medido en las series ya empezadas de una búsqueda, en el orden de su especificación."""
+
+    series: tuple[RecordedSeries, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesMark:
+    """Hasta dónde llegó una serie: sus filas, si midió sus finalistas y si calculó la PBO."""
+
+    role: str
+    rows: int
+    validated: bool
+    pbo_done: bool
+
+    @property
+    def complete(self) -> bool:
+        return self.validated and (self.role != "market" or self.pbo_done)
+
+
+type SearchMark = tuple[SeriesMark, ...]
+
+
+class CheckpointMismatchError(Exception):
+    """Lo que da la búsqueda al seguir no es lo que guardó su punto de control: es de otra
+    especificación, de otros datos o de otra versión del motor."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -840,6 +894,9 @@ class _SeriesSearch:
         role: str,
         runner: _Runner,
         seed: int,
+        *,
+        recorded: RecordedSeries | None = None,
+        on_batch: Callable[[], None] | None = None,
     ) -> None:
         self.spec = spec
         self.role = role
@@ -852,14 +909,74 @@ class _SeriesSearch:
         self.duplicate_of: list[int | None] = []
         self.train: list[Measurement | None] = []
         self.validation: dict[int, Measurement] = {}
+        self.validated = False
+        self.pbo_done = False
+        self.pbo_micros: int | None = None
         self.by_genome: dict[tuple[int, ...], int] = {}
         self.series_role = _context().series[role].role
+        self.recorded = recorded
+        self.on_batch = on_batch
+
+    def _batch_done(self) -> None:
+        if self.on_batch is not None:
+            self.on_batch()
+
+    def mark(self) -> SeriesMark:
+        return SeriesMark(self.role, len(self.genomes), self.validated, self.pbo_done)
+
+    def rows(self, start: int, stop: int) -> tuple[CandidateRow, ...]:
+        """Las filas de `start` a `stop`, sin su validación."""
+        return tuple(
+            CandidateRow(
+                candidate_number=number,
+                stage=self.stages[number],
+                genome=self.genomes[number],
+                duplicate_of=self.duplicate_of[number],
+                train=self.train[number],
+                validation=None,
+            )
+            for number in range(max(0, start), stop)
+        )
+
+    def record(self, mark: SeriesMark) -> RecordedSeries:
+        """Lo medido hasta `mark`, que es una marca anterior de esta serie."""
+        rows = self.rows(0, mark.rows)
+        validation = (
+            tuple(sorted(self.validation.items())) if mark.validated and self.validated else None
+        )
+        pbo_done = mark.pbo_done and self.pbo_done
+        return RecordedSeries(
+            self.role,
+            rows,
+            validation,
+            pbo_done=pbo_done,
+            pbo_micros=self.pbo_micros if pbo_done else None,
+        )
 
     # -- Las candidatas
 
+    def _replayed(self, number: int, stage: Stage, genome: tuple[int, ...]) -> CandidateRow | None:
+        """La fila `number` del punto de control, si la tiene, después de comprobar que es la que
+        acaba de dar la búsqueda."""
+        if self.recorded is None or number >= len(self.recorded.rows):
+            return None
+        row = self.recorded.rows[number]
+        if (
+            row.candidate_number != number
+            or row.stage != stage
+            or row.genome != genome
+            or row.duplicate_of != self.duplicate_of[number]
+            or (row.train is None) != (row.duplicate_of is not None)
+        ):
+            raise CheckpointMismatchError(
+                "Una fila del punto de control no es la que da la búsqueda."
+            )
+        return row
+
     def _add(self, candidates: Sequence[gr.Choices], stage: Stage) -> list[int]:
         """Las añade a la lista, mide en entrenamiento las nuevas y da el número de cada una o,
-        si repite una anterior, el de esa."""
+        si repite una anterior, el de esa. Con un punto de control, las que ya midió no se miden
+        otra vez: sale su medición guardada."""
         numbers: list[int] = []
         tasks: list[_Task] = []
         for choices in candidates:
@@ -877,14 +994,19 @@ class _SeriesSearch:
             self.train.append(None)
             earlier = self.by_genome.get(key)
             self.duplicate_of.append(earlier)
+            replayed = self._replayed(number, stage, genome)
             if earlier is None:
                 self.by_genome[key] = number
-                tasks.append(_Task(self.role, "train", number, genome, daily=False))
+                if replayed is not None:
+                    self.train[number] = replayed.train
+                else:
+                    tasks.append(_Task(self.role, "train", number, genome, daily=False))
                 numbers.append(number)
             else:
                 numbers.append(earlier)
         for number, measurement, _daily in self.runner.run(tasks).values():
             self.train[number] = measurement
+        self._batch_done()
         return numbers
 
     def _measured(self, number: int) -> Measurement:
@@ -1003,15 +1125,35 @@ class _SeriesSearch:
 
     def measure_finalists(self, count: int) -> list[int]:
         finalists = sorted(self._best(self._evaluated(), count))
-        tasks = [
-            _Task(self.role, "validation", number, self.genomes[number], daily=False)
-            for number in finalists
-        ]
-        for number, measurement, _daily in self.runner.run(tasks).values():
-            self.validation[number] = measurement
+        if self.recorded is not None and len(self.recorded.rows) > len(self.genomes):
+            raise CheckpointMismatchError("El punto de control tiene más filas que la búsqueda.")
+        if self.recorded is not None and self.recorded.validation is not None:
+            if [number for number, _ in self.recorded.validation] != finalists:
+                raise CheckpointMismatchError(
+                    "Las finalistas del punto de control no son las que da la búsqueda."
+                )
+            self.validation = dict(self.recorded.validation)
+        else:
+            tasks = [
+                _Task(self.role, "validation", number, self.genomes[number], daily=False)
+                for number in finalists
+            ]
+            for number, measurement, _daily in self.runner.run(tasks).values():
+                self.validation[number] = measurement
+        self.validated = True
+        self._batch_done()
         return finalists
 
     def pbo(self) -> int | None:
+        if self.recorded is not None and self.recorded.pbo_done:
+            self.pbo_micros = self.recorded.pbo_micros
+        else:
+            self.pbo_micros = self._pbo()
+        self.pbo_done = True
+        self._batch_done()
+        return self.pbo_micros
+
+    def _pbo(self) -> int | None:
         best: dict[str, int] = {}
         for number in self._evaluated():
             key = self.grammar.structure(gr.from_genome(self.genomes[number]))
@@ -1081,6 +1223,54 @@ def _check_spec(spec: Mapping[str, Any], data: Mapping[str, SeriesData]) -> None
         raise ValueError("Los datos del mercado declaran el perfil de la especificación.")
 
 
+class SearchProgress:
+    """Lo que ve `on_batch` de `run_search` entre dos lotes: hasta dónde llegó cada serie ya
+    empezada (`mark`) y lo que midió (`record` y `rows`). Una marca vale después de que la búsqueda
+    siga o se corte: lo medido no cambia, solo crece."""
+
+    def __init__(self) -> None:
+        self._searches: list[_SeriesSearch] = []
+
+    def mark(self) -> SearchMark:
+        return tuple(search.mark() for search in self._searches)
+
+    def _checked(self, mark: SearchMark) -> None:
+        if len(mark) > len(self._searches) or any(
+            item.role != search.role or item.rows > len(search.genomes)
+            for item, search in zip(mark, self._searches, strict=False)
+        ):
+            raise ValueError("La marca no es de esta búsqueda.")
+
+    def rows(self, mark: SearchMark, index: int, start: int, stop: int) -> tuple[CandidateRow, ...]:
+        """Las filas de la serie `index` de `start` a `stop`, sin pasar de su marca ni llevar su
+        validación."""
+        self._checked(mark)
+        return self._searches[index].rows(start, min(stop, mark[index].rows))
+
+    def measured(self, mark: SearchMark, index: int) -> RecordedSeries:
+        """Lo que midió la serie `index` hasta su marca, además de sus filas, que no lleva: sus
+        finalistas en validación y su PBO."""
+        self._checked(mark)
+        search, item = self._searches[index], mark[index]
+        pbo_done = item.pbo_done and search.pbo_done
+        return RecordedSeries(
+            search.role,
+            (),
+            tuple(sorted(search.validation.items()))
+            if item.validated and search.validated
+            else None,
+            pbo_done=pbo_done,
+            pbo_micros=search.pbo_micros if pbo_done else None,
+        )
+
+    def record(self, mark: SearchMark) -> SearchRecord:
+        """Lo medido hasta `mark`."""
+        self._checked(mark)
+        return SearchRecord(
+            tuple(search.record(item) for item, search in zip(mark, self._searches, strict=False))
+        )
+
+
 def run_search(
     spec: Mapping[str, Any],
     data: Mapping[str, SeriesData],
@@ -1089,6 +1279,8 @@ def run_search(
     processes: int = 1,
     work_dir: Path | None = None,
     work_bytes: int = WORK_BYTES,
+    recorded: SearchRecord | None = None,
+    on_batch: Callable[[SearchProgress], None] | None = None,
 ) -> SearchResult:
     """La búsqueda de `spec` sobre sus datos (`market` y, en una búsqueda sobre los ticks del
     oro, `r_100`), con la serie barajada como control, en `processes` procesos.
@@ -1097,8 +1289,22 @@ def run_search(
     (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
     el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho entre dos
     lotes; sin él, en la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
-    vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó."""
+    vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó.
+
+    Con `recorded`, lo que guardó un punto de control, la búsqueda sigue desde él (PR 4d3 de
+    ADR-0023 §14): vuelve a recorrer sus etapas desde el principio, con el mismo azar, y de cada
+    candidata ya medida toma su medición guardada, sin medirla otra vez. Así los muestreadores, el
+    de cada etapa y los estudios de Optuna, vuelven al estado en que estaban, y la lista sale
+    igual, byte a byte, que sin cortarse (ADR-0023 §6). Una fila guardada que no es la que da la
+    búsqueda es `CheckpointMismatchError`. `on_batch` se llama después de cada lote de mediciones,
+    de las finalistas y de la PBO, también con las guardadas; una excepción suya corta la búsqueda
+    y sale de aquí, y lo medido hasta su marca anterior sigue en el `SearchProgress` que
+    recibió."""
     _check_spec(spec, data)
+    if recorded is not None:
+        roles = [item["role"] for item in spec["series"]]
+        if [item.role for item in recorded.series] != roles[: len(recorded.series)]:
+            raise CheckpointMismatchError("El punto de control no tiene las series de la búsqueda.")
     if not isinstance(work_bytes, int) or work_bytes < 0:
         raise ValueError("work_bytes es un entero no negativo.")
     runner = _Runner(processes)
@@ -1146,13 +1352,26 @@ def run_search(
     )
     _GROUPS.clear()
     _RECENT.clear()
+    progress = SearchProgress()
     try:
         warm = gr.Sampler(grammar).random(_generator(seed, _STREAM_RANDOM))
         runner.start(_Task("market", "train", 0, gr.genome(warm), daily=False))
         results: list[SeriesResult] = []
         pbo: int | None = None
-        for item in spec["series"]:
-            search = _SeriesSearch(spec, item["role"], runner, seed)
+        for index, item in enumerate(spec["series"]):
+            search = _SeriesSearch(
+                spec,
+                item["role"],
+                runner,
+                seed,
+                recorded=(
+                    recorded.series[index]
+                    if recorded is not None and index < len(recorded.series)
+                    else None
+                ),
+                on_batch=None if on_batch is None else lambda: on_batch(progress),
+            )
+            progress._searches.append(search)
             search.random()
             search.evolutionary()
             search.optuna_stage()
@@ -1167,19 +1386,74 @@ def run_search(
         _RECENT.clear()
         if groups_dir is not None:
             shutil.rmtree(groups_dir, ignore_errors=True)
-    market_result = results[0]
-    market_role = series["market"].role
+    return SearchResult(
+        search_id,
+        tuple(results),
+        _finalist_versions(spec, grammar, results[0], responsible),
+        pbo,
+    )
+
+
+def _market_role(spec: Mapping[str, Any], grammar: gr.Grammar) -> gr.Role:
+    market = spec["market"]
+    return grammar.role(
+        "market", market["symbol"], market["quality_profile_id"], market["quality_profile_sha256"]
+    )
+
+
+def _finalist_versions(
+    spec: Mapping[str, Any], grammar: gr.Grammar, market: SeriesResult, responsible: str
+) -> tuple[tuple[int, str], ...]:
+    """Las finalistas del mercado, con la versión de su definición (`deriveStrategyVersionId`)."""
+    search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+    role = _market_role(spec, grammar)
     versions = []
-    for number in market_result.finalists:
+    for number in market.finalists:
         definition = grammar.definition(
-            gr.from_genome(market_result.rows[number].genome),
-            market_role,
+            gr.from_genome(market.rows[number].genome),
+            role,
             search_id=search_id,
             candidate_number=number,
             responsible=responsible,
         )
         versions.append((number, strategy_version_id(definition)))
-    return SearchResult(search_id, tuple(results), tuple(versions), pbo)
+    return tuple(versions)
+
+
+def result_from_record(
+    spec: Mapping[str, Any], record: SearchRecord, *, responsible: str
+) -> SearchResult:
+    """El resultado de una búsqueda cortada, con lo que midió hasta su marca (`record`): las filas
+    de cada serie ya empezada, con la validación de sus finalistas si llegó a medirla, y las series
+    que no empezó, vacías. La PBO, si llegó a calcularla. Es lo que resume una búsqueda que llegó a
+    su tope de 48 horas (ADR-0023 §6)."""
+    grammar = gr.Grammar(spec)
+    roles = [item["role"] for item in spec["series"]]
+    if [item.role for item in record.series] != roles[: len(record.series)]:
+        raise ValueError("Lo medido no tiene las series de la búsqueda.")
+    search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+    results: list[SeriesResult] = []
+    pbo: int | None = None
+    for index, item in enumerate(spec["series"]):
+        if index >= len(record.series):
+            results.append(SeriesResult(item["role"], item["symbol"], (), ()))
+            continue
+        recorded = record.series[index]
+        validation = dict(recorded.validation or ())
+        rows = tuple(
+            dataclasses.replace(row, validation=validation.get(row.candidate_number))
+            for row in recorded.rows
+        )
+        if any(row.candidate_number != number for number, row in enumerate(rows)) or any(
+            number >= len(rows) for number in validation
+        ):
+            raise ValueError("Lo medido de una serie no está en orden.")
+        results.append(SeriesResult(item["role"], item["symbol"], rows, tuple(sorted(validation))))
+        if item["role"] == "market" and recorded.pbo_done:
+            pbo = recorded.pbo_micros
+    return SearchResult(
+        search_id, tuple(results), _finalist_versions(spec, grammar, results[0], responsible), pbo
+    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1248,12 +1522,20 @@ def summary_document(
     started_at_utc: str,
     finished_at_utc: str,
     environment: Mapping[str, Any],
+    outcome: Literal["completed", "interrupted"] = "completed",
 ) -> dict[str, Any]:
     """El `ResearchSearchSummary` de una búsqueda terminada, con sus listas ya escritas en
-    `location`. Los filtros y el resultado de los controles llegan con el PR 6 de ADR-0025:
-    hasta entonces `filters` va vacía y `control`, `not_computed`."""
+    `location`: `completed` si recorrió todas sus series, e `interrupted` si llegó a su tope de 48
+    horas. Las horas van en orden y a 48 horas como mucho, como comprueba el contrato. Los filtros y
+    el resultado de los controles llegan con el PR 6 de ADR-0025: hasta entonces `filters` va vacía
+    y `control`, `not_computed`."""
     if len(lists) != len(result.series):
         raise ValueError("Hay una lista por serie.")
+    if outcome not in {"completed", "interrupted"}:
+        raise ValueError("El resultado de una búsqueda es completed o interrupted.")
+    elapsed = instant_ms(finished_at_utc) - instant_ms(started_at_utc)
+    if elapsed < 0 or elapsed > MAX_SEARCH_MS:
+        raise ValueError("Una búsqueda termina después de empezar y dura 48 horas como mucho.")
     series: list[dict[str, Any]] = []
     for item, listed in zip(result.series, lists, strict=True):
         if listed.manifest["role"] != item.role or listed.manifest["row_count"] != len(item.rows):
@@ -1285,7 +1567,7 @@ def summary_document(
             for number, version in result.finalists
         ],
         "finished_at_utc": finished_at_utc,
-        "outcome": "completed",
+        "outcome": outcome,
         "pbo": None if result.pbo_micros is None else st.fixed6(result.pbo_micros),
         "schema_version": "1.0.0",
         "search_id": result.search_id,

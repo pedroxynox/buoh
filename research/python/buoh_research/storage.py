@@ -2,8 +2,8 @@
 
 El motor lee `buoh-captura` con el token `motor-lectura`, de solo lectura, y escribe en
 `buoh-investigacion` con `motor-investigacion`. Cada bucket tiene su clase, con lo que hace su
-token: `CaptureReader` solo lee, y `ResearchBucket` solo escribe objetos nuevos. Ninguna borra ni
-reescribe nada.
+token: `CaptureReader` solo lee, y `ResearchBucket` escribe objetos nuevos y lee los suyos, para
+seguir una búsqueda desde su punto de control (PR 4d3). Ninguna borra ni reescribe nada.
 
 Un objeto que no está o pasa de su tope es `ObjectReadError`, con su motivo (`not_found` o
 `too_large`), como el `ObjectReadError` de TypeScript. Otra respuesta 4xx de R2, como un token sin
@@ -18,8 +18,10 @@ copia dentro de R2 lleva la misma condición en la cabecera `cf-copy-destination
 que R2 acepta en `CopyObject`.
 """
 
+import datetime
 import re
 import urllib.parse
+from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
 import boto3
@@ -34,6 +36,11 @@ _BUCKET: Final = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z", re.ASCII)
 #: Un host: letras, cifras, `.` y `-`, sin usuario, puerto, ruta ni consulta.
 _HOST: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z", re.ASCII)
 _ALREADY_EXISTS: Final = frozenset({409, 412})
+#: Los objetos de un listado, como mucho: el estado de cada hora y los puntos de control de 7 días
+#: caben de sobra.
+LIST_MAX_OBJECTS: Final = 100_000
+_EPOCH: Final = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+_MILLISECOND: Final = datetime.timedelta(milliseconds=1)
 
 ReadFailure = Literal["not_found", "too_large"]
 
@@ -166,6 +173,34 @@ def _failure(error: botocore.exceptions.ClientError, operation: str) -> StorageU
     return StorageUnavailableError(operation)
 
 
+def _get(client: Any, bucket: str, key: str, max_bytes: int) -> bytes:
+    """Los bytes de `key`, con `max_bytes` como mucho: primero la cabecera, con su tamaño, y
+    después el objeto, leído hasta un byte más que el tope."""
+    check_key(key)
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 0:
+        raise ValueError("El tope es un entero no negativo.")
+    try:
+        head = client.head_object(Bucket=bucket, Key=key)
+        size = head.get("ContentLength")
+        if not isinstance(size, int) or size > max_bytes:
+            raise ObjectReadError("too_large")
+        response = client.get_object(Bucket=bucket, Key=key)
+        body = response["Body"]
+        try:
+            data = body.read(max_bytes + 1)
+        finally:
+            body.close()
+    except botocore.exceptions.ClientError as error:
+        if _is_not_found(error):
+            raise ObjectReadError("not_found") from None
+        raise _failure(error, "get") from None
+    except botocore.exceptions.BotoCoreError, OSError:
+        raise StorageUnavailableError("get") from None
+    if not isinstance(data, bytes) or len(data) > max_bytes:
+        raise ObjectReadError("too_large")
+    return data
+
+
 class CaptureReader:
     """`buoh-captura`, con el token `motor-lectura` (ADR-0023 §4 y §7). Solo lee: no tiene ningún
     método que escriba, copie o borre."""
@@ -177,29 +212,16 @@ class CaptureReader:
     def get(self, key: str, max_bytes: int) -> bytes:
         """Los bytes de `key`, con `max_bytes` como mucho: primero la cabecera, con su tamaño, y
         después el objeto, leído hasta un byte más que el tope."""
-        check_key(key)
-        if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 0:
-            raise ValueError("El tope es un entero no negativo.")
-        try:
-            head = self._client.head_object(Bucket=self._bucket, Key=key)
-            size = head.get("ContentLength")
-            if not isinstance(size, int) or size > max_bytes:
-                raise ObjectReadError("too_large")
-            response = self._client.get_object(Bucket=self._bucket, Key=key)
-            body = response["Body"]
-            try:
-                data = body.read(max_bytes + 1)
-            finally:
-                body.close()
-        except botocore.exceptions.ClientError as error:
-            if _is_not_found(error):
-                raise ObjectReadError("not_found") from None
-            raise _failure(error, "get") from None
-        except botocore.exceptions.BotoCoreError, OSError:
-            raise StorageUnavailableError("get") from None
-        if not isinstance(data, bytes) or len(data) > max_bytes:
-            raise ObjectReadError("too_large")
-        return data
+        return _get(self._client, self._bucket, key, max_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class ListedObject:
+    """Un objeto de un listado: su clave, su tamaño y la hora de su escritura, en milisegundos."""
+
+    key: str
+    size: int
+    modified_ms: int
 
 
 def _copy_destination_if_none_match(params: Any, **_: Any) -> None:
@@ -209,7 +231,9 @@ def _copy_destination_if_none_match(params: Any, **_: Any) -> None:
 
 class ResearchBucket:
     """`buoh-investigacion`, con el token `motor-investigacion` (ADR-0023 §7). Solo escribe objetos
-    nuevos: no lee, no reescribe y no borra."""
+    nuevos, sin reescribir ni borrar ninguno, y lee lo que escribió: un objeto, con su tope, y el
+    listado de un prefijo, para encontrar el último punto de control de una búsqueda en un VPS
+    reconstruido (PR 4d3 de ADR-0023 §14)."""
 
     def __init__(self, client: Any, bucket: str) -> None:
         self._client: Final = client
@@ -219,6 +243,54 @@ class ResearchBucket:
             _copy_destination_if_none_match,
             unique_id="buoh-copy-if-none-match",
         )
+
+    def get(self, key: str, max_bytes: int) -> bytes:
+        """Los bytes de `key`, con `max_bytes` como mucho, como `CaptureReader.get`."""
+        return _get(self._client, self._bucket, key, max_bytes)
+
+    def list_prefix(
+        self, prefix: str, max_objects: int = LIST_MAX_OBJECTS
+    ) -> tuple[ListedObject, ...]:
+        """Los objetos de `prefix` (por ejemplo, `estado/`), en el orden de sus claves, con
+        `max_objects` como mucho: con más, `ObjectReadError` (`too_large`), para no leer sin
+        tope."""
+        check_key(prefix.removesuffix("/"))
+        if not prefix.endswith("/"):
+            raise ValueError("Un prefijo termina en /.")
+        listed: list[ListedObject] = []
+        token: str | None = None
+        try:
+            while True:
+                arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": prefix}
+                if token is not None:
+                    arguments["ContinuationToken"] = token
+                page = self._client.list_objects_v2(**arguments)
+                for item in page.get("Contents", ()):
+                    key, size, modified = (
+                        item.get("Key"),
+                        item.get("Size"),
+                        item.get("LastModified"),
+                    )
+                    if (
+                        not isinstance(key, str)
+                        or not isinstance(size, int)
+                        or not isinstance(modified, datetime.datetime)
+                        or modified.tzinfo is None
+                    ):
+                        raise StorageUnavailableError("list")
+                    listed.append(ListedObject(key, size, (modified - _EPOCH) // _MILLISECOND))
+                    if len(listed) > max_objects:
+                        raise ObjectReadError("too_large")
+                if not page.get("IsTruncated"):
+                    break
+                token = page.get("NextContinuationToken")
+                if not isinstance(token, str):
+                    raise StorageUnavailableError("list")
+        except botocore.exceptions.ClientError as error:
+            raise _failure(error, "list") from None
+        except botocore.exceptions.BotoCoreError, OSError:
+            raise StorageUnavailableError("list") from None
+        return tuple(listed)
 
     def put_if_absent(self, key: str, data: bytes) -> bool:
         check_key(key)
