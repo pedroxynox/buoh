@@ -1035,11 +1035,30 @@ def test_las_candidatas_de_un_grupo_comparten_su_serie() -> None:
                 reference: object = tuple(
                     step.decisions for step in ev.evaluate(definition, execution, events)
                 )
-            except ValueError:
+            except ValueError as error:
+                # La rechaza el bucle con el mismo error, o la deja a la referencia.
+                try:
+                    rules = ev._rules(definition, events)
+                    left = loop.run_candidate(series, definition, rules)
+                except ValueError as raised:
+                    assert (seed, str(raised)) == (seed, str(error))
+                else:
+                    assert (seed, left) == (seed, None)
                 continue
             rows = loop.run_candidate(series, definition, ev._rules(definition, events))
-            if rows is None:
-                continue
+            assert rows is not None
             compiled += 1
             assert (seed, loop.decode(series, definition, rows)) == (seed, reference)
-    assert compiled >= 100
+    assert compiled == 156
+
+
+@pytest.mark.parametrize("vector", CASES, ids=[vector["name"] for vector in CASES])
+def test_una_candidata_que_su_json_schema_rechaza_da_su_error(vector: dict[str, Any]) -> None:
+    definition = vector["definition"]
+    events = [to_event(definition, raw) for raw in vector["events"]]
+    series = loop.compile_series(definition, execution_of(vector), events)
+    assert series is not None
+    rules = ev._rules(definition, events)
+    other = {**definition, "signals": {**definition["signals"], "max_entries_per_day": 0}}
+    with pytest.raises(ValueError, match="no es válida: signals/max_entries_per_day"):
+        loop.run_candidate(series, other, rules)

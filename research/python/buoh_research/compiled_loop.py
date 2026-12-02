@@ -15,8 +15,8 @@ el bucle para en ese evento, `run_candidate` calcula la respuesta con los gemelo
 `buoh_research.position_kernels` y el evento se repite desde su principio con ella. En lo que el
 bucle no cubre decide la referencia entera, con el mismo resultado (`evaluate` lo hace sola): un
 importe que no cabe en sus enteros o en los núcleos, más de 8 respuestas en un evento, un valor de
-un tipo distinto del declarado, o un dato que la referencia rechaza o que el anfitrión no da, como
-un día que no es del calendario. Una serie
+un tipo distinto del declarado, unos eventos que no son una lista ni una tupla, o un dato que la
+referencia rechaza o que el anfitrión no da, como un día que no es del calendario. Una serie
 con un evento que la referencia rechaza en su paso, o que el anfitrión no da, no se compila
 (`compile_series` da `None`); lo que la referencia solo rechaza al entrar o con la posición, como
 una entrada sin cotización o un precio de 0, deja decidir a la referencia desde `run_candidate`.
@@ -2244,8 +2244,9 @@ def compile_series(
     execution: ev.EvaluatorExecution,
     events: Sequence[ev.EvaluatorEvent],
 ) -> CompiledSeries | None:
-    """La serie de una ventana para el grupo de `definition`, o `None` si alguno de sus eventos
-    no se compila: entonces decide la referencia, con el mismo resultado o el mismo error."""
+    """La serie de una ventana para el grupo de `definition`, o `None` si `events` no es una lista
+    ni una tupla o alguno de sus eventos no se compila: entonces decide la referencia, con el mismo
+    resultado o el mismo error."""
     ev._check_definition(definition)
     ev._check_execution(execution)
     # Los eventos son una lista o una tupla, como los da el anfitrión: se recorren más de una vez.
@@ -2382,9 +2383,10 @@ def run_candidate(
     """Las decisiones de una candidata del grupo de `series`, una fila por decisión con las
     columnas `O_*`, en el orden de la referencia; o `None` si tiene que decidir la referencia.
 
-    `definition` ya está validada (la valida `compile_series` o la búsqueda al generarla), y
-    `rules` son sus reglas sobre la serie de `series`.
+    Valida `definition` con su JSON Schema, como la referencia, y da su mismo error. `rules`
+    son sus reglas sobre la serie de `series`.
     """
+    ev._check_definition(definition)
     if (
         definition["market"] != series.market
         or definition["data_policy"] != series.data_policy
