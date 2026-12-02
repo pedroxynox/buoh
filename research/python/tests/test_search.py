@@ -257,12 +257,13 @@ def test_la_serie_barajada_conserva_los_retornos_y_cambia_su_orden(
 
 
 def test_un_paseo_con_mucha_caida_sigue_positivo_al_barajarlo() -> None:
-    """Con diferencias de precio barajadas, un paseo que cae mucho y se recupera puede bajar de 0;
-    con sus retornos, nunca (ADR-0023 §6)."""
+    """Con diferencias de precio barajadas, un paseo que sube mucho y vuelve puede bajar de 0;
+    con sus retornos, no (ADR-0023 §6)."""
     profile = ev.EvaluatorProfile("perfil", "1" * 64)
-    path = [100.0 * (0.8**step) for step in range(20)] + [
-        100.0 * (0.8**19) * 1.25**step for step in range(20)
-    ]
+    # Sube de 100 a unos 6900 y vuelve: con las diferencias barajadas, las caídas grandes del
+    # final, antes que las subidas, bajarían de 0.
+    rise = [100.0 * 1.25**step for step in range(20)]
+    path = rise + [rise[-1] * 0.8**step for step in range(1, 20)]
     items = [
         hs.HostItem(
             hs.ViewTickInput(
@@ -368,6 +369,42 @@ def test_una_busqueda_del_oro_con_sus_dos_controles_y_nsga2() -> None:
     assert genomes[0] == genomes[1] == genomes[2]
 
 
+def test_en_el_control_de_r_100_dos_multiplicadores_con_el_mismo_son_una_candidata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con 100 y 150 en la búsqueda del oro, R_100 da 100 en los dos: una candidata que solo
+    cambia de uno al otro es la misma en el control de R_100, y otra en el oro."""
+    gold = ds.series("frxXAUUSD", 4, seed=4)
+    r_100 = ds.series("R_100", 4, seed=5)
+    spec = ds.spec(
+        days=4,
+        train_days=3,
+        symbol="frxXAUUSD",
+        random=4,
+        generations=0,
+        structures=0,
+        finalists=1,
+    )
+    spec["grammar"]["multiplier"]["multipliers"] = [100, 150]
+    sampler = gr.Sampler(gr.Grammar(spec))
+    rng = np.random.default_rng(11)
+    bases = [sampler.random(rng), sampler.random(rng)]
+    # La primera compila el bucle antes de la búsqueda; después, las cuatro en cada serie.
+    drawn = itertools.chain(
+        [bases[0]],
+        itertools.cycle(
+            [dataclasses.replace(base, option=option) for base in bases for option in (0, 1)]
+        ),
+    )
+    monkeypatch.setattr(gr.Sampler, "random", lambda self, rng: next(drawn))
+    result = se.run_search(spec, {"market": gold, "r_100": r_100}, responsible=RESPONSIBLE)
+    market, shuffled, control = result.series
+    assert [row.duplicate_of for row in market.rows] == [None] * 4
+    assert [row.duplicate_of for row in shuffled.rows] == [None] * 4
+    assert [row.duplicate_of for row in control.rows] == [None, 0, None, 2]
+    assert control.evaluated()["random"] == 2 and control.duplicates() == 2
+
+
 def test_la_pbo_toma_la_mejor_de_cada_estructura(monkeypatch: pytest.MonkeyPatch) -> None:
     """Con 16 días de entrenamiento, la PBO de la serie del mercado sale de la mejor candidata de
     cada estructura, con sus centavos de cada día (ADR-0025 §4)."""
@@ -412,14 +449,10 @@ def test_la_especificacion_y_los_datos_se_comprueban(
             {"market": patterned},
             responsible=RESPONSIBLE,
         )
-    for change in (
-        {"stop_loss": {"min": "1", "max": "10"}},
-        {"multipliers": [150]},
-    ):
+    with pytest.raises(ValueError, match="reglas entre campos: grammar/multiplier/stop_loss"):
         broken = json.loads(json.dumps(spec))
-        broken["grammar"]["multiplier"].update(change)
-        with pytest.raises(ValueError, match="reglas entre campos: grammar/multiplier/"):
-            se.run_search(broken, {"market": patterned}, responsible=RESPONSIBLE)
+        broken["grammar"]["multiplier"]["stop_loss"]["max"] = "10"
+        se.run_search(broken, {"market": patterned}, responsible=RESPONSIBLE)
     with pytest.raises(ValueError, match="no es válida: seed"):
         se.run_search({**spec, "seed": "x"}, {"market": patterned}, responsible=RESPONSIBLE)
     with pytest.raises(ValueError, match="la de R_100"):
@@ -429,3 +462,66 @@ def test_la_especificacion_y_los_datos_se_comprueban(
         se.run_search(spec, {"market": other}, responsible=RESPONSIBLE)
     with pytest.raises(ValueError, match="processes"):
         se.run_search(spec, {"market": patterned}, responsible=RESPONSIBLE, processes=0)
+
+
+def _broken(change: Any) -> dict[str, Any]:
+    spec = ds.spec(days=8, train_days=5, symbol="frxXAUUSD")
+    change(spec)
+    return spec
+
+
+def _set(path: str, value: Any) -> Any:
+    def change(spec: dict[str, Any]) -> None:
+        *parents, last = path.split("/")
+        node: Any = spec
+        for part in parents:
+            node = node[int(part)] if part.isdigit() else node[part]
+        node[int(last) if last.isdigit() else last] = value
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (_set("grammar/timeframes", ["tick", "1m"]), None),
+        (_set("grammar/timeframes", ["5m", "1m"]), "grammar/timeframes"),
+        (_set("grammar/indicators/1/n", None), "grammar/indicators/1/n"),
+        (_set("grammar/indicators/2/n", {"max": 501, "min": 2}), "grammar/indicators/2/n"),
+        (_set("grammar/indicators/0/k", ["2"]), "grammar/indicators/0/k"),
+        (_set("grammar/operators", ["lt", "gt"]), "grammar/operators"),
+        (_set("grammar/constants/0/max", "24"), "grammar/constants/0"),
+        (_set("grammar/sides", ["up", "down"]), "grammar/sides"),
+        (_set("grammar/multiplier/multipliers", [40]), "grammar/multiplier/multipliers"),
+        (
+            _set("grammar/multiplier/stop_loss", {"max": "1", "min": "2"}),
+            "grammar/multiplier/stop_loss",
+        ),
+        (
+            _set("grammar/callput", {"durations": [{"duration": 5, "duration_unit": "t"}]}),
+            "grammar/callput/durations",
+        ),
+        (_set("grammar/max_drawdown_percent", "50.01"), "grammar/max_drawdown_percent"),
+        (_set("grammar/signal_expiry_ms", {"max": 1000, "min": 2000}), "grammar/signal_expiry_ms"),
+        (_set("windows/train/from_utc", "2025-01-01T00:00:00.000Z"), "windows"),
+        (_set("series/2/symbol", "frxXAUUSD"), "series/2/symbol"),
+        (_set("series/1/sequences", ["R_100"]), "series/1/sequences"),
+        (
+            _set("methods/optuna/objectives", ["daily_sharpe", "max_drawdown"]),
+            "methods/optuna/objectives",
+        ),
+        (_set("seed", "18446744073709551616"), "seed"),
+    ],
+)
+def test_las_reglas_entre_campos_de_la_especificacion(change: Any, expected: str | None) -> None:
+    """Como `researchSearchSpecSchema`: la especificación de partida las cumple, y cada cambio
+    rompe la suya."""
+    assert gr.spec_rule_errors(ds.spec(days=8, train_days=5, symbol="frxXAUUSD")) == []
+    spec = _broken(change)
+    if expected is None:
+        # Con ticks, `tick` vale; con velas de Deriv, las temporalidades empiezan en 1 minuto.
+        assert gr.spec_rule_errors(spec) == []
+        spec["market"]["data"] = "deriv_candles"
+        assert "grammar/timeframes" in gr.spec_rule_errors(spec)
+        return
+    assert expected in gr.spec_rule_errors(spec)

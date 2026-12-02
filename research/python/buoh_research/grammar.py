@@ -906,7 +906,8 @@ def _ordered_subsequence(values: Sequence[Any], allowed: Sequence[Any]) -> bool:
 def spec_rule_errors(spec: Mapping[str, Any]) -> list[str]:
     """Las reglas entre campos de `researchSearchSpecSchema` (`checkGrammar` y las de la serie, las
     ventanas, Optuna y la semilla), sobre una especificación que ya cumple su JSON Schema: las
-    rutas de lo que no cumple, en el orden de `packages/contracts/src/research.ts`."""
+    rutas de lo que no cumple, en el orden en que `packages/contracts/src/research.ts` las
+    comprueba."""
     errors: list[str] = []
     grammar = spec["grammar"]
     market = spec["market"]
