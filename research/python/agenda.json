@@ -1,0 +1,168 @@
+{
+  "format": "buoh-research-agenda",
+  "format_version": 1,
+  "entries": [
+    {
+      "name": "r100-ticks-multiplicadores",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "1c81b3aba106d53bae9acfd7c666bad14c16830025aa4e095c55307960aea775"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["1m", "5m"],
+        "indicators": [
+          { "indicator": "ema", "n": { "min": 5, "max": 200 }, "k": null },
+          { "indicator": "hour_utc", "n": null, "k": null },
+          { "indicator": "price", "n": null, "k": null },
+          { "indicator": "return", "n": { "min": 1, "max": 60 }, "k": null },
+          { "indicator": "rsi", "n": { "min": 5, "max": 50 }, "k": null },
+          { "indicator": "zscore", "n": { "min": 10, "max": 200 }, "k": null }
+        ],
+        "max_indicators": 3,
+        "operators": ["crosses_above", "crosses_below", "gt", "lt"],
+        "max_groups": 2,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "hour_utc", "min": "0", "max": "23" },
+          { "indicator": "return", "min": "-0.002", "max": "0.002" },
+          { "indicator": "rsi", "min": "10", "max": "90" },
+          { "indicator": "zscore", "min": "-3", "max": "3" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": false,
+        "multiplier": {
+          "multipliers": [40, 100, 200],
+          "stop_loss": { "min": "1", "max": "9" },
+          "take_profit": { "min": "1", "max": "20" },
+          "max_duration_ms": { "min": 300000, "max": 14400000 },
+          "exit_rules": true
+        },
+        "callput": null,
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 10000, "max": 60000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 50 },
+        "max_data_age_ms": { "min": 5000, "max": 60000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "R_100",
+          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "R_100",
+          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 200000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 90, "validation": 30 }
+    },
+    {
+      "name": "r100-ticks-sube-baja",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "R_100",
+        "data": "ticks",
+        "quality_profile_id": "deriv_options-publication-v1-R_100",
+        "quality_profile_sha256": "1c81b3aba106d53bae9acfd7c666bad14c16830025aa4e095c55307960aea775"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["tick", "1m"],
+        "indicators": [
+          { "indicator": "bollinger_pct", "n": { "min": 10, "max": 100 }, "k": ["2"] },
+          { "indicator": "hour_utc", "n": null, "k": null },
+          { "indicator": "return", "n": { "min": 1, "max": 30 }, "k": null },
+          { "indicator": "rsi", "n": { "min": 5, "max": 30 }, "k": null }
+        ],
+        "max_indicators": 2,
+        "operators": ["gt", "lt"],
+        "max_groups": 1,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "bollinger_pct", "min": "-0.5", "max": "1.5" },
+          { "indicator": "hour_utc", "min": "0", "max": "23" },
+          { "indicator": "return", "min": "-0.002", "max": "0.002" },
+          { "indicator": "rsi", "min": "10", "max": "90" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": false,
+        "multiplier": null,
+        "callput": {
+          "durations": [
+            { "duration": 5, "duration_unit": "t" },
+            { "duration": 1, "duration_unit": "m" },
+            { "duration": 5, "duration_unit": "m" }
+          ]
+        },
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 5000, "max": 30000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 100 },
+        "max_data_age_ms": { "min": 5000, "max": 30000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "R_100",
+          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "R_100",
+          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 200000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 90, "validation": 30 }
+    }
+  ]
+}

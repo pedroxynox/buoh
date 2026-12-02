@@ -66,6 +66,9 @@ from buoh_research.view import instant_ms
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 type Stage = Literal["random", "evolutionary", "optuna"]
+#: La etapa de una serie en el estado del motor (`ResearchEngineStatus`): una de las tres, o la
+#: validación, que mide sus finalistas y la PBO.
+type StatusStage = Literal["random", "evolutionary", "optuna", "validation"]
 type WindowName = Literal["train", "validation"]
 
 # Las candidatas de cada lote de la etapa al azar: no cambian el resultado, solo cada cuánto se
@@ -916,6 +919,11 @@ class _SeriesSearch:
         self.series_role = _context().series[role].role
         self.recorded = recorded
         self.on_batch = on_batch
+        # Para el estado del motor: la etapa en curso, las candidatas evaluadas, sin las repetidas,
+        # y las que midió en este proceso, sin las que tomó de un punto de control.
+        self.stage: StatusStage = "random"
+        self.evaluated = 0
+        self.measured = 0
 
     def _batch_done(self) -> None:
         if self.on_batch is not None:
@@ -997,6 +1005,7 @@ class _SeriesSearch:
             replayed = self._replayed(number, stage, genome)
             if earlier is None:
                 self.by_genome[key] = number
+                self.evaluated += 1
                 if replayed is not None:
                     self.train[number] = replayed.train
                 else:
@@ -1006,6 +1015,7 @@ class _SeriesSearch:
                 numbers.append(earlier)
         for number, measurement, _daily in self.runner.run(tasks).values():
             self.train[number] = measurement
+        self.measured += len(tasks)
         self._batch_done()
         return numbers
 
@@ -1024,6 +1034,7 @@ class _SeriesSearch:
     # -- Las tres etapas
 
     def random(self) -> None:
+        self.stage = "random"
         total = self.spec["methods"]["random"]["candidates"]
         rng = _generator(self.seed, _STREAM_RANDOM)
         for start in range(0, total, RANDOM_BATCH):
@@ -1031,6 +1042,7 @@ class _SeriesSearch:
             self._add([self.sampler.random(rng) for _ in range(count)], "random")
 
     def evolutionary(self) -> None:
+        self.stage = "evolutionary"
         method = self.spec["methods"]["evolutionary"]
         population = self._best(self._evaluated(), method["population"])
         crossover = _fraction_micros(method["crossover_rate"])
@@ -1058,6 +1070,7 @@ class _SeriesSearch:
             population = self._best([*population, *numbers], method["population"])
 
     def optuna_stage(self) -> None:
+        self.stage = "optuna"
         method = self.spec["methods"]["optuna"]
         if method["structures"] == 0:
             return
@@ -1124,6 +1137,7 @@ class _SeriesSearch:
     # -- La validación
 
     def measure_finalists(self, count: int) -> list[int]:
+        self.stage = "validation"
         finalists = sorted(self._best(self._evaluated(), count))
         if self.recorded is not None and len(self.recorded.rows) > len(self.genomes):
             raise CheckpointMismatchError("El punto de control tiene más filas que la búsqueda.")
@@ -1140,6 +1154,7 @@ class _SeriesSearch:
             ]
             for number, measurement, _daily in self.runner.run(tasks).values():
                 self.validation[number] = measurement
+            self.measured += len(tasks)
         self.validated = True
         self._batch_done()
         return finalists
@@ -1261,6 +1276,20 @@ class SearchProgress:
             else None,
             pbo_done=pbo_done,
             pbo_micros=search.pbo_micros if pbo_done else None,
+        )
+
+    def status(self) -> tuple[str, StatusStage, int, int] | None:
+        """Para el estado del motor: el papel y la etapa de la serie en curso, las candidatas
+        evaluadas de todas las series, sin las repetidas, y las que midió la búsqueda en este
+        proceso, sin las que tomó de un punto de control. `None` antes del primer lote."""
+        if not self._searches:
+            return None
+        current = self._searches[-1]
+        return (
+            current.role,
+            current.stage,
+            sum(search.evaluated for search in self._searches),
+            sum(search.measured for search in self._searches),
         )
 
     def record(self, mark: SearchMark) -> SearchRecord:

@@ -1,0 +1,438 @@
+"""El registro del ciclo del motor (ADR-0023 §1, §8 y §10; PR 4d3b de su §14).
+
+El registro guarda lo que el ciclo necesita recordar entre búsquedas: cada búsqueda que corrió, con
+su versión, su mercado, sus horas, su resultado, el SHA-256 de su resumen, sus candidatas evaluadas,
+sus finalistas y sus controles; los patrones del último estudio de cada mercado en cada semana; y
+hasta qué semana están escritos los informes. Con él, la agenda no vuelve a correr una búsqueda ya
+resumida, el informe semanal cuenta las búsquedas de su semana y los últimos 20 controles de la
+versión del motor (ADR-0025 §4), y un VPS reconstruido sigue donde estaba.
+
+Va al disco del VPS, en `<state_dir>/registro.json`, y a `estado/` de `buoh-investigacion`, con su
+SHA-256 por nombre (ADR-0023 §7), cada vez que cambia una búsqueda, un estudio o un informe, y al
+menos una vez al día, así que la copia más nueva tiene siempre menos de los 7 días de su bloqueo.
+El VPS no tiene estado propio (ADR-0023 §8): uno reconstruido toma la copia más nueva de `estado/`.
+Lo que se lee se comprueba entero; uno que no pasa no se usa (`checkpoint_failed`).
+
+Guarda las búsquedas de los últimos 90 días, 2000 como mucho, y los estudios de las semanas sin
+informe. Una búsqueda que la API ya tenía resumida con otro resumen (`already_summarized`) queda
+como `elsewhere`: no se vuelve a correr y no va al informe, porque su resumen no es el del motor.
+"""
+
+import hashlib
+import json
+import os
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, Final, Literal, Protocol
+
+from buoh_research.contracts import canonical_json
+from buoh_research.service import utc_text
+from buoh_research.storage import ListedObject, ObjectReadError, StorageUnavailableError
+from buoh_research.study import Pattern, PatternName
+from buoh_research.view import instant_ms
+
+type EntryStatus = Literal["running", "completed", "interrupted", "elsewhere"]
+type ControlResult = Literal["approved", "not_approved", "not_computed"]
+
+FORMAT: Final = "buoh-research-journal"
+FORMAT_VERSION: Final = 1
+PREFIX: Final = "estado/"
+DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
+#: Los objetos más nuevos de `estado/` en los que busca el registro un VPS reconstruido.
+SEARCH_MAX_OBJECTS: Final = 2000
+DAY_MS: Final = 86_400_000
+KEEP_MS: Final = 90 * DAY_MS
+MAX_SEARCHES: Final = 2000
+#: Cada cuánto se copia a `estado/` aunque no cambie, para que su copia no venza.
+UPLOAD_INTERVAL_MS: Final = DAY_MS
+_FILE: Final = "registro.json"
+_STATUSES: Final[tuple[EntryStatus, ...]] = ("running", "completed", "interrupted", "elsewhere")
+_RESULTS: Final[tuple[ControlResult, ...]] = ("approved", "not_approved", "not_computed")
+_SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
+_SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+_SEMVER: Final = re.compile(
+    r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\Z", re.ASCII
+)
+_SYMBOL: Final = re.compile(r"[A-Za-z0-9_]{1,32}\Z", re.ASCII)
+_PATTERNS: Final[tuple[PatternName, ...]] = (
+    "autocorrelation",
+    "cross_market",
+    "day_of_week",
+    "hour_of_day",
+    "volatility_regime",
+)
+
+
+class JournalError(Exception):
+    """Un registro que no es el del motor."""
+
+
+@dataclass(frozen=True, slots=True)
+class SearchEntry:
+    """Una búsqueda que corrió el motor."""
+
+    search_id: str
+    engine_version: str
+    symbol: str
+    data: Literal["ticks", "deriv_candles"]
+    started_ms: int
+    last_ms: int
+    status: EntryStatus
+    finished_ms: int | None = None
+    summary_sha256: str | None = None
+    candidates_evaluated: int = 0
+    finalists: int = 0
+    controls: tuple[tuple[str, ControlResult], ...] = ()
+
+    @property
+    def done(self) -> bool:
+        return self.status != "running"
+
+
+@dataclass(frozen=True, slots=True)
+class StudyEntry:
+    """Los patrones del último estudio de un mercado en una semana."""
+
+    week_ms: int
+    symbol: str
+    studied_ms: int
+    patterns: tuple[Pattern, ...]
+
+
+@dataclass(slots=True)
+class Journal:
+    first_week_ms: int
+    # El principio de la primera semana sin informe.
+    reported_until_ms: int
+    searches: dict[str, SearchEntry] = field(default_factory=dict)
+    studies: dict[tuple[int, str], StudyEntry] = field(default_factory=dict)
+
+    def done(self, search_id: str) -> bool:
+        entry = self.searches.get(search_id)
+        return entry is not None and entry.done
+
+    def prune(self, now_ms: int) -> None:
+        kept = [
+            entry
+            for entry in self.searches.values()
+            if entry.status == "running" or entry.last_ms >= now_ms - KEEP_MS
+        ]
+        kept.sort(key=lambda entry: (-entry.last_ms, entry.search_id))
+        self.searches = {entry.search_id: entry for entry in kept[:MAX_SEARCHES]}
+        self.studies = {
+            key: study for key, study in self.studies.items() if key[0] >= self.reported_until_ms
+        }
+
+    def update(self, search_id: str, **changes: Any) -> None:
+        self.searches[search_id] = replace(self.searches[search_id], **changes)
+
+
+def _pattern_document(pattern: Pattern) -> dict[str, Any]:
+    return {
+        "bucket": pattern.bucket,
+        "from_ms": pattern.from_ms,
+        "other_symbol": pattern.other_symbol,
+        "pattern": pattern.pattern,
+        "sample": pattern.sample,
+        "symbol": pattern.symbol,
+        "to_ms": pattern.to_ms,
+        "value_micros": pattern.value_micros,
+    }
+
+
+def _search_document(entry: SearchEntry) -> dict[str, Any]:
+    return {
+        "candidates_evaluated": entry.candidates_evaluated,
+        "controls": [[role, result] for role, result in entry.controls],
+        "data": entry.data,
+        "engine_version": entry.engine_version,
+        "finalists": entry.finalists,
+        "finished_ms": entry.finished_ms,
+        "last_ms": entry.last_ms,
+        "search_id": entry.search_id,
+        "started_ms": entry.started_ms,
+        "status": entry.status,
+        "summary_sha256": entry.summary_sha256,
+        "symbol": entry.symbol,
+    }
+
+
+def journal_document(journal: Journal, now_ms: int) -> bytes:
+    """El JCS del registro, con su hora."""
+    return canonical_json(
+        {
+            "first_week_ms": journal.first_week_ms,
+            "format": FORMAT,
+            "format_version": FORMAT_VERSION,
+            "reported_until_ms": journal.reported_until_ms,
+            "searches": [
+                _search_document(journal.searches[key]) for key in sorted(journal.searches)
+            ],
+            "studies": [
+                {
+                    "patterns": [_pattern_document(item) for item in study.patterns],
+                    "studied_ms": study.studied_ms,
+                    "symbol": study.symbol,
+                    "week_ms": study.week_ms,
+                }
+                for _key, study in sorted(journal.studies.items())
+            ],
+            "written_at_utc": utc_text(now_ms),
+        }
+    )
+
+
+def _object(value: Any, keys: set[str]) -> Mapping[str, Any]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise JournalError("Un objeto del registro no tiene sus claves.")
+    return value
+
+
+def _int(value: Any, low: int = 0, high: int = 2**63 - 1) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise JournalError("Un entero del registro no es válido.")
+    return value
+
+
+def _text(value: Any, pattern: re.Pattern[str]) -> str:
+    if not isinstance(value, str) or pattern.match(value) is None:
+        raise JournalError("Un texto del registro no es válido.")
+    return value
+
+
+def _choice[T: str](value: Any, options: tuple[T, ...]) -> T:
+    for option in options:
+        if value == option:
+            return option
+    raise JournalError("Un código del registro no es válido.")
+
+
+def _parse_search(value: Any) -> SearchEntry:
+    item = _object(
+        value,
+        {
+            "candidates_evaluated",
+            "controls",
+            "data",
+            "engine_version",
+            "finalists",
+            "finished_ms",
+            "last_ms",
+            "search_id",
+            "started_ms",
+            "status",
+            "summary_sha256",
+            "symbol",
+        },
+    )
+    controls = item["controls"]
+    if not isinstance(controls, list) or len(controls) > 2:
+        raise JournalError("Los controles del registro no son válidos.")
+    parsed_controls: list[tuple[str, ControlResult]] = []
+    for control in controls:
+        if not isinstance(control, list) or len(control) != 2:
+            raise JournalError("Un control del registro no es válido.")
+        parsed_controls.append(
+            (_choice(control[0], ("shuffled", "r_100")), _choice(control[1], _RESULTS))
+        )
+    status = _choice(item["status"], _STATUSES)
+    finished = item["finished_ms"]
+    summary = item["summary_sha256"]
+    entry = SearchEntry(
+        search_id=_text(item["search_id"], _SEARCH_ID),
+        engine_version=_text(item["engine_version"], _SEMVER),
+        symbol=_text(item["symbol"], _SYMBOL),
+        data=_choice(item["data"], ("ticks", "deriv_candles")),
+        started_ms=_int(item["started_ms"]),
+        last_ms=_int(item["last_ms"]),
+        status=status,
+        finished_ms=None if finished is None else _int(finished),
+        summary_sha256=None if summary is None else _text(summary, _SHA256),
+        candidates_evaluated=_int(item["candidates_evaluated"]),
+        finalists=_int(item["finalists"], 0, 1000),
+        controls=tuple(parsed_controls),
+    )
+    if (status == "running") != (entry.finished_ms is None) or (
+        status in {"completed", "interrupted"}
+    ) != (entry.summary_sha256 is not None):
+        raise JournalError("Una búsqueda del registro no es coherente.")
+    return entry
+
+
+def _parse_pattern(value: Any) -> Pattern:
+    item = _object(
+        value,
+        {
+            "bucket",
+            "from_ms",
+            "other_symbol",
+            "pattern",
+            "sample",
+            "symbol",
+            "to_ms",
+            "value_micros",
+        },
+    )
+    bucket, other = item["bucket"], item["other_symbol"]
+    return Pattern(
+        pattern=_choice(item["pattern"], _PATTERNS),
+        symbol=_text(item["symbol"], _SYMBOL),
+        other_symbol=None if other is None else _text(other, _SYMBOL),
+        bucket=None if bucket is None else _int(bucket, 0, 1000),
+        from_ms=_int(item["from_ms"]),
+        to_ms=_int(item["to_ms"]),
+        value_micros=_int(item["value_micros"], -(10**21), 10**21),
+        sample=_int(item["sample"]),
+    )
+
+
+def parse_journal(data: bytes) -> Journal:
+    """El registro de su JCS, comprobado entero."""
+    try:
+        document = json.loads(data)
+    except ValueError:
+        raise JournalError("El registro no es JSON.") from None
+    if canonical_json(document) != data:
+        raise JournalError("El registro no está en JCS.")
+    item = _object(
+        document,
+        {
+            "first_week_ms",
+            "format",
+            "format_version",
+            "reported_until_ms",
+            "searches",
+            "studies",
+            "written_at_utc",
+        },
+    )
+    if item["format"] != FORMAT or item["format_version"] != FORMAT_VERSION:
+        raise JournalError("El registro no es de este formato.")
+    try:
+        instant_ms(item["written_at_utc"])
+    except TypeError, ValueError:
+        raise JournalError("La hora del registro no es válida.") from None
+    searches, studies = item["searches"], item["studies"]
+    if not isinstance(searches, list) or not isinstance(studies, list):
+        raise JournalError("El registro no tiene sus listas.")
+    journal = Journal(_int(item["first_week_ms"]), _int(item["reported_until_ms"]))
+    for value in searches:
+        entry = _parse_search(value)
+        if entry.search_id in journal.searches:
+            raise JournalError("Una búsqueda se repite en el registro.")
+        journal.searches[entry.search_id] = entry
+    for value in studies:
+        study = _object(value, {"patterns", "studied_ms", "symbol", "week_ms"})
+        patterns = study["patterns"]
+        if not isinstance(patterns, list):
+            raise JournalError("Los patrones del registro no son válidos.")
+        entry_study = StudyEntry(
+            week_ms=_int(study["week_ms"]),
+            symbol=_text(study["symbol"], _SYMBOL),
+            studied_ms=_int(study["studied_ms"]),
+            patterns=tuple(_parse_pattern(pattern) for pattern in patterns),
+        )
+        journal.studies[(entry_study.week_ms, entry_study.symbol)] = entry_study
+    return journal
+
+
+class JournalBucket(Protocol):
+    def put_if_absent(self, key: str, data: bytes) -> bool: ...
+
+    def get(self, key: str, max_bytes: int) -> bytes: ...
+
+    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
+
+
+class JournalStore:
+    """El registro, en el disco del VPS y en `estado/`. Un fallo se cuenta (`checkpoint_failed` y,
+    de R2, su código) y no sale de aquí: la copia del disco sigue valiendo, y la siguiente vuelve
+    a subir."""
+
+    def __init__(
+        self, state_dir: Path, bucket: JournalBucket, on_error: Callable[[str], None]
+    ) -> None:
+        self._path: Final = state_dir / _FILE
+        self._bucket: Final = bucket
+        self._on_error: Final = on_error
+        self._uploaded_ms: int | None = None
+
+    def save(self, journal: Journal, now_ms: int, *, upload: bool) -> None:
+        """Lo guarda en el disco y, con `upload` o si la última copia de `estado/` tiene un día, en
+        `estado/`."""
+        journal.prune(now_ms)
+        data = journal_document(journal, now_ms)
+        if len(data) > DOCUMENT_MAX_BYTES:
+            self._on_error("checkpoint_failed")
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            partial = self._path.with_name(_FILE + ".parcial")
+            partial.write_bytes(data)
+            os.replace(partial, self._path)
+        except OSError:
+            self._on_error("checkpoint_failed")
+        if upload or self._uploaded_ms is None or now_ms - self._uploaded_ms >= UPLOAD_INTERVAL_MS:
+            try:
+                self._bucket.put_if_absent(PREFIX + hashlib.sha256(data).hexdigest(), data)
+            except StorageUnavailableError as error:
+                self._on_error(error.code)
+                self._on_error("checkpoint_failed")
+                return
+            self._uploaded_ms = now_ms
+
+    def load(self, now_ms: int) -> Journal | None:
+        """El registro del disco o, si no hay uno que se pueda usar, el más nuevo de `estado/`.
+        `None` si no hay ninguno."""
+        try:
+            data: bytes | None = self._path.read_bytes()
+        except FileNotFoundError:
+            data = None
+        except OSError:
+            self._on_error("checkpoint_failed")
+            data = None
+        if data is not None:
+            try:
+                journal = parse_journal(data)
+            except JournalError:
+                self._on_error("checkpoint_failed")
+            else:
+                self._uploaded_ms = None
+                return journal
+        found = self._find()
+        if found is not None:
+            # La copia de `estado/` es de su hora: la próxima vez se vuelve a subir.
+            self._uploaded_ms = None
+        return found
+
+    def _find(self) -> Journal | None:
+        try:
+            listed = self._bucket.list_prefix(PREFIX)
+        except (StorageUnavailableError, ObjectReadError) as error:
+            if isinstance(error, StorageUnavailableError):
+                self._on_error(error.code)
+            self._on_error("checkpoint_failed")
+            return None
+        candidates = sorted(
+            (item for item in listed if 0 < item.size <= DOCUMENT_MAX_BYTES),
+            key=lambda item: (-item.modified_ms, item.key),
+        )[:SEARCH_MAX_OBJECTS]
+        for item in candidates:
+            try:
+                data = self._bucket.get(item.key, DOCUMENT_MAX_BYTES)
+            except ObjectReadError:
+                continue
+            except StorageUnavailableError as error:
+                self._on_error(error.code)
+                self._on_error("checkpoint_failed")
+                return None
+            if hashlib.sha256(data).hexdigest() != item.key.removeprefix(PREFIX):
+                continue
+            try:
+                # Del más nuevo al más viejo: el primero que es un registro es el último.
+                return parse_journal(data)
+            except JournalError:
+                continue
+        return None

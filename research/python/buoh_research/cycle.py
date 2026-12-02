@@ -1,0 +1,365 @@
+"""El ciclo del motor (ADR-0023 §1 y §10; PR 4d3b de su §14).
+
+`Engine.run` recorre la agenda (`buoh_research.agenda`) sin parar, en vueltas. En cada vuelta pide a
+la API los períodos que cubren los datasets y, de cada entrada, en orden:
+
+1. compone la especificación con esos datos. Sin datos suficientes, pasa a la siguiente;
+2. si su búsqueda ya está resumida en el registro (`buoh_research.journal`), pasa a la siguiente:
+   con los mismos datos, una entrada da la misma especificación, y el motor no la vuelve a correr;
+3. la registra y la corre de principio a fin (`buoh_research.service.run_registered_search`): antes
+   de buscar, comprueba sus datasets con sus hashes (`buoh_research.datasets`) y estudia el mercado
+   en la ventana de entrenamiento (`buoh_research.study`);
+4. guarda en el registro su resultado.
+
+Si la vuelta no corrió ninguna búsqueda, espera una hora y vuelve a preguntar: vuelve a empezar
+cuando hay datos nuevos. Entre lotes, antes de cada espera y entre entradas, escribe el estado de
+cada hora (`buoh_research.status`) y, cada lunes a las 00:00 UTC, el informe de la semana
+(`buoh_research.report`).
+
+Lo que no se puede arreglar solo no detiene el ciclo: deja esa entrada y pasa a la siguiente, y la
+vuelve a intentar en la vuelta siguiente. Así:
+
+- un registro que la API rechaza, como uno con datos que todavía no cubre (`datasets_not_covered`,
+  contratos de dominio, «El conjunto») o una entrada de la agenda que no acepta, cuenta como
+  `api_rejected`; un 4xx de R2, como `storage_rejected`;
+- una búsqueda con un dataset que queda fuera de su conjunto (un manifiesto o un objeto que falta,
+  que pasa de su tope o que no tiene su SHA-256; ADR-0023 §4) no corre: su conjunto quedó registrado
+  en la API, y sin ese dataset su serie no sería la que repiten `apps/backtest` y la API. Cada
+  dataset cuenta como `dataset_excluded` y va a `excluded_datasets` del estado hasta que se
+  comprueba bien. La búsqueda queda registrada y sin resumen, y fuera del informe: no corrió. Si la
+  vuelta siguiente da la misma especificación, porque no hay datos nuevos, el motor vuelve a leer
+  los datasets que fallaron; con datos nuevos, la entrada da otra búsqueda, con otro conjunto. Una
+  búsqueda que ya pasó su tope de 48 horas no necesita sus datos: se resume con su último punto de
+  control.
+
+Un fallo que no es de esos, como un error del propio motor, cuenta como `internal`, deja el estado
+escrito y sale: systemd reinicia `buoh-motor` (ADR-0023 §8), y la búsqueda sigue desde su punto de
+control. Las series de cada búsqueda desde la caché llegan con la vista que escribe `apps/backtest`
+en el VPS (PR 5): aquí llegan como `view_loader`.
+"""
+
+import functools
+import hashlib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final, Protocol
+
+from buoh_research import grammar as gr
+from buoh_research import search as se
+from buoh_research.agenda import Agenda, AgendaEntry, compose_spec, search_id_of
+from buoh_research.api_client import ApiRejectedError
+from buoh_research.checkpoint import CheckpointStore
+from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.datasets import ObjectCache, VerifiedDataset, dataset_refs, fetch_datasets
+from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
+from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
+from buoh_research.retry import Retrying, error_code, retry
+from buoh_research.service import Clock, ServiceContext, run_registered_search
+from buoh_research.status import Probe, StatusReporter
+from buoh_research.storage import (
+    ListedObject,
+    ObjectReader,
+    StorageRejectedError,
+    StorageUnavailableError,
+)
+from buoh_research.study import ClosesStore, study
+from buoh_research.view import instant_ms
+
+#: Lo que espera el ciclo después de una vuelta sin búsquedas.
+POLL_MS: Final = 3_600_000
+#: Lo que duerme como mucho de una vez, para escribir el estado entre medias.
+SLEEP_SLICE_MS: Final = 3_600_000
+REPORT_PREFIX: Final = "permanente/"
+REPORT_MAX_BYTES: Final = 1024 * 1024
+
+
+class CycleApi(Protocol):
+    def datasets(self) -> Mapping[str, Any]: ...
+
+    def register_search(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
+
+    def register_summary(
+        self, search_id: str, summary: Mapping[str, Any]
+    ) -> tuple[Mapping[str, Any], bool]: ...
+
+
+class CycleBucket(Protocol):
+    def put_if_absent(self, key: str, data: bytes) -> bool: ...
+
+    def copy_if_absent(self, source_key: str, key: str) -> bool: ...
+
+    def get(self, key: str, max_bytes: int) -> bytes: ...
+
+    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
+
+
+type ViewLoader = Callable[
+    [Mapping[str, Any], tuple[VerifiedDataset, ...]], Mapping[str, se.SeriesData]
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CycleContext:
+    """Lo que necesita el ciclo: la API, `buoh-captura` y su caché, `buoh-investigacion`, el reloj,
+    cómo dormir, la carpeta de estado, el disco y la memoria, el entorno del resumen, la cuenta de
+    la credencial y cómo armar las series de una búsqueda con sus datasets verificados."""
+
+    api: CycleApi
+    capture: ObjectReader
+    objects: ObjectCache
+    bucket: CycleBucket
+    clock: Clock
+    sleep: Callable[[float], None]
+    state_dir: Path
+    probe: Probe
+    environment: Mapping[str, Any]
+    responsible: str
+    view_loader: ViewLoader
+    processes: int = 1
+    work_dir: Path | None = None
+
+
+class DatasetsExcludedError(Exception):
+    """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre."""
+
+
+class Engine:
+    """El ciclo del motor, que sigue cada búsqueda para su estado (`SearchObserver`)."""
+
+    def __init__(self, agenda: Agenda, context: CycleContext) -> None:
+        self.agenda: Final = agenda
+        self.context: Final = context
+        self.reporter: Final = StatusReporter(context.bucket, context.probe, gr.ENGINE_VERSION)
+        self.retrying: Final = Retrying(sleep=self._sleep, on_error=self._error)
+        self.checkpoints: Final = CheckpointStore(context.state_dir, context.bucket, self._error)
+        self.journals: Final = JournalStore(context.state_dir, context.bucket, self._error)
+        self.closes: Final = ClosesStore(context.state_dir)
+        now = context.clock.now_ms()
+        self.reporter.start(now)
+        loaded = self.journals.load(now)
+        self.journal: Journal = (
+            loaded if loaded is not None else Journal(week_start(now), week_start(now))
+        )
+        self._started_ms = 0
+        self._measured = 0
+        self._search_id: str | None = None
+
+    # -- El estado, el registro y el informe
+
+    def _error(self, code: str) -> None:
+        self.reporter.error(code, self.context.clock.now_ms())
+
+    def _sleep(self, seconds: float) -> None:
+        self.tick(self.context.clock.now_ms())
+        self.context.sleep(seconds)
+
+    def tick(self, now_ms: int) -> None:
+        """Escribe el informe de cada semana que terminó y, si pasó una hora, el estado."""
+        self._reports(now_ms)
+        if self.reporter.due(now_ms):
+            self._status(now_ms)
+
+    def _status(self, now_ms: int) -> None:
+        try:
+            self.reporter.write(now_ms)
+        except ValueError:
+            self.reporter.error("internal", now_ms)
+        self.journals.save(self.journal, now_ms, upload=False)
+
+    def _reports(self, now_ms: int) -> None:
+        while self.journal.reported_until_ms + WEEK_MS <= now_ms:
+            week = self.journal.reported_until_ms
+            report = weekly_report(self.journal, week, engine_version=gr.ENGINE_VERSION)
+            data = canonical_json(report)
+            errors = load_validator("research-weekly-report").errors(report)
+            if errors or report_rule_errors(report) or len(data) > REPORT_MAX_BYTES:
+                self.reporter.error("internal", now_ms)
+                return
+            key = REPORT_PREFIX + hashlib.sha256(data).hexdigest()
+            try:
+                self.context.bucket.put_if_absent(key, data)
+            except StorageUnavailableError as error:
+                self.reporter.error(error.code, now_ms)
+                return
+            self.journal.reported_until_ms = week + WEEK_MS
+            self.journals.save(self.journal, now_ms, upload=True)
+
+    # -- SearchObserver
+
+    def started(self, search_id: str, started_ms: int) -> None:
+        self._search_id, self._started_ms = search_id, started_ms
+        self.reporter.started(search_id, started_ms, started_ms)
+
+    def batch(self, now_ms: int, progress: se.SearchProgress, checkpoint_ms: int | None) -> None:
+        status = progress.status()
+        if status is not None:
+            role, stage, evaluated, measured = status
+            self._measured = measured
+            self.reporter.progress(
+                now_ms,
+                role=role,
+                stage=stage,
+                evaluated=evaluated,
+                measured=measured,
+                checkpoint_ms=checkpoint_ms,
+            )
+            entry = self.journal.searches.get(self._search_id or "")
+            if entry is not None and not entry.done:
+                self.journal.update(entry.search_id, candidates_evaluated=evaluated, last_ms=now_ms)
+        self.tick(now_ms)
+
+    def summarizing(self) -> None:
+        self.reporter.stage("summary")
+
+    # -- Una entrada de la agenda
+
+    def _load(
+        self, spec: Mapping[str, Any], registration: Mapping[str, Any]
+    ) -> Mapping[str, se.SeriesData]:
+        """Las series de la búsqueda, con sus datasets comprobados, y su estudio."""
+        refs = dataset_refs(registration["datasets"])
+        verified, excluded = retry(
+            lambda: fetch_datasets(self.context.capture, self.context.objects, refs), self.retrying
+        )
+        self.reporter.exclusions([item.ref.dataset_id for item in verified], excluded)
+        if excluded:
+            for _item in excluded:
+                self._error("dataset_excluded")
+            raise DatasetsExcludedError
+        data = self.context.view_loader(registration, verified)
+        now = self.context.clock.now_ms()
+        self._study(spec, data, now)
+        search_id = registration["search_id"]
+        entry = self.journal.searches.get(search_id)
+        if entry is None or entry.done:
+            market = spec["market"]
+            self.journal.searches[search_id] = SearchEntry(
+                search_id=search_id,
+                engine_version=spec["versions"]["engine"],
+                symbol=market["symbol"],
+                data=market["data"],
+                started_ms=self._started_ms,
+                last_ms=max(now, self._started_ms),
+                status="running",
+                controls=tuple(
+                    (item["role"], "not_computed")
+                    for item in spec["series"]
+                    if item["role"] != "market"
+                ),
+            )
+        self.journals.save(self.journal, now, upload=True)
+        return data
+
+    def _study(self, spec: Mapping[str, Any], data: Mapping[str, se.SeriesData], now: int) -> None:
+        window = spec["windows"]["train"]
+        result = study(
+            data, (instant_ms(window["from_utc"]), instant_ms(window["to_utc"])), self.closes.load()
+        )
+        for closes in result.closes:
+            try:
+                self.closes.save(closes)
+            except OSError:
+                # Es una caché: vuelve con el próximo estudio del mercado.
+                self.reporter.error("checkpoint_failed", now)
+        symbol = spec["market"]["symbol"]
+        week = week_start(now)
+        self.journal.studies[(week, symbol)] = StudyEntry(week, symbol, now, result.patterns)
+
+    def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: Any) -> None:
+        summary = outcome.summary
+        now = self.context.clock.now_ms()
+        finished = instant_ms(summary["finished_at_utc"])
+        elsewhere = outcome.registration is None
+        market = spec["market"]
+        self.journal.searches[search_id] = SearchEntry(
+            search_id=search_id,
+            engine_version=spec["versions"]["engine"],
+            symbol=market["symbol"],
+            data=market["data"],
+            started_ms=instant_ms(summary["started_at_utc"]),
+            last_ms=max(now, finished),
+            status="elsewhere" if elsewhere else summary["outcome"],
+            finished_ms=finished,
+            summary_sha256=None
+            if elsewhere
+            else hashlib.sha256(canonical_json(summary)).hexdigest(),
+            candidates_evaluated=sum(sum(item["evaluated"].values()) for item in summary["series"]),
+            finalists=len(summary["finalists"]),
+            controls=tuple(
+                (item["role"], item["control"])
+                for item in summary["series"]
+                if item["role"] != "market"
+            ),
+        )
+        self.journals.save(self.journal, now, upload=True)
+
+    def run_entry(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> bool:
+        """Corre la búsqueda de `entry` si tiene datos y no está resumida. Dice si la corrió."""
+        spec = compose_spec(entry, coverage)
+        if spec is None:
+            return False
+        search_id = search_id_of(spec)
+        if self.journal.done(search_id):
+            return False
+        context = ServiceContext(
+            api=self.context.api,
+            bucket=self.context.bucket,
+            checkpoints=self.checkpoints,
+            clock=self.context.clock,
+            retrying=self.retrying,
+            environment=self.context.environment,
+            responsible=self.context.responsible,
+            processes=self.context.processes,
+            work_dir=self.context.work_dir,
+            observer=self,
+        )
+        try:
+            outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
+        except DatasetsExcludedError, ApiRejectedError, StorageRejectedError:
+            # Ya contados: la entrada vuelve en la vuelta siguiente.
+            return False
+        finally:
+            self.reporter.finished(self._measured)
+            self._measured = 0
+            self._search_id = None
+        self._finish(spec, search_id, outcome)
+        return True
+
+    # -- Las vueltas
+
+    def run_round(self) -> bool:
+        """Una vuelta a la agenda. Dice si corrió alguna búsqueda."""
+        self.tick(self.context.clock.now_ms())
+        coverage = retry(self.context.api.datasets, self.retrying)
+        ran = False
+        for entry in self.agenda.entries:
+            ran = self.run_entry(entry, coverage) or ran
+            self.tick(self.context.clock.now_ms())
+        return ran
+
+    def wait(self, duration_ms: int) -> None:
+        """Espera `duration_ms`, con el estado escrito entre medias."""
+        now = self.context.clock.now_ms()
+        end = now + duration_ms
+        while now < end:
+            self.tick(now)
+            self.context.sleep(min(end - now, SLEEP_SLICE_MS) / 1000)
+            now = self.context.clock.now_ms()
+
+    def run(self, rounds: int | None = None) -> None:
+        """Las vueltas, sin parar, o `rounds`. Un fallo que no se arregla solo sale de aquí, con
+        el estado escrito."""
+        done = 0
+        while rounds is None or done < rounds:
+            try:
+                ran = self.run_round()
+            except Exception as error:
+                now = self.context.clock.now_ms()
+                if error_code(error) is None:
+                    self.reporter.error("internal", now)
+                self._status(now)
+                raise
+            done += 1
+            if not ran and (rounds is None or done < rounds):
+                self.wait(POLL_MS)
