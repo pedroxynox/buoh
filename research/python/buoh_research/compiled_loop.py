@@ -2269,7 +2269,8 @@ def compile_series(
         encoder.integers, starts, ends, day_from, days, max_age, encoder.candles
     )
     return CompiledSeries(
-        events=events,
+        # Una copia: las filas de `run_candidate` nombran los eventos por su índice.
+        events=tuple(events),
         market=definition["market"],
         data_policy=definition["data_policy"],
         contract=definition["contract"],
