@@ -9,8 +9,8 @@ sus partes, en el prefijo de la lista, así que un manifiesto escrito nunca nomb
 falta. Escribir otra vez lo ya escrito no cambia nada (`If-None-Match: *`), así que una escritura
 cortada se repite entera.
 
-Escribir cada parte cuando se completa, durante la búsqueda, llega con los puntos de control, en el
-PR 4d3.
+El servicio escribe las partes de cada serie cuando se completan (`write_parts`, PR 4d3), y los
+manifiestos al final, con el resumen (`write_candidate_lists` con `parts_written`).
 """
 
 import hashlib
@@ -55,19 +55,33 @@ def _checked(candidate_list: CandidateList) -> bytes:
     return data
 
 
+def write_parts(bucket: ObjectWriter, candidate_list: CandidateList) -> None:
+    """Escribe en `temporal/` las partes de una lista, después de comprobarla. Es lo que hace el
+    servicio al completarse una serie, antes de saber dónde irá su manifiesto."""
+    _checked(candidate_list)
+    for entry, part in zip(candidate_list.manifest["parts"], candidate_list.parts, strict=True):
+        bucket.put_if_absent(list_key("temporal", entry["object_sha256"]), part)
+
+
 def write_candidate_lists(
-    bucket: ObjectWriter, lists: Sequence[CandidateList], location: Location
+    bucket: ObjectWriter,
+    lists: Sequence[CandidateList],
+    location: Location,
+    *,
+    parts_written: bool = False,
 ) -> None:
     """Escribe en `bucket` las listas de una búsqueda, todas en `location`, como pide su resumen
     (`ResearchSearchSummary`, con un mismo `location` en todas sus series). Comprueba todas antes de
-    escribir la primera."""
+    escribir la primera. Con `parts_written`, sus partes ya están en `temporal/` (`write_parts`):
+    solo se copian a `permanente/`, si van allí, y se escriben los manifiestos."""
     if location not in LOCATIONS:
         raise ValueError("El prefijo de una lista es permanente o temporal.")
     manifests = [_checked(candidate_list) for candidate_list in lists]
     for candidate_list, manifest in zip(lists, manifests, strict=True):
         for entry, part in zip(candidate_list.manifest["parts"], candidate_list.parts, strict=True):
             temporal = list_key("temporal", entry["object_sha256"])
-            bucket.put_if_absent(temporal, part)
+            if not parts_written:
+                bucket.put_if_absent(temporal, part)
             if location == "permanente":
                 bucket.copy_if_absent(temporal, list_key("permanente", entry["object_sha256"]))
         bucket.put_if_absent(list_key(location, candidate_list.manifest_sha256), manifest)

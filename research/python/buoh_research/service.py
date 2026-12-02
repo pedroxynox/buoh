@@ -1,0 +1,373 @@
+"""El servicio del motor: una búsqueda de principio a fin (ADR-0023 §1, §6 y §7; PR 4d3a de su
+§14).
+
+`run_registered_search` hace los pasos 3 a 5 del ciclo de ADR-0023 §1 con una especificación:
+
+1. registra la búsqueda en la API y espera su respuesta antes de evaluar nada; sin respuesta,
+   espera (`buoh_research.retry`);
+2. busca su último punto de control (`buoh_research.checkpoint`) y, si lo hay, sigue desde él, con
+   la hora en que empezó la búsqueda;
+3. corre la búsqueda (`buoh_research.search.run_search`). Después de cada lote mira el reloj: al
+   llegar a las 48 horas desde que empezó, la corta. Cada hora, y al terminar cada serie, guarda un
+   punto de control. Al terminar una serie, escribe en `temporal/` las partes de su lista: una
+   parte se completa entonces, porque hasta medir las finalistas cualquiera de sus filas puede
+   recibir su medición de validación;
+4. escribe los manifiestos de las listas y arma el resumen, `completed` o `interrupted`, con sus
+   horas: el principio de la búsqueda y el fin del último lote que entra en sus listas. Un lote
+   que termina después del tope no entra, así que una búsqueda nunca pasa de 48 horas;
+5. guarda el resumen en el disco y lo registra en la API, otra vez sin rendirse ante un fallo
+   pasajero. Si el servicio se corta antes de registrarlo, al volver registra el mismo resumen.
+
+Las listas van a `temporal/` hasta que el motor calcule los filtros de ADR-0025 §4 (su PR 6): sin
+ellos ninguna finalista se puede congelar, y solo las listas de las búsquedas con finalistas que se
+pueden congelar van a `permanente/` (ADR-0023 §6).
+
+El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
+real. La agenda, el estudio, el estado de cada hora y el informe semanal son del PR 4d3b, y la
+lectura de las series de cada búsqueda desde la caché, que necesita la vista que escribe
+`apps/backtest`, del PR 5: aquí llega como `load_series`.
+"""
+
+import datetime
+import functools
+import importlib.metadata
+import platform
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final, Literal, Protocol
+
+from buoh_research import grammar as gr
+from buoh_research import lists as ls
+from buoh_research import search as se
+from buoh_research.api_client import ApiRejectedError
+from buoh_research.checkpoint import Checkpoint, CheckpointStore, SeriesState
+from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.retry import Retrying, retry
+from buoh_research.view import instant_ms
+
+#: Cada cuánto se guarda un punto de control, como mucho, además de al terminar cada serie.
+CHECKPOINT_INTERVAL_MS: Final = 3_600_000
+#: Las bibliotecas que van en el entorno del resumen.
+ENVIRONMENT_PACKAGES: Final = (
+    "boto3",
+    "jsonschema",
+    "llvmlite",
+    "numba",
+    "numpy",
+    "optuna",
+    "rfc8785",
+    "urllib3",
+)
+_EPOCH: Final = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+_LOCATION: Final[ls.Location] = "temporal"
+
+type Outcome = Literal["completed", "interrupted"]
+
+
+class Clock(Protocol):
+    def now_ms(self) -> int:
+        """Los milisegundos UTC desde 1970."""
+        ...
+
+
+class SystemClock:
+    """El reloj del sistema."""
+
+    def now_ms(self) -> int:
+        return time.time_ns() // 1_000_000
+
+
+def utc_text(ms: int) -> str:
+    """Un instante como lo escriben los contratos: `AAAA-MM-DDTHH:MM:SS.mmmZ`."""
+    instant = _EPOCH + datetime.timedelta(milliseconds=ms)
+    if not 1970 <= instant.year <= 9999:
+        raise ValueError("El instante no cabe en los contratos.")
+    return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def engine_environment(cpu_info: Path = Path("/proc/cpuinfo")) -> dict[str, Any]:
+    """El entorno del resumen: las versiones de Python, del motor y de sus bibliotecas, y la CPU,
+    que no entra en la comparación (ADR-0023 §6)."""
+    model = "desconocida"
+    try:
+        for line in cpu_info.read_text(encoding="utf-8", errors="replace").splitlines():
+            name, _, value = line.partition(":")
+            if name.strip() == "model name" and value.strip():
+                model = value.strip()
+                break
+    except OSError:
+        pass
+    printable = "".join(char for char in model if " " <= char <= "~")[:256].strip()
+    return {
+        "cpu_model": printable or "desconocida",
+        "engine_version": gr.ENGINE_VERSION,
+        "packages": [
+            {"name": name, "version": importlib.metadata.version(name)}
+            for name in ENVIRONMENT_PACKAGES
+        ],
+        "python_version": platform.python_version(),
+    }
+
+
+class SearchApi(Protocol):
+    def register_search(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
+
+    def register_summary(
+        self, search_id: str, summary: Mapping[str, Any]
+    ) -> tuple[Mapping[str, Any], bool]: ...
+
+
+class ResearchStore(Protocol):
+    def put_if_absent(self, key: str, data: bytes) -> bool: ...
+
+    def copy_if_absent(self, source_key: str, key: str) -> bool: ...
+
+
+type SeriesLoader = Callable[[Mapping[str, Any]], Mapping[str, se.SeriesData]]
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceContext:
+    """Lo que necesita el servicio: la API, `buoh-investigacion`, los puntos de control, el reloj,
+    cómo esperar y contar los fallos, el entorno del resumen y la cuenta de la credencial."""
+
+    api: SearchApi
+    bucket: ResearchStore
+    checkpoints: CheckpointStore
+    clock: Clock
+    retrying: Retrying
+    environment: Mapping[str, Any]
+    responsible: str
+    processes: int = 1
+    work_dir: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchOutcome:
+    """Lo que dejó una búsqueda: su resumen y la respuesta de la API, o `None` si la API ya tenía
+    otro resumen de esa búsqueda (`already_summarized`)."""
+
+    summary: Mapping[str, Any]
+    registration: Mapping[str, Any] | None
+
+
+class _DeadlineReachedError(Exception):
+    """La búsqueda llegó a su tope de 48 horas."""
+
+
+@dataclass(slots=True)
+class _Tracker:
+    """Lo que el servicio sabe de la búsqueda en curso, entre dos lotes."""
+
+    spec: Mapping[str, Any]
+    search_id: str
+    started_ms: int
+    context: ServiceContext
+    # La última marca que entra en las listas, con su hora.
+    last_mark: se.SearchMark = ()
+    last_ms: int = 0
+    # Las listas de las series terminadas, con sus partes ya escritas.
+    lists: dict[int, se.CandidateList] = field(default_factory=dict)
+    written: dict[int, str] = field(default_factory=dict)
+    checkpoint_mark: se.SearchMark | None = None
+    checkpoint_ms: int = 0
+    chunks: dict[tuple[str, int, int], str] = field(default_factory=dict)
+
+    @property
+    def deadline_ms(self) -> int:
+        return self.started_ms + se.MAX_SEARCH_MS
+
+    def on_batch(self, progress: se.SearchProgress) -> None:
+        now = self.context.clock.now_ms()
+        if now > self.deadline_ms:
+            raise _DeadlineReachedError
+        mark = progress.mark()
+        completed = False
+        for index, item in enumerate(mark):
+            if item.complete and index not in self.lists:
+                result = se.result_from_record(
+                    self.spec, progress.record(mark), responsible=self.context.responsible
+                )
+                listed = se.candidate_list(self.search_id, result.series[index])
+                if self.written.get(index) != listed.manifest_sha256:
+                    retry(
+                        functools.partial(ls.write_parts, self.context.bucket, listed),
+                        self.context.retrying,
+                    )
+                self.lists[index] = listed
+                self.written[index] = listed.manifest_sha256
+                completed = True
+        self.last_mark, self.last_ms = mark, now
+        if mark != self.checkpoint_mark and (
+            completed or now - self.checkpoint_ms >= CHECKPOINT_INTERVAL_MS
+        ):
+            self.save(progress, mark, now)
+
+    def save(self, progress: se.SearchProgress, mark: se.SearchMark, now: int) -> None:
+        states = []
+        for index, item in enumerate(mark):
+            measured = progress.measured(mark, index)
+            states.append(
+                SeriesState(
+                    role=item.role,
+                    row_count=item.rows,
+                    validation=measured.validation,
+                    pbo_done=measured.pbo_done,
+                    pbo_micros=measured.pbo_micros,
+                    list_sha256=self.written.get(index) if item.complete else None,
+                )
+            )
+        checkpoint = Checkpoint(
+            search_id=self.search_id,
+            engine_version=gr.ENGINE_VERSION,
+            started_at_utc=utc_text(self.started_ms),
+            written_at_utc=utc_text(now),
+            series=tuple(states),
+        )
+        self.chunks = self.context.checkpoints.save(
+            checkpoint,
+            lambda index, start, stop: progress.rows(mark, index, start, stop),
+            self.chunks,
+        )
+        self.checkpoint_mark, self.checkpoint_ms = mark, now
+
+
+def _summary_errors(summary: Mapping[str, Any]) -> list[str]:
+    errors = load_validator("research-search-summary").errors(summary)
+    return ["/".join(str(part) for part in error.path) for error in errors]
+
+
+def _register_summary(
+    search_id: str, summary: Mapping[str, Any], context: ServiceContext
+) -> SearchOutcome:
+    try:
+        registration, _new = retry(
+            lambda: context.api.register_summary(search_id, summary), context.retrying
+        )
+    except ApiRejectedError as error:
+        if error.status == 422 and error.reason == "already_summarized":
+            # Otro proceso ya la resumió: la búsqueda está hecha.
+            context.checkpoints.discard(search_id)
+            return SearchOutcome(summary, None)
+        raise
+    context.checkpoints.discard(search_id)
+    return SearchOutcome(summary, registration)
+
+
+def run_registered_search(
+    spec: Mapping[str, Any], load_series: SeriesLoader, context: ServiceContext
+) -> SearchOutcome:
+    """Registra la búsqueda de `spec`, la corre desde su último punto de control, si lo hay, con su
+    tope de 48 horas, escribe sus listas y registra su resumen. `load_series` da los datos de cada
+    serie desde el registro de la API, con sus datasets. Un rechazo de la API que no es pasajero, o
+    un fallo de R2 que no lo es, sale de aquí."""
+    registration, _new = retry(lambda: context.api.register_search(spec), context.retrying)
+    search_id = registration["search_id"]
+    saved = context.checkpoints.load_summary(search_id)
+    if saved is not None and saved.get("search_id") == search_id and not _summary_errors(saved):
+        return _register_summary(search_id, saved, context)
+
+    loaded = context.checkpoints.load(search_id)
+    now = context.clock.now_ms()
+    record = None
+    started_ms = now
+    if loaded is not None:
+        record = loaded.record
+        started_ms = instant_ms(loaded.checkpoint.started_at_utc)
+        if started_ms > now:
+            started_ms, record = now, None
+    deadline_ms = started_ms + se.MAX_SEARCH_MS
+    if now > deadline_ms and (record is None or loaded is None):
+        # El tope pasó y no queda nada que resumir: la búsqueda vuelve a empezar.
+        started_ms, record = now, None
+
+    tracker = _Tracker(spec, search_id, started_ms, context, last_ms=started_ms)
+    if loaded is not None and record is not None:
+        tracker.written = {
+            index: state.list_sha256
+            for index, state in enumerate(loaded.checkpoint.series)
+            if state.list_sha256 is not None
+        }
+        tracker.checkpoint_ms = instant_ms(loaded.checkpoint.written_at_utc)
+
+    outcome: Outcome
+    if record is not None and loaded is not None and now > tracker.deadline_ms:
+        # Volvió después del tope: resume lo que guardó su último punto de control, a su hora.
+        result = se.result_from_record(spec, record, responsible=context.responsible)
+        outcome, finished_ms = "interrupted", instant_ms(loaded.checkpoint.written_at_utc)
+    else:
+        result, outcome, finished_ms = _run(spec, load_series(registration), record, tracker)
+
+    lists = [
+        tracker.lists.get(index) or se.candidate_list(search_id, series)
+        for index, series in enumerate(result.series)
+    ]
+    for index, listed in enumerate(lists):
+        if tracker.written.get(index) != listed.manifest_sha256:
+            retry(functools.partial(ls.write_parts, context.bucket, listed), context.retrying)
+    retry(
+        lambda: ls.write_candidate_lists(context.bucket, lists, _LOCATION, parts_written=True),
+        context.retrying,
+    )
+    summary = se.summary_document(
+        result,
+        lists,
+        location=_LOCATION,
+        started_at_utc=utc_text(started_ms),
+        finished_at_utc=utc_text(finished_ms),
+        environment=context.environment,
+        outcome=outcome,
+    )
+    context.checkpoints.save_summary(search_id, canonical_json(summary))
+    return _register_summary(search_id, summary, context)
+
+
+def _run(
+    spec: Mapping[str, Any],
+    data: Mapping[str, se.SeriesData],
+    record: se.SearchRecord | None,
+    tracker: _Tracker,
+) -> tuple[se.SearchResult, Outcome, int]:
+    """La búsqueda, con su tope: su resultado, si terminó o se cortó, y la hora de su fin."""
+    progress: list[se.SearchProgress] = []
+
+    def on_batch(current: se.SearchProgress) -> None:
+        if not progress:
+            progress.append(current)
+        tracker.on_batch(current)
+
+    context = tracker.context
+    attempts = [record, None] if record is not None else [None]
+    for attempt in attempts:
+        progress.clear()
+        try:
+            result = se.run_search(
+                spec,
+                data,
+                responsible=context.responsible,
+                processes=context.processes,
+                work_dir=context.work_dir,
+                recorded=attempt,
+                on_batch=on_batch,
+            )
+        except _DeadlineReachedError:
+            recorded = progress[0].record(tracker.last_mark) if progress else se.SearchRecord(())
+            return (
+                se.result_from_record(spec, recorded, responsible=context.responsible),
+                "interrupted",
+                tracker.last_ms,
+            )
+        except se.CheckpointMismatchError:
+            # El punto de control no es de esta búsqueda: se mide otra vez desde el principio,
+            # con la misma hora de inicio.
+            context.retrying.on_error("checkpoint_failed")
+            tracker.lists.clear()
+            tracker.written.clear()
+            tracker.chunks.clear()
+            tracker.checkpoint_mark = None
+            tracker.last_mark, tracker.last_ms = (), tracker.started_ms
+            continue
+        return result, "completed", tracker.last_ms
+    raise AssertionError("La búsqueda sin punto de control no compara filas guardadas.")

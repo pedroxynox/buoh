@@ -187,6 +187,28 @@ def test_una_lista_larga_va_en_partes_de_50_000_filas() -> None:
     assert len(listed.parts) == 2
 
 
+def test_el_resumen_no_pasa_de_48_horas(result: se.SearchResult) -> None:
+    lists = [se.candidate_list(result.search_id, series) for series in result.series]
+
+    def summary(finished: str, outcome: Any = "interrupted") -> dict[str, Any]:
+        return se.summary_document(
+            result,
+            lists,
+            location="temporal",
+            started_at_utc="2026-12-02T00:00:00.000Z",
+            finished_at_utc=finished,
+            environment=ENVIRONMENT,
+            outcome=outcome,
+        )
+
+    assert summary("2026-12-04T00:00:00.000Z")["outcome"] == "interrupted"
+    for finished in ("2026-12-04T00:00:00.001Z", "2026-12-01T23:59:59.999Z"):
+        with pytest.raises(ValueError, match="48 horas"):
+            summary(finished)
+    with pytest.raises(ValueError, match="completed o interrupted"):
+        summary("2026-12-02T01:00:00.000Z", outcome="failed")
+
+
 def test_el_resumen_suma_las_listas(spec: dict[str, Any], result: se.SearchResult) -> None:
     lists = [se.candidate_list(result.search_id, series) for series in result.series]
     summary = se.summary_document(

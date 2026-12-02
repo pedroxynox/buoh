@@ -2,6 +2,7 @@
 de `buoh-investigacion` solo escribe objetos nuevos con `If-None-Match: *`, y ningún error lleva el
 mensaje de R2. Las respuestas de R2 son las de `Stubber`, sin red."""
 
+import datetime
 import io
 from typing import Any, Final
 
@@ -62,8 +63,70 @@ def test_una_clave_no_tiene_segmentos_vacios_ni_puntos(key: str) -> None:
 def test_el_cliente_de_buoh_captura_no_tiene_metodos_de_escritura() -> None:
     public = {name for name in dir(sg.CaptureReader) if not name.startswith("_")}
     assert public == {"get"}
+    # El de `buoh-investigacion` escribe solo objetos nuevos y lee los suyos (PR 4d3): no borra.
     public = {name for name in dir(sg.ResearchBucket) if not name.startswith("_")}
-    assert public == {"copy_if_absent", "put_if_absent"}
+    assert public == {"copy_if_absent", "get", "list_prefix", "put_if_absent"}
+
+
+def test_buoh_investigacion_lee_un_objeto_con_su_tope_y_lista_un_prefijo_por_paginas() -> None:
+    client = _client()
+    bucket = sg.ResearchBucket(client, "buoh-investigacion")
+    first = datetime.datetime(2026, 12, 2, 1, 2, 3, 456000, tzinfo=datetime.UTC)
+    with Stubber(client) as stub:
+        stub.add_response(
+            "head_object",
+            {"ContentLength": 2},
+            {"Bucket": "buoh-investigacion", "Key": "estado/" + "a" * 64},
+        )
+        stub.add_response(
+            "get_object",
+            {"Body": _body(b"ab")},
+            {"Bucket": "buoh-investigacion", "Key": "estado/" + "a" * 64},
+        )
+        assert bucket.get("estado/" + "a" * 64, 2) == b"ab"
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": "estado/a", "Size": 3, "LastModified": first}],
+                "IsTruncated": True,
+                "NextContinuationToken": "siguiente",
+            },
+            {"Bucket": "buoh-investigacion", "Prefix": "estado/"},
+        )
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": "estado/b", "Size": 4, "LastModified": first}],
+                "IsTruncated": False,
+            },
+            {"Bucket": "buoh-investigacion", "Prefix": "estado/", "ContinuationToken": "siguiente"},
+        )
+        listed = bucket.list_prefix("estado/")
+        assert listed == (
+            sg.ListedObject("estado/a", 3, 1_796_173_323_456),
+            sg.ListedObject("estado/b", 4, 1_796_173_323_456),
+        )
+        # Con más objetos que su tope, no sigue leyendo.
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [
+                    {"Key": "estado/a", "Size": 3, "LastModified": first},
+                    {"Key": "estado/b", "Size": 3, "LastModified": first},
+                ],
+                "IsTruncated": False,
+            },
+            {"Bucket": "buoh-investigacion", "Prefix": "estado/"},
+        )
+        with pytest.raises(sg.ObjectReadError) as error:
+            bucket.list_prefix("estado/", max_objects=1)
+        assert error.value.reason == "too_large"
+        stub.add_client_error("list_objects_v2", "AccessDenied", "estado", http_status_code=403)
+        with pytest.raises(sg.StorageRejectedError):
+            bucket.list_prefix("estado/")
+        stub.assert_no_pending_responses()
+    with pytest.raises(ValueError, match="prefijo"):
+        bucket.list_prefix("estado")
 
 
 def test_lee_la_cabecera_y_despues_el_objeto_con_su_tope() -> None:

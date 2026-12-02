@@ -1,0 +1,473 @@
+"""El servicio con una búsqueda de principio a fin (PR 4d3a de ADR-0023 §14; ADR-0023 §1, §6, §7 y
+§13): el registro antes de evaluar, los puntos de control, seguir desde uno con la misma lista, byte
+a byte, también en un VPS reconstruido, el tope de 48 horas, las partes escritas al completarse y el
+resumen con sus horas. La API y `buoh-investigacion` son falsos y en memoria, y el reloj es el de
+cada prueba."""
+
+import dataclasses
+import gzip
+import hashlib
+import json
+import shutil
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+
+from buoh_research import checkpoint as ck
+from buoh_research import search as se
+from buoh_research import service as sv
+from buoh_research.api_client import ApiRejectedError, ApiUnavailableError
+from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.retry import Retrying
+from buoh_research.storage import ListedObject, ObjectReadError
+from buoh_research.view import instant_ms
+from scripts import datos_sinteticos as ds
+
+RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
+ENVIRONMENT: Final = {
+    "cpu_model": "sintetica",
+    "engine_version": "1.0.0",
+    "packages": [{"name": "numba", "version": "0.68.1"}, {"name": "optuna", "version": "5.1.0"}],
+    "python_version": "3.14.10",
+}
+START_MS: Final = 1_796_000_000_000
+MINUTE: Final = 60_000
+
+
+class CrashError(Exception):
+    """El proceso se corta: el servicio no lo atrapa."""
+
+
+class Clock:
+    """Un reloj que avanza `step_ms` en cada lectura y, con `crash_at`, se corta en esa lectura."""
+
+    def __init__(self, start_ms: int, step_ms: int, crash_at: int | None = None) -> None:
+        self.now = start_ms
+        self.step_ms = step_ms
+        self.crash_at = crash_at
+        self.calls = 0
+        self.seen: list[int] = []
+
+    def now_ms(self) -> int:
+        self.calls += 1
+        if self.crash_at is not None and self.calls >= self.crash_at:
+            raise CrashError
+        value = self.now
+        self.seen.append(value)
+        self.now += self.step_ms
+        return value
+
+
+class Bucket:
+    """`buoh-investigacion` en memoria, con la hora de escritura de cada objeto."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.modified: dict[str, int] = {}
+
+    def put_if_absent(self, key: str, data: bytes) -> bool:
+        if key in self.objects:
+            return False
+        self.objects[key] = data
+        self.modified[key] = len(self.modified)
+        return True
+
+    def copy_if_absent(self, source_key: str, key: str) -> bool:
+        return self.put_if_absent(key, self.objects[source_key])
+
+    def get(self, key: str, max_bytes: int) -> bytes:
+        if key not in self.objects:
+            raise ObjectReadError("not_found")
+        if len(self.objects[key]) > max_bytes:
+            raise ObjectReadError("too_large")
+        return self.objects[key]
+
+    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+        return tuple(
+            ListedObject(key, len(data), self.modified[key])
+            for key, data in sorted(self.objects.items())
+            if key.startswith(prefix)
+        )
+
+
+class Api:
+    """La API del motor: registra la búsqueda y su resumen, como sus rutas."""
+
+    def __init__(self) -> None:
+        self.searches: list[str] = []
+        self.summaries: dict[str, dict[str, Any]] = {}
+        self.search_failures: list[Exception] = []
+        self.summary_failures: list[Exception] = []
+
+    def register_search(self, spec: Any) -> tuple[dict[str, Any], bool]:
+        if self.search_failures:
+            raise self.search_failures.pop(0)
+        search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+        self.searches.append(search_id)
+        return {"search_id": search_id}, True
+
+    def register_summary(self, search_id: str, summary: Any) -> tuple[dict[str, Any], bool]:
+        if self.summary_failures:
+            raise self.summary_failures.pop(0)
+        existing = self.summaries.get(search_id)
+        if existing is not None and existing != summary:
+            raise ApiRejectedError(422, "summary_rejected", reason="already_summarized")
+        self.summaries[search_id] = dict(summary)
+        summary_id = "sha256:" + hashlib.sha256(canonical_json(summary)).hexdigest()
+        return {"search_id": search_id, "summary_id": summary_id}, existing is None
+
+
+@pytest.fixture(scope="module")
+def market() -> se.SeriesData:
+    return ds.series("R_100", 8, seed=1, pattern=True)
+
+
+@pytest.fixture(scope="module")
+def spec() -> dict[str, Any]:
+    return ds.spec(days=8, train_days=5, random=40, generations=3)
+
+
+@pytest.fixture(scope="module")
+def reference(spec: dict[str, Any], market: se.SeriesData) -> se.SearchResult:
+    return se.run_search(spec, {"market": market}, responsible=RESPONSIBLE)
+
+
+@pytest.fixture
+def small_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Trozos pequeños, para que una serie tenga varios y el último a medias.
+    monkeypatch.setattr(ck, "CHUNK_ROWS", 16)
+
+
+@pytest.fixture
+def measured(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]]:
+    """Cuántas mediciones hace la búsqueda, sin contar la que compila el bucle."""
+    counts = [0]
+    original = se._measure
+
+    def counting(task: Any) -> Any:
+        counts[0] += 1
+        return original(task)
+
+    monkeypatch.setattr(se, "_measure", counting)
+    yield counts
+
+
+class Harness:
+    def __init__(self, tmp_path: Path) -> None:
+        self.state_dir = tmp_path / "estado"
+        self.bucket = Bucket()
+        self.api = Api()
+        self.sleeps: list[float] = []
+        self.codes: list[str] = []
+
+    def context(self, clock: Clock) -> sv.ServiceContext:
+        retrying = Retrying(sleep=self.sleeps.append, on_error=self.codes.append)
+        return sv.ServiceContext(
+            api=self.api,
+            bucket=self.bucket,
+            checkpoints=ck.CheckpointStore(self.state_dir, self.bucket, self.codes.append),
+            clock=clock,
+            retrying=retrying,
+            environment=ENVIRONMENT,
+            responsible=RESPONSIBLE,
+        )
+
+    def run(self, spec: dict[str, Any], market: se.SeriesData, clock: Clock) -> sv.SearchOutcome:
+        return sv.run_registered_search(spec, _loader(market), self.context(clock))
+
+
+def _loader(market: se.SeriesData) -> Callable[[Any], dict[str, se.SeriesData]]:
+    def load(registration: Any) -> dict[str, se.SeriesData]:
+        assert registration["search_id"].startswith("sha256:")
+        return {"market": market}
+
+    return load
+
+
+def _no_loader(_registration: Any) -> dict[str, se.SeriesData]:
+    raise AssertionError("No vuelve a buscar.")
+
+
+def _rows(bucket: Bucket, summary: dict[str, Any], index: int) -> list[dict[str, Any]]:
+    """Las filas de la lista de una serie, leídas de `buoh-investigacion` como la API."""
+    item = summary["series"][index]
+    location = item["list"]["location"]
+    data = bucket.objects[f"{location}/{item['list']['manifest_sha256']}"]
+    assert hashlib.sha256(data).hexdigest() == item["list"]["manifest_sha256"]
+    manifest = json.loads(data)
+    assert load_validator("research-candidate-list").is_valid(manifest)
+    assert manifest["row_count"] == item["list"]["row_count"]
+    rows: list[dict[str, Any]] = []
+    for part in manifest["parts"]:
+        stored = bucket.objects[f"{location}/{part['object_sha256']}"]
+        rows.extend(json.loads(line) for line in gzip.decompress(stored).splitlines())
+    return rows
+
+
+def _batches(spec: dict[str, Any], role: str) -> int:
+    """Las veces que la búsqueda avisa en una serie: cada lote de cada etapa, las finalistas y,
+    en la del mercado, la PBO."""
+    methods = spec["methods"]
+    random = -(-methods["random"]["candidates"] // se.RANDOM_BATCH)
+    optuna = methods["optuna"]["structures"] * -(
+        -methods["optuna"]["trials_per_structure"] // methods["optuna"]["batch_size"]
+    )
+    total: int = random + methods["evolutionary"]["generations"] + optuna + 1
+    return total + (1 if role == "market" else 0)
+
+
+def _reference_lists(reference: se.SearchResult) -> list[str]:
+    return [
+        se.candidate_list(reference.search_id, series).manifest_sha256
+        for series in reference.series
+    ]
+
+
+def _checkpoint_dir(harness: Harness, spec: dict[str, Any]) -> Path:
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    return harness.state_dir / "puntos-de-control" / digest
+
+
+def test_una_busqueda_completa_deja_sus_listas_y_su_resumen_con_sus_horas(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    small_chunks: None,
+) -> None:
+    harness = Harness(tmp_path)
+    clock = Clock(START_MS, 20 * MINUTE)
+    outcome = harness.run(spec, market, clock)
+    summary = dict(outcome.summary)
+    # La hora de inicio es la del registro, y la de fin, la del último lote: el servicio mira el
+    # reloj al empezar y después de cada lote, y no después.
+    assert len(clock.seen) == 1 + _batches(spec, "market") + _batches(spec, "shuffled")
+    assert summary["started_at_utc"] == sv.utc_text(clock.seen[0])
+    assert summary["finished_at_utc"] == sv.utc_text(clock.seen[-1])
+    assert summary["outcome"] == "completed"
+    expected = se.summary_document(
+        reference,
+        [se.candidate_list(reference.search_id, series) for series in reference.series],
+        location="temporal",
+        started_at_utc=summary["started_at_utc"],
+        finished_at_utc=summary["finished_at_utc"],
+        environment=ENVIRONMENT,
+    )
+    assert summary == expected
+    assert harness.api.summaries == {reference.search_id: expected}
+    assert outcome.registration is not None
+    # Las listas están en `temporal/`, donde las busca la API, y son las de la búsqueda sin
+    # servicio.
+    for index, series in enumerate(reference.series):
+        assert [row["genome"] for row in _rows(harness.bucket, summary, index)] == [
+            list(row.genome) for row in series.rows
+        ]
+    # Guardó puntos de control en `estado/`, y al terminar borró los del disco.
+    assert any(key.startswith("estado/") for key in harness.bucket.objects)
+    assert not _checkpoint_dir(harness, spec).exists()
+    assert harness.codes == []
+
+
+@pytest.mark.usefixtures("small_chunks")
+@pytest.mark.parametrize("rebuilt", [False, True], ids=["mismo-vps", "vps-reconstruido"])
+def test_sigue_desde_su_punto_de_control_y_la_lista_sale_igual_byte_a_byte(
+    *,
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    measured: list[int],
+    rebuilt: bool,
+) -> None:
+    harness = Harness(tmp_path)
+    # Corta el proceso a mitad de la serie barajada, después de varios puntos de control.
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=16))
+    first = measured[0]
+    saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
+    assert [item["role"] for item in saved["series"]] == ["market", "shuffled"]
+    assert saved["series"][0]["list_sha256"] is not None
+    assert saved["series"][1]["row_count"] > 0
+    assert saved["started_at_utc"] == sv.utc_text(START_MS)
+    # La serie del mercado terminó: sus partes ya están en `temporal/`, y su manifiesto todavía no.
+    market_list = se.candidate_list(reference.search_id, reference.series[0])
+    assert saved["series"][0]["list_sha256"] == market_list.manifest_sha256
+    for part in market_list.manifest["parts"]:
+        assert f"temporal/{part['object_sha256']}" in harness.bucket.objects
+    assert f"temporal/{market_list.manifest_sha256}" not in harness.bucket.objects
+    if rebuilt:
+        shutil.rmtree(harness.state_dir)
+    measured[0] = 0
+    clock = Clock(START_MS + 10 * 3_600_000, 20 * MINUTE)
+    outcome = harness.run(spec, market, clock)
+    summary = dict(outcome.summary)
+    assert summary["outcome"] == "completed"
+    assert summary["started_at_utc"] == sv.utc_text(START_MS)
+    assert summary["finished_at_utc"] == sv.utc_text(clock.seen[-1])
+    assert [item["list"]["manifest_sha256"] for item in summary["series"]] == _reference_lists(
+        reference
+    )
+    # Lo que ya había medido no lo mide otra vez: además de la candidata que compila el bucle,
+    # solo las filas que el punto de control no tenía y las finalistas de la serie a medias.
+    shuffled = reference.series[1]
+    pending = shuffled.rows[saved["series"][1]["row_count"] :]
+    assert measured[0] == 1 + sum(row.duplicate_of is None for row in pending) + len(
+        shuffled.finalists
+    )
+    assert first > measured[0]
+    assert harness.codes == []
+
+
+def test_el_tope_de_48_horas_corta_la_busqueda_y_la_resume_interrumpida(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+) -> None:
+    harness = Harness(tmp_path)
+    clock = Clock(START_MS, 7 * 3_600_000)
+    outcome = harness.run(spec, market, clock)
+    summary = dict(outcome.summary)
+    assert summary["outcome"] == "interrupted"
+    started, finished = (instant_ms(summary[key]) for key in ("started_at_utc", "finished_at_utc"))
+    assert started == START_MS
+    # El fin es el del último lote antes del tope: el que terminó después no entra.
+    assert finished == max(value for value in clock.seen if value <= START_MS + se.MAX_SEARCH_MS)
+    assert finished - started <= se.MAX_SEARCH_MS
+    assert load_validator("research-search-summary").is_valid(summary)
+    assert harness.api.summaries[reference.search_id] == summary
+    # Lo que entra es un principio de la búsqueda sin cortar, con las mismas mediciones.
+    rows = _rows(harness.bucket, summary, 0)
+    # Entran los 6 lotes que terminaron antes del tope, a las 42 horas; el que terminó a las 49,
+    # no. Las filas de esos 6 son las que da la búsqueda sin servicio al avisar por sexta vez.
+    marks: list[se.SearchMark] = []
+    se.run_search(
+        spec,
+        {"market": market},
+        responsible=RESPONSIBLE,
+        on_batch=lambda progress: marks.append(progress.mark()),
+    )
+    assert len(rows) == marks[5][0].rows < marks[6][0].rows
+    assert rows == [
+        dataclasses.replace(row, validation=None).document()
+        for row in reference.series[0].rows[: len(rows)]
+    ]
+    assert summary["series"][1]["list"]["row_count"] == 0
+    assert summary["finalists"] == []
+    assert summary["pbo"] is None
+
+
+def test_si_vuelve_despues_del_tope_resume_su_ultimo_punto_de_control(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    small_chunks: None,
+) -> None:
+    harness = Harness(tmp_path)
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=16))
+    saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
+    clock = Clock(START_MS + se.MAX_SEARCH_MS + 1, MINUTE)
+    outcome = sv.run_registered_search(spec, _no_loader, harness.context(clock))
+    summary = dict(outcome.summary)
+    assert summary["outcome"] == "interrupted"
+    assert summary["started_at_utc"] == sv.utc_text(START_MS)
+    assert summary["finished_at_utc"] == saved["written_at_utc"]
+    assert summary["series"][0]["list"]["manifest_sha256"] == _reference_lists(reference)[0]
+    assert summary["series"][1]["list"]["row_count"] == saved["series"][1]["row_count"]
+    assert len(summary["finalists"]) == len(reference.finalists)
+
+
+def test_si_se_corta_antes_de_registrar_el_resumen_registra_el_mismo(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData
+) -> None:
+    harness = Harness(tmp_path)
+    harness.api.summary_failures.append(CrashError())
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    saved = json.loads((_checkpoint_dir(harness, spec) / "resumen.json").read_bytes())
+    outcome = sv.run_registered_search(
+        spec, _no_loader, harness.context(Clock(START_MS + 3_600_000, MINUTE))
+    )
+    assert outcome.summary == saved
+    assert harness.api.summaries[saved["search_id"]] == saved
+    assert not _checkpoint_dir(harness, spec).exists()
+
+
+def test_sin_respuesta_de_la_api_espera_y_otro_resumen_ya_registrado_la_da_por_hecha(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = Harness(tmp_path)
+    harness.api.search_failures.append(ApiUnavailableError("network"))
+    harness.api.summary_failures.append(ApiRejectedError(503, "storage_unavailable"))
+    harness.api.summaries[reference.search_id] = {"otro": "resumen"}
+    outcome = harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    assert outcome.registration is None
+    assert harness.sleeps == [30, 30]
+    assert harness.codes == ["api_unavailable", "api_rejected", "api_rejected"]
+    assert not _checkpoint_dir(harness, spec).exists()
+
+
+def test_un_punto_de_control_que_no_es_el_de_la_busqueda_se_descarta_y_mide_otra_vez(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+) -> None:
+    harness = Harness(tmp_path)
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=6))
+    store = ck.CheckpointStore(harness.state_dir, harness.bucket, harness.codes.append)
+    loaded = store.load(reference.search_id)
+    assert loaded is not None and loaded.record is not None
+    # Otra fila en el mismo lugar: con el formato bien, pero no la que da la búsqueda.
+    series = loaded.record.series[0]
+    row = series.rows[3]
+    changed = se.RecordedSeries(
+        series.role,
+        (
+            *series.rows[:3],
+            se.CandidateRow(
+                3,
+                row.stage,
+                (*row.genome[:-1], row.genome[-1] + 1),
+                row.duplicate_of,
+                row.train,
+                None,
+            ),
+            *series.rows[4:],
+        ),
+        series.validation,
+    )
+    store.save(
+        loaded.checkpoint,
+        lambda _index, start, stop: changed.rows[start:stop],
+    )
+    outcome = harness.run(spec, market, Clock(START_MS + 3_600_000, 20 * MINUTE))
+    assert outcome.summary["outcome"] == "completed"
+    assert outcome.summary["started_at_utc"] == sv.utc_text(START_MS)
+    assert [item["list"]["manifest_sha256"] for item in outcome.summary["series"]] == (
+        _reference_lists(reference)
+    )
+    assert "checkpoint_failed" in harness.codes
+
+
+def test_las_horas_van_como_las_escriben_los_contratos() -> None:
+    assert sv.utc_text(0) == "1970-01-01T00:00:00.000Z"
+    assert sv.utc_text(1_796_173_323_456) == "2026-12-02T01:02:03.456Z"
+    assert instant_ms(sv.utc_text(START_MS + 7)) == START_MS + 7
+    with pytest.raises(ValueError, match="instante"):
+        sv.utc_text(-1)
+
+
+def test_el_entorno_del_resumen_es_el_del_motor(tmp_path: Path) -> None:
+    cpu = tmp_path / "cpuinfo"
+    cpu.write_text("processor\t: 0\nmodel name\t: CPU de prueba\n")
+    environment = sv.engine_environment(cpu)
+    assert environment["cpu_model"] == "CPU de prueba"
+    assert [item["name"] for item in environment["packages"]] == sorted(sv.ENVIRONMENT_PACKAGES)
+    assert environment["python_version"].startswith("3.14.")
+    assert sv.engine_environment(tmp_path / "no-existe")["cpu_model"] == "desconocida"
