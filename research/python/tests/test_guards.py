@@ -44,10 +44,12 @@ FORBIDDEN: list[Callable[[], object]] = [
     lambda: np.random.mtrand.normal(),
     lambda: np.random.permutation(3),
     lambda: np.random.default_rng(),
-    lambda: np.random.RandomState(),
+    lambda: np.random.RandomState().random(),
+    lambda: np.random.RandomState().randint(0, 3),
+    lambda: np.random.RandomState().seed(),
     lambda: np.random.PCG64(),
     lambda: np.random.SeedSequence(),
-    lambda: np.random.mtrand.RandomState(),
+    lambda: np.random.mtrand.RandomState().normal(),
     lambda: np.random.bit_generator.SeedSequence(),
 ]
 
@@ -63,6 +65,10 @@ def test_el_azar_con_semilla_se_repite() -> None:
     second = np.random.Generator(np.random.PCG64(20261201)).integers(0, 1000, size=5)
     assert first.tolist() == second.tolist()
     assert random.Random(7).random() == random.Random(7).random()
+    # Como `LazyRandomState` de Optuna: vacío y sembrado antes de usarlo.
+    state = np.random.RandomState()
+    state.seed(7)
+    assert state.random() == np.random.RandomState(7).random()
 
 
 def test_fechas_fijas_siguen_valiendo() -> None:

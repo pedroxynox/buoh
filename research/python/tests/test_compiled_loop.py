@@ -467,6 +467,13 @@ def test_la_candidata_y_las_reglas_son_de_la_serie() -> None:
     other = {**definition, "data_policy": {"max_data_age_ms": 6000}}
     with pytest.raises(ValueError, match="no es del grupo"):
         loop.run_candidate(series, other, rules)
+    contract = definition["contract"]
+    assert "multiplier" in contract
+    other = {**definition, "contract": {**contract, "multiplier": contract["multiplier"] + 1}}
+    with pytest.raises(ValueError, match="no es del grupo"):
+        loop.run_candidate(series, other, rules)
+    other = {**definition, "contract": {**contract, "max_duration_ms": 1000, "stop_loss": "1"}}
+    assert loop.run_candidate(series, other, rules) is not None
     short = ev._rules(definition, events[: len(events) // 2])
     with pytest.raises(ValueError, match="no son de la serie"):
         loop.run_candidate(series, definition, short)
@@ -1025,11 +1032,22 @@ def test_las_candidatas_de_un_grupo_comparten_su_serie() -> None:
         assert series is not None
         for _ in range(4):
             other = _definition(rng, candles=seed % 4 == 3)
+            contract = base["contract"]
+            if "multiplier" in contract and "multiplier" in other["contract"]:
+                # El stop loss, el take profit y la duración máxima son de cada candidata
+                # (`group_contract`, precisión del PR 4c de ADR-0023 §14).
+                contract = {
+                    **contract,
+                    **{
+                        name: other["contract"][name]
+                        for name in ("max_duration_ms", "stop_loss", "take_profit")
+                    },
+                }
             definition = {
                 **other,
                 "market": base["market"],
                 "data_policy": base["data_policy"],
-                "contract": base["contract"],
+                "contract": contract,
             }
             try:
                 reference: object = tuple(
