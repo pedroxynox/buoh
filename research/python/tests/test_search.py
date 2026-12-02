@@ -6,19 +6,24 @@ import gzip
 import hashlib
 import itertools
 import json
-from collections import Counter
+import tracemalloc
+from collections import Counter, OrderedDict
 from fractions import Fraction
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
 import pytest
 
+from buoh_research import compiled_loop as loop
 from buoh_research import evaluator as ev
 from buoh_research import grammar as gr
 from buoh_research import host as hs
 from buoh_research import search as se
 from buoh_research import statistics as st
+from buoh_research.cache import SeriesCache
 from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.indicators import IndicatorSeries
 from scripts import datos_sinteticos as ds
 
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
@@ -228,9 +233,11 @@ def test_la_serie_barajada_conserva_los_retornos_y_cambia_su_orden(
     patterned: se.SeriesData,
 ) -> None:
     rng = np.random.default_rng(3)
-    shuffled = se.shuffled_items(patterned.items, "R_100", rng)
-    assert len(shuffled) == len(patterned.items)
-    before = [item for item in patterned.items if isinstance(item.input, hs.ViewTickInput)]
+    items = patterned.items
+    assert isinstance(items, tuple)
+    shuffled = se.shuffled_items(items, "R_100", rng)
+    assert len(shuffled) == len(items)
+    before = [item for item in items if isinstance(item.input, hs.ViewTickInput)]
     after = [item for item in shuffled if isinstance(item.input, hs.ViewTickInput)]
 
     def prices(items: list[hs.HostItem]) -> list[Fraction]:
@@ -247,7 +254,7 @@ def test_la_serie_barajada_conserva_los_retornos_y_cambia_su_orden(
     assert after[0] == before[0]
     assert prices(after)[-1] == prices(before)[-1]
     assert all(price > 0 for price in prices(after))
-    for old, new in zip(patterned.items, shuffled, strict=True):
+    for old, new in zip(items, shuffled, strict=True):
         assert old.instant_ms == new.instant_ms
         if not isinstance(old.input, hs.ViewTickInput):
             assert old == new
@@ -533,3 +540,167 @@ def test_las_reglas_entre_campos_de_la_especificacion(change: Any, expected: str
         assert "grammar/timeframes" in gr.spec_rule_errors(spec)
         return
     assert expected in gr.spec_rule_errors(spec)
+
+
+# ---------------------------------------------------------------------------------------------
+# La serie desde la caché y los grupos en archivos (PR 4d1 de ADR-0023 §14)
+
+
+def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spec: dict[str, Any],
+    result: se.SearchResult,
+) -> None:
+    cached = ds.cached_series(SeriesCache(tmp_path / "cache"), "R_100", DAYS, seed=1, pattern=True)
+    work_dir = tmp_path / "grupos"
+    for processes in (1, 4):
+        again = se.run_search(
+            spec,
+            {"market": cached},
+            responsible=RESPONSIBLE,
+            processes=processes,
+            work_dir=work_dir,
+        )
+        assert again == result
+        # La carpeta de la búsqueda se borra al terminar.
+        assert list(work_dir.iterdir()) == []
+    # Sin espacio para los grupos, se borran después de cada lote y se vuelven a armar.
+    built: list[str] = []
+    original = se._build_group
+
+    def counted(*args: Any) -> se._Group:
+        built.append(args[0])
+        return original(*args)
+
+    monkeypatch.setattr(se, "_build_group", counted)
+    squeezed = se.run_search(
+        spec, {"market": cached}, responsible=RESPONSIBLE, work_dir=work_dir, work_bytes=0
+    )
+    assert squeezed == result
+    assert len(built) > len(set(built))
+
+
+def test_un_grupo_en_archivos_se_abre_de_solo_lectura_sin_sus_eventos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: dict[str, Any], patterned: se.SeriesData
+) -> None:
+    opened: list[se._Group] = []
+    original = se._open_group
+
+    def kept(*args: Any) -> se._Group:
+        group = original(*args)
+        opened.append(group)
+        return group
+
+    monkeypatch.setattr(se, "_open_group", kept)
+    se.run_search(
+        {**spec, "methods": {**spec["methods"], "random": {"candidates": 3}}},
+        {"market": patterned},
+        responsible=RESPONSIBLE,
+        work_dir=tmp_path,
+    )
+    assert opened
+    for group in opened:
+        compiled = group.compiled
+        assert compiled is not None and compiled.events is None
+        for values in (
+            compiled.integers,
+            compiled.numbers,
+            compiled.exact,
+            compiled.data,
+            compiled.block,
+            group.points.close,
+            group.points.instant_ms,
+        ):
+            assert not values.flags.writeable
+            assert isinstance(values.base, np.memmap) or values.size == 0
+
+
+def _peak_bytes(days: int, folder: Path | None, cache: Path) -> int:
+    data = ds.cached_series(SeriesCache(cache), "R_100", days, seed=1, pattern=True, rows=1000)
+    spec = ds.spec(
+        days=days, train_days=days - 1, random=3, generations=0, structures=0, finalists=1
+    )
+    tracemalloc.start()
+    try:
+        se.run_search(spec, {"market": data}, responsible=RESPONSIBLE, work_dir=folder)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_la_memoria_de_la_busqueda_no_crece_con_la_serie(tmp_path: Path) -> None:
+    # Con los grupos en archivos, el pico de memoria de Python y de NumPy casi no depende de los
+    # días: medido, menos de 1 MiB más con 7 días que con 3, de un tick cada 30 s. En memoria crece
+    # con los eventos y los arrays de cada grupo: unos 12 MiB más. Con 1,5 MiB de margen para los
+    # 11 520 ticks de más, la prueba ve cualquier cosa que guarde más de unos 140 bytes por tick.
+    # La primera búsqueda compila antes el bucle, que también pide memoria.
+    _peak_bytes(3, tmp_path / "w", tmp_path / "cw")
+    files = [_peak_bytes(days, tmp_path / f"g{days}", tmp_path / f"f{days}") for days in (3, 7)]
+    memory = [_peak_bytes(days, None, tmp_path / f"m{days}") for days in (3, 7)]
+    assert memory[1] - memory[0] > 8 * 2**20
+    assert abs(files[1] - files[0]) < 3 * 2**19
+
+
+def test_lo_que_el_bucle_no_cubre_lo_decide_la_referencia_sin_guardar_los_eventos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patterned: se.SeriesData
+) -> None:
+    small = ds.spec(
+        days=DAYS, train_days=TRAIN_DAYS, random=6, generations=0, structures=0, finalists=2
+    )
+    expected = se.run_search(small, {"market": patterned}, responsible=RESPONSIBLE)
+    monkeypatch.setattr(loop, "run_candidate", lambda *_args: None)
+    again = se.run_search(small, {"market": patterned}, responsible=RESPONSIBLE, work_dir=tmp_path)
+    assert again == expected
+
+
+def test_el_precio_de_la_serie_barajada_se_escribe_como_un_decimal_canonico() -> None:
+    rng = np.random.default_rng(11)
+    for _ in range(3000):
+        scale = int(rng.integers(0, 9))
+        units = int(rng.integers(1, 10 ** int(rng.integers(1, 15))))
+        assert se._price(units, scale) == gr._decimal_text(Fraction(units, 10**scale))
+    for units in (0, -5):
+        with pytest.raises(ValueError, match="no es positivo"):
+            se._price(units, 2)
+
+
+def test_los_indicadores_de_un_grupo_caben_en_su_tope(monkeypatch: pytest.MonkeyPatch) -> None:
+    count = 1000
+    prices = np.linspace(100.0, 101.0, count)
+    points = IndicatorSeries(
+        close=prices, high=prices, low=prices, instant_ms=np.arange(count, dtype=np.int64)
+    )
+    group = se._Group(compiled=None, points=points, days=frozenset(), indicators=OrderedDict())
+    # Cada indicador ocupa 9 bytes por punto: caben dos en el tope.
+    monkeypatch.setattr(se, "INDICATOR_BYTES", 2 * 9 * count)
+    for n in (2, 3, 4):
+        values = se._indicator(group, {"indicator": "sma", "n": n})
+        assert values.values.size == count
+    assert list(group.indicators) == ["sma(3)", "sma(4)"]
+    assert group.indicator_bytes == 2 * 9 * count
+    # Uno más grande que el tope se calcula sin guardarlo.
+    monkeypatch.setattr(se, "INDICATOR_BYTES", 9 * count - 1)
+    se._indicator(group, {"indicator": "sma", "n": 5})
+    assert list(group.indicators) == ["sma(3)", "sma(4)"]
+
+
+def test_la_carpeta_de_la_busqueda_se_vacia_al_empezar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patterned: se.SeriesData
+) -> None:
+    """Lo que dejó una búsqueda cortada, quizá de otra versión del código, no se reutiliza."""
+    small = ds.spec(days=DAYS, train_days=TRAIN_DAYS, random=3, generations=0, structures=0)
+    stale = tmp_path / hashlib.sha256(canonical_json(small)).hexdigest()
+    stale.mkdir()
+    (stale / "sobra").write_text("de otra búsqueda", encoding="utf-8")
+    seen: list[bool] = []
+    original = se._stored_group
+
+    def checked(work_dir: Path, *args: Any) -> se._Group:
+        seen.append((work_dir / "sobra").exists())
+        return original(work_dir, *args)
+
+    monkeypatch.setattr(se, "_stored_group", checked)
+    se.run_search(small, {"market": patterned}, responsible=RESPONSIBLE, work_dir=tmp_path)
+    assert seen and not any(seen)
+    assert not stale.exists()

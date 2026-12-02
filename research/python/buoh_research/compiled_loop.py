@@ -26,10 +26,12 @@ No calcula el próximo plazo (`next_deadline`): lo usa el anfitrión para pasar 
 solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
 """
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from pathlib import Path
+from typing import Any, BinaryIO, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -436,16 +438,17 @@ def _group_policy(
     days: int,
     max_age: int,
     candles: bool,
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    data: NDArray[np.int64],
+    block: NDArray[np.int64],
+) -> None:
     """La causa de datos degradados (0, o 1 a 5 en el orden de `DATA_STOP_CAUSES`) y el bloqueo
-    (0, 1 fuera del horario y 2 con el horario desconocido) después de cada evento.
+    (0, 1 fuera del horario y 2 con el horario desconocido) después de cada evento, en `data` y
+    `block`, que llegan en 0.
 
     La referencia los calcula con el último dato usado, la salud y los horarios del día y del
     anterior, que los guarda siempre, así que son los mismos para todas las candidatas.
     """
     count = events.shape[0]
-    data = np.zeros(count, dtype=np.int64)
-    block = np.zeros(count, dtype=np.int64)
     schedules = np.full(days, -1, dtype=np.int64)
     last_time = -1
     health = 0
@@ -496,7 +499,6 @@ def _group_policy(
                 cause = 5 if stale else 0
         data[index] = cause
         block[index] = blocked
-    return data, block
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1776,9 +1778,12 @@ def _run(
 class CompiledSeries:
     """Los eventos de una ventana en arrays, con su política de datos, para las candidatas que
     comparten `market`, `data_policy`, `group_contract(contract)`, la apuesta y los supuestos de
-    ejecución."""
+    ejecución. Los arrays son de solo lectura: en memoria o abiertos de sus archivos
+    (`SeriesBuilder`)."""
 
-    events: Sequence[ev.EvaluatorEvent]
+    # Los eventos, para dar las decisiones como la referencia (`decode`); `None` en una serie
+    # armada sin guardarlos, que solo da las filas de `run_candidate`.
+    events: Sequence[ev.EvaluatorEvent] | None
     market: Mapping[str, Any]
     data_policy: Mapping[str, Any]
     contract: Mapping[str, Any]
@@ -1794,6 +1799,12 @@ class CompiledSeries:
     points: int
     data: NDArray[np.int64]
     block: NDArray[np.int64]
+    # Los precios de cada dato en punto fijo, partidos en su parte entera y sus 18 decimales
+    # (`_X_*`), para las respuestas exactas sin los eventos; una fracción de −1 es un precio que
+    # `parse_fixed` no lee o que no cabe.
+    exact: NDArray[np.int64]
+    # El importe de cada cotización, por el índice de su evento.
+    quote_amounts: Mapping[int, str]
 
 
 _KINDS: Final[Mapping[type, int]] = {
@@ -1831,6 +1842,20 @@ _INTEGRITY: Final = frozenset({"integrity_incident", "log_not_derivable"})
 _FAILURES: Final = frozenset({"log_not_derivable", "schema_incompatible"})
 # La parte entera de un importe partido cabe holgada en int64.
 _WHOLE_LIMIT: Final = 2**62
+# Las filas de cada bloque del codificador: lo que guarda en memoria mientras arma una serie.
+_BLOCK_ROWS: Final = 65_536
+# Las columnas de los precios exactos (`CompiledSeries.exact`): la parte entera y los decimales de
+# cada uno, el de un tick o los de una vela de Deriv.
+_X_PRICE: Final = 0
+_X_OPEN: Final = 0
+_X_HIGH: Final = 2
+_X_LOW: Final = 4
+_X_CLOSE: Final = 6
+_X_TICK_COLUMNS: Final = 2
+_X_CANDLE_COLUMNS: Final = 8
+# Los archivos de una serie en su directorio (`SeriesBuilder`).
+_ARRAY_FILES: Final = ("integers.bin", "numbers.bin", "exact.bin", "data.bin", "block.bin")
+_LAYOUT_FILE: Final = "serie.json"
 
 
 def _time_ok(value: object) -> bool:
@@ -2000,61 +2025,100 @@ def _profile_ok(market: Mapping[str, Any], profile: ev.DataProfile) -> int:
     return 1 if declared or profile.equivalent else 0
 
 
+def _split_fixed(text: str) -> tuple[int, int]:
+    """Un precio en punto fijo, partido en su parte entera y sus 18 decimales, o `(0, −1)` si
+    `parse_fixed` no lo lee o su parte entera no cabe holgada en int64."""
+    try:
+        value = parse_fixed(text)
+    except ValueError:
+        return 0, -1
+    whole, fraction = divmod(value, _ONE)
+    if abs(whole) >= _WHOLE_LIMIT:
+        return 0, -1
+    return whole, fraction
+
+
 class _Encoder:
-    """Pasa los eventos a arrays y los comprueba como el paso de cada evento de la referencia, en el
-    mismo orden: uno que rechazaría deja la serie sin compilar. Lo que solo rechaza al entrar o
-    con la posición, como una entrada sin cotización o un precio de 0, lo ve `run_candidate`."""
+    """Pasa los eventos a arrays, de uno en uno y por bloques, y los comprueba como el paso de cada
+    evento de la referencia, en el mismo orden: uno que rechazaría deja la serie sin compilar. Lo
+    que solo rechaza al entrar o con la posición, como una entrada sin cotización o un precio de 0,
+    lo ve `run_candidate`."""
 
     def __init__(
         self,
         definition: Mapping[str, Any],
         execution: ev.EvaluatorExecution,
-        events: Sequence[ev.EvaluatorEvent],
+        sink: _Sink,
     ) -> None:
         self.definition = definition
         self.execution = execution
         self.market: Mapping[str, Any] = definition["market"]
         self.candles = self.market["data"] == "deriv_candles"
         self.interval = ev._TIMEFRAME_MS[self.market["timeframe"]]
-        self.integers = np.zeros((len(events), _E_COLUMNS), dtype=np.int64)
-        self.integers[:, E_SRC] = -1
-        self.integers[:, E_HEALTH_FAILURE] = -1
-        self.numbers = np.zeros((len(events), _F_COLUMNS), dtype=np.float64)
+        self.width = _X_CANDLE_COLUMNS if self.candles else _X_TICK_COLUMNS
+        self.sink = sink
+        self.count = 0
         self.starts: list[int] = []
         self.ends: list[int] = []
-        self.days: list[int] = []
+        self.first_day: int | None = None
+        self.last_day: int | None = None
+        self.quote_amounts: dict[int, str] = {}
         self.last_data: int | None = None
+        self.last_instant = -1
         self.window = _W_BEFORE
         self.points = 0
+        self._block()
 
-    def encode(self, events: Sequence[ev.EvaluatorEvent]) -> bool:
-        last_instant = -1
-        for index, event in enumerate(events):
-            instant = event.instant_ms
-            if (
-                not _time_ok(instant)
-                or instant < last_instant
-                or instant // _DAY_MS > _MAX_INSTANT_DAY
-            ):
-                return False
-            last_instant = instant
-            kind = _KINDS.get(type(event))
-            # La referencia filtra por `kind` y decide por la clase: tienen que coincidir.
-            if kind is None or event.kind != _KIND_NAMES[kind] or not _typed(event):
-                return False
-            row = self.integers[index]
-            row[E_KIND] = kind
-            row[E_INSTANT] = instant
-            self.days.append(instant // _DAY_MS)
-            if self.window == _W_CLOSED:
-                continue
-            if self.candles and event.kind not in ev._CANDLE_EVENTS:
-                return False
-            if not self.candles and kind == K_DERIV:
-                return False
-            if not self._event(index, event):
-                return False
-        return True
+    def _block(self) -> None:
+        self.integers = np.zeros((_BLOCK_ROWS, _E_COLUMNS), dtype=np.int64)
+        self.integers[:, E_SRC] = -1
+        self.integers[:, E_HEALTH_FAILURE] = -1
+        self.numbers = np.zeros((_BLOCK_ROWS, _F_COLUMNS), dtype=np.float64)
+        self.exact = np.zeros((_BLOCK_ROWS, self.width), dtype=np.int64)
+        self.row = 0
+
+    def flush(self) -> None:
+        if self.row:
+            rows = self.row
+            self.sink.write(self.integers[:rows], self.numbers[:rows], self.exact[:rows])
+            self._block()
+
+    def _day(self, day: int) -> None:
+        if self.first_day is None or day < self.first_day:
+            self.first_day = day
+        if self.last_day is None or day > self.last_day:
+            self.last_day = day
+
+    def add(self, event: ev.EvaluatorEvent) -> bool:
+        """Pasa un evento; `False` si la referencia lo rechazaría en su paso."""
+        if self.row == _BLOCK_ROWS:
+            self.flush()
+        index = self.row
+        instant = event.instant_ms
+        if (
+            not _time_ok(instant)
+            or instant < self.last_instant
+            or instant // _DAY_MS > _MAX_INSTANT_DAY
+        ):
+            return False
+        self.last_instant = instant
+        kind = _KINDS.get(type(event))
+        # La referencia filtra por `kind` y decide por la clase: tienen que coincidir.
+        if kind is None or event.kind != _KIND_NAMES[kind] or not _typed(event):
+            return False
+        row = self.integers[index]
+        row[E_KIND] = kind
+        row[E_INSTANT] = instant
+        self._day(instant // _DAY_MS)
+        self.row += 1
+        self.count += 1
+        if self.window == _W_CLOSED:
+            return True
+        if self.candles and event.kind not in ev._CANDLE_EVENTS:
+            return False
+        if not self.candles and kind == K_DERIV:
+            return False
+        return self._event(index, event)
 
     def _event(self, index: int, event: ev.EvaluatorEvent) -> bool:
         row = self.integers[index]
@@ -2147,6 +2211,7 @@ class _Encoder:
         row[E_PROFILE_OK] = _profile_ok(self.market, event.profile)
         row[E_PRICE_OK] = 1 if _price_ok(tick.price) else 0
         self.numbers[index, F_PRICE] = price
+        self.exact[index, _X_PRICE : _X_PRICE + 2] = _split_fixed(tick.price)
         self.last_data = source
         return True
 
@@ -2187,6 +2252,14 @@ class _Encoder:
             numbers[F_HIGH] = float(candle.high)
             numbers[F_LOW] = float(candle.low)
             numbers[F_CLOSE] = float(candle.close)
+            exact = self.exact[index]
+            for column, value in (
+                (_X_OPEN, candle.open),
+                (_X_HIGH, candle.high),
+                (_X_LOW, candle.low),
+                (_X_CLOSE, candle.close),
+            ):
+                exact[column : column + 2] = _split_fixed(value)
             self.last_data = candle.end_ms
         elif closed is None or self.last_data is None or self.last_data <= closed.start_ms:
             return False
@@ -2214,7 +2287,7 @@ class _Encoder:
         row[E_SCHEDULE_DAY] = day
         row[E_SCHEDULE_FROM] = first
         row[E_SCHEDULE_COUNT] = len(self.starts) - first
-        self.days.append(day)
+        self._day(day)
         return True
 
     def _quote(self, index: int, event: ev.QuoteEvent) -> bool:
@@ -2238,7 +2311,238 @@ class _Encoder:
         if ok:
             row[E_APPLIED_OK] = 1
             self.numbers[index, F_APPLIED] = float(applied)
+        # El índice de la cotización en la serie: es el evento que se acaba de contar.
+        self.quote_amounts[self.count - 1] = amount
         return True
+
+
+class _Sink:
+    """Dónde quedan los arrays de una serie: en memoria o, con `directory`, en sus archivos, que
+    después se abren de solo lectura sin copiarlos (`numpy.memmap`)."""
+
+    def __init__(self, directory: Path | None) -> None:
+        self.directory = directory
+        self.blocks: list[tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]] = []
+        self.files: list[BinaryIO] = []
+        if directory is not None:
+            self.files = [(directory / name).open("wb") for name in _ARRAY_FILES[:3]]
+
+    def write(
+        self, integers: NDArray[np.int64], numbers: NDArray[np.float64], exact: NDArray[np.int64]
+    ) -> None:
+        if not self.files:
+            self.blocks.append((integers.copy(), numbers.copy(), exact.copy()))
+            return
+        for file, values in zip(self.files, (integers, numbers, exact), strict=True):
+            file.write(np.ascontiguousarray(values).tobytes())
+
+    def close(self) -> None:
+        for file in self.files:
+            file.close()
+
+    def arrays(
+        self, count: int, width: int
+    ) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]:
+        self.close()
+        shapes = ((_E_COLUMNS, np.int64), (_F_COLUMNS, np.float64), (width, np.int64))
+        if self.directory is None:
+            arrays = [
+                np.concatenate([block[position] for block in self.blocks])
+                if self.blocks
+                else np.zeros((0, columns), dtype=dtype)
+                for position, (columns, dtype) in enumerate(shapes)
+            ]
+            self.blocks = []
+            for array in arrays:
+                array.flags.writeable = False
+            return arrays[0], arrays[1], arrays[2]
+        integers, numbers, exact = (
+            _open_array(self.directory / name, dtype, (count, columns))
+            for name, (columns, dtype) in zip(_ARRAY_FILES[:3], shapes, strict=True)
+        )
+        return integers, numbers, exact
+
+    def outputs(self, count: int) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """Los arrays de la política de datos, en 0, para que `_group_policy` los llene."""
+        if self.directory is None or count == 0:
+            return np.zeros(count, dtype=np.int64), np.zeros(count, dtype=np.int64)
+        outputs = []
+        for name in _ARRAY_FILES[3:]:
+            values = np.memmap(self.directory / name, dtype=np.int64, mode="w+", shape=(count,))
+            outputs.append(values)
+        return outputs[0], outputs[1]
+
+    def finish_outputs(
+        self, data: NDArray[np.int64], block: NDArray[np.int64]
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        if self.directory is None or data.size == 0:
+            data.flags.writeable = False
+            block.flags.writeable = False
+            return data, block
+        for values in (data, block):
+            assert isinstance(values, np.memmap)
+            values.flush()
+        count = data.shape[0]
+        return (
+            _open_array(self.directory / _ARRAY_FILES[3], np.int64, (count,)),
+            _open_array(self.directory / _ARRAY_FILES[4], np.int64, (count,)),
+        )
+
+
+def _open_array(path: Path, dtype: type, shape: tuple[int, ...]) -> NDArray[Any]:
+    """Un array de su archivo, de solo lectura y sin copiarlo; vacío, sin abrir nada."""
+    if 0 in shape:
+        values: NDArray[Any] = np.zeros(shape, dtype=dtype)
+        values.flags.writeable = False
+        return values
+    # `asarray` deja un `ndarray` sobre el mismo mapa: Numba lo compila como cualquier array de
+    # solo lectura.
+    return np.asarray(np.memmap(path, dtype=dtype, mode="r", shape=shape))
+
+
+class SeriesBuilder:
+    """La serie de una ventana para el grupo de `definition`, de evento en evento, sin guardar los
+    eventos (PR 4d1 de ADR-0023 §14): `add` recibe cada uno en su orden y `finish` da lo mismo que
+    `compile_series` con todos, salvo los eventos, que no guarda.
+
+    Con `directory`, un directorio vacío, sus arrays quedan en archivos y la serie los abre de solo
+    lectura (`open_series` los vuelve a abrir desde otro proceso); sin él, quedan en memoria.
+    """
+
+    def __init__(
+        self,
+        definition: Mapping[str, Any],
+        execution: ev.EvaluatorExecution,
+        directory: Path | None = None,
+    ) -> None:
+        ev._check_definition(definition)
+        ev._check_execution(execution)
+        self.definition = definition
+        self.execution = execution
+        self.directory = directory
+        self.sink = _Sink(directory)
+        self.encoder = _Encoder(definition, execution, self.sink)
+        self.ok = True
+
+    def add(self, event: ev.EvaluatorEvent) -> None:
+        if not self.ok:
+            return
+        try:
+            self.ok = self.encoder.add(event)
+        except AttributeError, KeyError, TypeError, ValueError:
+            # Un evento que no es de su tipo: la referencia da su error, en su orden.
+            self.ok = False
+
+    def finish(self, events: Sequence[ev.EvaluatorEvent] | None = None) -> CompiledSeries | None:
+        """La serie, o `None` si alguno de sus eventos no se compila. `events`, si se dan, son los
+        mismos que recibió `add`, para `decode`."""
+        encoder = self.encoder
+        if not self.ok:
+            self.sink.close()
+            return None
+        encoder.flush()
+        count = encoder.count
+        integers, numbers, exact = self.sink.arrays(count, encoder.width)
+        if encoder.first_day is None or encoder.last_day is None:
+            day_from, days = 0, 1
+        else:
+            day_from = encoder.first_day - 2
+            days = encoder.last_day - day_from + 3
+        starts = np.array(encoder.starts, dtype=np.int64)
+        ends = np.array(encoder.ends, dtype=np.int64)
+        starts.flags.writeable = False
+        ends.flags.writeable = False
+        max_age = int(self.definition["data_policy"]["max_data_age_ms"]) + encoder.interval
+        data, block = self.sink.outputs(count)
+        _group_policy(integers, starts, ends, day_from, days, max_age, encoder.candles, data, block)
+        data, block = self.sink.finish_outputs(data, block)
+        if self.directory is not None:
+            layout = {
+                "count": count,
+                "day_from": day_from,
+                "days": days,
+                "ends": encoder.ends,
+                "points": encoder.points,
+                "quote_amounts": sorted(encoder.quote_amounts.items()),
+                "starts": encoder.starts,
+                "width": encoder.width,
+            }
+            (self.directory / _LAYOUT_FILE).write_text(json.dumps(layout), encoding="utf-8")
+        return _series(
+            self.definition,
+            self.execution,
+            events=None if events is None else tuple(events),
+            arrays=(integers, numbers, exact, starts, ends, data, block),
+            day_from=day_from,
+            days=days,
+            points=encoder.points,
+            quote_amounts=dict(encoder.quote_amounts),
+        )
+
+
+def _series(
+    definition: Mapping[str, Any],
+    execution: ev.EvaluatorExecution,
+    *,
+    events: Sequence[ev.EvaluatorEvent] | None,
+    arrays: tuple[NDArray[Any], ...],
+    day_from: int,
+    days: int,
+    points: int,
+    quote_amounts: Mapping[int, str],
+) -> CompiledSeries:
+    integers, numbers, exact, starts, ends, data, block = arrays
+    return CompiledSeries(
+        events=events,
+        market=definition["market"],
+        data_policy=definition["data_policy"],
+        contract=definition["contract"],
+        stake=definition["position"]["stake"],
+        execution=execution,
+        integers=integers,
+        numbers=numbers,
+        starts=starts,
+        ends=ends,
+        day_from=day_from,
+        days=days,
+        points=points,
+        data=data,
+        block=block,
+        exact=exact,
+        quote_amounts=quote_amounts,
+    )
+
+
+def open_series(
+    directory: Path, definition: Mapping[str, Any], execution: ev.EvaluatorExecution
+) -> CompiledSeries:
+    """La serie que dejó `SeriesBuilder` en `directory`, para una candidata de su grupo, con sus
+    arrays de solo lectura y sin copiarlos."""
+    layout = json.loads((directory / _LAYOUT_FILE).read_text(encoding="utf-8"))
+    count, width = int(layout["count"]), int(layout["width"])
+    starts = np.array(layout["starts"], dtype=np.int64)
+    ends = np.array(layout["ends"], dtype=np.int64)
+    starts.flags.writeable = False
+    ends.flags.writeable = False
+    arrays = (
+        _open_array(directory / _ARRAY_FILES[0], np.int64, (count, _E_COLUMNS)),
+        _open_array(directory / _ARRAY_FILES[1], np.float64, (count, _F_COLUMNS)),
+        _open_array(directory / _ARRAY_FILES[2], np.int64, (count, width)),
+        starts,
+        ends,
+        _open_array(directory / _ARRAY_FILES[3], np.int64, (count,)),
+        _open_array(directory / _ARRAY_FILES[4], np.int64, (count,)),
+    )
+    return _series(
+        definition,
+        execution,
+        events=None,
+        arrays=arrays,
+        day_from=int(layout["day_from"]),
+        days=int(layout["days"]),
+        points=int(layout["points"]),
+        quote_amounts={int(index): str(amount) for index, amount in layout["quote_amounts"]},
+    )
 
 
 def compile_series(
@@ -2254,40 +2558,13 @@ def compile_series(
     # Los eventos son una lista o una tupla, como los da el anfitrión: se recorren más de una vez.
     if type(events) not in (list, tuple):
         return None
-    encoder = _Encoder(definition, execution, events)
-    try:
-        encoded = encoder.encode(events)
-    except AttributeError, KeyError, TypeError, ValueError:
-        # Un evento que no es de su tipo: la referencia da su error, en su orden.
-        return None
-    if not encoded:
-        return None
-    day_from = (min(encoder.days) - 2) if encoder.days else 0
-    days = (max(encoder.days) - day_from + 3) if encoder.days else 1
-    starts = np.array(encoder.starts, dtype=np.int64)
-    ends = np.array(encoder.ends, dtype=np.int64)
-    max_age = int(definition["data_policy"]["max_data_age_ms"]) + encoder.interval
-    data, block = _group_policy(
-        encoder.integers, starts, ends, day_from, days, max_age, encoder.candles
-    )
-    return CompiledSeries(
-        # Una copia: las filas de `run_candidate` nombran los eventos por su índice.
-        events=tuple(events),
-        market=definition["market"],
-        data_policy=definition["data_policy"],
-        contract=definition["contract"],
-        stake=definition["position"]["stake"],
-        execution=execution,
-        integers=encoder.integers,
-        numbers=encoder.numbers,
-        starts=starts,
-        ends=ends,
-        day_from=day_from,
-        days=days,
-        points=encoder.points,
-        data=data,
-        block=block,
-    )
+    builder = SeriesBuilder(definition, execution)
+    for event in events:
+        builder.add(event)
+        if not builder.ok:
+            return None
+    # Una copia: las filas de `run_candidate` nombran los eventos por su índice.
+    return builder.finish(events)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2495,11 +2772,33 @@ def _initial_state() -> NDArray[np.int64]:
     return state
 
 
-def _fixed_price(event: ev.EvaluatorEvent, field: int) -> int:
-    text = _price(event, field)
-    if text is None:
+def _event_index(series: CompiledSeries, index: int) -> int:
+    """El índice de un evento, con los negativos desde el final, como en una tupla."""
+    count = series.integers.shape[0]
+    if not -count <= index < count:
+        raise IndexError("El evento no es de la serie.")
+    return index + count if index < 0 else index
+
+
+def _exact_value(series: CompiledSeries, index: int, column: int) -> int:
+    whole, fraction = (int(value) for value in series.exact[index, column : column + 2])
+    if fraction < 0:
+        raise ValueError("El precio no se lee en punto fijo.")
+    return whole * _ONE + fraction
+
+
+def _fixed_price(series: CompiledSeries, index: int, field: int) -> int:
+    """El precio de `_price` del evento `index`, en punto fijo, desde `series.exact`: lo que daría
+    `parse_fixed` con el texto del evento."""
+    index = _event_index(series, index)
+    if field == _FIELD_NONE:
         raise ValueError("El precio es el de un tick o una vela de 1 minuto.")
-    return parse_fixed(text)
+    kind = int(series.integers[index, E_KIND])
+    if kind == K_TICK:
+        return _exact_value(series, index, _X_PRICE)
+    if kind == K_DERIV and series.integers[index, E_HAS_MINUTE] == 1:
+        return _exact_value(series, index, _X_OPEN if field == _FIELD_OPEN else _X_CLOSE)
+    raise ValueError("El precio es el de un tick o una vela de 1 minuto.")
 
 
 def _exact_answer(
@@ -2507,23 +2806,23 @@ def _exact_answer(
 ) -> tuple[int, int, int] | None:
     """La respuesta en punto fijo que pide `_run`, con los gemelos exactos de
     `buoh_research.position_kernels`, como la posición de la referencia; `None` si fallan, y
-    entonces decide la referencia, que da su error."""
+    entonces decide la referencia, que da su error. Lee los precios y la cotización de los arrays
+    de la serie (`CompiledSeries.exact` y `quote_amounts`), no de sus eventos, que una serie armada
+    por `SeriesBuilder` no guarda."""
     request = [int(value) for value in state[_S_REQUEST : _S_REQUEST + 8]]
-    events = series.events
-    quote = events[request[R_QUOTE]]
-    if not isinstance(quote, ev.QuoteEvent):
+    quote_index = _event_index(series, request[R_QUOTE])
+    if series.integers[quote_index, E_KIND] != K_QUOTE:
         raise ValueError("La posición abre con una cotización.")
+    amount = series.quote_amounts[quote_index]
     contract: Mapping[str, Any] = definition["contract"]
     kind = contract["contract_type"]
     try:
-        applied = parse_fixed(
-            ev._applied_cost(definition, quote.quote.amount, series.execution.cost_scale)
-        )
+        applied = parse_fixed(ev._applied_cost(definition, amount, series.execution.cost_scale))
         stake = parse_fixed(definition["position"]["stake"])
-        entry = _fixed_price(events[request[R_ENTRY]], request[R_ENTRY_FIELD])
+        entry = _fixed_price(series, request[R_ENTRY], request[R_ENTRY_FIELD])
         kernel = request[R_KERNEL]
         if kernel == KERNEL_CALL_PUT:
-            exit_ = _fixed_price(events[request[R_PRICE]], request[R_PRICE_FIELD])
+            exit_ = _fixed_price(series, request[R_PRICE], request[R_PRICE_FIELD])
             won, cents = kernels.exact_callput_settle(kind == "CALL", stake, applied, entry, exit_)
             return won, cents, 0
         up = kind == "MULTUP"
@@ -2532,7 +2831,7 @@ def _exact_answer(
         take_profit = (
             None if contract["take_profit"] is None else parse_fixed(contract["take_profit"])
         )
-        price_event = events[request[R_PRICE]]
+        price_index = request[R_PRICE]
         if kernel == KERNEL_TICK:
             code, cents = kernels.exact_tick_multiplier_step(
                 up,
@@ -2542,17 +2841,20 @@ def _exact_answer(
                 stop_loss,
                 take_profit,
                 entry,
-                _fixed_price(price_event, _FIELD_PRICE),
+                _fixed_price(series, price_index, _FIELD_PRICE),
                 request[R_FLAG],
             )
             return code, cents, 0
         if kernel == KERNEL_CENTS:
-            price = _fixed_price(price_event, request[R_PRICE_FIELD])
+            price = _fixed_price(series, price_index, request[R_PRICE_FIELD])
             cents = kernels.exact_multiplier_cents(up, stake, multiplier, applied, entry, price)
             return kernels.OPEN, cents, 0
-        if not isinstance(price_event, ev.DerivCandleEvent) or price_event.candle is None:
+        price_index = _event_index(series, price_index)
+        if (
+            series.integers[price_index, E_KIND] != K_DERIV
+            or series.integers[price_index, E_HAS_MINUTE] != 1
+        ):
             raise ValueError("La vela es de 1 minuto.")
-        candle = price_event.candle
         code, cents, at_open = kernels.exact_candle_multiplier_step(
             up,
             stake,
@@ -2561,9 +2863,9 @@ def _exact_answer(
             stop_loss,
             take_profit,
             entry,
-            parse_fixed(candle.open),
-            parse_fixed(candle.high),
-            parse_fixed(candle.low),
+            _exact_value(series, price_index, _X_OPEN),
+            _exact_value(series, price_index, _X_HIGH),
+            _exact_value(series, price_index, _X_LOW),
             request[R_FLAG] == 1,
         )
         return code, cents, 1 if at_open else 0
@@ -2593,13 +2895,19 @@ def _price(event: ev.EvaluatorEvent, field: int) -> str | None:
     raise ValueError("El precio es el de un tick o una vela de 1 minuto.")
 
 
+def _events(series: CompiledSeries) -> Sequence[ev.EvaluatorEvent]:
+    if series.events is None:
+        raise ValueError("La serie no guarda sus eventos: solo da las filas de run_candidate.")
+    return series.events
+
+
 def _profile(series: CompiledSeries, index: int) -> ev.EvaluatorProfile:
     if index < 0:
         return ev.EvaluatorProfile(
             id=series.market["quality_profile_id"],
             sha256=series.market["quality_profile_sha256"],
         )
-    event = series.events[index]
+    event = _events(series)[index]
     if not isinstance(event, ev.TickEvent | ev.DerivCandleEvent):
         raise ValueError("El perfil es el de un dato.")
     return ev.EvaluatorProfile(id=event.profile.id, sha256=event.profile.sha256)
@@ -2608,7 +2916,7 @@ def _profile(series: CompiledSeries, index: int) -> ev.EvaluatorProfile:
 def _position(
     series: CompiledSeries, definition: Mapping[str, Any], row: NDArray[np.int64]
 ) -> ev.EvaluatorPosition:
-    events = series.events
+    events = _events(series)
     entry = events[int(row[O_P_ENTRY])]
     entry_price = _price(entry, _FIELD_PRICE if isinstance(entry, ev.TickEvent) else _FIELD_OPEN)
     quote_event = events[int(row[O_P_QUOTE])]
@@ -2645,7 +2953,8 @@ def decode(
     series: CompiledSeries, definition: Mapping[str, Any], rows: NDArray[np.int64]
 ) -> tuple[tuple[ev.EvaluatorDecision, ...], ...]:
     """Las decisiones de cada evento, como `EvaluatorStep.decisions` de la referencia."""
-    by_event: list[list[ev.EvaluatorDecision]] = [[] for _ in series.events]
+    events = _events(series)
+    by_event: list[list[ev.EvaluatorDecision]] = [[] for _ in events]
     for row in rows:
         kind = int(row[O_KIND])
         place = int(row[O_PLACE])
@@ -2672,7 +2981,7 @@ def decode(
                 decision=DECISIONS[kind],
                 cause=CAUSES[int(row[O_CAUSE])],
                 instant_ms=int(row[O_INSTANT]),
-                place=None if place < 0 else _place(series.events[place]),
+                place=None if place < 0 else _place(events[place]),
                 profile=_profile(series, int(row[O_PROFILE])),
                 **fields,
             )

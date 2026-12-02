@@ -4,14 +4,23 @@ No son datos de Deriv: un paseo al azar con su semilla, sin red ni reloj, con lo
 necesita de los lotes (el horario de cada día, la oferta y las cotizaciones). Con `pattern`, el
 precio sube de 08:00 a 16:00 UTC y baja el resto del día lo mismo, así que el día no tiene
 tendencia y el patrón solo está en el orden: barajar sus diferencias lo destruye.
+
+La misma serie se puede dar en memoria (`series`) o como la vista de un dataset en la caché del
+motor (`cached_series`, PR 4d1 de ADR-0023 §14), escrita de parte en parte como la escribe
+`apps/backtest`, sin tener la serie entera en memoria.
 """
 
+import gzip
+import hashlib
+from collections.abc import Iterable, Iterator
 from typing import Any, Final
 
 import numpy as np
 
 from buoh_research import evaluator as ev
 from buoh_research import host as hs
+from buoh_research.cache import CachedSeries, DatasetView, SeriesCache, ViewPartRef
+from buoh_research.contracts import canonical_json
 from buoh_research.search import SeriesData
 
 DAY: Final = 86_400_000
@@ -32,23 +41,14 @@ def _decimal(units: int) -> str:
     return f"{whole}.{fraction:02d}".rstrip("0").rstrip(".")
 
 
-def series(
-    symbol: str,
-    days: int,
-    *,
-    seed: int,
-    step_ms: int = 30_000,
-    pattern: bool = False,
-    profile_id: str | None = None,
-) -> SeriesData:
-    """`days` días desde `START` de ticks de `symbol`, uno cada `step_ms`."""
-    profile_id = profile_id or f"sintetico-{symbol.lower()}"
-    profile = ev.EvaluatorProfile(id=profile_id, sha256=PROFILE_SHA)
-    rng = np.random.default_rng(seed)
+def observation(index: int) -> str:
+    """Un `observation_id` con la forma de un UUIDv7, por su número."""
+    return f"00000000-0000-7000-8000-{index:012x}"
+
+
+def _records(symbol: str, days: int) -> list[hs.HostInput]:
+    """Los registros de los lotes de cada día: su horario, su oferta y sus cotizaciones."""
     records: list[hs.HostInput] = []
-    data: list[hs.HostInput] = [
-        hs.HealthInput(START, ev.EvaluatorHealth("healthy", (), False, None))
-    ]
     offers: tuple[dict[str, Any], ...] = (
         {"contract_category": "multiplier", "contract_type": "MULTUP"},
         {"contract_category": "multiplier", "contract_type": "MULTDOWN"},
@@ -99,6 +99,15 @@ def series(
                         amount="19.5",
                     )
                 )
+    return records
+
+
+def _data(
+    symbol: str, days: int, *, seed: int, step_ms: int, pattern: bool, profile: ev.EvaluatorProfile
+) -> Iterator[hs.HostInput]:
+    """La salud al principio y un tick cada `step_ms`, de uno en uno."""
+    rng = np.random.default_rng(seed)
+    yield hs.HealthInput(START, ev.EvaluatorHealth("healthy", (), False, None))
     steps = days * DAY // step_ms
     noise = rng.integers(-40, 41, size=steps)
     price = 1_000_000
@@ -109,25 +118,151 @@ def series(
             hour = instant % DAY // HOUR
             drift = 12 if 8 <= hour < 16 else -6
         price = max(1000, price + int(noise[index]) + drift)
-        data.append(
-            hs.ViewTickInput(
-                instant_ms=instant + 40,
-                symbol=symbol,
-                price=_decimal(price),
-                source_time_ms=instant,
-                origin="stream",
-                place=ev.ObservationRef(symbol, 1, f"t{index}"),
-                after_unrecorded=False,
-                profile=profile,
-            )
+        yield hs.ViewTickInput(
+            instant_ms=instant + 40,
+            symbol=symbol,
+            price=_decimal(price),
+            source_time_ms=instant,
+            origin="stream",
+            place=ev.ObservationRef(symbol, 1, observation(index)),
+            after_unrecorded=False,
+            profile=profile,
         )
-    items = tuple(hs.merge_host_inputs([data, records]))
+
+
+def _profile(symbol: str, profile_id: str | None) -> ev.EvaluatorProfile:
+    return ev.EvaluatorProfile(id=profile_id or f"sintetico-{symbol.lower()}", sha256=PROFILE_SHA)
+
+
+def series(
+    symbol: str,
+    days: int,
+    *,
+    seed: int,
+    step_ms: int = 30_000,
+    pattern: bool = False,
+    profile_id: str | None = None,
+) -> SeriesData:
+    """`days` días desde `START` de ticks de `symbol`, uno cada `step_ms`, en memoria."""
+    profile = _profile(symbol, profile_id)
+    data = _data(symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile)
+    items = tuple(hs.merge_host_inputs([list(data), _records(symbol, days)]))
     return SeriesData(
         symbol=symbol,
-        quality_profile_id=profile_id,
+        quality_profile_id=profile.id,
         quality_profile_sha256=PROFILE_SHA,
         history_profile=None,
         items=items,
+    )
+
+
+# El dataset de la vista sintética: no es el de ningún dataset publicado.
+DATASET_ID: Final = "sha256:" + "5" * 64
+
+
+def view_events(inputs: Iterable[hs.HostInput]) -> Iterator[dict[str, Any]]:
+    """Los `DataViewEvent` de la vista que dan esas entradas con `view_inputs`, como los escribe
+    `apps/backtest`: los campos que el motor no lee, con valores fijos."""
+    for item in inputs:
+        if isinstance(item, hs.HealthInput):
+            yield {
+                "connected_in_log": True,
+                "dataset_id": DATASET_ID,
+                "instant_utc": iso(item.instant_ms),
+                "kind": "health",
+                "open_conditions": [],
+                "pending_continuity_symbols": [],
+                "report": {
+                    "backlog_bytes": 0,
+                    "backlog_count": 0,
+                    "connection_state": "connected",
+                    "execution_mode": "disabled",
+                    "last_event_time_utc": None,
+                    "last_observation_id": None,
+                    "last_published_dataset_id": None,
+                    "last_received_at_utc": None,
+                    "open_condition_types": list(item.health.open_condition_types),
+                    "schema_version": "1.0.0",
+                    "service_health": item.health.service_health,
+                    "source": "deriv_options",
+                },
+                "schema_version": "1.0.0",
+                "segment_index": 0,
+                "source_event_id": observation(10**12 - 1),
+            }
+            continue
+        assert isinstance(item, hs.ViewTickInput)
+        yield {
+            "dataset_id": DATASET_ID,
+            "event_time_utc": iso(item.source_time_ms),
+            "instant_utc": iso(item.instant_ms),
+            "kind": "tick",
+            "observation_id": item.place.observation_id,
+            "origin": item.origin,
+            "quality_flags": ["after_unrecorded"] if item.after_unrecorded else [],
+            "quote_decimal": item.price,
+            "schema_version": "1.0.0",
+            "segment_index": 0,
+            "symbol": item.symbol,
+            "tick_fingerprint_sha256": hashlib.sha256(
+                item.place.observation_id.encode()
+            ).hexdigest(),
+            "unrecorded_since_utc": None,
+        }
+
+
+def view_parts(
+    events: Iterable[dict[str, Any]], rows: int = 50_000
+) -> Iterator[tuple[bytes, ViewPartRef]]:
+    """Las partes de la vista, como `ViewPartWriter` de `apps/backtest`: una línea en JCS por
+    evento, en un gzip, de `rows` filas salvo la última."""
+    lines: list[bytes] = []
+
+    def part() -> tuple[bytes, ViewPartRef]:
+        logical = b"".join(lines)
+        data = gzip.compress(logical, compresslevel=9, mtime=0)
+        ref = ViewPartRef(
+            object_sha256=hashlib.sha256(data).hexdigest(),
+            logical_sha256=hashlib.sha256(logical).hexdigest(),
+            row_count=len(lines),
+        )
+        lines.clear()
+        return data, ref
+
+    for event in events:
+        lines.append(canonical_json(event) + b"\n")
+        if len(lines) == rows:
+            yield part()
+    if lines:
+        yield part()
+
+
+def cached_series(
+    cache: SeriesCache,
+    symbol: str,
+    days: int,
+    *,
+    seed: int,
+    step_ms: int = 30_000,
+    pattern: bool = False,
+    profile_id: str | None = None,
+    rows: int = 50_000,
+) -> SeriesData:
+    """La serie de `series`, como la vista de un dataset en `cache`: escribe sus partes de una en
+    una, y la serie se lee de ahí."""
+    profile = _profile(symbol, profile_id)
+    data = _data(symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile)
+    parts = []
+    for content, ref in view_parts(view_events(data), rows):
+        cache.add_view_part(content, ref)
+        parts.append(ref)
+    view = DatasetView(sequence=symbol, log_number=1, profile=profile, parts=tuple(parts))
+    return SeriesData(
+        symbol=symbol,
+        quality_profile_id=profile.id,
+        quality_profile_sha256=PROFILE_SHA,
+        history_profile=None,
+        items=CachedSeries(cache, [view], [_records(symbol, days)]),
     )
 
 

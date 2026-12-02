@@ -4,6 +4,7 @@ evaluador del PR 2c, su referencia (PR 4a de ADR-0023 §14)."""
 import copy
 import dataclasses
 from collections.abc import Sequence
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final, Literal
 
@@ -13,6 +14,7 @@ import pytest
 from buoh_research import compiled_loop as loop
 from buoh_research import evaluator as ev
 from buoh_research import position_kernels as kernels
+from buoh_research.amounts import parse_fixed
 from tests.test_evaluator import (
     CANDLES,
     CASES,
@@ -1080,3 +1082,206 @@ def test_una_candidata_que_su_json_schema_rechaza_da_su_error(vector: dict[str, 
     other = {**definition, "signals": {**definition["signals"], "max_entries_per_day": 0}}
     with pytest.raises(ValueError, match="no es válida: signals/max_entries_per_day"):
         loop.run_candidate(series, other, rules)
+
+
+# ---------------------------------------------------------------------------------------------
+# La serie armada de evento en evento, en archivos (PR 4d1 de ADR-0023 §14)
+
+
+def test_la_serie_en_archivos_da_las_mismas_filas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Con bloques de 7 filas, que cada serie cruza, la serie que arma `SeriesBuilder` en sus
+    archivos, y la que `open_series` vuelve a abrir, tienen los mismos arrays, los mismos importes
+    y la misma forma que la de `compile_series`, y dan sus mismas filas."""
+    monkeypatch.setattr(loop, "_BLOCK_ROWS", 7)
+    compared = 0
+    for seed in SEEDS:
+        rng = np.random.default_rng(seed)
+        definition = _definition(rng, candles=seed % 4 == 3)
+        execution = ev.EvaluatorExecution(latency_ms=1000, cost_scale="1")
+        events = _series(rng, definition, seed % 3 == 1)
+        memory = loop.compile_series(definition, execution, events)
+        directory = tmp_path / str(seed)
+        directory.mkdir()
+        builder = loop.SeriesBuilder(definition, execution, directory)
+        for event in iter(events):
+            builder.add(event)
+        stored = builder.finish()
+        assert (memory is None) == (stored is None)
+        if memory is None or stored is None:
+            continue
+        reopened = loop.open_series(directory, definition, execution)
+        for series in (stored, reopened):
+            for name in ("integers", "numbers", "exact", "starts", "ends", "data", "block"):
+                values = getattr(series, name)
+                assert values.dtype == getattr(memory, name).dtype
+                assert np.array_equal(values, getattr(memory, name)), (seed, name)
+            assert (series.day_from, series.days, series.points) == (
+                memory.day_from,
+                memory.days,
+                memory.points,
+            )
+            assert series.quote_amounts == memory.quote_amounts
+        try:
+            rules = ev._rules(definition, events)
+        except ValueError:
+            continue
+        expected = loop.run_candidate(memory, definition, rules)
+        for series in (stored, reopened):
+            assert series.events is None
+            assert not series.integers.flags.writeable
+            rows = loop.run_candidate(series, definition, rules)
+            assert (expected is None) == (rows is None)
+            if expected is not None and rows is not None:
+                assert np.array_equal(rows, expected)
+                if len(rows):
+                    with pytest.raises(ValueError, match="no guarda sus eventos"):
+                        loop.decode(series, definition, rows)
+        compared += expected is not None
+    assert compared >= 300
+
+
+def _exact_from_events(
+    series: loop.CompiledSeries, definition: dict[str, Any], state: Any
+) -> tuple[int, int, int] | None:
+    """La respuesta en punto fijo con los textos de los eventos, como la daba `_exact_answer`
+    antes del PR 4d1, que los leía de `series.events`: la referencia de la que lee los arrays."""
+    events = series.events
+    assert events is not None
+    request = [int(value) for value in state[loop._S_REQUEST : loop._S_REQUEST + 8]]
+
+    def fixed(event: ev.EvaluatorEvent, field: int) -> int:
+        text = loop._price(event, field)
+        if text is None:
+            raise ValueError("Sin precio.")
+        return parse_fixed(text)
+
+    quote = events[request[loop.R_QUOTE]]
+    assert isinstance(quote, ev.QuoteEvent)
+    contract = definition["contract"]
+    kind = contract["contract_type"]
+    try:
+        applied = parse_fixed(
+            ev._applied_cost(definition, quote.quote.amount, series.execution.cost_scale)
+        )
+        stake = parse_fixed(definition["position"]["stake"])
+        entry = fixed(events[request[loop.R_ENTRY]], request[loop.R_ENTRY_FIELD])
+        kernel = request[loop.R_KERNEL]
+        if kernel == loop.KERNEL_CALL_PUT:
+            exit_ = fixed(events[request[loop.R_PRICE]], request[loop.R_PRICE_FIELD])
+            won, cents = kernels.exact_callput_settle(kind == "CALL", stake, applied, entry, exit_)
+            return won, cents, 0
+        up = kind == "MULTUP"
+        stop_loss = None if contract["stop_loss"] is None else parse_fixed(contract["stop_loss"])
+        take_profit = (
+            None if contract["take_profit"] is None else parse_fixed(contract["take_profit"])
+        )
+        price_event = events[request[loop.R_PRICE]]
+        if kernel == loop.KERNEL_TICK:
+            code, cents = kernels.exact_tick_multiplier_step(
+                up,
+                stake,
+                contract["multiplier"],
+                applied,
+                stop_loss,
+                take_profit,
+                entry,
+                fixed(price_event, loop._FIELD_PRICE),
+                request[loop.R_FLAG],
+            )
+            return code, cents, 0
+        if kernel == loop.KERNEL_CENTS:
+            price = fixed(price_event, request[loop.R_PRICE_FIELD])
+            cents = kernels.exact_multiplier_cents(
+                up, stake, contract["multiplier"], applied, entry, price
+            )
+            return kernels.OPEN, cents, 0
+        assert isinstance(price_event, ev.DerivCandleEvent) and price_event.candle is not None
+        candle = price_event.candle
+        code, cents, at_open = kernels.exact_candle_multiplier_step(
+            up,
+            stake,
+            contract["multiplier"],
+            applied,
+            stop_loss,
+            take_profit,
+            entry,
+            parse_fixed(candle.open),
+            parse_fixed(candle.high),
+            parse_fixed(candle.low),
+            request[loop.R_FLAG] == 1,
+        )
+        return code, cents, 1 if at_open else 0
+    except ValueError:
+        return None
+
+
+def test_las_respuestas_exactas_de_los_arrays_son_las_de_los_eventos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cada respuesta en punto fijo que piden las series al azar de `test_al_azar_igual_que_la_
+    referencia`, de los cuatro núcleos, es la que da el cálculo con los textos de los eventos."""
+    kernels_seen: set[int] = set()
+    exact = loop._exact_answer
+
+    def compared(
+        series: loop.CompiledSeries, definition: dict[str, Any], state: Any
+    ) -> tuple[int, int, int] | None:
+        answer = exact(series, definition, state)
+        assert answer == _exact_from_events(series, definition, state)
+        kernels_seen.add(int(state[loop._S_REQUEST + loop.R_KERNEL]))
+        return answer
+
+    monkeypatch.setattr(loop, "_exact_answer", compared)
+    for seed in SEEDS:
+        rng = np.random.default_rng(seed)
+        definition = _definition(rng, candles=seed % 4 == 3)
+        grid = seed % 3 == 1
+        latency = int(rng.integers(0, 2000))
+        execution = ev.EvaluatorExecution(
+            latency_ms=latency // 1000 * 1000 if grid else latency,
+            cost_scale=_choice(rng, ("1", "1.5", "2")),
+        )
+        events = _series(rng, definition, grid)
+        try:
+            loop.evaluate(definition, execution, events)
+        except ValueError:
+            continue
+    assert kernels_seen == {
+        loop.KERNEL_TICK,
+        loop.KERNEL_CANDLE,
+        loop.KERNEL_CENTS,
+        loop.KERNEL_CALL_PUT,
+    }
+
+
+def test_los_precios_exactos_de_los_arrays_son_los_de_cada_evento() -> None:
+    """Hasta el cierre de la ventana, cada tick y cada vela de 1 minuto guardan en `exact` sus
+    precios en punto fijo, los que da `parse_fixed` con sus textos."""
+    checked = {"tick": 0, "candle": 0}
+    for seed in SEEDS:
+        rng = np.random.default_rng(seed)
+        definition = _definition(rng, candles=seed % 4 == 3)
+        events = _series(rng, definition, seed % 3 == 1)
+        series = loop.compile_series(definition, EXECUTION, events)
+        if series is None:
+            continue
+        for index, event in enumerate(events):
+            if isinstance(event, ev.WindowCloseEvent):
+                break
+            if isinstance(event, ev.TickEvent):
+                value = loop._fixed_price(series, index, loop._FIELD_PRICE)
+                assert value == parse_fixed(event.tick.price)
+                checked["tick"] += 1
+            elif isinstance(event, ev.DerivCandleEvent) and event.candle is not None:
+                candle = event.candle
+                for column, text in (
+                    (loop._X_OPEN, candle.open),
+                    (loop._X_HIGH, candle.high),
+                    (loop._X_LOW, candle.low),
+                    (loop._X_CLOSE, candle.close),
+                ):
+                    assert loop._exact_value(series, index, column) == parse_fixed(text)
+                checked["candle"] += 1
+    assert checked["tick"] > 1000 and checked["candle"] > 1000
