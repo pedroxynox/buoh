@@ -298,13 +298,16 @@ def test_host_events_da_lo_mismo_que_cada_paso(case: dict[str, Any]) -> None:
     assert [project(definition, event) for event in events] == case["expected"]
 
 
-@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
-def test_los_plazos_son_los_del_evaluador(case: dict[str, Any]) -> None:
-    # El evaluador acepta los eventos, y cada paso del tiempo cae en su próximo plazo: ningún
-    # evento llega después de un plazo sin el paso del tiempo antes, y al final no queda ninguno
-    # hasta `until_ms` (ADR-0024 §3).
-    events = run(case)
-    steps = ev.evaluate(case["definition"], execution_of(case), events)
+def check_deadlines(
+    definition: dict[str, Any],
+    execution: ev.EvaluatorExecution,
+    events: list[ev.EvaluatorEvent],
+    until_ms: int,
+) -> None:
+    """El evaluador acepta los eventos, y cada paso del tiempo cae en su próximo plazo: ningún
+    evento llega después de un plazo sin el paso del tiempo antes, y al final no queda ninguno
+    hasta `until_ms` (ADR-0024 §3)."""
+    steps = ev.evaluate(definition, execution, events)
     assert len(steps) == len(events)
     for index, step in enumerate(steps[:-1]):
         following = events[index + 1]
@@ -313,7 +316,12 @@ def test_los_plazos_son_los_del_evaluador(case: dict[str, Any]) -> None:
         if isinstance(following, ev.TimeEvent):
             assert following.instant_ms == deadline, index
     last = steps[-1].next_deadline
-    assert last is None or last > case["until_ms"]
+    assert last is None or last > until_ms
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_los_plazos_son_los_del_evaluador(case: dict[str, Any]) -> None:
+    check_deadlines(case["definition"], execution_of(case), run(case), case["until_ms"])
 
 
 def test_cada_paso_del_tiempo_cae_en_un_plazo() -> None:
@@ -322,6 +330,126 @@ def test_cada_paso_del_tiempo_cae_en_un_plazo() -> None:
 
 
 DEFINITION: Final = _case("historia_y_captura")["definition"]
+HOUR: Final = 3_600_000
+EXECUTION: Final = ev.EvaluatorExecution(latency_ms=1000, cost_scale="1")
+
+
+def _batch_session(date: str, received: int, start: int, end: int) -> hs.SessionInput:
+    return hs.SessionInput(
+        symbol="R_100", received_at_ms=received, date=date, intervals=((start, end),)
+    )
+
+
+def _contract_records(received: int) -> list[hs.HostInput]:
+    return [
+        hs.OfferInput(
+            symbol="R_100",
+            received_at_ms=received,
+            offers=(
+                {"contract_category": "multiplier", "contract_type": "MULTUP", "expiry_type": "x"},
+            ),
+        ),
+        hs.QuoteInput(
+            symbol="R_100",
+            received_at_ms=received,
+            place=ev.ObservationRef(
+                sequence="lotes_cotizaciones", log_number=1, observation_id="q"
+            ),
+            contract=hs.MultiplierQuoted(contract_type="MULTUP", multiplier="100"),
+            stake="10",
+            amount="0.36",
+        ),
+    ]
+
+
+def _live(tick_id: str, instant: int) -> hs.ViewTickInput:
+    return hs.ViewTickInput(
+        instant_ms=instant,
+        symbol="R_100",
+        price="100",
+        source_time_ms=instant,
+        origin="stream",
+        place=ev.ObservationRef(sequence="R_100", log_number=1, observation_id=tick_id),
+        after_unrecorded=False,
+        profile=_profile(DEFINITION, "declared"),
+    )
+
+
+def _degraded(instant: int) -> hs.HealthInput:
+    return hs.HealthInput(
+        instant_ms=instant,
+        health=ev.EvaluatorHealth(
+            service_health="degraded",
+            open_condition_types=(),
+            pending_continuity=False,
+            failure=None,
+        ),
+    )
+
+
+def _events(
+    data: list[hs.HostInput], records: list[hs.HostInput], config: hs.HostConfig, until_ms: int
+) -> list[ev.EvaluatorEvent]:
+    prelude = hs.prepare_host(DEFINITION, records)
+    items = hs.merge_host_inputs([data, [item for item in records if item.kind == "session"]])
+    return list(hs.host_events(DEFINITION, config, prelude, items, until_ms))
+
+
+@pytest.mark.parametrize("degraded", [False, True])
+def test_un_registro_al_otro_dia_no_quita_el_horario_del_plazo(degraded: bool) -> None:
+    # Los horarios del plazo son los del evaluador, podados con el instante de cada evento, no con
+    # el del registro siguiente: si no, la reapertura de las 00:00 y el cierre de las 20:00 se
+    # pierden cuando el registro siguiente llega al otro día (revisión semántica del PR 4b).
+    # Desde el paso de los lotes: cada horario vale desde su recepción, y el del 2026-01-06 llega
+    # al otro día, después del último tick.
+    sessions = [
+        _batch_session(
+            "2026-01-04", T0 - DAY + 6 * HOUR, T0 - DAY + 8 * HOUR, T0 - DAY + 20 * HOUR
+        ),
+        _batch_session("2026-01-05", T0 - DAY + 6 * HOUR, T0, T0 + 20 * HOUR),
+        _batch_session("2026-01-06", T0 + DAY + 30 * 60_000, T0 + DAY, T0 + DAY + 20 * HOUR),
+    ]
+    records = [*sessions, *_contract_records(T0 + 10 * DAY)]
+    data: list[hs.HostInput] = [_live("a", T0 + 500)]
+    if degraded:
+        data.insert(0, _degraded(T0 - 2 * HOUR))
+    start = T0 - DAY + 9 * HOUR
+    config = hs.HostConfig(
+        indicators_from_ms=start,
+        window_from_ms=start,
+        window_to_ms=T0 + 2 * DAY,
+        history_profile=None,
+    )
+    events = _events(data, records, config, T0 + 2 * DAY)
+    check_deadlines(DEFINITION, EXECUTION, events, T0 + 2 * DAY)
+    # El mercado reabre a las 00:00, así que su gracia termina a las 00:00:05.001 (ADR-0026 §4).
+    times = {event.instant_ms for event in events if isinstance(event, ev.TimeEvent)}
+    assert T0 + 5001 in times
+
+
+def test_sin_ticks_el_plazo_sigue_el_horario_del_dia() -> None:
+    # Sin ningún dato y con el registro siguiente dos días después, el cierre de las 20:00 de cada
+    # día sigue siendo un plazo (revisión semántica del PR 4b).
+    sessions = [
+        _batch_session("2026-01-05", T0 - DAY + 6 * HOUR, T0 + 8 * HOUR, T0 + 20 * HOUR),
+        _batch_session(
+            "2026-01-06", T0 - DAY + 6 * HOUR, T0 + DAY + 8 * HOUR, T0 + DAY + 20 * HOUR
+        ),
+        _batch_session(
+            "2026-01-07", T0 + 2 * DAY + HOUR, T0 + 2 * DAY + 8 * HOUR, T0 + 2 * DAY + 20 * HOUR
+        ),
+    ]
+    records = [*sessions, *_contract_records(T0 + 10 * DAY)]
+    config = hs.HostConfig(
+        indicators_from_ms=T0 + 10 * HOUR,
+        window_from_ms=T0 + 10 * HOUR,
+        window_to_ms=T0 + 3 * DAY,
+        history_profile=None,
+    )
+    events = _events([], records, config, T0 + 3 * DAY)
+    check_deadlines(DEFINITION, EXECUTION, events, T0 + 3 * DAY)
+    times = {event.instant_ms for event in events if isinstance(event, ev.TimeEvent)}
+    assert T0 + 20 * HOUR in times
 
 
 def _view_tick(

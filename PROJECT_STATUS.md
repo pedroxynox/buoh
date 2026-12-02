@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 149
-updated_at_utc: "2026-12-02T03:00:00.000Z"
+updated_at_utc: "2026-12-02T02:50:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -67,7 +67,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 
 **Próximos pasos, en orden** (desde el 2026-11-26: plan de Fase 2, §9; [decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Orden del código desde el 2026-11-26»). El detalle de cada incremento está en su ADR.
 
-1. **2026-12-02 a las 00:00:03 UTC:** vence el log 1, y el agente comprueba su borrado (runbook de ingesta, «Operaciones (`buoh-operaciones`)», «El primer borrado»). Vuelve a contar los objetos de `logs/000002/`, que tienen que ser los 317 068 de la [evidencia de producción de F2.2](docs/operacion/evidencia-produccion-f2-2.md), antes de que venza el log 2, el 2026-12-09. La sesión del 2026-12-02 no tenía los secretos `BUOH_AGENTE_*` y no pudo leer producción: lo hace una sesión que los vea (runbook de ingesta, «Acceso del agente»). Ese día, el agente le pide además al propietario el uso de `buoh-operaciones` en la facturación de Render, para saber si el cron job pasa del mínimo de 1 USD al mes con lo que suman los datasets vivos ([evidencia de los datasets vivos](docs/operacion/evidencia-datasets-f2-5.md), «El costo»).
+1. **2026-12-02 a las 00:00:03 UTC:** vence el log 1, y el agente comprueba su borrado (runbook de ingesta, «Operaciones (`buoh-operaciones`)», «El primer borrado»). Vuelve a contar los objetos de `logs/000002/`, que tienen que ser los 317 068 de la [evidencia de producción de F2.2](docs/operacion/evidencia-produccion-f2-2.md), antes de que venza el log 2, hacia las 00:00 UTC del 2026-12-09. La sesión del 2026-12-02 no tenía los secretos `BUOH_AGENTE_*` y no pudo leer producción: lo hace una sesión que los vea (runbook de ingesta, «Acceso del agente»). Ese día, el agente le pide además al propietario el uso de `buoh-operaciones` en la facturación de Render, para saber si el cron job pasa del mínimo de 1 USD al mes con lo que suman los datasets vivos ([evidencia de los datasets vivos](docs/operacion/evidencia-datasets-f2-5.md), «El costo»).
 2. **El código siguiente:** de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md), el 4c y después el 4d (§14).
 3. **El PR 7 de ADR-0021**, los umbrales y la publicación del oro, en su fecha, sin esperar al paso 2 (ADR-0021 §2): fija los umbrales desde el 2026-12-02 a las 05:09:43.577 UTC, a los 7 días del primer tick del oro, y tiene que estar en producción antes del 2026-12-23, 7 días antes de que venza, hacia el 2026-12-30, el primer log del oro, que se corta el lunes 2026-11-30 (runbook de ingesta, «El oro (PR 3 de ADR-0021)»).
 4. **El PR 8 de ADR-0021**, y después el VPS, el PR 5 de ADR-0023.

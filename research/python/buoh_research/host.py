@@ -12,9 +12,10 @@ cotización. Da los mismos eventos que TypeScript, y lo fijan los vectores compa
 A diferencia de TypeScript, no evalúa la estrategia: da los eventos, y el evaluador
 (`buoh_research.evaluator.evaluate`) o el bucle compilado (`buoh_research.compiled_loop`) los
 evalúan después, con la ventana entera, porque calculan los indicadores sobre la serie (ADR-0023
-§3). Lo único que el anfitrión necesita del evaluador es el próximo plazo, que depende de los
-horarios, del último dato usado y de la antigüedad máxima, no de las reglas ni de la posición: lo
-calcula con `evaluator.policy_deadline`, la misma función del evaluador. Por eso los eventos no
+§3). Lo único que el anfitrión necesita del evaluador es el próximo plazo, que depende del instante
+del último evento, de los horarios, del último dato usado y de la antigüedad máxima, no de las
+reglas ni de la posición: lo calcula con `evaluator.policy_deadline`, la misma función del
+evaluador, con los horarios como los guarda el evaluador. Por eso los eventos no
 dependen de los supuestos de ejecución, y unos mismos eventos sirven para las variantes de latencia
 y de costos de ADR-0024 §6 y para cada candidata con el mismo mercado, la misma política de datos,
 el mismo contrato y la misma apuesta.
@@ -603,8 +604,10 @@ class StrategyHost:
         self.last_deriv_profile: ev.DataProfile | None = None
         self.aggregate: ev.EvaluatorCandle | None = None
         # Lo que el evaluador sabe para su próximo plazo: el instante del último evento, la hora
-        # del último dato usado y si la ventana se cerró.
+        # del último dato usado, si la ventana se cerró y sus horarios, que poda con el instante
+        # de cada evento y no con el del registro siguiente, como `schedules`.
         self._event_ms: int | None = None
+        self._evaluator_schedules: list[DaySession] = []
         self._last_data_ms: int | None = None
         self._evaluator_closed = False
         self._out: list[ev.EvaluatorEvent] = []
@@ -614,7 +617,9 @@ class StrategyHost:
     def _deadline(self) -> int | None:
         if self._event_ms is None or self._evaluator_closed:
             return None
-        return ev.policy_deadline(self.schedules, self._event_ms, self._last_data_ms, self._max_age)
+        return ev.policy_deadline(
+            self._evaluator_schedules, self._event_ms, self._last_data_ms, self._max_age
+        )
 
     def _pass(self, event: ev.EvaluatorEvent) -> None:
         """Pasa un evento, después del paso del tiempo de cada plazo anterior a su instante (§3):
@@ -640,11 +645,13 @@ class StrategyHost:
                     self._evaluator_closed = True
                 case _:
                     pass
-        if isinstance(event, ev.ScheduleEvent):
-            schedules = [item for item in self.schedules if item.date != event.date]
-            schedules.append(DaySession(date=event.date, intervals=tuple(event.intervals)))
-            schedules.sort(key=lambda item: item.date)
-            self.schedules = schedules
+            # El evaluador guarda cada horario y poda desde el día anterior al del evento; con una
+            # posición abierta guarda también los días desde su entrada, que son anteriores y no
+            # cambian el plazo, porque cada intervalo va dentro de su día (`TradingSession`).
+            self._evaluator_schedules = _with_schedule(
+                self._evaluator_schedules, event, _date_of(_day_of(event.instant_ms) - 1)
+            )
+        self.schedules = _with_schedule(self.schedules, event, None)
 
     def _start(self, instant_ms: int) -> None:
         """Antes del primer evento: el contrato que se ofrece y el horario de hoy y de mañana."""
@@ -1074,6 +1081,19 @@ class StrategyHost:
                 self._apply(ev.TimeEvent(instant_ms=deadline))
         self.last_instant_ms = until_ms
         return self._take()
+
+
+def _with_schedule(
+    schedules: list[DaySession], event: ev.EvaluatorEvent, keep_from: str | None
+) -> list[DaySession]:
+    """Los horarios con el de un `ScheduleEvent`, que sustituye al de su día, desde `keep_from`."""
+    if isinstance(event, ev.ScheduleEvent):
+        schedules = [item for item in schedules if item.date != event.date]
+        schedules.append(DaySession(date=event.date, intervals=tuple(event.intervals)))
+        schedules.sort(key=lambda item: item.date)
+    if keep_from is not None:
+        schedules = [item for item in schedules if item.date >= keep_from]
+    return schedules
 
 
 def _higher(left: str, right: str) -> str:
