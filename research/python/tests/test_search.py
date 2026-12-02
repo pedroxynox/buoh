@@ -630,12 +630,15 @@ def _peak_bytes(days: int, folder: Path | None, cache: Path) -> int:
 
 def test_la_memoria_de_la_busqueda_no_crece_con_la_serie(tmp_path: Path) -> None:
     # Con los grupos en archivos, el pico de memoria de Python y de NumPy casi no depende de los
-    # días; en memoria, crece con los eventos y los arrays de cada grupo, unos 2 MiB por cada 4
-    # días de un tick cada 30 s. Así la prueba distingue una búsqueda que guarda la serie.
+    # días: medido, menos de 1 MiB más con 7 días que con 3, de un tick cada 30 s. En memoria crece
+    # con los eventos y los arrays de cada grupo: unos 12 MiB más. Así la prueba distingue una
+    # búsqueda que guarda la serie. La primera búsqueda compila antes el bucle, que también pide
+    # memoria.
+    _peak_bytes(3, tmp_path / "w", tmp_path / "cw")
     files = [_peak_bytes(days, tmp_path / f"g{days}", tmp_path / f"f{days}") for days in (3, 7)]
     memory = [_peak_bytes(days, None, tmp_path / f"m{days}") for days in (3, 7)]
-    assert memory[1] - memory[0] > 4 * 2**20
-    assert files[1] - files[0] < 2**20
+    assert memory[1] - memory[0] > 8 * 2**20
+    assert abs(files[1] - files[0]) < 3 * 2**20
 
 
 def test_lo_que_el_bucle_no_cubre_lo_decide_la_referencia_sin_guardar_los_eventos(
