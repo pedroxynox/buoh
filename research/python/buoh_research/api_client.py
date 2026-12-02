@@ -148,6 +148,7 @@ class UrllibTransport:
             not path.startswith(API_PREFIX)
             or "?" in path
             or "#" in path
+            or "%" in path
             or any(segment in {".", ".."} for segment in path.split("/"))
         ):
             raise ValueError("Solo las rutas del motor.")
@@ -334,9 +335,11 @@ def _rejection(status: int, document: Any) -> Exception:
     if document is None or not _validator("api-error").is_valid(document):
         return ApiUnavailableError("response_invalid")
     error = document["error"]
+    # Un entero de 1 a 3600, también si llega escrito `30.0`.
+    retry = error.get("retry_after_seconds")
     return ApiRejectedError(
         status,
         error["code"],
         reason=error.get("reason"),
-        retry_after_seconds=error.get("retry_after_seconds"),
+        retry_after_seconds=None if retry is None else int(retry),
     )

@@ -117,8 +117,8 @@ class DatasetRef:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedDataset:
-    """Un dataset con su manifiesto y los objetos que usa `apps/backtest` en la caché, por sus
-    claves de R2."""
+    """Un dataset verificado: su referencia y las claves de R2 de los objetos que usa
+    `apps/backtest`, que están en la caché con su manifiesto."""
 
     ref: DatasetRef
     object_keys: tuple[str, ...]

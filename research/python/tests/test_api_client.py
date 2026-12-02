@@ -158,7 +158,7 @@ def test_un_registro_que_no_es_el_de_la_especificacion_o_de_su_conjunto_no_vale(
 def test_un_error_de_la_api_lleva_su_codigo_su_motivo_y_su_espera() -> None:
     api = FakeApi(
         (422, _error("search_rejected", reason="datasets_not_covered")),
-        (429, _error("rate_limited", retry_after_seconds=30)),
+        (429, _error("rate_limited", retry_after_seconds=30.0)),
         (503, _error("not_ready")),
     )
     client = ac.ApiClient(api, TOKEN)
@@ -180,6 +180,7 @@ def test_un_error_de_la_api_lleva_su_codigo_su_motivo_y_su_espera() -> None:
         (503, "not_ready", None, None),
     ]
     assert error.value.code == "api_rejected"
+    assert all(type(item[3]) in {int, type(None)} for item in rejected)
 
 
 @pytest.mark.parametrize(
@@ -293,6 +294,7 @@ def test_el_transporte_solo_va_al_origen_de_su_configuracion() -> None:
         "//otro.example/api/v1/investigacion/",
         "/api/v1/investigacion/../datos/catalogo",
         "/api/v1/investigacion/./datasets",
+        "/api/v1/investigacion/%2e%2e/datos/catalogo",
     ]:
         with pytest.raises(ValueError, match="rutas del motor"):
             transport.request("GET", path, headers={}, body=None)
