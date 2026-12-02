@@ -65,6 +65,10 @@ class FakeApi:
         return ac.Response(status, data)
 
 
+def _set_id(dataset_set: object) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(dataset_set)).hexdigest()
+
+
 def _error(code: str, **extra: object) -> dict[str, object]:
     return {"error": {"code": code, "request_id": REQUEST_ID, **extra}}
 
@@ -105,8 +109,21 @@ def _broken(edit: str) -> dict[str, Any]:
         case "busqueda":
             registration["search_id"] = "sha256:" + "0" * 64
         case "repetido":
+            # Solo el dataset repetido: el registro sigue el conjunto y su identidad.
             series = registration["dataset_set"] = copy.deepcopy(registration["dataset_set"])
-            series["series"][0]["dataset_ids"].append(series["series"][0]["dataset_ids"][0])
+            first = series["series"][0]
+            first["dataset_ids"].append(first["dataset_ids"][0])
+            datasets.insert(len(first["dataset_ids"]) - 1, dict(datasets[0]))
+            registration["dataset_set_id"] = _set_id(series)
+        case "series":
+            # Solo el orden de las series.
+            series = registration["dataset_set"] = copy.deepcopy(registration["dataset_set"])
+            series["series"].reverse()
+            order = [dataset_id for item in series["series"] for dataset_id in item["dataset_ids"]]
+            datasets.sort(key=lambda item: order.index(item["dataset_id"]))
+            registration["dataset_set_id"] = _set_id(series)
+        case "entero":
+            datasets[0]["log_number"] = 1.0
         case "forma":
             datasets[0]["log_number"] = 0
         case "campo":
@@ -124,6 +141,8 @@ def _broken(edit: str) -> dict[str, Any]:
         "conjunto",
         "busqueda",
         "repetido",
+        "series",
+        "entero",
         "forma",
         "campo",
     ],
@@ -272,6 +291,8 @@ def test_el_transporte_solo_va_al_origen_de_su_configuracion() -> None:
         "https://otro.example/api/v1/investigacion/datasets",
         "/api/v1/investigacion/datasets?x=1",
         "//otro.example/api/v1/investigacion/",
+        "/api/v1/investigacion/../datos/catalogo",
+        "/api/v1/investigacion/./datasets",
     ]:
         with pytest.raises(ValueError, match="rutas del motor"):
             transport.request("GET", path, headers={}, body=None)

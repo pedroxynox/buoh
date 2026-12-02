@@ -144,7 +144,12 @@ class UrllibTransport:
     def request(
         self, method: str, path: str, *, headers: Mapping[str, str], body: bytes | None
     ) -> Response:
-        if not path.startswith(API_PREFIX) or "?" in path or "#" in path:
+        if (
+            not path.startswith(API_PREFIX)
+            or "?" in path
+            or "#" in path
+            or any(segment in {".", ".."} for segment in path.split("/"))
+        ):
             raise ValueError("Solo las rutas del motor.")
         try:
             response = self._pool.urlopen(
@@ -198,7 +203,13 @@ def registration_errors(registration: Mapping[str, Any]) -> list[str]:
         errors.append("Los manifiestos son los del conjunto, en su orden.")
     expected = [item["sequence"] for item in series for _ in item["dataset_ids"]]
     for index, item in enumerate(datasets):
-        if (
+        # El JSON Schema admite `1.0` como entero; la API, que es JavaScript, nunca lo escribe así.
+        if any(
+            type(item[field]) is not int
+            for field in ("log_number", "first_segment", "last_segment")
+        ):
+            errors.append(f"El lugar del manifiesto {index} no son enteros.")
+        elif (
             index >= len(expected)
             or item["sequence"] != expected[index]
             or item["last_segment"] < item["first_segment"]

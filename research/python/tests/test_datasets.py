@@ -96,7 +96,7 @@ def test_verifica_el_manifiesto_y_los_objetos_que_usa_el_backtest_y_los_guarda(
     cache = ds.ObjectCache(tmp_path)
     result = ds.fetch_dataset(reader, cache, ref)
     assert isinstance(result, ds.VerifiedDataset)
-    assert result.manifest == manifest
+    assert json.loads(cache.get(ref.manifest_key, ds.MANIFEST_MAX_BYTES)) == manifest
     expected = [
         _object_key(objects[_object_key_of(entry)])
         for entry in manifest["storage_objects"]
@@ -227,6 +227,54 @@ def test_un_objeto_de_mas_de_32_mib_o_fuera_de_su_sha256_no_se_lee(tmp_path: Pat
         assert _excluded(result) == code
         source_schema = _role(manifest, "source_schema")["object_bytes_sha256"]
         assert all(not key.endswith(source_schema) for key in reader.reads)
+
+
+def test_un_manifiesto_de_la_cache_que_no_coincide_con_la_api_se_lee_otra_vez(
+    tmp_path: Path,
+) -> None:
+    manifest, objects = _dataset()
+    ref, reader = _published(manifest, objects)
+    cache = ds.ObjectCache(tmp_path)
+    assert isinstance(ds.fetch_dataset(reader, cache, ref), ds.VerifiedDataset)
+    cache.path(ref.manifest_key).write_bytes(b"{}")
+    reader.reads.clear()
+    assert isinstance(ds.fetch_dataset(reader, cache, ref), ds.VerifiedDataset)
+    assert reader.reads == [ref.manifest_key]
+    assert cache.get(ref.manifest_key, ds.MANIFEST_MAX_BYTES) == reader.objects[ref.manifest_key]
+
+
+def test_de_un_dataset_de_los_lotes_lee_sus_registros_y_sus_incidencias() -> None:
+    roles = [
+        "contract_offers",
+        "contract_quotes",
+        "market_candles",
+        "normalized_ticks",
+        "operational_conditions",
+        "quality_incidents",
+        "quality_profile",
+        "source_events",
+        "source_schema",
+        "trading_sessions",
+    ]
+    entries = [{"role": role} for role in roles]
+    batch = ds._objects({"manifest_core": {"schema_version": "1.1.0"}, "storage_objects": entries})
+    assert [entry["role"] for entry in batch] == [
+        "contract_offers",
+        "contract_quotes",
+        "market_candles",
+        "normalized_ticks",
+        "quality_incidents",
+        "quality_profile",
+        "source_schema",
+        "trading_sessions",
+    ]
+    live = ds._objects({"manifest_core": {"schema_version": "1.0.0"}, "storage_objects": entries})
+    assert [entry["role"] for entry in live] == [
+        "quality_incidents",
+        "quality_profile",
+        "source_events",
+        "source_schema",
+    ]
 
 
 def test_un_fallo_de_r2_no_deja_fuera_el_dataset(tmp_path: Path) -> None:

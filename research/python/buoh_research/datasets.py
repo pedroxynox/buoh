@@ -10,12 +10,15 @@ dataset que no pasa queda fuera, con su código de `RESEARCH_DATASET_EXCLUSIONS`
 (ADR-0023 §10).
 
 Lee de uno en uno, con el tope de cada objeto: 16 MiB el manifiesto y 32 MiB cada objeto, como
-`apps/backtest`, así que la memoria no depende de cuántos datasets haya (`F2-RESEARCH-001`).
+`apps/backtest`, y suelta cada uno antes del siguiente. De cada dataset verificado guarda solo su
+referencia y las claves de sus objetos, no su manifiesto, que queda en la caché
+(`F2-RESEARCH-001`).
 
 Los objetos verificados quedan en `ObjectCache`, tal como están en R2 y con su clave de R2 por
 ruta, para que `apps/backtest` escriba la vista de cada dataset sin credenciales (ADR-0024 §9). Un
 objeto entra solo verificado, así que estar en la caché basta; la caché se puede borrar cuando sea,
-y se vuelve a llenar desde R2.
+y se vuelve a llenar desde R2. Un manifiesto de la caché se vuelve a comparar con la API, y si no
+coincide se lee otra vez de R2.
 """
 
 import functools
@@ -114,10 +117,10 @@ class DatasetRef:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedDataset:
-    """Un dataset con su manifiesto y los objetos que usa `apps/backtest`, todos en la caché."""
+    """Un dataset con su manifiesto y los objetos que usa `apps/backtest` en la caché, por sus
+    claves de R2."""
 
     ref: DatasetRef
-    manifest: Mapping[str, object]
     object_keys: tuple[str, ...]
 
 
@@ -181,21 +184,33 @@ def _sha256(data: bytes) -> str:
 
 
 def _manifest(source: ObjectReader, cache: ObjectCache, ref: DatasetRef) -> Mapping[str, object]:
-    """El manifiesto de `ref`, verificado: de la caché si está, y si no, de `source`."""
+    """El manifiesto de `ref`, verificado: de la caché si está y tiene el SHA-256 de la API, y si
+    no, de `source`."""
     if not ref.manifest_key.startswith(_DATASETS_PREFIX):
         raise _ExcludedError("record_invalid")
-    from_cache = cache.has(ref.manifest_key)
-    reader = cache if from_cache else source
-    try:
-        data = reader.get(ref.manifest_key, MANIFEST_MAX_BYTES)
-    except ObjectReadError as error:
-        code: ExclusionCode = (
-            "object_missing" if error.reason == "not_found" else "object_too_large"
-        )
-        raise _ExcludedError(code) from None
-    digest = _sha256(data)
-    if digest != ref.manifest_object_bytes_sha256 or digest != ref.manifest_document_sha256:
-        raise _ExcludedError("manifest_hash_mismatch")
+
+    def matches(data: bytes) -> bool:
+        return _sha256(data) == ref.manifest_object_bytes_sha256 == ref.manifest_document_sha256
+
+    data: bytes | None = None
+    from_cache = False
+    if cache.has(ref.manifest_key):
+        try:
+            cached = cache.get(ref.manifest_key, MANIFEST_MAX_BYTES)
+        except ObjectReadError:
+            cached = None
+        if cached is not None and matches(cached):
+            data, from_cache = cached, True
+    if data is None:
+        try:
+            data = source.get(ref.manifest_key, MANIFEST_MAX_BYTES)
+        except ObjectReadError as error:
+            code: ExclusionCode = (
+                "object_missing" if error.reason == "not_found" else "object_too_large"
+            )
+            raise _ExcludedError(code) from None
+        if not matches(data):
+            raise _ExcludedError("manifest_hash_mismatch")
     try:
         document = json.loads(data.decode("utf-8", errors="strict"))
     except UnicodeDecodeError, ValueError:
@@ -269,7 +284,7 @@ def fetch_dataset(
         keys = tuple(_fetch_object(source, cache, entry) for entry in _objects(manifest))
     except _ExcludedError as excluded:
         return DatasetExclusion(ref.dataset_id, excluded.code)
-    return VerifiedDataset(ref, manifest, keys)
+    return VerifiedDataset(ref, keys)
 
 
 def fetch_datasets(
