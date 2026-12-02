@@ -13,8 +13,8 @@ puntos de esa serie son los de TypeScript: cada tick con la temporalidad `tick`,
 que cierra y, con velas de Deriv, cada vela de 1 minuto o cada agregado que cierra, hasta el cierre
 de la ventana. Los importes de la posición van por los núcleos de `buoh_research.position_kernels`
 y, cerca de un umbral, por el punto fijo (`buoh_research.position`). El paso de cada evento, con la
-política de datos, el horario y las señales, es Python; el bucle compilado de la búsqueda llega con
-el PR 4 de ADR-0023 y se compara con este.
+política de datos, el horario y las señales, es Python; el bucle compilado de la búsqueda
+(`buoh_research.compiled_loop`, PR 4a de ADR-0023) da las mismas decisiones, con este de referencia.
 """
 
 import dataclasses

@@ -419,10 +419,8 @@ def test_un_dia_fuera_de_las_fechas_de_ecmascript_falla() -> None:
         ev._date_of(100_000_001)
 
 
-def test_una_salud_degradada_con_el_mercado_abierto_detiene_en_la_gracia_de_la_reapertura() -> None:
-    """La salud que empezó con el mercado abierto no espera a la gracia (precisión de ADR-0026
-    §4): al reabrir, la causa nueva, que llegó con el mercado cerrado, detiene. Los vectores no lo
-    separan de una salud que empezó cerrado; `evaluator.ts` da lo mismo con estos eventos."""
+def reopen_events() -> list[ev.EvaluatorEvent]:
+    """Una salud degradada con el mercado abierto cuya causa cambia durante el cierre."""
     definition = FIRST["definition"]
     day = 1767571200000
     market = definition["market"]
@@ -476,7 +474,15 @@ def test_una_salud_degradada_con_el_mercado_abierto_detiene_en_la_gracia_de_la_r
         ev.HealthEvent(instant_ms=day + 15_000, health=health("degraded", ("connection_lost",))),
         ev.TimeEvent(instant_ms=day + 20_000),
     ]
-    steps = ev.evaluate(definition, EXECUTION, events)
+    return events
+
+
+def test_una_salud_degradada_con_el_mercado_abierto_detiene_en_la_gracia_de_la_reapertura() -> None:
+    """La salud que empezó con el mercado abierto no espera a la gracia (precisión de ADR-0026
+    §4): al reabrir, la causa nueva, que llegó con el mercado cerrado, detiene. Los vectores no lo
+    separan de una salud que empezó cerrado; `evaluator.ts` da lo mismo con estos eventos."""
+    day = 1767571200000
+    steps = ev.evaluate(FIRST["definition"], EXECUTION, reopen_events())
     stops = [
         [(item.decision, item.cause, item.instant_ms - day) for item in step.decisions]
         for step in steps
