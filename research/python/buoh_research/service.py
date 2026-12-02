@@ -157,6 +157,10 @@ class _DeadlineReachedError(Exception):
     """La búsqueda llegó a su tope de 48 horas."""
 
 
+class _ReplayDeadlineError(Exception):
+    """La búsqueda llegó a su tope mientras repetía lo que guardó su punto de control."""
+
+
 @dataclass(slots=True)
 class _Tracker:
     """Lo que el servicio sabe de la búsqueda en curso, entre dos lotes."""
@@ -187,6 +191,10 @@ class _Tracker:
     def on_batch(self, progress: se.SearchProgress) -> None:
         mark = progress.mark()
         if self.replay is not None and _within(mark, self.replay):
+            # Repetir lo guardado puede tardar: si pasa el tope mientras tanto, se resume lo
+            # guardado sin terminar de repetirlo.
+            if self.context.clock.now_ms() > self.deadline_ms:
+                raise _ReplayDeadlineError
             self._lists(progress, mark)
             self.last_mark, self.last_ms = mark, self.replay_ms
             return
@@ -403,6 +411,13 @@ def _run(
                 se.result_from_record(spec, recorded, responsible=context.responsible),
                 "interrupted",
                 tracker.last_ms,
+            )
+        except _ReplayDeadlineError:
+            assert attempt is not None
+            return (
+                se.result_from_record(spec, attempt, responsible=context.responsible),
+                "completed" if _complete(spec, attempt) else "interrupted",
+                tracker.replay_ms,
             )
         except se.CheckpointMismatchError:
             # El punto de control no es de esta búsqueda: se mide otra vez desde el principio,

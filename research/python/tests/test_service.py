@@ -352,9 +352,11 @@ def test_lo_que_repite_al_seguir_no_guarda_otro_punto_de_control(
     path = _checkpoint_dir(harness, spec) / "punto.json"
     saved = path.read_bytes()
     stored = dict(harness.bucket.objects)
-    # Se corta otra vez en el primer lote nuevo, después de repetir lo guardado.
+    # Vuelve más de una hora después del punto de control y se corta otra vez mientras repite lo
+    # guardado: lo que repite no guarda otro punto de control, que retrocedería.
+    written = instant_ms(json.loads(saved)["written_at_utc"])
     with pytest.raises(CrashError):
-        harness.run(spec, market, Clock(START_MS + 3_600_000, 20 * MINUTE, crash_at=2))
+        harness.run(spec, market, Clock(written + 2 * 3_600_000, 20 * MINUTE, crash_at=3))
     assert path.read_bytes() == saved
     assert harness.bucket.objects == stored
     measured[0] = 0
@@ -370,15 +372,30 @@ def test_lo_que_repite_al_seguir_no_guarda_otro_punto_de_control(
 
 @pytest.mark.usefixtures("small_chunks")
 def test_si_el_tope_llega_al_seguir_resume_lo_guardado_a_su_hora(
-    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness = Harness(tmp_path)
     with pytest.raises(CrashError):
         harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=16))
     saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
-    # Vuelve 10 minutos antes del tope, y el primer lote nuevo termina después.
+    batches: list[se.SearchMark] = []
+    original = sv._Tracker.on_batch
+
+    def counting(self: Any, progress: se.SearchProgress) -> None:
+        batches.append(progress.mark())
+        original(self, progress)
+
+    monkeypatch.setattr(sv._Tracker, "on_batch", counting)
+    # Vuelve 10 minutos antes del tope, y el tope pasa mientras repite lo guardado: deja de
+    # repetirlo en el primer lote.
     clock = Clock(START_MS + se.MAX_SEARCH_MS - 10 * MINUTE, 20 * MINUTE)
     outcome = harness.run(spec, market, clock)
+    assert len(clock.seen) == 2
+    assert len(batches) == 1
     summary = dict(outcome.summary)
     assert summary["outcome"] == "interrupted"
     assert summary["started_at_utc"] == sv.utc_text(START_MS)
