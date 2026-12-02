@@ -682,4 +682,25 @@ def test_los_indicadores_de_un_grupo_caben_en_su_tope(monkeypatch: pytest.Monkey
     # Uno más grande que el tope se calcula sin guardarlo.
     monkeypatch.setattr(se, "INDICATOR_BYTES", 9 * count - 1)
     se._indicator(group, {"indicator": "sma", "n": 5})
-    assert "sma(5)" not in group.indicators
+    assert list(group.indicators) == ["sma(3)", "sma(4)"]
+
+
+def test_la_carpeta_de_la_busqueda_se_vacia_al_empezar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patterned: se.SeriesData
+) -> None:
+    """Lo que dejó una búsqueda cortada, quizá de otra versión del código, no se reutiliza."""
+    small = ds.spec(days=DAYS, train_days=TRAIN_DAYS, random=3, generations=0, structures=0)
+    stale = tmp_path / hashlib.sha256(canonical_json(small)).hexdigest()
+    stale.mkdir()
+    (stale / "sobra").write_text("de otra búsqueda", encoding="utf-8")
+    seen: list[bool] = []
+    original = se._stored_group
+
+    def checked(work_dir: Path, *args: Any) -> se._Group:
+        seen.append((work_dir / "sobra").exists())
+        return original(work_dir, *args)
+
+    monkeypatch.setattr(se, "_stored_group", checked)
+    se.run_search(small, {"market": patterned}, responsible=RESPONSIBLE, work_dir=tmp_path)
+    assert seen and not any(seen)
+    assert not stale.exists()
