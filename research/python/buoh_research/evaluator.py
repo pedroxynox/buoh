@@ -20,7 +20,7 @@ política de datos, el horario y las señales, es Python; el bucle compilado de 
 import dataclasses
 import functools
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
@@ -597,7 +597,7 @@ def _point_of(
     )
 
 
-def _rules(definition: Mapping[str, Any], events: Sequence[EvaluatorEvent]) -> RuleSeries:
+def _rules(definition: Mapping[str, Any], events: Iterable[EvaluatorEvent]) -> RuleSeries:
     """Las reglas en cada punto, con los indicadores calculados sobre la serie hasta el cierre de
     la ventana: después, el evaluador no recibe nada."""
     close: list[float] = []
@@ -1618,3 +1618,21 @@ def evaluate(
     _check_execution(execution)
     evaluator = _Evaluator(definition, execution, _rules(definition, events))
     return tuple(evaluator.evaluate(event) for event in events)
+
+
+def evaluate_stream(
+    definition: Mapping[str, Any],
+    execution: EvaluatorExecution,
+    events: Callable[[], Iterable[EvaluatorEvent]],
+) -> Iterator[EvaluatorStep]:
+    """Los pasos de `evaluate`, sin guardar los eventos ni los pasos (PR 4d1 de ADR-0023 §14).
+
+    `events` da los mismos eventos cada vez que se llama: se recorren dos veces, una para los
+    indicadores y otra para los pasos. Valida y rechaza lo mismo que `evaluate`, en el mismo orden,
+    al pedir el primer paso.
+    """
+    _check_definition(definition)
+    _check_execution(execution)
+    evaluator = _Evaluator(definition, execution, _rules(definition, events()))
+    for event in events():
+        yield evaluator.evaluate(event)

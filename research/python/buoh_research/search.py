@@ -6,9 +6,9 @@ ventana de validación, y repite la misma búsqueda, con el mismo presupuesto y 
 sobre sus controles: la serie del mercado con sus retornos barajados y, en una
 búsqueda sobre los ticks del oro, los ticks de R_100. Da las listas de cada serie, con la
 métrica de cada candidata en millonésimas, sus estadísticos suficientes y la PBO, y lo que el
-resumen necesita de ellas. No mira el reloj ni la red: la lectura de los datos, la caché, el
-registro en la API, los puntos de control, el tope de 48 horas y el resumen con sus horas son del
-servicio, el PR 4d.
+resumen necesita de ellas. No mira el reloj ni la red: la lectura de los datos de R2, el registro en
+la API, los puntos de control, el tope de 48 horas y el resumen con sus horas son del servicio, el
+PR 4d.
 
 Es determinista: el azar sale de la semilla registrada, con un `Generator` PCG64 por etapa y los
 muestreadores de Optuna con su semilla; los lotes y las generaciones tienen el tamaño que fija la
@@ -17,20 +17,31 @@ procesos, la lista sale igual. Los procesos se crean con `fork` después de comp
 heredan lo compilado por Numba y las series sin copiarlas.
 
 Las candidatas de un grupo del bucle compilado (`buoh_research.compiled_loop`) comparten sus
-eventos y sus arrays, que se arman una vez por proceso, serie, ventana y grupo.
+arrays. La memoria no depende del largo de la serie (PR 4d1 de ADR-0023 §14): la serie se recorre
+de evento en evento cada vez que hace falta (`SeriesSource`, por ejemplo desde la caché,
+`buoh_research.cache.CachedSeries`), los eventos de un grupo no se guardan, y con `work_dir` sus
+arrays quedan en archivos que los procesos abren de solo lectura, sin copiarlos. Cada grupo se arma
+entonces una vez por búsqueda, serie y ventana, en el proceso que lo pide primero, y lo comparten
+todos; sin `work_dir`, cada proceso arma los suyos en memoria, para las pruebas y las series
+cortas.
 """
 
-import bisect
 import dataclasses
+import fcntl
 import gzip
 import hashlib
 import itertools
+import json
 import multiprocessing
+import os
+import shutil
+from array import array
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Final, Literal
+from pathlib import Path
+from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 import optuna
@@ -62,8 +73,14 @@ RANDOM_BATCH: Final = 4096
 PBO_STRUCTURES: Final = 50
 # Las filas de cada parte de una lista (`RESEARCH_PART_ROWS`).
 PART_ROWS: Final = 50_000
-# Los grupos que guarda cada proceso: sus eventos y sus arrays.
+# Los grupos que tiene abiertos cada proceso: sus arrays y sus indicadores.
 GROUP_CACHE: Final = 8
+# Los bytes de los indicadores ya calculados que guarda cada grupo abierto.
+INDICATOR_BYTES: Final = 64 * 1024 * 1024
+# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, entre
+# dos lotes de mediciones. Un proceso puede tener abiertos todavía los que se borran, hasta
+# `GROUP_CACHE`, y el disco no los libera hasta que los cierra.
+WORK_BYTES: Final = 32 * 1024**3
 
 # Las corrientes de azar de la semilla registrada (`SeedSequence.spawn_key`).
 _STREAM_RANDOM: Final = 0
@@ -72,17 +89,46 @@ _STREAM_OPTUNA: Final = 2
 _STREAM_SHUFFLE: Final = 3
 
 
+_RECORDS: Final = (hs.SessionInput, hs.OfferInput, hs.QuoteInput, hs.RejectionInput)
+
+
+class SeriesSource(Protocol):
+    """Los registros de una serie, en el orden de `merge_host_inputs`, que se pueden recorrer más
+    de una vez, cada vez desde el principio y con los mismos registros."""
+
+    def __iter__(self) -> Iterator[hs.HostItem]: ...
+
+    def records(self) -> Iterable[hs.HostInput]:
+        """Los registros de los lotes (`session`, `offer`, `quote` y `rejection`), en su orden,
+        para `prepare_host`."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ItemsSource:
+    """Una serie que ya está en memoria."""
+
+    items: tuple[hs.HostItem, ...]
+
+    def __iter__(self) -> Iterator[hs.HostItem]:
+        return iter(self.items)
+
+    def records(self) -> Iterator[hs.HostInput]:
+        return (item.input for item in self.items if isinstance(item.input, _RECORDS))
+
+
 @dataclass(frozen=True, slots=True)
 class SeriesData:
     """Los registros de una serie para el anfitrión, en el orden de `merge_host_inputs`, desde
-    el principio de `period` hasta su fin, con el perfil de calidad que declaran sus candidatas.
-    La serie barajada no se da: sale de la del mercado."""
+    el principio de `period` hasta su fin, con el perfil de calidad que declaran sus candidatas:
+    en memoria o en una fuente que se recorre de registro en registro. La serie barajada no se da:
+    sale de la del mercado."""
 
     symbol: str
     quality_profile_id: str
     quality_profile_sha256: str
     history_profile: ev.EvaluatorProfile | None
-    items: tuple[hs.HostItem, ...]
+    items: tuple[hs.HostItem, ...] | SeriesSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,8 +211,7 @@ class SearchResult:
 class _Series:
     role: gr.Role
     history_profile: ev.EvaluatorProfile | None
-    items: tuple[hs.HostItem, ...]
-    instants: tuple[int, ...]
+    source: SeriesSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,15 +223,17 @@ class _Context:
     windows: Mapping[str, tuple[int, int]]
     execution: ev.EvaluatorExecution
     series: Mapping[str, _Series]
+    work_dir: Path | None
+    work_bytes: int
 
 
 @dataclass(slots=True)
 class _Group:
-    events: list[ev.EvaluatorEvent]
     compiled: loop.CompiledSeries | None
     points: IndicatorSeries
     days: frozenset[int]
-    indicators: dict[str, IndicatorValues]
+    indicators: OrderedDict[str, IndicatorValues]
+    indicator_bytes: int = 0
 
 
 @dataclass(slots=True)
@@ -198,6 +245,16 @@ class _State:
 
 _STATE: Final = _State()
 _GROUPS: OrderedDict[tuple[str, str, str], _Group] = OrderedDict()
+# Los grupos de `work_dir`, del menos al más usado, en el proceso que reparte el trabajo.
+_RECENT: OrderedDict[str, None] = OrderedDict()
+# Los archivos de un grupo en `work_dir`, además de los de su serie (`SeriesBuilder`).
+_GROUP_FILE: Final = "grupo.json"
+_POINT_FILES: Final = (
+    ("close.bin", np.float64),
+    ("high.bin", np.float64),
+    ("low.bin", np.float64),
+    ("instant.bin", np.int64),
+)
 
 
 def _context() -> _Context:
@@ -216,76 +273,213 @@ def _group_key(definition: Mapping[str, Any]) -> str:
     )
 
 
-def _points(definition: Mapping[str, Any], events: Sequence[ev.EvaluatorEvent]) -> IndicatorSeries:
-    close: list[float] = []
-    high: list[float] = []
-    low: list[float] = []
-    instants: list[int] = []
-    for event in events:
-        if isinstance(event, ev.WindowCloseEvent):
-            break
-        point = ev._point_of(definition, event)
+class _Points:
+    """Los puntos de la serie de los indicadores hasta el cierre de la ventana, de evento en
+    evento, en arrays compactos: 32 bytes por punto."""
+
+    def __init__(self, definition: Mapping[str, Any]) -> None:
+        self.definition = definition
+        self.close = array("d")
+        self.high = array("d")
+        self.low = array("d")
+        self.instants = array("q")
+
+    def add(self, event: ev.EvaluatorEvent) -> None:
+        point = ev._point_of(self.definition, event)
         if point is not None:
-            close.append(point[0])
-            high.append(point[1])
-            low.append(point[2])
-            instants.append(event.instant_ms)
-    return IndicatorSeries(
-        close=np.array(close, dtype=np.float64),
-        high=np.array(high, dtype=np.float64),
-        low=np.array(low, dtype=np.float64),
-        instant_ms=np.array(instants, dtype=np.int64),
-    )
+            self.close.append(point[0])
+            self.high.append(point[1])
+            self.low.append(point[2])
+            self.instants.append(event.instant_ms)
+
+    def columns(self) -> tuple[array[float], array[float], array[float], array[int]]:
+        return self.close, self.high, self.low, self.instants
 
 
-def _group(role: str, window: WindowName, definition: Mapping[str, Any]) -> _Group:
-    """Los eventos y los arrays del grupo de `definition` en una serie y una ventana."""
+def _numpy(values: array[Any], dtype: type) -> np.ndarray:
+    return np.array(values, dtype=dtype) if len(values) == 0 else np.frombuffer(values, dtype=dtype)
+
+
+def _group_events(
+    role: str, window: WindowName, definition: Mapping[str, Any]
+) -> Iterator[ev.EvaluatorEvent]:
+    """Los eventos de la ventana para el grupo de `definition`, del anfitrión, de uno en uno: la
+    serie se recorre desde su principio hasta el cierre de la ventana."""
     context = _context()
-    key = (role, window, _group_key(definition))
-    found = _GROUPS.get(key)
-    if found is not None:
-        _GROUPS.move_to_end(key)
-        return found
     series = context.series[role]
     from_ms, to_ms = context.windows[window]
-    prelude = hs.prepare_host(definition, (item.input for item in series.items))
+    prelude = hs.prepare_host(definition, series.source.records())
     config = hs.HostConfig(
         indicators_from_ms=context.period_from_ms,
         window_from_ms=from_ms,
         window_to_ms=to_ms,
         history_profile=series.history_profile,
     )
-    upto = bisect.bisect_right(series.instants, to_ms)
-    events = list(
-        hs.host_events(definition, config, prelude, itertools.islice(series.items, upto), to_ms)
+    items = itertools.takewhile(lambda item: item.instant_ms <= to_ms, series.source)
+    return hs.host_events(definition, config, prelude, items, to_ms)
+
+
+def _build_group(
+    role: str, window: WindowName, definition: Mapping[str, Any], directory: Path | None
+) -> _Group:
+    """Arma el grupo sin guardar sus eventos: cada uno pasa a los arrays del bucle compilado
+    (`SeriesBuilder`), a los puntos de los indicadores y, si es un horario, a los días con
+    horario. Con `directory`, deja todo en sus archivos."""
+    context = _context()
+    from_ms, to_ms = context.windows[window]
+    builder = loop.SeriesBuilder(definition, context.execution, directory)
+    points = _Points(definition)
+    schedules: list[ev.ScheduleEvent] = []
+    closed = False
+    for event in _group_events(role, window, definition):
+        builder.add(event)
+        if closed:
+            continue
+        if isinstance(event, ev.WindowCloseEvent):
+            closed = True
+            continue
+        if isinstance(event, ev.ScheduleEvent):
+            schedules.append(event)
+        points.add(event)
+    compiled = builder.finish()
+    close, high, low, instants = points.columns()
+    series = IndicatorSeries(
+        close=_numpy(close, np.float64),
+        high=_numpy(high, np.float64),
+        low=_numpy(low, np.float64),
+        instant_ms=_numpy(instants, np.int64),
     )
-    group = _Group(
-        events=events,
-        compiled=loop.compile_series(definition, context.execution, events),
-        points=_points(definition, events),
-        days=st.schedule_days(events, from_ms, to_ms),
-        indicators={},
+    days = st.schedule_days(schedules, from_ms, to_ms)
+    if directory is not None:
+        columns: tuple[array[Any], ...] = points.columns()
+        for (name, _dtype), values in zip(_POINT_FILES, columns, strict=True):
+            (directory / name).write_bytes(values.tobytes())
+        size = sum(path.stat().st_size for path in directory.iterdir())
+        layout = {
+            "bytes": size,
+            "compiled": compiled is not None,
+            "days": sorted(days),
+            "points": len(instants),
+        }
+        (directory / _GROUP_FILE).write_text(json.dumps(layout), encoding="utf-8")
+    return _Group(compiled=compiled, points=series, days=days, indicators=OrderedDict())
+
+
+def _open_group(directory: Path, definition: Mapping[str, Any]) -> _Group:
+    """Un grupo de `work_dir`, con sus arrays de solo lectura y sin copiarlos."""
+    layout = json.loads((directory / _GROUP_FILE).read_text(encoding="utf-8"))
+    count = int(layout["points"])
+    close, high, low, instants = (
+        loop._open_array(directory / name, dtype, (count,)) for name, dtype in _POINT_FILES
     )
+    compiled = (
+        loop.open_series(directory, definition, _context().execution)
+        if layout["compiled"]
+        else None
+    )
+    return _Group(
+        compiled=compiled,
+        points=IndicatorSeries(close=close, high=high, low=low, instant_ms=instants),
+        days=frozenset(int(day) for day in layout["days"]),
+        indicators=OrderedDict(),
+    )
+
+
+def _store_name(key: tuple[str, str, str]) -> str:
+    return hashlib.sha256(gr._jcs(list(key)).encode("utf-8")).hexdigest()
+
+
+def _stored_group(
+    work_dir: Path, key: tuple[str, str, str], definition: Mapping[str, Any]
+) -> _Group:
+    """El grupo de `work_dir`, que arma el primer proceso que lo pide, con el candado de su
+    nombre, mientras los demás esperan; después lo abren todos."""
+    role, window, _key = key
+    name = _store_name(key)
+    directory = work_dir / name
+    if not (directory / _GROUP_FILE).is_file():
+        with (work_dir / f"{name}.candado").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not (directory / _GROUP_FILE).is_file():
+                partial = work_dir / f"{name}.{os.getpid()}.parcial"
+                shutil.rmtree(partial, ignore_errors=True)
+                partial.mkdir()
+                try:
+                    _build_group(role, window, definition, partial)  # type: ignore[arg-type]
+                except BaseException:
+                    shutil.rmtree(partial, ignore_errors=True)
+                    raise
+                partial.rename(directory)
+    return _open_group(directory, definition)
+
+
+def _group(role: str, window: WindowName, definition: Mapping[str, Any]) -> _Group:
+    """Los arrays del grupo de `definition` en una serie y una ventana."""
+    context = _context()
+    key = (role, window, _group_key(definition))
+    found = _GROUPS.get(key)
+    if found is not None:
+        _GROUPS.move_to_end(key)
+        return found
+    if context.work_dir is None:
+        group = _build_group(role, window, definition, None)
+    else:
+        group = _stored_group(context.work_dir, key, definition)
     _GROUPS[key] = group
     while len(_GROUPS) > GROUP_CACHE:
         _GROUPS.popitem(last=False)
     return group
 
 
+def _evict(context: _Context) -> None:
+    """Borra de `work_dir` los grupos menos usados hasta que quedan `work_bytes` o menos. Solo lo
+    llama el proceso que reparte el trabajo, entre dos lotes, cuando ningún otro arma un grupo."""
+    if context.work_dir is None:
+        return
+    sizes: dict[str, int] = {}
+    for path in context.work_dir.iterdir():
+        layout = path / _GROUP_FILE
+        if path.is_dir() and layout.is_file():
+            sizes[path.name] = int(json.loads(layout.read_text(encoding="utf-8"))["bytes"])
+    total = sum(sizes.values())
+    order = [name for name in sizes if name not in _RECENT] + [
+        name for name in _RECENT if name in sizes
+    ]
+    for name in order:
+        if total <= context.work_bytes:
+            break
+        shutil.rmtree(context.work_dir / name)
+        total -= sizes[name]
+        _RECENT.pop(name, None)
+
+
+def _indicator(group: _Group, item: Mapping[str, Any]) -> IndicatorValues:
+    """El indicador sobre los puntos del grupo, guardado mientras quepa en `INDICATOR_BYTES`."""
+    name = indicator_key(item)
+    values = group.indicators.get(name)
+    if values is not None:
+        group.indicators.move_to_end(name)
+        return values
+    values = compute_indicator(item, group.points)
+    group.indicators[name] = values
+    group.indicator_bytes += values.values.nbytes + values.defined.nbytes
+    while group.indicator_bytes > INDICATOR_BYTES and len(group.indicators) > 1:
+        _name, oldest = group.indicators.popitem(last=False)
+        group.indicator_bytes -= oldest.values.nbytes + oldest.defined.nbytes
+    return values
+
+
 def _settlements(
-    group: _Group, definition: Mapping[str, Any], execution: ev.EvaluatorExecution
+    role: str,
+    window: WindowName,
+    group: _Group,
+    definition: Mapping[str, Any],
+    execution: ev.EvaluatorExecution,
 ) -> list[tuple[int, int]]:
     """El instante y el resultado de cada posición liquidada, en orden."""
     rows = None
     if group.compiled is not None:
-        indicators = []
-        for item in definition["indicators"]:
-            name = indicator_key(item)
-            values = group.indicators.get(name)
-            if values is None:
-                values = compute_indicator(item, group.points)
-                group.indicators[name] = values
-            indicators.append(values)
+        indicators = [_indicator(group, item) for item in definition["indicators"]]
         rules = compute_rules(definition, indicators, group.points.instant_ms)
         rows = loop.run_candidate(group.compiled, definition, rules)
     if rows is not None:
@@ -297,9 +491,13 @@ def _settlements(
                 strict=True,
             )
         )
-    # Lo que el bucle no cubre lo decide la referencia, con el mismo resultado.
+    # Lo que el bucle no cubre lo decide la referencia, con el mismo resultado, con los eventos
+    # del anfitrión otra vez, de uno en uno.
     out: list[tuple[int, int]] = []
-    for step in ev.evaluate(definition, execution, group.events):
+    steps = ev.evaluate_stream(
+        definition, execution, lambda: _group_events(role, window, definition)
+    )
+    for step in steps:
         for decision in step.decisions:
             if decision.decision == "liquidar":
                 assert decision.result_cents is not None
@@ -331,7 +529,7 @@ def _measure(task: _Task) -> _Answer:
         responsible=context.responsible,
     )
     group = _group(task.role, task.window, definition)
-    settlements = _settlements(group, definition, context.execution)
+    settlements = _settlements(task.role, task.window, group, definition, context.execution)
     to_ms = context.windows[task.window][1]
     days = st.daily_cents(settlements, group.days, to_ms)
     measurement = Measurement(
@@ -377,10 +575,10 @@ class _Runner:
     def run(self, tasks: Sequence[_Task]) -> dict[int, _Answer]:
         if not tasks:
             return {}
-        if self.pool is None:
-            return {answer[0]: answer for answer in _measure_chunk(tasks)}
         context = _context()
-        by_group: dict[str, list[_Task]] = {}
+        if self.pool is None and context.work_dir is None:
+            return {answer[0]: answer for answer in _measure_chunk(tasks)}
+        by_group: dict[tuple[str, str, str], list[_Task]] = {}
         for task in tasks:
             choices = gr.from_genome(task.genome)
             definition = context.grammar.definition(
@@ -390,17 +588,27 @@ class _Runner:
                 candidate_number=0,
                 responsible=context.responsible,
             )
-            by_group.setdefault(_group_key(definition), []).append(task)
-        size = max(1, -(-len(tasks) // (self.processes * 2)))
-        chunks = [
-            items[start : start + size]
-            for _key, items in sorted(by_group.items())
-            for start in range(0, len(items), size)
-        ]
+            key: tuple[str, str, str] = (task.role, task.window, _group_key(definition))
+            by_group.setdefault(key, []).append(task)
         answers: dict[int, _Answer] = {}
-        for chunk in self.pool.imap_unordered(_measure_chunk, chunks):
-            for answer in chunk:
-                answers[answer[0]] = answer
+        if self.pool is None:
+            answers = {answer[0]: answer for answer in _measure_chunk(tasks)}
+        else:
+            size = max(1, -(-len(tasks) // (self.processes * 2)))
+            chunks = [
+                items[start : start + size]
+                for _key, items in sorted(by_group.items())
+                for start in range(0, len(items), size)
+            ]
+            for chunk in self.pool.imap_unordered(_measure_chunk, chunks):
+                for answer in chunk:
+                    answers[answer[0]] = answer
+        if context.work_dir is not None:
+            for key in sorted(by_group):
+                name = _store_name(key)
+                _RECENT.pop(name, None)
+                _RECENT[name] = None
+            _evict(context)
         return answers
 
 
@@ -416,24 +624,53 @@ def _units(price: str, scale: int) -> int:
 
 
 def _price(units: int, scale: int) -> str:
+    """El precio de `units` en la menor unidad, en su escritura canónica, como `_decimal_text`,
+    sin fracciones: la serie barajada lo escribe en cada recorrido, tick a tick."""
     if units <= 0:
         raise ValueError("La serie barajada da un precio que no es positivo.")
-    text = gr._decimal_text(Fraction(units, 10**scale))
-    assert text is not None
-    return text
+    if not scale:
+        return str(units)
+    digits = str(units).rjust(scale + 1, "0")
+    fraction = digits[-scale:].rstrip("0")
+    return f"{digits[:-scale]}.{fraction}" if fraction else digits[:-scale]
 
 
-def _scale(prices: Iterable[str]) -> int:
-    return max((len(price.partition(".")[2]) for price in prices), default=0)
+class _Ints:
+    """Enteros en un array compacto de 8 bytes cada uno, o en una lista si alguno no cabe."""
+
+    def __init__(self) -> None:
+        self.values: array[int] | list[int] = array("q")
+
+    def append(self, value: int) -> None:
+        try:
+            self.values.append(value)
+        except OverflowError:
+            self.values = [*self.values, value]
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def __getitem__(self, index: int) -> int:
+        return self.values[index]
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self.values)
 
 
-def _rebuilt(first: int, ratios: Sequence[float], order: Sequence[int]) -> list[int]:
+def _order(rng: np.random.Generator, count: int) -> Iterator[int]:
+    """La permutación de `count` lugares, de bloque en bloque, sin una lista de enteros entera."""
+    permutation = rng.permutation(count)
+    for start in range(0, count, 65_536):
+        yield from permutation[start : start + 65_536].tolist()
+
+
+def _rebuilt(first: int, ratios: Sequence[float], order: Iterable[int]) -> _Ints:
     """Los precios desde `first`, en la menor unidad, con los retornos en el orden de `order`: el
     producto de los cocientes, de izquierda a derecha en binario64, por el primer precio, al
     entero más cercano (al par). Solo usa productos y redondeos de IEEE 754, que dan los mismos
     bits en cualquier máquina; un retorno es un cociente positivo, así que ningún precio deja de
     ser positivo salvo que redondee a 0."""
-    out: list[int] = []
+    out = _Ints()
     product = 1.0
     for position in order:
         product *= ratios[position]
@@ -441,74 +678,135 @@ def _rebuilt(first: int, ratios: Sequence[float], order: Sequence[int]) -> list[
     return out
 
 
-def shuffled_items(
-    items: Sequence[hs.HostItem], symbol: str, rng: np.random.Generator
-) -> tuple[hs.HostItem, ...]:
+def _is_tick(record: hs.HostInput, symbol: str) -> bool:
+    return isinstance(record, hs.ViewTickInput | hs.HistoryTickInput) and record.symbol == symbol
+
+
+def _is_candle(record: hs.HostInput, symbol: str) -> bool:
+    return isinstance(record, hs.DerivCandleInput) and record.symbol == symbol
+
+
+def _candle_values(record: hs.DerivCandleInput) -> tuple[str, str, str, str]:
+    return record.open, record.high, record.low, record.close
+
+
+class ShuffledSource:
     """La serie con sus retornos barajados: conserva su distribución y destruye su orden (ADR-0023
     §6). En los ticks, el retorno de cada tick es el cociente de su precio con el anterior; en las
     velas de Deriv, cada vela es el cociente de su apertura con el cierre anterior y los de su
     máximo, su mínimo y su cierre con su apertura. El primer precio no cambia, y los demás se
     rehacen desde él (`_rebuilt`), en la menor unidad de los precios de la serie. Lo demás, como
-    los instantes, los horarios y las cotizaciones, queda igual."""
-    ticks: list[tuple[int, hs.ViewTickInput | hs.HistoryTickInput]] = []
-    candles: list[tuple[int, hs.DerivCandleInput]] = []
-    for index, item in enumerate(items):
-        record = item.input
-        if isinstance(record, hs.ViewTickInput | hs.HistoryTickInput) and record.symbol == symbol:
-            ticks.append((index, record))
-        elif isinstance(record, hs.DerivCandleInput) and record.symbol == symbol:
-            candles.append((index, record))
-    out = list(items)
-    if ticks:
-        scale = _scale(record.price for _index, record in ticks)
-        units = [_units(record.price, scale) for _index, record in ticks]
-        ratios = [b / a for a, b in itertools.pairwise(units)]
-        prices = _rebuilt(units[0], ratios, [int(value) for value in rng.permutation(len(ratios))])
-        for (index, tick), price in zip(ticks[1:], prices, strict=True):
-            out[index] = dataclasses.replace(
-                items[index], input=dataclasses.replace(tick, price=_price(price, scale))
-            )
-    if candles:
-        scale = _scale(
-            value
-            for _index, record in candles
-            for value in (record.open, record.high, record.low, record.close)
-        )
-        bars = [
-            tuple(
-                _units(value, scale)
-                for value in (record.open, record.high, record.low, record.close)
-            )
-            for _index, record in candles
-        ]
-        shapes = [
-            (bar[0] / previous[3], bar[1] / bar[0], bar[2] / bar[0], bar[3] / bar[0])
-            for previous, bar in itertools.pairwise(bars)
-        ]
-        order = [int(value) for value in rng.permutation(len(shapes))]
-        # Como `_rebuilt`: la apertura es el producto de los cocientes hasta su salto, y el cierre,
-        # hasta su cuerpo; el máximo y el mínimo, la apertura por los suyos, sin quedar por
-        # dentro de la apertura y el cierre al redondear.
-        first = bars[0][3]
-        product = 1.0
-        for (index, candle), position in zip(candles[1:], order, strict=True):
-            gap, high, low, last = shapes[position]
-            product *= gap
-            opening_value = first * product
-            opening = round(opening_value)
-            product *= last
-            close = round(first * product)
-            out[index] = dataclasses.replace(
-                items[index],
-                input=dataclasses.replace(
-                    candle,
-                    open=_price(opening, scale),
-                    high=_price(max(round(opening_value * high), opening, close), scale),
-                    low=_price(min(round(opening_value * low), opening, close), scale),
-                    close=_price(close, scale),
-                ),
-            )
-    return tuple(out)
+    los instantes, los horarios y las cotizaciones, queda igual.
+
+    No copia la serie (PR 4d1 de ADR-0023 §14): al crearla, la recorre dos veces, para la menor
+    unidad y para los precios, y guarda solo los precios nuevos, 8 bytes por tick y 32 por vela; al
+    recorrerla, cambia el precio de cada tick y de cada vela de su fuente."""
+
+    def __init__(self, source: SeriesSource, symbol: str, rng: np.random.Generator) -> None:
+        self.source = source
+        self.symbol = symbol
+        tick_scale = 0
+        candle_scale = 0
+        for item in source:
+            record = item.input
+            if _is_tick(record, symbol):
+                assert isinstance(record, hs.ViewTickInput | hs.HistoryTickInput)
+                tick_scale = max(tick_scale, len(record.price.partition(".")[2]))
+            elif _is_candle(record, symbol):
+                assert isinstance(record, hs.DerivCandleInput)
+                for value in _candle_values(record):
+                    candle_scale = max(candle_scale, len(value.partition(".")[2]))
+        units = _Ints()
+        bars = [_Ints() for _ in range(4)]
+        for item in source:
+            record = item.input
+            if _is_tick(record, symbol):
+                assert isinstance(record, hs.ViewTickInput | hs.HistoryTickInput)
+                units.append(_units(record.price, tick_scale))
+            elif _is_candle(record, symbol):
+                assert isinstance(record, hs.DerivCandleInput)
+                for column, value in zip(bars, _candle_values(record), strict=True):
+                    column.append(_units(value, candle_scale))
+        self.tick_scale = tick_scale
+        self.candle_scale = candle_scale
+        self.tick_prices = _Ints()
+        if len(units):
+            first = units[0]
+            ratios = array("d", (b / a for a, b in itertools.pairwise(units)))
+            del units
+            self.tick_prices = _rebuilt(first, ratios, _order(rng, len(ratios)))
+            del ratios
+        else:
+            del units
+        self.candle_prices = [_Ints() for _ in range(4)]
+        if len(bars[0]):
+            opens, highs, lows, closes = bars
+            gaps, high_ratios, low_ratios, bodies = (array("d") for _ in range(4))
+            for index in range(1, len(opens)):
+                gaps.append(opens[index] / closes[index - 1])
+                high_ratios.append(highs[index] / opens[index])
+                low_ratios.append(lows[index] / opens[index])
+                bodies.append(closes[index] / opens[index])
+            # Como `_rebuilt`: la apertura es el producto de los cocientes hasta su salto, y el
+            # cierre, hasta su cuerpo; el máximo y el mínimo, la apertura por los suyos, sin quedar
+            # por dentro de la apertura y el cierre al redondear.
+            first = closes[0]
+            product = 1.0
+            out_open, out_high, out_low, out_close = self.candle_prices
+            for position in _order(rng, len(opens) - 1):
+                product *= gaps[position]
+                opening_value = first * product
+                opening = round(opening_value)
+                product *= bodies[position]
+                close = round(first * product)
+                out_open.append(opening)
+                out_high.append(max(round(opening_value * high_ratios[position]), opening, close))
+                out_low.append(min(round(opening_value * low_ratios[position]), opening, close))
+                out_close.append(close)
+        del bars
+        # Un precio que no es positivo para la búsqueda antes de empezar.
+        for prices in (self.tick_prices, *self.candle_prices):
+            if len(prices) and min(prices) <= 0:
+                raise ValueError("La serie barajada da un precio que no es positivo.")
+
+    def __iter__(self) -> Iterator[hs.HostItem]:
+        tick = 0
+        candle = 0
+        symbol = self.symbol
+        for item in self.source:
+            out = item
+            record = item.input
+            if _is_tick(record, symbol):
+                assert isinstance(record, hs.ViewTickInput | hs.HistoryTickInput)
+                if tick:
+                    price = _price(self.tick_prices[tick - 1], self.tick_scale)
+                    out = dataclasses.replace(item, input=dataclasses.replace(record, price=price))
+                tick += 1
+            elif _is_candle(record, symbol):
+                assert isinstance(record, hs.DerivCandleInput)
+                if candle:
+                    opening, high, low, close = (
+                        _price(prices[candle - 1], self.candle_scale)
+                        for prices in self.candle_prices
+                    )
+                    out = dataclasses.replace(
+                        item,
+                        input=dataclasses.replace(
+                            record, open=opening, high=high, low=low, close=close
+                        ),
+                    )
+                candle += 1
+            yield out
+
+    def records(self) -> Iterable[hs.HostInput]:
+        return self.source.records()
+
+
+def shuffled_items(
+    items: Sequence[hs.HostItem], symbol: str, rng: np.random.Generator
+) -> tuple[hs.HostItem, ...]:
+    """La serie de `ShuffledSource` con una serie en memoria, en memoria."""
+    return tuple(ShuffledSource(ItemsSource(tuple(items)), symbol, rng))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -784,32 +1082,46 @@ def run_search(
     *,
     responsible: str,
     processes: int = 1,
+    work_dir: Path | None = None,
+    work_bytes: int = WORK_BYTES,
 ) -> SearchResult:
     """La búsqueda de `spec` sobre sus datos (`market` y, en una búsqueda sobre los ticks del
     oro, `r_100`), con la serie barajada como control, en `processes` procesos.
 
     `responsible` es la cuenta de la credencial del motor, el responsable de sus candidatas
-    (ADR-0023 §6)."""
+    (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
+    el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho entre dos
+    lotes; sin él, en la memoria de cada proceso. Da lo mismo de las dos formas."""
     _check_spec(spec, data)
+    if not isinstance(work_bytes, int) or work_bytes < 0:
+        raise ValueError("work_bytes es un entero no negativo.")
     runner = _Runner(processes)
     grammar = gr.Grammar(spec)
     seed = int(spec["seed"])
-    search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    search_id = "sha256:" + digest
+    sources = {
+        role: entry.items if not isinstance(entry.items, tuple) else ItemsSource(entry.items)
+        for role, entry in data.items()
+    }
     market = data["market"]
-    shuffled = shuffled_items(market.items, market.symbol, _generator(seed, _STREAM_SHUFFLE))
+    shuffled = ShuffledSource(sources["market"], market.symbol, _generator(seed, _STREAM_SHUFFLE))
     series: dict[str, _Series] = {}
     for item in spec["series"]:
         role = item["role"]
-        source = data["r_100" if role == "r_100" else "market"]
-        items = shuffled if role == "shuffled" else source.items
+        name = "r_100" if role == "r_100" else "market"
+        source = data[name]
         series[role] = _Series(
             role=grammar.role(
                 role, source.symbol, source.quality_profile_id, source.quality_profile_sha256
             ),
             history_profile=source.history_profile,
-            items=items,
-            instants=tuple(entry.instant_ms for entry in items),
+            source=shuffled if role == "shuffled" else sources[name],
         )
+    groups_dir = None
+    if work_dir is not None:
+        groups_dir = work_dir / digest
+        groups_dir.mkdir(parents=True, exist_ok=True)
     windows = spec["windows"]
     _STATE.context = _Context(
         grammar=grammar,
@@ -822,8 +1134,11 @@ def run_search(
         },
         execution=ev.EvaluatorExecution(latency_ms=spec["execution"]["latency_ms"], cost_scale="1"),
         series=series,
+        work_dir=groups_dir,
+        work_bytes=work_bytes,
     )
     _GROUPS.clear()
+    _RECENT.clear()
     try:
         warm = gr.Sampler(grammar).random(_generator(seed, _STREAM_RANDOM))
         runner.start(_Task("market", "train", 0, gr.genome(warm), daily=False))
@@ -842,6 +1157,9 @@ def run_search(
         runner.close()
         _STATE.context = None
         _GROUPS.clear()
+        _RECENT.clear()
+        if groups_dir is not None:
+            shutil.rmtree(groups_dir, ignore_errors=True)
     market_result = results[0]
     market_role = series["market"].role
     versions = []
