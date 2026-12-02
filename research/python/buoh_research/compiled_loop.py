@@ -2384,7 +2384,9 @@ def run_candidate(
     columnas `O_*`, en el orden de la referencia; o `None` si tiene que decidir la referencia.
 
     Valida `definition` con su JSON Schema, como la referencia, y da su mismo error. `rules`
-    son sus reglas sobre la serie de `series`.
+    son sus reglas sobre la serie de `series`; las reglas (`ev._rules` o `compute_rules`) piden una
+    definición ya válida, así que, si se calculan antes sin validarla, el error de una definición
+    inválida puede ser el de las reglas.
     """
     ev._check_definition(definition)
     if (
