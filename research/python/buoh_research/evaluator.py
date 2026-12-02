@@ -22,7 +22,7 @@ import functools
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 
@@ -675,6 +675,76 @@ def _check_candle_prices(candle: EvaluatorCandle | EvaluatorDerivCandle) -> None
         )
 
 
+class DaySchedule(Protocol):
+    """El horario de un día UTC, como lo guardan el evaluador y el anfitrión."""
+
+    @property
+    def date(self) -> str: ...
+
+    @property
+    def intervals(self) -> tuple[tuple[int, int], ...]: ...
+
+
+def data_age_limit(definition: Mapping[str, Any]) -> int:
+    """La antigüedad máxima de los datos de la estrategia, con el intervalo de su temporalidad
+    (ADR-0022 §7): desde el último dato usado, el primer milisegundo después la detiene."""
+    market = definition["market"]
+    return int(definition["data_policy"]["max_data_age_ms"]) + _TIMEFRAME_MS[market["timeframe"]]
+
+
+def _schedule_of[S: DaySchedule](schedules: Sequence[S], day: int) -> S | None:
+    date = _date_of(day)
+    return next((item for item in schedules if item.date == date), None)
+
+
+def _status_at(
+    schedules: Sequence[DaySchedule], instant_ms: int
+) -> Literal["open", "closed", "unknown"]:
+    schedule = _schedule_of(schedules, _day_of(instant_ms))
+    if schedule is None:
+        return "unknown"
+    if any(start <= instant_ms < end for start, end in schedule.intervals):
+        return "open"
+    return "closed"
+
+
+def _reopen_at(schedules: Sequence[DaySchedule], instant_ms: int) -> int | None:
+    """El inicio del intervalo abierto en `instant_ms`, si el milisegundo anterior el mercado
+    estaba cerrado según el horario guardado."""
+    schedule = _schedule_of(schedules, _day_of(instant_ms))
+    if schedule is None:
+        return None
+    interval = next(
+        ((start, end) for start, end in schedule.intervals if start <= instant_ms < end), None
+    )
+    if interval is None:
+        return None
+    return interval[0] if _status_at(schedules, interval[0] - 1) == "closed" else None
+
+
+def policy_deadline(
+    schedules: Sequence[DaySchedule], now_ms: int, last_data_ms: int | None, max_age_ms: int
+) -> int | None:
+    """El próximo plazo después del último evento, en `now_ms` (`nextDeadline`): el siguiente día
+    UTC, el siguiente cambio del horario guardado, el primer milisegundo con los datos más viejos
+    que su máximo y el fin de la gracia de una reapertura. Depende de los horarios, del último dato
+    usado y de la antigüedad máxima, no de las reglas ni de la posición, así que el anfitrión lo
+    calcula sin evaluar la estrategia (PR 4b de ADR-0023 §14)."""
+    candidates = [(_day_of(now_ms) + 1) * _DAY_MS]
+    for schedule in schedules:
+        for start, end in schedule.intervals:
+            candidates.extend((start, end))
+    if _status_at(schedules, now_ms) == "open":
+        reopen = _reopen_at(schedules, now_ms)
+        bases = [value for value in (last_data_ms, reopen) if value is not None]
+        if bases:
+            candidates.append(max(bases) + max_age_ms + 1)
+        if reopen is not None:
+            candidates.append(reopen + max_age_ms + 1)
+    future = [value for value in candidates if value > now_ms]
+    return min(future) if future else None
+
+
 def _place_of(ref: ObservationRef, source_time_ms: int) -> EvaluatorPlace:
     return EvaluatorPlace(
         sequence=ref.sequence,
@@ -699,7 +769,7 @@ class _Evaluator:
         market = definition["market"]
         self.candles = market["data"] == "deriv_candles"
         self.interval = _TIMEFRAME_MS[market["timeframe"]]
-        self.max_age = int(definition["data_policy"]["max_data_age_ms"]) + self.interval
+        self.max_age = data_age_limit(definition)
         self.point = -1
         self.last_instant_ms: int | None = None
         self.window: Literal["before", "open", "closed"] = "before"
@@ -729,29 +799,13 @@ class _Evaluator:
     # -- El horario (ADR-0021 §3; ADR-0024 §4)
 
     def _schedule_of(self, day: int) -> _Schedule | None:
-        date = _date_of(day)
-        return next((item for item in self.schedules if item.date == date), None)
+        return _schedule_of(self.schedules, day)
 
     def _status_at(self, instant_ms: int) -> Literal["open", "closed", "unknown"]:
-        schedule = self._schedule_of(_day_of(instant_ms))
-        if schedule is None:
-            return "unknown"
-        if any(start <= instant_ms < end for start, end in schedule.intervals):
-            return "open"
-        return "closed"
+        return _status_at(self.schedules, instant_ms)
 
     def _reopen_at(self, instant_ms: int) -> int | None:
-        """El inicio del intervalo abierto en `instant_ms`, si el milisegundo anterior el mercado
-        estaba cerrado según el horario guardado."""
-        schedule = self._schedule_of(_day_of(instant_ms))
-        if schedule is None:
-            return None
-        interval = next(
-            ((start, end) for start, end in schedule.intervals if start <= instant_ms < end), None
-        )
-        if interval is None:
-            return None
-        return interval[0] if self._status_at(interval[0] - 1) == "closed" else None
+        return _reopen_at(self.schedules, instant_ms)
 
     def _overlaps_hours(self, from_ms: int, to_ms: int) -> bool:
         """Si un intervalo sin datos `(desde, hasta)` se solapa con el horario; sin horario, sí."""
@@ -1543,20 +1597,9 @@ class _Evaluator:
         fin de la gracia de una reapertura."""
         if self.window == "closed" or self.last_instant_ms is None:
             return None
-        now = self.last_instant_ms
-        candidates = [(_day_of(now) + 1) * _DAY_MS]
-        for schedule in self.schedules:
-            for start, end in schedule.intervals:
-                candidates.extend((start, end))
-        if self._status_at(now) == "open":
-            reopen = self._reopen_at(now)
-            bases = [value for value in (self._last_time(), reopen) if value is not None]
-            if bases:
-                candidates.append(max(bases) + self.max_age + 1)
-            if reopen is not None:
-                candidates.append(reopen + self.max_age + 1)
-        future = [value for value in candidates if value > now]
-        return min(future) if future else None
+        return policy_deadline(
+            self.schedules, self.last_instant_ms, self._last_time(), self.max_age
+        )
 
 
 def evaluate(
