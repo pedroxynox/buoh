@@ -7,7 +7,9 @@ fuera, como `performance.now` en TypeScript.
 
 Las guardas sustituyen los atributos de cada módulo, así que no ven un nombre importado antes
 (`from time import time`). Por eso el código del motor importa los módulos, no sus nombres, y
-`test_guards.py` lo comprueba.
+`test_guards.py` lo comprueba. Optuna importa así `datetime` para anotar la hora de cada prueba de
+sus estudios, que no entra en sus muestreadores ni en lo que da la búsqueda (PR 4c de ADR-0023
+§14): esa hora no la ve la guarda.
 """
 
 import datetime

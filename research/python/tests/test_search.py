@@ -224,7 +224,7 @@ def test_el_resumen_suma_las_listas(spec: dict[str, Any], result: se.SearchResul
     assert len(summary["finalists"]) == len(result.series[0].finalists)
 
 
-def test_la_serie_barajada_conserva_las_diferencias_y_cambia_su_orden(
+def test_la_serie_barajada_conserva_los_retornos_y_cambia_su_orden(
     patterned: se.SeriesData,
 ) -> None:
     rng = np.random.default_rng(3)
@@ -233,13 +233,20 @@ def test_la_serie_barajada_conserva_las_diferencias_y_cambia_su_orden(
     before = [item for item in patterned.items if isinstance(item.input, hs.ViewTickInput)]
     after = [item for item in shuffled if isinstance(item.input, hs.ViewTickInput)]
 
-    def steps(items: list[hs.HostItem]) -> list[Fraction]:
-        prices = [Fraction(item.input.price) for item in items]  # type: ignore[union-attr]
-        return [b - a for a, b in itertools.pairwise(prices)]
+    def prices(items: list[hs.HostItem]) -> list[Fraction]:
+        return [Fraction(item.input.price) for item in items]  # type: ignore[union-attr]
 
-    assert sorted(steps(before)) == sorted(steps(after))
-    assert steps(before) != steps(after)
+    def ratios(items: list[hs.HostItem]) -> list[float]:
+        return [float(b / a) for a, b in itertools.pairwise(prices(items))]
+
+    # Cada retorno es uno de los de la serie, salvo el redondeo a la centésima del precio.
+    tolerance = float(2 / (min(prices(after)) * 100))
+    for old_ratio, new_ratio in zip(sorted(ratios(before)), sorted(ratios(after)), strict=True):
+        assert abs(old_ratio - new_ratio) <= tolerance
+    assert ratios(before) != ratios(after)
     assert after[0] == before[0]
+    assert prices(after)[-1] == prices(before)[-1]
+    assert all(price > 0 for price in prices(after))
     for old, new in zip(patterned.items, shuffled, strict=True):
         assert old.instant_ms == new.instant_ms
         if not isinstance(old.input, hs.ViewTickInput):
@@ -247,6 +254,37 @@ def test_la_serie_barajada_conserva_las_diferencias_y_cambia_su_orden(
         else:
             assert isinstance(new.input, hs.ViewTickInput)
             assert dataclasses.replace(new.input, price=old.input.price) == old.input
+
+
+def test_un_paseo_con_mucha_caida_sigue_positivo_al_barajarlo() -> None:
+    """Con diferencias de precio barajadas, un paseo que cae mucho y se recupera puede bajar de 0;
+    con sus retornos, nunca (ADR-0023 §6)."""
+    profile = ev.EvaluatorProfile("perfil", "1" * 64)
+    path = [100.0 * (0.8**step) for step in range(20)] + [
+        100.0 * (0.8**19) * 1.25**step for step in range(20)
+    ]
+    items = [
+        hs.HostItem(
+            hs.ViewTickInput(
+                instant_ms=index * 1000,
+                symbol="R_100",
+                price=f"{value:.2f}".rstrip("0").rstrip("."),
+                source_time_ms=index * 1000,
+                origin="stream",
+                place=ev.ObservationRef("R_100", 1, f"t{index}"),
+                after_unrecorded=False,
+                profile=profile,
+            ),
+            index * 1000,
+        )
+        for index, value in enumerate(path)
+    ]
+    for seed in range(50):
+        shuffled = se.shuffled_items(items, "R_100", np.random.default_rng(seed))
+        assert all(
+            Fraction(item.input.price) > 0  # type: ignore[union-attr]
+            for item in shuffled
+        )
 
 
 def test_las_velas_de_deriv_barajadas_conservan_su_forma() -> None:
@@ -272,23 +310,27 @@ def test_las_velas_de_deriv_barajadas_conservan_su_forma() -> None:
     ]
     shuffled = se.shuffled_items(items, "frxEURUSD", np.random.default_rng(1))
 
-    def shapes(values: list[hs.HostItem]) -> list[tuple[Fraction, ...]]:
-        out: list[tuple[Fraction, ...]] = []
+    def shapes(values: list[hs.HostItem]) -> list[tuple[float, ...]]:
+        out: list[tuple[float, ...]] = []
         for previous, current in itertools.pairwise(values):
             a, b = previous.input, current.input
             assert isinstance(a, hs.DerivCandleInput) and isinstance(b, hs.DerivCandleInput)
             opening = Fraction(b.open)
+            assert Fraction(b.low) <= min(opening, Fraction(b.close))
+            assert Fraction(b.high) >= max(opening, Fraction(b.close))
             out.append(
                 (
-                    opening - Fraction(a.close),
-                    Fraction(b.high) - opening,
-                    Fraction(b.low) - opening,
-                    Fraction(b.close) - opening,
+                    float(opening / Fraction(a.close)),
+                    float(Fraction(b.high) / opening),
+                    float(Fraction(b.low) / opening),
+                    float(Fraction(b.close) / opening),
                 )
             )
         return out
 
-    assert sorted(shapes(items)) == sorted(shapes(list(shuffled)))
+    # Los cocientes de cada vela, salvo el redondeo a la milésima del precio.
+    for old, new in zip(sorted(shapes(items)), sorted(shapes(list(shuffled))), strict=True):
+        assert all(abs(a - b) <= 0.002 for a, b in zip(old, new, strict=True))
     assert shuffled[0] == items[0]
 
 
@@ -308,7 +350,8 @@ def test_una_busqueda_del_oro_con_sus_dos_controles_y_nsga2() -> None:
         sampler="nsga2",
         finalists=2,
     )
-    spec["grammar"]["multiplier"]["multipliers"] = [150]
+    # 100 y 150 dan el multiplicador 100 de R_100: en su control, la misma candidata.
+    spec["grammar"]["multiplier"]["multipliers"] = [100, 150]
     result = se.run_search(spec, {"market": gold, "r_100": r_100}, responsible=RESPONSIBLE)
     assert [(item.role, item.symbol) for item in result.series] == [
         ("market", "frxXAUUSD"),
@@ -369,6 +412,14 @@ def test_la_especificacion_y_los_datos_se_comprueban(
             {"market": patterned},
             responsible=RESPONSIBLE,
         )
+    for change in (
+        {"stop_loss": {"min": "1", "max": "10"}},
+        {"multipliers": [150]},
+    ):
+        broken = json.loads(json.dumps(spec))
+        broken["grammar"]["multiplier"].update(change)
+        with pytest.raises(ValueError, match="reglas entre campos: grammar/multiplier/"):
+            se.run_search(broken, {"market": patterned}, responsible=RESPONSIBLE)
     with pytest.raises(ValueError, match="no es válida: seed"):
         se.run_search({**spec, "seed": "x"}, {"market": patterned}, responsible=RESPONSIBLE)
     with pytest.raises(ValueError, match="la de R_100"):

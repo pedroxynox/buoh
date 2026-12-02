@@ -3,7 +3,7 @@
 Recorre la gramática de una `ResearchSearchSpec` en tres etapas, siempre en la ventana de
 entrenamiento: al azar, evolutiva y el afinado con Optuna. Mide sus finalistas una vez en la
 ventana de validación, y repite la misma búsqueda, con el mismo presupuesto y la misma selección,
-sobre sus controles: la serie del mercado con sus diferencias de precio barajadas y, en una
+sobre sus controles: la serie del mercado con sus retornos barajados y, en una
 búsqueda sobre los ticks del oro, los ticks de R_100. Da las listas de cada serie, con la
 métrica de cada candidata en millonésimas, sus estadísticos suficientes y la PBO, y lo que el
 resumen necesita de ellas. No mira el reloj ni la red: la lectura de los datos, la caché, el
@@ -427,15 +427,29 @@ def _scale(prices: Iterable[str]) -> int:
     return max((len(price.partition(".")[2]) for price in prices), default=0)
 
 
+def _rebuilt(first: int, ratios: Sequence[float], order: Sequence[int]) -> list[int]:
+    """Los precios desde `first`, en la menor unidad, con los retornos en el orden de `order`: el
+    producto de los cocientes, de izquierda a derecha en binario64, por el primer precio, al
+    entero más cercano (al par). Solo usa productos y redondeos de IEEE 754, que dan los mismos
+    bits en cualquier máquina; un retorno es un cociente positivo, así que ningún precio deja de
+    ser positivo salvo que redondee a 0."""
+    out: list[int] = []
+    product = 1.0
+    for position in order:
+        product *= ratios[position]
+        out.append(round(first * product))
+    return out
+
+
 def shuffled_items(
     items: Sequence[hs.HostItem], symbol: str, rng: np.random.Generator
 ) -> tuple[hs.HostItem, ...]:
-    """La serie con sus diferencias de precio barajadas: conserva su distribución y destruye su
-    orden (ADR-0023 §6). En los ticks, cada diferencia es la de un tick con el anterior; en las
-    velas de Deriv, cada vela es su salto desde el cierre anterior y su máximo, su mínimo y su
-    cierre desde su apertura. Las diferencias son exactas, en la menor unidad de los precios, y el
-    primer precio no cambia. Lo demás, como los instantes, los horarios y las cotizaciones, queda
-    igual."""
+    """La serie con sus retornos barajados: conserva su distribución y destruye su orden (ADR-0023
+    §6). En los ticks, el retorno de cada tick es el cociente de su precio con el anterior; en las
+    velas de Deriv, cada vela es el cociente de su apertura con el cierre anterior y los de su
+    máximo, su mínimo y su cierre con su apertura. El primer precio no cambia, y los demás se
+    rehacen desde él (`_rebuilt`), en la menor unidad de los precios de la serie. Lo demás, como
+    los instantes, los horarios y las cotizaciones, queda igual."""
     ticks: list[tuple[int, hs.ViewTickInput | hs.HistoryTickInput]] = []
     candles: list[tuple[int, hs.DerivCandleInput]] = []
     for index, item in enumerate(items):
@@ -448,13 +462,11 @@ def shuffled_items(
     if ticks:
         scale = _scale(record.price for _index, record in ticks)
         units = [_units(record.price, scale) for _index, record in ticks]
-        steps = [b - a for a, b in itertools.pairwise(units)]
-        order = rng.permutation(len(steps))
-        current = units[0]
-        for position, (index, tick) in enumerate(ticks[1:]):
-            current += steps[int(order[position])]
+        ratios = [b / a for a, b in itertools.pairwise(units)]
+        prices = _rebuilt(units[0], ratios, [int(value) for value in rng.permutation(len(ratios))])
+        for (index, tick), price in zip(ticks[1:], prices, strict=True):
             out[index] = dataclasses.replace(
-                items[index], input=dataclasses.replace(tick, price=_price(current, scale))
+                items[index], input=dataclasses.replace(tick, price=_price(price, scale))
             )
     if candles:
         scale = _scale(
@@ -470,22 +482,29 @@ def shuffled_items(
             for _index, record in candles
         ]
         shapes = [
-            (bar[0] - previous[3], bar[1] - bar[0], bar[2] - bar[0], bar[3] - bar[0])
+            (bar[0] / previous[3], bar[1] / bar[0], bar[2] / bar[0], bar[3] / bar[0])
             for previous, bar in itertools.pairwise(bars)
         ]
-        order = rng.permutation(len(shapes))
-        close = bars[0][3]
-        for position, (index, candle) in enumerate(candles[1:]):
-            gap, high, low, last = shapes[int(order[position])]
-            opening = close + gap
-            close = opening + last
+        order = [int(value) for value in rng.permutation(len(shapes))]
+        # Como `_rebuilt`: la apertura es el producto de los cocientes hasta su salto, y el cierre,
+        # hasta su cuerpo; el máximo y el mínimo, la apertura por los suyos, sin quedar por
+        # dentro de la apertura y el cierre al redondear.
+        first = bars[0][3]
+        product = 1.0
+        for (index, candle), position in zip(candles[1:], order, strict=True):
+            gap, high, low, last = shapes[position]
+            product *= gap
+            opening_value = first * product
+            opening = round(opening_value)
+            product *= last
+            close = round(first * product)
             out[index] = dataclasses.replace(
                 items[index],
                 input=dataclasses.replace(
                     candle,
                     open=_price(opening, scale),
-                    high=_price(opening + high, scale),
-                    low=_price(opening + low, scale),
+                    high=_price(max(round(opening_value * high), opening, close), scale),
+                    low=_price(min(round(opening_value * low), opening, close), scale),
                     close=_price(close, scale),
                 ),
             )
@@ -531,6 +550,7 @@ class _SeriesSearch:
         self.train: list[Measurement | None] = []
         self.validation: dict[int, Measurement] = {}
         self.by_genome: dict[tuple[int, ...], int] = {}
+        self.series_role = _context().series[role].role
 
     # -- Las candidatas
 
@@ -541,14 +561,21 @@ class _SeriesSearch:
         tasks: list[_Task] = []
         for choices in candidates:
             genome = gr.genome(choices)
+            # Una repetida es la que da la misma definición en esta serie: su genoma con el primer
+            # lugar de su multiplicador o su duración en la serie.
+            key = gr.genome(
+                dataclasses.replace(
+                    choices, option=self.grammar.role_option(choices, self.series_role)
+                )
+            )
             number = len(self.genomes)
             self.stages.append(stage)
             self.genomes.append(genome)
             self.train.append(None)
-            earlier = self.by_genome.get(genome)
+            earlier = self.by_genome.get(key)
             self.duplicate_of.append(earlier)
             if earlier is None:
-                self.by_genome[genome] = number
+                self.by_genome[key] = number
                 tasks.append(_Task(self.role, "train", number, genome, daily=False))
                 numbers.append(number)
             else:
@@ -725,6 +752,11 @@ def _check_spec(spec: Mapping[str, Any], data: Mapping[str, SeriesData]) -> None
             "La especificación no es válida: "
             + ", ".join("/".join(str(part) for part in error.path) for error in errors)
             + "."
+        )
+    rules = gr.spec_rule_errors(spec)
+    if rules:
+        raise ValueError(
+            "La especificación no cumple sus reglas entre campos: " + ", ".join(rules) + "."
         )
     if spec["versions"]["engine"] != gr.ENGINE_VERSION:
         raise ValueError(

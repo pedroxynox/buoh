@@ -721,7 +721,7 @@ class Grammar:
                 "duration": {"duration": count, "duration_unit": unit},
             }
         indicators = choices.indicators
-        return {
+        definition = {
             "contract": contract,
             "data_policy": {"max_data_age_ms": self.data_ages[choices.data_age]},
             "description": (
@@ -772,6 +772,23 @@ class Grammar:
             "strategy_id": strategy_id(search_id, candidate_number),
             "strategy_schema_version": "1.0.0",
         }
+        # La forma canónica las cumple: un error aquí es un fallo del motor, no de la candidata.
+        errors = semantic_errors(definition)
+        if errors:
+            raise ValueError(
+                "La candidata no cumple las reglas entre campos: "
+                + ", ".join(f"{error.code} en {'/'.join(map(str, error.path))}" for error in errors)
+                + "."
+            )
+        return definition
+
+    def role_option(self, choices: Choices, role: Role) -> int:
+        """El primer lugar con el mismo multiplicador o la misma duración en la serie: en el
+        control de R_100, dos de la búsqueda pueden dar el mismo, y la candidata es la misma."""
+        values: Sequence[object] = (
+            role.multipliers if choices.category == MULTIPLIER else role.durations
+        )
+        return values.index(values[choices.option])
 
     # -- Los valores que cambian una mutación y el afinado
 
@@ -857,6 +874,150 @@ class Grammar:
                 "weekdays": choices.weekdays != 0,
             }
         )
+
+
+_N_LIMITS: Final[Mapping[str, tuple[int, int] | None]] = {
+    "atr": (2, 100),
+    "bollinger_pct": (2, 500),
+    "ema": (2, 500),
+    "highest": (2, 500),
+    "hour_utc": None,
+    "lowest": (2, 500),
+    "price": None,
+    "return": (1, 500),
+    "rsi": (2, 100),
+    "sma": (2, 500),
+    "volatility": (2, 500),
+    "weekday_utc": None,
+    "zscore": (2, 500),
+}
+_BOLLINGER_K: Final = ("1", "1.5", "2", "2.5", "3")
+
+
+def _sorted_unique(values: Sequence[Any]) -> bool:
+    return all(a < b for a, b in itertools.pairwise(values))
+
+
+def _ordered_subsequence(values: Sequence[Any], allowed: Sequence[Any]) -> bool:
+    positions = [allowed.index(value) if value in allowed else -1 for value in values]
+    return all(position >= 0 for position in positions) and _sorted_unique(positions)
+
+
+def spec_rule_errors(spec: Mapping[str, Any]) -> list[str]:
+    """Las reglas entre campos de `researchSearchSpecSchema` (`checkGrammar` y las de la serie, las
+    ventanas, Optuna y la semilla), sobre una especificación que ya cumple su JSON Schema: las
+    rutas de lo que no cumple, en el orden de `packages/contracts/src/research.ts`."""
+    errors: list[str] = []
+    grammar = spec["grammar"]
+    market = spec["market"]
+    place = MARKETS[market["symbol"]]
+    candles = market["data"] == "deriv_candles"
+    if not (place.candles if candles else place.ticks):
+        errors.append("market/data")
+    order = [TIMEFRAMES.index(item) for item in grammar["timeframes"]]
+    if not _sorted_unique(order):
+        errors.append("grammar/timeframes")
+    if candles and any(item not in CANDLE_TIMEFRAMES for item in grammar["timeframes"]):
+        errors.append("grammar/timeframes")
+    if not _sorted_unique([item["indicator"] for item in grammar["indicators"]]):
+        errors.append("grammar/indicators")
+    for index, item in enumerate(grammar["indicators"]):
+        limits = _N_LIMITS[item["indicator"]]
+        n = item["n"]
+        if (limits is None) != (n is None) or (
+            limits is not None
+            and n is not None
+            and not (limits[0] <= n["min"] <= n["max"] <= limits[1])
+        ):
+            errors.append(f"grammar/indicators/{index}/n")
+        k = item["k"]
+        if (item["indicator"] == "bollinger_pct") != (k is not None) or (
+            k is not None and not _ordered_subsequence(k, _BOLLINGER_K)
+        ):
+            errors.append(f"grammar/indicators/{index}/k")
+    if not _sorted_unique(grammar["operators"]):
+        errors.append("grammar/operators")
+    searched = {item["indicator"] for item in grammar["indicators"]}
+    if not _sorted_unique([item["indicator"] for item in grammar["constants"]]):
+        errors.append("grammar/constants")
+    for index, item in enumerate(grammar["constants"]):
+        low, high = Fraction(item["min"]), Fraction(item["max"])
+        bounds = _CONSTANT_RANGES.get(item["indicator"])
+        if (
+            low > high
+            or item["indicator"] not in searched
+            or UNITS[item["indicator"]] == "price"
+            or (bounds is not None and (low < bounds[0] or high > bounds[1]))
+        ):
+            errors.append(f"grammar/constants/{index}")
+    if not _sorted_unique(grammar["sides"]):
+        errors.append("grammar/sides")
+    multiplier, callput = grammar["multiplier"], grammar["callput"]
+    if multiplier is None and callput is None:
+        errors.append("grammar/multiplier")
+    if multiplier is not None:
+        if not _ordered_subsequence(multiplier["multipliers"], place.multipliers):
+            errors.append("grammar/multiplier/multipliers")
+        duration = multiplier["max_duration_ms"]
+        if duration["min"] > duration["max"]:
+            errors.append("grammar/multiplier/max_duration_ms")
+        for name in ("stop_loss", "take_profit"):
+            bounds_ = multiplier[name]
+            if bounds_ is not None and Fraction(bounds_["min"]) > Fraction(bounds_["max"]):
+                errors.append(f"grammar/multiplier/{name}")
+        if multiplier["stop_loss"] is not None and Fraction(multiplier["stop_loss"]["max"]) >= 10:
+            errors.append("grammar/multiplier/stop_loss")
+    if callput is not None:
+        durations = [(item["duration"], item["duration_unit"]) for item in callput["durations"]]
+        if not _ordered_subsequence(durations, place.durations):
+            errors.append("grammar/callput/durations")
+    if Fraction(grammar["max_drawdown_percent"]) > 50:
+        errors.append("grammar/max_drawdown_percent")
+    for name in (
+        "signal_expiry_ms",
+        "min_seconds_between_entries",
+        "max_entries_per_day",
+        "max_data_age_ms",
+    ):
+        if grammar[name]["min"] > grammar[name]["max"]:
+            errors.append(f"grammar/{name}")
+
+    period, windows = spec["period"], spec["windows"]
+    for path, interval in (
+        ("period", period),
+        ("windows/train", windows["train"]),
+        ("windows/validation", windows["validation"]),
+    ):
+        if not interval["from_utc"] < interval["to_utc"]:
+            errors.append(path)
+    if (
+        windows["train"]["from_utc"] < period["from_utc"]
+        or windows["validation"]["from_utc"] < windows["train"]["to_utc"]
+        or windows["validation"]["to_utc"] > period["to_utc"]
+    ):
+        errors.append("windows")
+    with_r100 = market["data"] == "ticks" and market["symbol"] == "frxXAUUSD"
+    expected = ["market", "shuffled", "r_100"] if with_r100 else ["market", "shuffled"]
+    if [item["role"] for item in spec["series"]] != expected:
+        errors.append("series")
+    for index, item in enumerate(spec["series"]):
+        if not _sorted_unique(item["sequences"]):
+            errors.append(f"series/{index}/sequences")
+        symbol = "R_100" if item["role"] == "r_100" else market["symbol"]
+        if item["symbol"] != symbol:
+            errors.append(f"series/{index}/symbol")
+    if (
+        len(spec["series"]) >= 2
+        and spec["series"][1]["sequences"] != spec["series"][0]["sequences"]
+    ):
+        errors.append("series/1/sequences")
+    optuna = spec["methods"]["optuna"]
+    wanted = ["daily_sharpe"] if optuna["sampler"] == "tpe" else ["daily_sharpe", "max_drawdown"]
+    if optuna["objectives"] != wanted:
+        errors.append("methods/optuna/objectives")
+    if int(spec["seed"]) >= 2**64:
+        errors.append("seed")
+    return errors
 
 
 def strategy_id(search_id: str, candidate_number: int) -> str:
