@@ -7,7 +7,9 @@ fuera, como `performance.now` en TypeScript.
 
 Las guardas sustituyen los atributos de cada módulo, así que no ven un nombre importado antes
 (`from time import time`). Por eso el código del motor importa los módulos, no sus nombres, y
-`test_guards.py` lo comprueba.
+`test_guards.py` lo comprueba. Optuna importa así `datetime` para anotar la hora de cada prueba de
+sus estudios, que no entra en sus muestreadores ni en lo que da la búsqueda (PR 4c de ADR-0023
+§14): esa hora no la ve la guarda.
 """
 
 import datetime
@@ -18,6 +20,7 @@ import socket
 import time
 import uuid
 from collections.abc import Callable
+from typing import Any, Final
 
 import numpy as np
 import pytest
@@ -68,13 +71,37 @@ class _GuardedDate(datetime.date):
 _NUMPY_SEEDED = ("default_rng", "SeedSequence", "MT19937", "PCG64", "PCG64DXSM", "Philox", "SFC64")
 
 
+_UNSEEDED_STATE: Final = (
+    "numpy.random.RandomState sin semilla no está permitido en las pruebas del motor."
+)
+
+
 class _SeededRandomState(np.random.RandomState):
+    """Un `RandomState` que solo da números con una semilla explícita.
+
+    Se puede crear sin ella si se siembra antes de usarlo, como `LazyRandomState` de Optuna, que
+    lo crea vacío y lo siembra con la semilla del muestreador (PR 4c de ADR-0023 §14): hasta
+    entonces, cualquier método público falla.
+    """
+
     def __init__(self, seed: object = None) -> None:
+        super().__init__(0 if seed is None else seed)  # type: ignore[arg-type]
+        self._unseeded = seed is None
+
+    def seed(self, seed: object = None) -> None:
         if seed is None:
-            raise AssertionError(
-                "numpy.random.RandomState sin semilla no está permitido en las pruebas del motor."
-            )
-        super().__init__(seed)  # type: ignore[arg-type]
+            raise AssertionError(_UNSEEDED_STATE)
+        super().seed(seed)  # type: ignore[arg-type]
+        self._unseeded = False
+
+    def __getattribute__(self, name: str) -> Any:
+        if (
+            not name.startswith("_")
+            and name != "seed"
+            and object.__getattribute__(self, "__dict__").get("_unseeded", False)
+        ):
+            raise AssertionError(_UNSEEDED_STATE)
+        return super().__getattribute__(name)
 
 
 @pytest.fixture(autouse=True)

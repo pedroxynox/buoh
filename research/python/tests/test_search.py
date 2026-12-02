@@ -1,0 +1,535 @@
+"""La búsqueda: sus etapas, sus controles, sus listas y su resumen (PR 4c de ADR-0023 §14;
+ADR-0023 §6 y §13; ADR-0025 §2 a §4)."""
+
+import dataclasses
+import gzip
+import hashlib
+import itertools
+import json
+from collections import Counter
+from fractions import Fraction
+from typing import Any, Final
+
+import numpy as np
+import pytest
+
+from buoh_research import evaluator as ev
+from buoh_research import grammar as gr
+from buoh_research import host as hs
+from buoh_research import search as se
+from buoh_research import statistics as st
+from buoh_research.contracts import canonical_json, load_validator
+from scripts import datos_sinteticos as ds
+
+RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
+ENVIRONMENT: Final = {
+    "cpu_model": "sintetica",
+    "engine_version": "1.0.0",
+    "packages": [{"name": "numba", "version": "0.68.1"}, {"name": "optuna", "version": "5.1.0"}],
+    "python_version": "3.14.10",
+}
+DAYS: Final = 8
+TRAIN_DAYS: Final = 5
+
+
+@pytest.fixture(scope="module")
+def patterned() -> se.SeriesData:
+    return ds.series("R_100", DAYS, seed=1, pattern=True)
+
+
+@pytest.fixture(scope="module")
+def spec() -> dict[str, Any]:
+    return ds.spec(days=DAYS, train_days=TRAIN_DAYS)
+
+
+@pytest.fixture(scope="module")
+def result(spec: dict[str, Any], patterned: se.SeriesData) -> se.SearchResult:
+    return se.run_search(spec, {"market": patterned}, responsible=RESPONSIBLE)
+
+
+def test_la_lista_sale_igual_con_uno_y_con_cuatro_procesos(
+    spec: dict[str, Any], patterned: se.SeriesData, result: se.SearchResult
+) -> None:
+    again = se.run_search(spec, {"market": patterned}, responsible=RESPONSIBLE, processes=4)
+    assert again == result
+    for first, second in zip(result.series, again.series, strict=True):
+        assert se.candidate_list(result.search_id, first) == se.candidate_list(
+            again.search_id, second
+        )
+
+
+def test_cada_etapa_gasta_su_presupuesto(spec: dict[str, Any], result: se.SearchResult) -> None:
+    methods = spec["methods"]
+    for series in result.series:
+        stages = Counter(row.stage for row in series.rows)
+        assert stages["random"] == methods["random"]["candidates"]
+        evolutionary = methods["evolutionary"]
+        assert stages["evolutionary"] == evolutionary["generations"] * evolutionary["population"]
+        optuna = methods["optuna"]
+        # Las pruebas de Optuna que no dan una definición válida no son candidatas.
+        assert 0 < stages["optuna"] <= optuna["structures"] * optuna["trials_per_structure"]
+        assert [row.candidate_number for row in series.rows] == list(range(len(series.rows)))
+        # Los números siguen el orden de las etapas.
+        order = ["random", "evolutionary", "optuna"]
+        assert [order.index(row.stage) for row in series.rows] == sorted(
+            order.index(row.stage) for row in series.rows
+        )
+
+
+def test_una_repetida_no_se_vuelve_a_evaluar(result: se.SearchResult) -> None:
+    for series in result.series:
+        first: dict[tuple[int, ...], int] = {}
+        for row in series.rows:
+            if row.duplicate_of is None:
+                assert row.genome not in first
+                assert row.train is not None
+                first[row.genome] = row.candidate_number
+            else:
+                assert first[row.genome] == row.duplicate_of < row.candidate_number
+                assert row.train is None and row.validation is None
+        assert series.duplicates() > 0
+
+
+def test_las_finalistas_son_las_mejores_en_entrenamiento(
+    spec: dict[str, Any], result: se.SearchResult
+) -> None:
+    for item, series in zip(spec["series"], result.series, strict=True):
+        evaluated = [row for row in series.rows if row.duplicate_of is None]
+        assert row_numbers(evaluated, item["validation_finalists"]) == list(series.finalists)
+        for row in series.rows:
+            assert (row.validation is not None) == (row.candidate_number in series.finalists)
+
+
+def row_numbers(rows: list[se.CandidateRow], count: int) -> list[int]:
+    ranked = sorted(
+        rows,
+        key=lambda row: (-(row.train.metric_micros if row.train else 0), row.candidate_number),
+    )
+    return sorted(row.candidate_number for row in ranked[:count])
+
+
+def test_un_patron_sembrado_se_encuentra_y_su_serie_barajada_no(result: se.SearchResult) -> None:
+    """El precio sube de 08:00 a 16:00 y baja el resto del día: la búsqueda encuentra una
+    candidata que gana en validación, y en la serie barajada, con las mismas diferencias en otro
+    orden, ninguna que opere gana en entrenamiento (ADR-0023 §13)."""
+    market, shuffled = result.series
+    best = max(
+        (row.validation for row in market.rows if row.validation is not None),
+        key=lambda value: value.metric_micros,
+    )
+    assert best.metric_micros > 1_000_000 and best.trade_count >= 3
+    trading = [row.train for row in shuffled.rows if row.train and row.train.trade_count > 0]
+    assert trading
+    assert max(value.metric_micros for value in trading) <= 0
+
+
+def test_cada_genoma_da_su_definicion(spec: dict[str, Any], result: se.SearchResult) -> None:
+    grammar = gr.Grammar(spec)
+    role = grammar.role("market", "R_100", "sintetico-r_100", ds.PROFILE_SHA)
+    validator = load_validator("strategy-definition")
+    market = result.series[0]
+    for row in market.rows[:50]:
+        choices = gr.from_genome(row.genome)
+        assert grammar.canonical(choices) == choices
+        definition = grammar.definition(
+            choices,
+            role,
+            search_id=result.search_id,
+            candidate_number=row.candidate_number,
+            responsible=RESPONSIBLE,
+        )
+        assert validator.errors(definition) == []
+    assert result.search_id == "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+    assert [number for number, _version in result.finalists] == list(market.finalists)
+
+
+def _rows(data: bytes) -> list[dict[str, Any]]:
+    logical = gzip.decompress(data)
+    assert logical.endswith(b"\n")
+    lines = logical[:-1].split(b"\n")
+    rows = [json.loads(line) for line in lines]
+    assert [canonical_json(row) for row in rows] == lines
+    return rows
+
+
+def test_las_listas_son_partes_de_ndjson_en_gzip_con_su_manifiesto(
+    result: se.SearchResult,
+) -> None:
+    validator = load_validator("research-candidate-row")
+    for series in result.series:
+        listed = se.candidate_list(result.search_id, series)
+        manifest = listed.manifest
+        assert listed.manifest_sha256 == hashlib.sha256(canonical_json(manifest)).hexdigest()
+        assert manifest["role"] == series.role and manifest["row_count"] == len(series.rows)
+        (part,) = manifest["parts"]
+        (data,) = listed.parts
+        assert part["object_sha256"] == hashlib.sha256(data).hexdigest()
+        assert part["object_bytes"] == len(data)
+        rows = _rows(data)
+        assert rows == [row.document() for row in series.rows]
+        assert all(validator.errors(row) == [] for row in rows)
+        assert part["logical_sha256"] == hashlib.sha256(gzip.decompress(data)).hexdigest()
+
+
+def test_una_lista_larga_va_en_partes_de_50_000_filas() -> None:
+    row = se.CandidateRow(0, "random", (0, 1), None, se.Measurement(5, 1, 0), None)
+    rows = tuple(
+        dataclasses.replace(row, candidate_number=number) for number in range(se.PART_ROWS + 3)
+    )
+    listed = se.candidate_list("sha256:" + "0" * 64, se.SeriesResult("market", "R_100", rows, ()))
+    assert [part["row_count"] for part in listed.manifest["parts"]] == [se.PART_ROWS, 3]
+    assert [part["part_index"] for part in listed.manifest["parts"]] == [0, 1]
+    assert len(listed.parts) == 2
+
+
+def test_el_resumen_suma_las_listas(spec: dict[str, Any], result: se.SearchResult) -> None:
+    lists = [se.candidate_list(result.search_id, series) for series in result.series]
+    summary = se.summary_document(
+        result,
+        lists,
+        location="temporal",
+        started_at_utc="2026-12-02T00:00:00.000Z",
+        finished_at_utc="2026-12-02T02:00:00.000Z",
+        environment=ENVIRONMENT,
+    )
+    assert summary["search_id"] == result.search_id
+    assert [item["role"] for item in summary["series"]] == ["market", "shuffled"]
+    for item, series, listed in zip(summary["series"], result.series, lists, strict=True):
+        evaluated = [row for row in series.rows if row.duplicate_of is None]
+        train = [row.train.metric_micros for row in evaluated if row.train]
+        validation = [row.validation.metric_micros for row in series.rows if row.validation]
+        assert item["statistics"] == {
+            "train": {
+                "count": len(evaluated),
+                "sum_micros": str(sum(train)),
+                "sum_squares_micros": str(sum(value * value for value in train)),
+            },
+            "validation": {
+                "count": len(validation),
+                "sum_micros": str(sum(validation)),
+                "sum_squares_micros": str(sum(value * value for value in validation)),
+            },
+        }
+        assert sum(item["evaluated"].values()) + item["duplicates"] == len(series.rows)
+        assert item["list"] == {
+            "location": "temporal",
+            "manifest_sha256": listed.manifest_sha256,
+            "row_count": len(series.rows),
+        }
+        assert item["filters"] == []
+        assert item["control"] == (None if series.role == "market" else "not_computed")
+        assert item["validation_measurements"] == len(series.finalists)
+    # Con 4 días de entrenamiento no hay 16 bloques: la PBO no se calcula.
+    assert summary["pbo"] is None
+    assert len(summary["finalists"]) == len(result.series[0].finalists)
+
+
+def test_la_serie_barajada_conserva_los_retornos_y_cambia_su_orden(
+    patterned: se.SeriesData,
+) -> None:
+    rng = np.random.default_rng(3)
+    shuffled = se.shuffled_items(patterned.items, "R_100", rng)
+    assert len(shuffled) == len(patterned.items)
+    before = [item for item in patterned.items if isinstance(item.input, hs.ViewTickInput)]
+    after = [item for item in shuffled if isinstance(item.input, hs.ViewTickInput)]
+
+    def prices(items: list[hs.HostItem]) -> list[Fraction]:
+        return [Fraction(item.input.price) for item in items]  # type: ignore[union-attr]
+
+    def ratios(items: list[hs.HostItem]) -> list[float]:
+        return [float(b / a) for a, b in itertools.pairwise(prices(items))]
+
+    # Cada retorno es uno de los de la serie, salvo el redondeo a la centésima del precio.
+    tolerance = float(2 / (min(prices(after)) * 100))
+    for old_ratio, new_ratio in zip(sorted(ratios(before)), sorted(ratios(after)), strict=True):
+        assert abs(old_ratio - new_ratio) <= tolerance
+    assert ratios(before) != ratios(after)
+    assert after[0] == before[0]
+    assert prices(after)[-1] == prices(before)[-1]
+    assert all(price > 0 for price in prices(after))
+    for old, new in zip(patterned.items, shuffled, strict=True):
+        assert old.instant_ms == new.instant_ms
+        if not isinstance(old.input, hs.ViewTickInput):
+            assert old == new
+        else:
+            assert isinstance(new.input, hs.ViewTickInput)
+            assert dataclasses.replace(new.input, price=old.input.price) == old.input
+
+
+def test_un_paseo_con_mucha_caida_sigue_positivo_al_barajarlo() -> None:
+    """Con diferencias de precio barajadas, un paseo que sube mucho y vuelve puede bajar de 0;
+    con sus retornos, no (ADR-0023 §6)."""
+    profile = ev.EvaluatorProfile("perfil", "1" * 64)
+    # Sube de 100 a unos 6900 y vuelve: con las diferencias barajadas, las caídas grandes del
+    # final, antes que las subidas, bajarían de 0.
+    rise = [100.0 * 1.25**step for step in range(20)]
+    path = rise + [rise[-1] * 0.8**step for step in range(1, 20)]
+    items = [
+        hs.HostItem(
+            hs.ViewTickInput(
+                instant_ms=index * 1000,
+                symbol="R_100",
+                price=f"{value:.2f}".rstrip("0").rstrip("."),
+                source_time_ms=index * 1000,
+                origin="stream",
+                place=ev.ObservationRef("R_100", 1, f"t{index}"),
+                after_unrecorded=False,
+                profile=profile,
+            ),
+            index * 1000,
+        )
+        for index, value in enumerate(path)
+    ]
+    for seed in range(50):
+        shuffled = se.shuffled_items(items, "R_100", np.random.default_rng(seed))
+        assert all(
+            Fraction(item.input.price) > 0  # type: ignore[union-attr]
+            for item in shuffled
+        )
+
+
+def test_las_velas_de_deriv_barajadas_conservan_su_forma() -> None:
+    def candle(minute: int, values: tuple[str, str, str, str]) -> hs.HostItem:
+        record = hs.DerivCandleInput(
+            symbol="frxEURUSD",
+            history=True,
+            start_ms=minute * 60_000,
+            open=values[0],
+            high=values[1],
+            low=values[2],
+            close=values[3],
+            place=ev.ObservationRef("lotes", 1, f"c{minute}"),
+            profile=ev.EvaluatorProfile("perfil", "1" * 64),
+        )
+        return hs.HostItem(record, (minute + 1) * 60_000)
+
+    # Precios de 5 decimales en niveles muy distintos: con las diferencias barajadas, una vela de
+    # 4 pasaría a 1 con su ancho, y sus cocientes cambiarían mucho.
+    items = [
+        candle(0, ("1.10123", "1.12345", "1.09012", "1.11111")),
+        candle(1, ("1.11234", "1.2", "1.10001", "1.15432")),
+        candle(2, ("2.30864", "2.4", "2.25", "2.35")),
+        candle(3, ("4.75", "4.9", "4.61", "4.8")),
+        candle(4, ("4.79", "4.81", "4.5", "4.6")),
+    ]
+
+    def shapes(values: list[hs.HostItem]) -> list[tuple[float, ...]]:
+        out: list[tuple[float, ...]] = []
+        for previous, current in itertools.pairwise(values):
+            a, b = previous.input, current.input
+            assert isinstance(a, hs.DerivCandleInput) and isinstance(b, hs.DerivCandleInput)
+            opening = Fraction(b.open)
+            assert Fraction(b.low) <= min(opening, Fraction(b.close))
+            assert Fraction(b.high) >= max(opening, Fraction(b.close))
+            out.append(
+                (
+                    float(opening / Fraction(a.close)),
+                    float(Fraction(b.high) / opening),
+                    float(Fraction(b.low) / opening),
+                    float(Fraction(b.close) / opening),
+                )
+            )
+        return out
+
+    # Los cocientes de cada vela, salvo el redondeo a la cienmilésima del precio, con varias
+    # semillas: la 1 deja las cuatro velas en su orden.
+    reordered = 0
+    for seed in range(6):
+        shuffled = list(se.shuffled_items(items, "frxEURUSD", np.random.default_rng(seed)))
+        reordered += shapes(shuffled) != shapes(items)
+        for old, new in zip(sorted(shapes(items)), sorted(shapes(shuffled)), strict=True):
+            assert all(abs(a - b) <= 1e-4 for a, b in zip(old, new, strict=True)), seed
+        assert shuffled[0] == items[0]
+    assert reordered == 5
+
+
+def test_una_busqueda_del_oro_con_sus_dos_controles_y_nsga2() -> None:
+    gold = ds.series("frxXAUUSD", 6, seed=4, pattern=True)
+    r_100 = ds.series("R_100", 6, seed=5)
+    spec = ds.spec(
+        days=6,
+        train_days=4,
+        symbol="frxXAUUSD",
+        random=12,
+        generations=1,
+        population=4,
+        structures=1,
+        trials=4,
+        batch=1,
+        sampler="nsga2",
+        finalists=2,
+    )
+    # 100 y 150 dan el multiplicador 100 de R_100: en su control, la misma candidata.
+    spec["grammar"]["multiplier"]["multipliers"] = [100, 150]
+    result = se.run_search(spec, {"market": gold, "r_100": r_100}, responsible=RESPONSIBLE)
+    assert [(item.role, item.symbol) for item in result.series] == [
+        ("market", "frxXAUUSD"),
+        ("shuffled", "frxXAUUSD"),
+        ("r_100", "R_100"),
+    ]
+    for series in result.series:
+        assert len(series.finalists) == 2
+        assert Counter(row.stage for row in series.rows)["optuna"] > 0
+    # La etapa al azar saca las mismas candidatas en las tres series.
+    genomes = [
+        [row.genome for row in series.rows if row.stage == "random"] for series in result.series
+    ]
+    assert genomes[0] == genomes[1] == genomes[2]
+
+
+def test_en_el_control_de_r_100_dos_multiplicadores_con_el_mismo_son_una_candidata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con 100 y 150 en la búsqueda del oro, R_100 da 100 en los dos: una candidata que solo
+    cambia de uno al otro es la misma en el control de R_100, y otra en el oro."""
+    gold = ds.series("frxXAUUSD", 4, seed=4)
+    r_100 = ds.series("R_100", 4, seed=5)
+    spec = ds.spec(
+        days=4,
+        train_days=3,
+        symbol="frxXAUUSD",
+        random=4,
+        generations=0,
+        structures=0,
+        finalists=1,
+    )
+    spec["grammar"]["multiplier"]["multipliers"] = [100, 150]
+    sampler = gr.Sampler(gr.Grammar(spec))
+    rng = np.random.default_rng(11)
+    bases = [sampler.random(rng), sampler.random(rng)]
+    # La primera compila el bucle antes de la búsqueda; después, las cuatro en cada serie.
+    drawn = itertools.chain(
+        [bases[0]],
+        itertools.cycle(
+            [dataclasses.replace(base, option=option) for base in bases for option in (0, 1)]
+        ),
+    )
+    monkeypatch.setattr(gr.Sampler, "random", lambda self, rng: next(drawn))
+    result = se.run_search(spec, {"market": gold, "r_100": r_100}, responsible=RESPONSIBLE)
+    market, shuffled, control = result.series
+    assert [row.duplicate_of for row in market.rows] == [None] * 4
+    assert [row.duplicate_of for row in shuffled.rows] == [None] * 4
+    assert [row.duplicate_of for row in control.rows] == [None, 0, None, 2]
+    assert control.evaluated()["random"] == 2 and control.duplicates() == 2
+
+
+def test_la_pbo_toma_la_mejor_de_cada_estructura(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Con 16 días de entrenamiento, la PBO de la serie del mercado sale de la mejor candidata de
+    cada estructura, con sus centavos de cada día (ADR-0025 §4)."""
+    seen: list[list[list[int]]] = []
+    original = st.pbo_micros
+
+    def captured(daily: list[list[int]]) -> int | None:
+        seen.append([list(item) for item in daily])
+        return original(daily)
+
+    monkeypatch.setattr(st, "pbo_micros", captured)
+    data = ds.series("R_100", 19, seed=7, step_ms=120_000, pattern=True)
+    spec = ds.spec(days=19, train_days=17, random=30, generations=0, structures=0, finalists=1)
+    result = se.run_search(spec, {"market": data}, responsible=RESPONSIBLE)
+    assert result.pbo_micros is not None and 0 <= result.pbo_micros <= 1_000_000
+    (daily,) = seen
+    grammar = gr.Grammar(spec)
+    market = result.series[0]
+    best: dict[str, se.CandidateRow] = {}
+    for row in market.rows:
+        if row.duplicate_of is None:
+            assert row.train is not None
+            key = grammar.structure(gr.from_genome(row.genome))
+            current = best.get(key)
+            if current is None or (
+                current.train is not None
+                and (-row.train.metric_micros, row.candidate_number)
+                < (-current.train.metric_micros, current.candidate_number)
+            ):
+                best[key] = row
+    assert 2 <= len(daily) == min(len(best), se.PBO_STRUCTURES)
+    assert all(len(item) == 16 for item in daily)
+    assert result.pbo_micros == original(daily)
+
+
+def test_la_especificacion_y_los_datos_se_comprueban(
+    spec: dict[str, Any], patterned: se.SeriesData
+) -> None:
+    with pytest.raises(ValueError, match="otra versión del motor"):
+        se.run_search(
+            {**spec, "versions": {"engine": "2.0.0", "evaluator": "1.0.0"}},
+            {"market": patterned},
+            responsible=RESPONSIBLE,
+        )
+    with pytest.raises(ValueError, match="reglas entre campos: grammar/multiplier/stop_loss"):
+        broken = json.loads(json.dumps(spec))
+        broken["grammar"]["multiplier"]["stop_loss"]["max"] = "10"
+        se.run_search(broken, {"market": patterned}, responsible=RESPONSIBLE)
+    with pytest.raises(ValueError, match="no es válida: seed"):
+        se.run_search({**spec, "seed": "x"}, {"market": patterned}, responsible=RESPONSIBLE)
+    with pytest.raises(ValueError, match="la de R_100"):
+        se.run_search(spec, {"market": patterned, "r_100": patterned}, responsible=RESPONSIBLE)
+    other = dataclasses.replace(patterned, quality_profile_sha256="f" * 64)
+    with pytest.raises(ValueError, match="perfil"):
+        se.run_search(spec, {"market": other}, responsible=RESPONSIBLE)
+    with pytest.raises(ValueError, match="processes"):
+        se.run_search(spec, {"market": patterned}, responsible=RESPONSIBLE, processes=0)
+
+
+def _broken(change: Any) -> dict[str, Any]:
+    spec = ds.spec(days=8, train_days=5, symbol="frxXAUUSD")
+    change(spec)
+    return spec
+
+
+def _set(path: str, value: Any) -> Any:
+    def change(spec: dict[str, Any]) -> None:
+        *parents, last = path.split("/")
+        node: Any = spec
+        for part in parents:
+            node = node[int(part)] if part.isdigit() else node[part]
+        node[int(last) if last.isdigit() else last] = value
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (_set("grammar/timeframes", ["tick", "1m"]), None),
+        (_set("grammar/timeframes", ["5m", "1m"]), "grammar/timeframes"),
+        (_set("grammar/indicators/1/n", None), "grammar/indicators/1/n"),
+        (_set("grammar/indicators/2/n", {"max": 60, "min": 1}), "grammar/indicators/2/n"),
+        (_set("grammar/indicators/0/k", ["2"]), "grammar/indicators/0/k"),
+        (_set("grammar/operators", ["lt", "gt"]), "grammar/operators"),
+        (_set("grammar/constants/0/max", "24"), "grammar/constants/0"),
+        (_set("grammar/sides", ["up", "down"]), "grammar/sides"),
+        (_set("grammar/multiplier/multipliers", [40]), "grammar/multiplier/multipliers"),
+        (
+            _set("grammar/multiplier/stop_loss", {"max": "1", "min": "2"}),
+            "grammar/multiplier/stop_loss",
+        ),
+        (
+            _set("grammar/callput", {"durations": [{"duration": 5, "duration_unit": "t"}]}),
+            "grammar/callput/durations",
+        ),
+        (_set("grammar/max_drawdown_percent", "50.01"), "grammar/max_drawdown_percent"),
+        (_set("grammar/signal_expiry_ms", {"max": 1000, "min": 2000}), "grammar/signal_expiry_ms"),
+        (_set("windows/train/from_utc", "2025-01-01T00:00:00.000Z"), "windows"),
+        (_set("series/2/symbol", "frxXAUUSD"), "series/2/symbol"),
+        (_set("series/1/sequences", ["R_100"]), "series/1/sequences"),
+        (
+            _set("methods/optuna/objectives", ["daily_sharpe", "max_drawdown"]),
+            "methods/optuna/objectives",
+        ),
+        (_set("seed", "18446744073709551616"), "seed"),
+    ],
+)
+def test_las_reglas_entre_campos_de_la_especificacion(change: Any, expected: str | None) -> None:
+    """Como `researchSearchSpecSchema`: la especificación de partida las cumple, y cada cambio
+    rompe la suya."""
+    assert gr.spec_rule_errors(ds.spec(days=8, train_days=5, symbol="frxXAUUSD")) == []
+    spec = _broken(change)
+    if expected is None:
+        # Con ticks, `tick` vale; con velas de Deriv, las temporalidades empiezan en 1 minuto.
+        assert gr.spec_rule_errors(spec) == []
+        spec["market"]["data"] = "deriv_candles"
+        assert "grammar/timeframes" in gr.spec_rule_errors(spec)
+        return
+    assert expected in gr.spec_rule_errors(spec)

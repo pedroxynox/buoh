@@ -4,9 +4,10 @@ Da las mismas decisiones que `buoh_research.evaluator`, el evaluador del PR 2c, 
 referencia, pero recorre los eventos de una ventana con Numba. Se divide en dos partes:
 
 - **La serie** (`compile_series`), una vez por grupo de candidatas que comparten el mercado, la
-  política de datos, el contrato, la apuesta y los supuestos de ejecución: los eventos en arrays,
-  ya comprobados como los comprueba la referencia, y la política de datos de cada evento, que no
-  depende de la candidata (la causa de datos degradados y el bloqueo por el horario).
+  política de datos, el contrato salvo el stop loss, el take profit y la duración máxima
+  (`group_contract`, desde el PR 4c), la apuesta y los supuestos de ejecución: los eventos en
+  arrays, ya comprobados como los comprueba la referencia, y la política de datos de cada evento,
+  que no depende de la candidata (la causa de datos degradados y el bloqueo por el horario).
 - **La candidata** (`run_candidate`): las señales, la posición, la caída máxima y las decisiones,
   con las reglas ya calculadas (`buoh_research.rules`).
 
@@ -1774,7 +1775,8 @@ def _run(
 @dataclass(frozen=True, slots=True)
 class CompiledSeries:
     """Los eventos de una ventana en arrays, con su política de datos, para las candidatas que
-    comparten `market`, `data_policy`, `contract`, la apuesta y los supuestos de ejecución."""
+    comparten `market`, `data_policy`, `group_contract(contract)`, la apuesta y los supuestos de
+    ejecución."""
 
     events: Sequence[ev.EvaluatorEvent]
     market: Mapping[str, Any]
@@ -2378,6 +2380,20 @@ def _candidate(
     return integers, numbers
 
 
+# Los campos del contrato que solo entran en los parámetros de la candidata (`_candidate`): ni el
+# anfitrión ni `_Encoder` los leen, así que no cambian los eventos ni sus arrays (precisión del PR
+# 4c de ADR-0023 §14).
+_CANDIDATE_CONTRACT_FIELDS: Final = frozenset({"max_duration_ms", "stop_loss", "take_profit"})
+
+
+def group_contract(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """Lo del contrato que comparte un grupo de candidatas: el tipo y el multiplicador, o el tipo
+    y la duración del sube/baja, sin el stop loss, el take profit ni la duración máxima."""
+    return {
+        name: value for name, value in contract.items() if name not in _CANDIDATE_CONTRACT_FIELDS
+    }
+
+
 def run_candidate(
     series: CompiledSeries, definition: Mapping[str, Any], rules: RuleSeries
 ) -> NDArray[np.int64] | None:
@@ -2393,7 +2409,7 @@ def run_candidate(
     if (
         definition["market"] != series.market
         or definition["data_policy"] != series.data_policy
-        or definition["contract"] != series.contract
+        or group_contract(definition["contract"]) != group_contract(series.contract)
         or definition["position"]["stake"] != series.stake
     ):
         raise ValueError("La candidata no es del grupo de la serie.")
