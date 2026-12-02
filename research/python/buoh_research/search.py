@@ -17,13 +17,14 @@ procesos, la lista sale igual. Los procesos se crean con `fork` después de comp
 heredan lo compilado por Numba y las series sin copiarlas.
 
 Las candidatas de un grupo del bucle compilado (`buoh_research.compiled_loop`) comparten sus
-arrays. La memoria no depende del largo de la serie (PR 4d1 de ADR-0023 §14): la serie se recorre
-de evento en evento cada vez que hace falta (`SeriesSource`, por ejemplo desde la caché,
-`buoh_research.cache.CachedSeries`), los eventos de un grupo no se guardan, y con `work_dir` sus
-arrays quedan en archivos que los procesos abren de solo lectura, sin copiarlos. Cada grupo se arma
-entonces una vez por búsqueda, serie y ventana, en el proceso que lo pide primero, y lo comparten
-todos; sin `work_dir`, cada proceso arma los suyos en memoria, para las pruebas y las series
-cortas.
+arrays. La memoria no guarda la serie ni los eventos de un grupo (PR 4d1 de ADR-0023 §14): la
+serie se recorre de evento en evento cada vez que hace falta (`SeriesSource`, por ejemplo desde la
+caché, `buoh_research.cache.CachedSeries`), y con `work_dir` los arrays de cada grupo quedan en
+archivos que los procesos abren de solo lectura, sin copiarlos. Siguen creciendo con la serie lo
+que depende de sus puntos, como los indicadores y las reglas de una candidata, y los precios de la
+serie barajada. Con `work_dir`, cada grupo lo arma el proceso que lo pide primero, una vez por
+búsqueda, serie y ventana, salvo si se borró por `work_bytes`, y lo comparten todos; sin él, cada
+proceso arma los suyos en memoria, para las pruebas y las series cortas.
 """
 
 import dataclasses
@@ -75,7 +76,8 @@ PBO_STRUCTURES: Final = 50
 PART_ROWS: Final = 50_000
 # Los grupos que tiene abiertos cada proceso: sus arrays y sus indicadores.
 GROUP_CACHE: Final = 8
-# Los bytes de los indicadores ya calculados que guarda cada grupo abierto.
+# Los bytes de los indicadores ya calculados que guarda cada grupo abierto: uno más grande no se
+# guarda.
 INDICATOR_BYTES: Final = 64 * 1024 * 1024
 # Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, entre
 # dos lotes de mediciones. Un proceso puede tener abiertos todavía los que se borran, hasta
@@ -461,9 +463,12 @@ def _indicator(group: _Group, item: Mapping[str, Any]) -> IndicatorValues:
         group.indicators.move_to_end(name)
         return values
     values = compute_indicator(item, group.points)
+    size = values.values.nbytes + values.defined.nbytes
+    if size > INDICATOR_BYTES:
+        return values
     group.indicators[name] = values
-    group.indicator_bytes += values.values.nbytes + values.defined.nbytes
-    while group.indicator_bytes > INDICATOR_BYTES and len(group.indicators) > 1:
+    group.indicator_bytes += size
+    while group.indicator_bytes > INDICATOR_BYTES:
         _name, oldest = group.indicators.popitem(last=False)
         group.indicator_bytes -= oldest.values.nbytes + oldest.defined.nbytes
     return values
@@ -1091,7 +1096,8 @@ def run_search(
     `responsible` es la cuenta de la credencial del motor, el responsable de sus candidatas
     (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
     el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho entre dos
-    lotes; sin él, en la memoria de cada proceso. Da lo mismo de las dos formas."""
+    lotes; sin él, en la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
+    vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó."""
     _check_spec(spec, data)
     if not isinstance(work_bytes, int) or work_bytes < 0:
         raise ValueError("work_bytes es un entero no negativo.")
@@ -1121,7 +1127,8 @@ def run_search(
     groups_dir = None
     if work_dir is not None:
         groups_dir = work_dir / digest
-        groups_dir.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(groups_dir, ignore_errors=True)
+        groups_dir.mkdir(parents=True)
     windows = spec["windows"]
     _STATE.context = _Context(
         grammar=grammar,

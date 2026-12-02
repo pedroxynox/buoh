@@ -7,7 +7,7 @@ import hashlib
 import itertools
 import json
 import tracemalloc
-from collections import Counter
+from collections import Counter, OrderedDict
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Final
@@ -23,6 +23,7 @@ from buoh_research import search as se
 from buoh_research import statistics as st
 from buoh_research.cache import SeriesCache
 from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.indicators import IndicatorSeries
 from scripts import datos_sinteticos as ds
 
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
@@ -631,14 +632,14 @@ def _peak_bytes(days: int, folder: Path | None, cache: Path) -> int:
 def test_la_memoria_de_la_busqueda_no_crece_con_la_serie(tmp_path: Path) -> None:
     # Con los grupos en archivos, el pico de memoria de Python y de NumPy casi no depende de los
     # días: medido, menos de 1 MiB más con 7 días que con 3, de un tick cada 30 s. En memoria crece
-    # con los eventos y los arrays de cada grupo: unos 12 MiB más. Así la prueba distingue una
-    # búsqueda que guarda la serie. La primera búsqueda compila antes el bucle, que también pide
-    # memoria.
+    # con los eventos y los arrays de cada grupo: unos 12 MiB más. Con 1,5 MiB de margen para los
+    # 11 520 ticks de más, la prueba ve cualquier cosa que guarde más de unos 140 bytes por tick.
+    # La primera búsqueda compila antes el bucle, que también pide memoria.
     _peak_bytes(3, tmp_path / "w", tmp_path / "cw")
     files = [_peak_bytes(days, tmp_path / f"g{days}", tmp_path / f"f{days}") for days in (3, 7)]
     memory = [_peak_bytes(days, None, tmp_path / f"m{days}") for days in (3, 7)]
     assert memory[1] - memory[0] > 8 * 2**20
-    assert abs(files[1] - files[0]) < 3 * 2**20
+    assert abs(files[1] - files[0]) < 3 * 2**19
 
 
 def test_lo_que_el_bucle_no_cubre_lo_decide_la_referencia_sin_guardar_los_eventos(
@@ -662,3 +663,23 @@ def test_el_precio_de_la_serie_barajada_se_escribe_como_un_decimal_canonico() ->
     for units in (0, -5):
         with pytest.raises(ValueError, match="no es positivo"):
             se._price(units, 2)
+
+
+def test_los_indicadores_de_un_grupo_caben_en_su_tope(monkeypatch: pytest.MonkeyPatch) -> None:
+    count = 1000
+    prices = np.linspace(100.0, 101.0, count)
+    points = IndicatorSeries(
+        close=prices, high=prices, low=prices, instant_ms=np.arange(count, dtype=np.int64)
+    )
+    group = se._Group(compiled=None, points=points, days=frozenset(), indicators=OrderedDict())
+    # Cada indicador ocupa 9 bytes por punto: caben dos en el tope.
+    monkeypatch.setattr(se, "INDICATOR_BYTES", 2 * 9 * count)
+    for n in (2, 3, 4):
+        values = se._indicator(group, {"indicator": "sma", "n": n})
+        assert values.values.size == count
+    assert list(group.indicators) == ["sma(3)", "sma(4)"]
+    assert group.indicator_bytes == 2 * 9 * count
+    # Uno más grande que el tope se calcula sin guardarlo.
+    monkeypatch.setattr(se, "INDICATOR_BYTES", 9 * count - 1)
+    se._indicator(group, {"indicator": "sma", "n": 5})
+    assert "sma(5)" not in group.indicators

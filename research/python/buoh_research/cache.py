@@ -7,8 +7,9 @@ con su JSON Schema cuesta unos 128 µs, unos 5,5 s por día de R_100, más que e
 grupo de la búsqueda recorre la serie. Después, la serie se lee de parte en parte, sin tenerla
 entera en memoria: una parte son como mucho 50 000 eventos.
 
-La caché se puede borrar cuando sea: se vuelve a armar desde las partes. Las escribe solo el
-motor, con su usuario y `UMask=0077` (ADR-0023 §8), así que no se vuelven a comprobar al leerlas.
+La caché se puede borrar cuando sea: se vuelve a armar desde las partes. La escribe solo el
+motor, con su usuario; `buoh-backtest` solo la lee, con el grupo que comparten las dos unidades
+(ADR-0023 §8; ADR-0024 §9). Por eso las partes no se vuelven a comprobar al leerlas.
 Quién deja las partes de la vista y con qué encargo llega con el PR 5 de ADR-0023; aquí se reciben
 sus bytes y su referencia.
 """

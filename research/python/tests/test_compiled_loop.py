@@ -1092,12 +1092,11 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Con bloques de 7 filas, que cada serie cruza, la serie que arma `SeriesBuilder` en sus
-    archivos, y la que `open_series` vuelve a abrir, dan las mismas filas que la de
-    `compile_series`, también las que piden respuestas en punto fijo, que leen sus precios de
-    los arrays."""
+    archivos, y la que `open_series` vuelve a abrir, tienen los mismos arrays, los mismos importes
+    y la misma forma que la de `compile_series`, y dan sus mismas filas."""
     monkeypatch.setattr(loop, "_BLOCK_ROWS", 7)
     compared = 0
-    for seed in range(0, len(SEEDS), 3):
+    for seed in SEEDS:
         rng = np.random.default_rng(seed)
         definition = _definition(rng, candles=seed % 4 == 3)
         execution = ev.EvaluatorExecution(latency_ms=1000, cost_scale="1")
@@ -1113,6 +1112,17 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
         if memory is None or stored is None:
             continue
         reopened = loop.open_series(directory, definition, execution)
+        for series in (stored, reopened):
+            for name in ("integers", "numbers", "exact", "starts", "ends", "data", "block"):
+                values = getattr(series, name)
+                assert values.dtype == getattr(memory, name).dtype
+                assert np.array_equal(values, getattr(memory, name)), (seed, name)
+            assert (series.day_from, series.days, series.points) == (
+                memory.day_from,
+                memory.days,
+                memory.points,
+            )
+            assert series.quote_amounts == memory.quote_amounts
         try:
             rules = ev._rules(definition, events)
         except ValueError:
@@ -1129,7 +1139,7 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
                     with pytest.raises(ValueError, match="no guarda sus eventos"):
                         loop.decode(series, definition, rows)
         compared += expected is not None
-    assert compared >= 100
+    assert compared >= 300
 
 
 def _exact_from_events(
