@@ -18,8 +18,8 @@ Cada token de R2 es un objeto JSON con `access_key_id` y `secret_access_key`, si
 dos son distintos. Con otro archivo en la carpeta, sin uno de los tres o con uno que no es lo que
 debe, el servicio no arranca. Cada credencial va solo a su cliente (`engine_clients`): el motor no
 tiene ninguna que escriba en la captura, en los datasets ni en la base, ni ninguna de un bróker
-(`F2-RESEARCH-001`). Ningún error lleva un valor de la configuración ni de una credencial, y ninguna
-clase los muestra en su `repr`.
+(`F2-RESEARCH-001`). Ningún error lleva un valor de la configuración ni de una credencial, y ningún
+`repr` lleva una credencial ni el endpoint de R2.
 """
 
 import json

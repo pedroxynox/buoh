@@ -66,8 +66,13 @@ class Bucket:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.modified: dict[str, int] = {}
+        # Las claves en las que el proceso se corta al escribir.
+        self.crash_on: set[str] = set()
 
     def put_if_absent(self, key: str, data: bytes) -> bool:
+        if key in self.crash_on:
+            self.crash_on.discard(key)
+            raise CrashError
         if key in self.objects:
             return False
         self.objects[key] = data
@@ -162,7 +167,7 @@ class Harness:
         self.sleeps: list[float] = []
         self.codes: list[str] = []
 
-    def context(self, clock: Clock) -> sv.ServiceContext:
+    def context(self, clock: Clock, processes: int = 1) -> sv.ServiceContext:
         retrying = Retrying(sleep=self.sleeps.append, on_error=self.codes.append)
         return sv.ServiceContext(
             api=self.api,
@@ -172,16 +177,29 @@ class Harness:
             retrying=retrying,
             environment=ENVIRONMENT,
             responsible=RESPONSIBLE,
+            processes=processes,
         )
 
-    def run(self, spec: dict[str, Any], market: se.SeriesData, clock: Clock) -> sv.SearchOutcome:
-        return sv.run_registered_search(spec, _loader(market), self.context(clock))
+    def run(
+        self,
+        spec: dict[str, Any],
+        market: se.SeriesData,
+        clock: Clock,
+        *,
+        r_100: se.SeriesData | None = None,
+        processes: int = 1,
+    ) -> sv.SearchOutcome:
+        return sv.run_registered_search(
+            spec, _loader(market, r_100), self.context(clock, processes)
+        )
 
 
-def _loader(market: se.SeriesData) -> Callable[[Any], dict[str, se.SeriesData]]:
+def _loader(
+    market: se.SeriesData, r_100: se.SeriesData | None = None
+) -> Callable[[Any], dict[str, se.SeriesData]]:
     def load(registration: Any) -> dict[str, se.SeriesData]:
         assert registration["search_id"].startswith("sha256:")
-        return {"market": market}
+        return {"market": market} if r_100 is None else {"market": market, "r_100": r_100}
 
     return load
 
@@ -317,6 +335,109 @@ def test_sigue_desde_su_punto_de_control_y_la_lista_sale_igual_byte_a_byte(
         shuffled.finalists
     )
     assert first > measured[0]
+    assert harness.codes == []
+
+
+@pytest.mark.usefixtures("small_chunks")
+def test_lo_que_repite_al_seguir_no_guarda_otro_punto_de_control(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    measured: list[int],
+) -> None:
+    harness = Harness(tmp_path)
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=16))
+    path = _checkpoint_dir(harness, spec) / "punto.json"
+    saved = path.read_bytes()
+    stored = dict(harness.bucket.objects)
+    # Se corta otra vez en el primer lote nuevo, después de repetir lo guardado.
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS + 3_600_000, 20 * MINUTE, crash_at=2))
+    assert path.read_bytes() == saved
+    assert harness.bucket.objects == stored
+    measured[0] = 0
+    outcome = harness.run(spec, market, Clock(START_MS + 7_200_000, 20 * MINUTE))
+    assert [item["list"]["manifest_sha256"] for item in outcome.summary["series"]] == (
+        _reference_lists(reference)
+    )
+    pending = reference.series[1].rows[json.loads(saved)["series"][1]["row_count"] :]
+    assert measured[0] == 1 + sum(row.duplicate_of is None for row in pending) + len(
+        reference.series[1].finalists
+    )
+
+
+@pytest.mark.usefixtures("small_chunks")
+def test_si_el_tope_llega_al_seguir_resume_lo_guardado_a_su_hora(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = Harness(tmp_path)
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE, crash_at=16))
+    saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
+    # Vuelve 10 minutos antes del tope, y el primer lote nuevo termina después.
+    clock = Clock(START_MS + se.MAX_SEARCH_MS - 10 * MINUTE, 20 * MINUTE)
+    outcome = harness.run(spec, market, clock)
+    summary = dict(outcome.summary)
+    assert summary["outcome"] == "interrupted"
+    assert summary["started_at_utc"] == sv.utc_text(START_MS)
+    assert summary["finished_at_utc"] == saved["written_at_utc"]
+    assert [item["list"]["row_count"] for item in summary["series"]] == [
+        item["row_count"] for item in saved["series"]
+    ]
+    assert summary["series"][0]["list"]["manifest_sha256"] == _reference_lists(reference)[0]
+    assert len(summary["finalists"]) == len(reference.finalists)
+
+
+def test_si_vuelve_despues_del_tope_con_todas_sus_series_terminadas_la_resume_terminada(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = Harness(tmp_path)
+    # Se corta al escribir el primer manifiesto, con todas las series ya medidas.
+    harness.bucket.crash_on.add(f"temporal/{_reference_lists(reference)[0]}")
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
+    clock = Clock(START_MS + se.MAX_SEARCH_MS + 1, MINUTE)
+    outcome = sv.run_registered_search(spec, _no_loader, harness.context(clock))
+    summary = dict(outcome.summary)
+    assert summary["outcome"] == "completed"
+    assert summary["finished_at_utc"] == saved["written_at_utc"]
+    assert [item["list"]["manifest_sha256"] for item in summary["series"]] == (
+        _reference_lists(reference)
+    )
+
+
+def test_una_busqueda_del_oro_con_nsga2_y_cuatro_procesos_sigue_igual(tmp_path: Path) -> None:
+    gold = ds.series("frxXAUUSD", 6, seed=4, pattern=True)
+    r_100 = ds.series("R_100", 6, seed=5)
+    spec = ds.spec(
+        days=6,
+        train_days=4,
+        symbol="frxXAUUSD",
+        random=12,
+        generations=1,
+        population=4,
+        structures=1,
+        trials=4,
+        batch=1,
+        sampler="nsga2",
+        finalists=2,
+    )
+    reference = se.run_search(spec, {"market": gold, "r_100": r_100}, responsible=RESPONSIBLE)
+    harness = Harness(tmp_path)
+    with pytest.raises(CrashError):
+        harness.run(spec, gold, Clock(START_MS, 20 * MINUTE, crash_at=13), r_100=r_100, processes=4)
+    saved = json.loads((_checkpoint_dir(harness, spec) / "punto.json").read_bytes())
+    assert [item["role"] for item in saved["series"]] == ["market", "shuffled"]
+    outcome = harness.run(
+        spec, gold, Clock(START_MS + 3_600_000, 20 * MINUTE), r_100=r_100, processes=4
+    )
+    assert [item["role"] for item in outcome.summary["series"]] == ["market", "shuffled", "r_100"]
+    assert [item["list"]["manifest_sha256"] for item in outcome.summary["series"]] == (
+        _reference_lists(reference)
+    )
     assert harness.codes == []
 
 

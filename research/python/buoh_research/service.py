@@ -174,16 +174,36 @@ class _Tracker:
     checkpoint_mark: se.SearchMark | None = None
     checkpoint_ms: int = 0
     chunks: dict[tuple[str, int, int], str] = field(default_factory=dict)
+    # Al seguir desde un punto de control: hasta dónde llega lo que guardó, y su hora. Los lotes
+    # que la búsqueda repite hasta ahí ya terminaron a esa hora: no se comparan con el tope ni
+    # guardan otro punto de control.
+    replay: se.SearchMark | None = None
+    replay_ms: int = 0
 
     @property
     def deadline_ms(self) -> int:
         return self.started_ms + se.MAX_SEARCH_MS
 
     def on_batch(self, progress: se.SearchProgress) -> None:
+        mark = progress.mark()
+        if self.replay is not None and _within(mark, self.replay):
+            self._lists(progress, mark)
+            self.last_mark, self.last_ms = mark, self.replay_ms
+            return
+        self.replay = None
         now = self.context.clock.now_ms()
         if now > self.deadline_ms:
             raise _DeadlineReachedError
-        mark = progress.mark()
+        completed = self._lists(progress, mark)
+        self.last_mark, self.last_ms = mark, now
+        if mark != self.checkpoint_mark and (
+            completed or now - self.checkpoint_ms >= CHECKPOINT_INTERVAL_MS
+        ):
+            self.save(progress, mark, now)
+
+    def _lists(self, progress: se.SearchProgress, mark: se.SearchMark) -> bool:
+        """Escribe las partes de las series que terminaron desde el lote anterior, si no estaban
+        escritas, y dice si terminó alguna."""
         completed = False
         for index, item in enumerate(mark):
             if item.complete and index not in self.lists:
@@ -199,11 +219,7 @@ class _Tracker:
                 self.lists[index] = listed
                 self.written[index] = listed.manifest_sha256
                 completed = True
-        self.last_mark, self.last_ms = mark, now
-        if mark != self.checkpoint_mark and (
-            completed or now - self.checkpoint_ms >= CHECKPOINT_INTERVAL_MS
-        ):
-            self.save(progress, mark, now)
+        return completed
 
     def save(self, progress: se.SearchProgress, mark: se.SearchMark, now: int) -> None:
         states = []
@@ -232,6 +248,31 @@ class _Tracker:
             self.chunks,
         )
         self.checkpoint_mark, self.checkpoint_ms = mark, now
+
+
+def _record_mark(record: se.SearchRecord) -> se.SearchMark:
+    return tuple(
+        se.SeriesMark(item.role, len(item.rows), item.validation is not None, item.pbo_done)
+        for item in record.series
+    )
+
+
+def _within(mark: se.SearchMark, limit: se.SearchMark) -> bool:
+    """Si `mark` no pasa de `limit` en ninguna serie."""
+    return len(mark) <= len(limit) and all(
+        item.role == bound.role
+        and item.rows <= bound.rows
+        and (bound.validated or not item.validated)
+        and (bound.pbo_done or not item.pbo_done)
+        for item, bound in zip(mark, limit, strict=False)
+    )
+
+
+def _complete(spec: Mapping[str, Any], record: se.SearchRecord) -> bool:
+    """Si lo guardado tiene todas las series de la búsqueda, terminadas."""
+    return len(record.series) == len(spec["series"]) and all(
+        item.complete for item in record.series
+    )
 
 
 def _summary_errors(summary: Mapping[str, Any]) -> list[str]:
@@ -291,12 +332,16 @@ def run_registered_search(
             if state.list_sha256 is not None
         }
         tracker.checkpoint_ms = instant_ms(loaded.checkpoint.written_at_utc)
+        tracker.checkpoint_mark = tracker.replay = _record_mark(record)
+        tracker.replay_ms = tracker.last_ms = tracker.checkpoint_ms
 
     outcome: Outcome
     if record is not None and loaded is not None and now > tracker.deadline_ms:
-        # Volvió después del tope: resume lo que guardó su último punto de control, a su hora.
+        # Volvió después del tope: resume lo que guardó su último punto de control, a su hora,
+        # como terminada si tenía todas sus series terminadas.
         result = se.result_from_record(spec, record, responsible=context.responsible)
-        outcome, finished_ms = "interrupted", instant_ms(loaded.checkpoint.written_at_utc)
+        outcome = "completed" if _complete(spec, record) else "interrupted"
+        finished_ms = instant_ms(loaded.checkpoint.written_at_utc)
     else:
         result, outcome, finished_ms = _run(spec, load_series(registration), record, tracker)
 
@@ -366,7 +411,7 @@ def _run(
             tracker.lists.clear()
             tracker.written.clear()
             tracker.chunks.clear()
-            tracker.checkpoint_mark = None
+            tracker.checkpoint_mark = tracker.replay = None
             tracker.last_mark, tracker.last_ms = (), tracker.started_ms
             continue
         return result, "completed", tracker.last_ms
