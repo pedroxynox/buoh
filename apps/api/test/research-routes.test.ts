@@ -60,6 +60,10 @@ const REGISTRATION: ResearchSearchRegistration = {
   datasets: [
     {
       dataset_id: `sha256:${'d'.repeat(64)}`,
+      sequence: 'R_100',
+      log_number: 1,
+      first_segment: 0,
+      last_segment: 0,
       manifest_key: `manifests/sha256:${'d'.repeat(64)}/0190/${'a'.repeat(64)}.json`,
       manifest_document_sha256: 'a'.repeat(64),
       manifest_object_bytes_sha256: 'b'.repeat(64),

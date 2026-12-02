@@ -1235,8 +1235,12 @@ describe('los mensajes del motor de investigación', () => {
       { sequence: 'lotes_horarios', dataset_ids: [`sha256:${'2'.repeat(64)}`] },
     ],
   };
-  const manifest = (id: string) => ({
+  const manifest = (id: string, sequence = 'R_100') => ({
     dataset_id: id,
+    sequence,
+    log_number: 1,
+    first_segment: 0,
+    last_segment: 2,
     manifest_key: `datasets/manifests/${id}/0190/${'a'.repeat(64)}.json`,
     manifest_document_sha256: 'b'.repeat(64),
     manifest_object_bytes_sha256: 'c'.repeat(64),
@@ -1246,7 +1250,10 @@ describe('los mensajes del motor de investigación', () => {
     registered_at_utc: '2026-11-29T12:00:00.000Z',
     dataset_set_id: deriveResearchDatasetSetId(set),
     dataset_set: set,
-    datasets: [manifest(`sha256:${'1'.repeat(64)}`), manifest(`sha256:${'2'.repeat(64)}`)],
+    datasets: [
+      manifest(`sha256:${'1'.repeat(64)}`),
+      manifest(`sha256:${'2'.repeat(64)}`, 'lotes_horarios'),
+    ],
   };
 
   it('search_rejected lleva siempre uno de sus motivos, y limit_reached ninguno', () => {
@@ -1343,12 +1350,48 @@ describe('los mensajes del motor de investigación', () => {
           ...registration,
           datasets: [
             { ...manifest(`sha256:${'1'.repeat(64)}`), manifest_key: key },
-            manifest(`sha256:${'2'.repeat(64)}`),
+            manifest(`sha256:${'2'.repeat(64)}`, 'lotes_horarios'),
           ],
         }),
         key,
       ).toBe(false);
     }
+  });
+
+  it('cada manifiesto lleva su lugar en dataset_log_ranges, de la secuencia de su serie (PR 4d2)', () => {
+    const [first, second] = registration.datasets as [
+      ReturnType<typeof manifest>,
+      ReturnType<typeof manifest>,
+    ];
+    for (const edit of [
+      { sequence: 'lotes_horarios' },
+      { first_segment: 3 },
+      { log_number: 0 },
+      { first_segment: -1 },
+      { last_segment: 1.5 },
+      { sequence: 'R 100' },
+    ]) {
+      expect(
+        accepts(researchSearchRegistrationSchema, {
+          ...registration,
+          datasets: [{ ...first, ...edit }, second],
+        }),
+        JSON.stringify(edit),
+      ).toBe(false);
+    }
+    for (const field of ['sequence', 'log_number', 'first_segment', 'last_segment']) {
+      const rest = Object.fromEntries(Object.entries(first).filter(([key]) => key !== field));
+      expect(
+        accepts(researchSearchRegistrationSchema, { ...registration, datasets: [rest, second] }),
+        field,
+      ).toBe(false);
+    }
+    expect(
+      accepts(researchSearchRegistrationSchema, {
+        ...registration,
+        datasets: [{ ...first, first_segment: 2 }, second],
+      }),
+    ).toBe(true);
   });
 
   it('la búsqueda guardada lleva su especificación, cuya identidad es search_id', () => {

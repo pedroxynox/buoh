@@ -168,6 +168,10 @@ export interface ResearchServiceDeps {
 const storedManifestsSchema = z.array(
   z.strictObject({
     dataset_id: z.string(),
+    sequence: z.string(),
+    log_number: z.number(),
+    first_segment: z.number(),
+    last_segment: z.number(),
     manifest_key: z.string(),
     manifest_document_sha256: z.string(),
     manifest_object_bytes_sha256: z.string(),

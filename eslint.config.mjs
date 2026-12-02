@@ -18,6 +18,8 @@ export default defineConfig(
       '**/dist/**',
       '**/generated/**',
       '**/node_modules/**',
+      // El entorno de uv de `research/python`: urllib3 trae JavaScript suyo.
+      '**/.venv/**',
       '**/.next/**',
       '**/.expo/**',
       '**/out/**',

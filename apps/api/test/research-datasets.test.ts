@@ -71,6 +71,10 @@ function dataset(
         : { from_utc: options.candles[0], to_utc: options.candles[1] },
     manifest: {
       dataset_id: id,
+      sequence,
+      log_number: log,
+      first_segment: segments[0],
+      last_segment: segments[1],
       manifest_key: `manifests/${id}/0190/${'a'.repeat(64)}.json`,
       manifest_document_sha256: 'b'.repeat(64),
       manifest_object_bytes_sha256: 'c'.repeat(64),
