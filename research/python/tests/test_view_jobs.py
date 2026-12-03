@@ -449,6 +449,19 @@ def test_una_parte_que_ya_esta_en_la_cache_se_comprueba_igual(
     assert error.value.code == "part_integrity_failed"
 
 
+def test_con_su_resultado_ya_escrito_no_borra_nada(harness: Harness) -> None:
+    """`buoh-backtest` escribe el resultado antes de vaciar `en-curso/`: si llega entre la primera
+    mirada del motor y la limpieza, el motor no lo borra ni vuelve a dejar el encargo."""
+    name = f"{'6' * 64}.json"
+    result = harness.folder / vj.RESULTS / name
+    part = harness.folder / vj.RESULTS / f"{'7' * 64}.ndjson.gz"
+    result.write_bytes(b"{}")
+    part.write_bytes(b"x")
+    harness.jobs()._leave(name, b"{}")
+    assert result.exists() and part.exists()
+    assert list((harness.folder / vj.JOBS).iterdir()) == []
+
+
 def test_lo_que_no_es_un_archivo_normal_no_se_lee(harness: Harness) -> None:
     harness.publish(*LOG_2)
     results = harness.folder / vj.RESULTS
