@@ -419,6 +419,36 @@ def test_con_su_encargo_ya_dejado_no_toca_los_resultados(harness: Harness) -> No
     assert len(harness.backtest.jobs) == 1
 
 
+@pytest.mark.parametrize("change", ["logical_sha256", "row_count", "missing"])
+def test_una_parte_que_ya_esta_en_la_cache_se_comprueba_igual(
+    harness: Harness, change: str
+) -> None:
+    """Con la parte ya en la caché, lo que el índice guarda de ella sale de comprobarla, no de lo
+    que dice el resultado."""
+    harness.publish(*LOG_2)
+    harness.jobs().views(LOG_2)
+    other = _ref(7, 0, 0)
+    harness.publish(other)
+    results = harness.folder / vj.RESULTS
+    cached = harness.backtest.jobs[0]["datasets"][0]["dataset_id"]
+
+    def same_part(result: dict[str, Any]) -> None:
+        # La parte del log 7 dice ser la del log 2, que la caché ya tiene.
+        data, part = _part([_event(cached, offset) for offset in range(2)], 0)
+        (results / f"{result['datasets'][0]['parts'][0]['object_sha256']}.ndjson.gz").unlink()
+        if change == "missing":
+            (results / f"{part['object_sha256']}.ndjson.gz").unlink(missing_ok=True)
+        else:
+            (results / f"{part['object_sha256']}.ndjson.gz").write_bytes(data)
+            part[change] = "0" * 64 if change == "logical_sha256" else 3
+        result["datasets"][0]["parts"] = [part]
+
+    harness.backtest.edit = same_part
+    with pytest.raises(vj.ViewJobError) as error:
+        harness.jobs().views((other,))
+    assert error.value.code == "part_integrity_failed"
+
+
 def test_lo_que_no_es_un_archivo_normal_no_se_lee(harness: Harness) -> None:
     harness.publish(*LOG_2)
     results = harness.folder / vj.RESULTS

@@ -363,7 +363,10 @@ export interface ViewJobOptions {
   readonly version: string;
 }
 
-/** Corre los encargos de `encargos/` hasta que no queda ninguno, y da cuántos corrió. */
+/**
+ * Corre los encargos de `encargos/` hasta que no queda ninguno, y da cuántos trató: los que corrió y
+ * los que encontró en curso al empezar, a los que dio `interrupted`.
+ */
 export async function runViewJobs(options: ViewJobOptions): Promise<number> {
   const jobs = join(options.folder, VIEW_JOB_FOLDERS.jobs);
   const running = join(options.folder, VIEW_JOB_FOLDERS.running);

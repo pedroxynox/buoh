@@ -423,6 +423,10 @@ class ViewJobs:
         jobs, running, results = (self.folder / item for item in (JOBS, RUNNING, RESULTS))
         if (jobs / name).exists() or (running / name).exists():
             return
+        # El resultado pudo llegar entre medias: `buoh-backtest` lo escribe antes de vaciar
+        # `en-curso/`, así que con él aquí no se borra nada.
+        if (results / name).exists():
+            return
         for path in jobs.iterdir():
             _remove(path)
         if not any(running.iterdir()):
