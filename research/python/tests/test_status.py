@@ -135,6 +135,16 @@ def test_los_errores_cuentan_desde_el_estado_anterior() -> None:
     assert reporter.due(NOW + 2 * HOUR)
 
 
+def test_un_punto_de_control_con_la_hora_adelantada_no_rompe_el_estado() -> None:
+    reporter, bucket = _reporter()
+    reporter.started(A, NOW, NOW)
+    reporter.progress(
+        NOW + 10, role="market", stage="random", evaluated=1, measured=1, checkpoint_ms=NOW + 99
+    )
+    assert reporter.write(NOW + 20)
+    assert bucket.last()["written_at_utc"] == "2026-11-30T00:53:20.099Z"
+
+
 def test_los_datasets_fuera_hasta_que_se_comprueban_bien() -> None:
     reporter, _bucket = _reporter()
     reporter.exclusions(

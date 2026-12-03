@@ -14,8 +14,15 @@ El VPS no tiene estado propio (ADR-0023 §8): uno reconstruido toma la copia má
 Lo que se lee se comprueba entero; uno que no pasa no se usa (`checkpoint_failed`).
 
 Guarda las búsquedas de los últimos 90 días, 2000 como mucho, y los estudios de las semanas sin
-informe. Una búsqueda que la API ya tenía resumida con otro resumen (`already_summarized`) queda
-como `elsewhere`: no se vuelve a correr y no va al informe, porque su resumen no es el del motor.
+informe. El ciclo sigue cada búsqueda en curso del registro (`buoh_research.cycle`); una que no
+avanza en 8 días, como una con un dataset que queda fuera de su conjunto y sin punto de control,
+sale del registro: queda registrada en la API, sin resumen. Una búsqueda que la API ya tenía
+resumida con otro resumen (`already_summarized`) queda como `elsewhere`: no se vuelve a correr y no
+va al informe, porque su resumen no es el del motor.
+
+Quien tenga el token `motor-investigacion` puede dejar en `estado/` un registro que dé búsquedas por
+hechas o informes por escritos, como puede dejar un punto de control (ADR-0023 §14, precisión del
+PR 4d3a): qué hacer tras una sospecha sobre ese token lo decide el runbook del motor (PR 5).
 """
 
 import hashlib
@@ -44,6 +51,9 @@ DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
 SEARCH_MAX_OBJECTS: Final = 2000
 DAY_MS: Final = 86_400_000
 KEEP_MS: Final = 90 * DAY_MS
+#: Una búsqueda en curso que no avanza en este tiempo sale del registro: su punto de control en
+#: `estado/` ya venció.
+ABANDON_MS: Final = 8 * DAY_MS
 MAX_SEARCHES: Final = 2000
 #: Cada cuánto se copia a `estado/` aunque no cambie, para que su copia no venza.
 UPLOAD_INTERVAL_MS: Final = DAY_MS
@@ -117,7 +127,7 @@ class Journal:
         kept = [
             entry
             for entry in self.searches.values()
-            if entry.status == "running" or entry.last_ms >= now_ms - KEEP_MS
+            if entry.last_ms >= now_ms - (ABANDON_MS if entry.status == "running" else KEEP_MS)
         ]
         kept.sort(key=lambda entry: (-entry.last_ms, entry.search_id))
         self.searches = {entry.search_id: entry for entry in kept[:MAX_SEARCHES]}
@@ -288,6 +298,11 @@ def _parse_pattern(value: Any) -> Pattern:
     )
 
 
+def _monday(ms: int) -> bool:
+    # El 1970-01-01 fue jueves: con el lunes en 0, el día 0 es el 3.
+    return ms % DAY_MS == 0 and (ms // DAY_MS + 3) % 7 == 0
+
+
 def parse_journal(data: bytes) -> Journal:
     """El registro de su JCS, comprobado entero."""
     try:
@@ -318,6 +333,12 @@ def parse_journal(data: bytes) -> Journal:
     if not isinstance(searches, list) or not isinstance(studies, list):
         raise JournalError("El registro no tiene sus listas.")
     journal = Journal(_int(item["first_week_ms"]), _int(item["reported_until_ms"]))
+    if (
+        not _monday(journal.first_week_ms)
+        or not _monday(journal.reported_until_ms)
+        or journal.reported_until_ms < journal.first_week_ms
+    ):
+        raise JournalError("Las semanas del registro empiezan un lunes a las 00:00 UTC.")
     for value in searches:
         entry = _parse_search(value)
         if entry.search_id in journal.searches:
@@ -358,6 +379,8 @@ class JournalStore:
         self._bucket: Final = bucket
         self._on_error: Final = on_error
         self._uploaded_ms: int | None = None
+        # Una copia pedida que no llegó a `estado/`: va en el guardado siguiente.
+        self._pending = False
 
     def save(self, journal: Journal, now_ms: int, *, upload: bool) -> None:
         """Lo guarda en el disco y, con `upload` o si la última copia de `estado/` tiene un día, en
@@ -374,18 +397,27 @@ class JournalStore:
             os.replace(partial, self._path)
         except OSError:
             self._on_error("checkpoint_failed")
-        if upload or self._uploaded_ms is None or now_ms - self._uploaded_ms >= UPLOAD_INTERVAL_MS:
+        if (
+            upload
+            or self._pending
+            or self._uploaded_ms is None
+            or now_ms - self._uploaded_ms >= UPLOAD_INTERVAL_MS
+        ):
             try:
                 self._bucket.put_if_absent(PREFIX + hashlib.sha256(data).hexdigest(), data)
             except StorageUnavailableError as error:
                 self._on_error(error.code)
                 self._on_error("checkpoint_failed")
+                self._pending = True
                 return
             self._uploaded_ms = now_ms
+            self._pending = False
 
     def load(self, now_ms: int) -> Journal | None:
         """El registro del disco o, si no hay uno que se pueda usar, el más nuevo de `estado/`.
-        `None` si no hay ninguno."""
+        `None` si no hay ninguno. Un fallo de R2 al buscarlo sale de aquí
+        (`StorageUnavailableError`), para que el ciclo lo vuelva a intentar en lugar de empezar
+        con un registro vacío."""
         try:
             data: bytes | None = self._path.read_bytes()
         except FileNotFoundError:
@@ -410,9 +442,7 @@ class JournalStore:
     def _find(self) -> Journal | None:
         try:
             listed = self._bucket.list_prefix(PREFIX)
-        except (StorageUnavailableError, ObjectReadError) as error:
-            if isinstance(error, StorageUnavailableError):
-                self._on_error(error.code)
+        except ObjectReadError:
             self._on_error("checkpoint_failed")
             return None
         candidates = sorted(
@@ -424,10 +454,6 @@ class JournalStore:
                 data = self._bucket.get(item.key, DOCUMENT_MAX_BYTES)
             except ObjectReadError:
                 continue
-            except StorageUnavailableError as error:
-                self._on_error(error.code)
-                self._on_error("checkpoint_failed")
-                return None
             if hashlib.sha256(data).hexdigest() != item.key.removeprefix(PREFIX):
                 continue
             try:

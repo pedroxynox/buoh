@@ -4,6 +4,7 @@ con un dataset fuera de su conjunto, que no corre; un registro rechazado, que pa
 siguiente; el estado de cada hora y el informe de cada lunes. La API, `buoh-captura` y
 `buoh-investigacion` son falsos y en memoria, y el reloj es el de cada prueba."""
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -14,6 +15,7 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import cycle as cy
+from buoh_research import journal as jn
 from buoh_research import report as rp
 from buoh_research import search as se
 from buoh_research import status as stt
@@ -21,7 +23,7 @@ from buoh_research.agenda import Agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import DatasetExclusion, DatasetRef, ObjectCache, VerifiedDataset
-from buoh_research.storage import ListedObject, ObjectReadError
+from buoh_research.storage import ListedObject, ObjectReadError, StorageUnavailableError
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
 
@@ -116,6 +118,8 @@ class Bucket:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.modified: dict[str, int] = {}
+        # Los listados que fallan antes de responder.
+        self.list_failures = 0
 
     def put_if_absent(self, key: str, data: bytes) -> bool:
         if key in self.objects:
@@ -135,6 +139,9 @@ class Bucket:
         return self.objects[key]
 
     def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+        if self.list_failures:
+            self.list_failures -= 1
+            raise StorageUnavailableError("ListObjectsV2")
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
@@ -164,6 +171,7 @@ class Api:
     def __init__(self, coverage: dict[str, Any]) -> None:
         self.coverage = coverage
         self.registered: list[str] = []
+        self.specs: dict[str, Any] = {}
         self.summaries: dict[str, dict[str, Any]] = {}
         # Las entradas cuyo registro rechaza, por su presupuesto al azar.
         self.rejected_budgets: set[int] = set()
@@ -176,8 +184,14 @@ class Api:
             raise ApiRejectedError(422, "search_rejected", reason="datasets_not_covered")
         search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
         self.registered.append(search_id)
+        self.specs[search_id] = copy.deepcopy(spec)
         new = search_id not in self.registered[:-1]
         return {"datasets": [DATASET], "search_id": search_id}, new
+
+    def search(self, search_id: str) -> dict[str, Any]:
+        if search_id not in self.specs:
+            raise ApiRejectedError(404, "not_found")
+        return {"datasets": [DATASET], "search_id": search_id, "spec": self.specs[search_id]}
 
     def register_summary(self, search_id: str, summary: Any) -> tuple[dict[str, Any], bool]:
         existing = self.summaries.get(search_id)
@@ -474,3 +488,62 @@ def test_un_informe_que_no_cumple_su_contrato_no_se_escribe(
     assert harness.bucket.documents("permanente/", "research-weekly-report") == []
     assert engine.journal.reported_until_ms == week
     assert [item["code"] for item in harness.statuses()[-1]["errors"]] == ["internal"]
+
+
+class CrashError(Exception):
+    """El proceso se corta: el ciclo no lo atrapa."""
+
+
+def test_un_reinicio_con_datos_de_otro_dia_sigue_la_busqueda_cortada(harness: Harness) -> None:
+    harness.clock.step_ms = 10 * 60_000
+    engine = harness.engine(_agenda("primera"))
+    batches = [0]
+    original = engine.batch
+
+    def batch(now_ms: int, progress: Any, checkpoint_ms: Any) -> None:
+        original(now_ms, progress, checkpoint_ms)
+        batches[0] += 1
+        if batches[0] == 12:
+            raise CrashError
+
+    engine.batch = batch  # type: ignore[method-assign]
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    assert engine.journal.searches[first].status == "running"
+    # Vuelve al día siguiente, con un día más de datos: su entrada da otra especificación.
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    restarted = harness.engine(_agenda("primera"))
+    restarted.run(rounds=1)
+    # Primero sigue la cortada, desde su punto de control, y después corre la nueva.
+    assert harness.api.registered[:2] == [first, first]
+    assert len(set(harness.api.registered)) == 2
+    assert set(harness.api.summaries) == set(harness.api.registered)
+    assert all(entry.done for entry in restarted.journal.searches.values())
+
+
+def test_una_busqueda_en_curso_que_no_avanza_en_8_dias_sale_del_registro(
+    harness: Harness,
+) -> None:
+    harness.fetch = _excluded
+    engine = harness.engine(_agenda("primera"))
+    search_id = "sha256:" + "7" * 64
+    engine.journal.searches[search_id] = engine_entry = jn.SearchEntry(
+        search_id, "1.0.0", "R_100", "ticks", NOW - DAY, NOW - DAY, "running"
+    )
+    # La API no la tiene: el ciclo no la puede seguir, y queda en el registro.
+    engine.run(rounds=1)
+    assert engine.journal.searches[search_id] == engine_entry
+    engine.journal.prune(NOW + 7 * DAY)
+    assert search_id in engine.journal.searches
+    engine.journal.prune(NOW + 7 * DAY + 1)
+    assert search_id not in engine.journal.searches
+
+
+def test_si_r2_falla_al_buscar_el_registro_lo_vuelve_a_intentar(harness: Harness) -> None:
+    harness.engine(_agenda("primera")).run(rounds=1)
+    harness.bucket.list_failures = 1
+    rebuilt = harness.engine(_agenda("primera"), state="otro-estado")
+    assert harness.clock.sleeps == [30.0]
+    assert rebuilt.journal.done(harness.api.registered[0])

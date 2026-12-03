@@ -226,7 +226,7 @@ class StatusReporter:
             self._search.role, self._search.stage, self._search.evaluated = role, stage, evaluated
         self._checkpoint_ms = checkpoint_ms
         self._current = measured
-        self._seen(now_ms)
+        self._seen(now_ms if checkpoint_ms is None else max(now_ms, checkpoint_ms))
         self._sample(now_ms)
 
     def stage(self, stage: str) -> None:

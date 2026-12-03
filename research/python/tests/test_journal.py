@@ -13,6 +13,9 @@ from buoh_research.study import Pattern
 
 DAY: Final = 86_400_000
 NOW: Final = 1_796_000_000_000
+# Los lunes a las 00:00 UTC de la semana de `NOW` y de la anterior.
+MONDAY: Final = 1_795_996_800_000
+LAST_MONDAY: Final = MONDAY - 7 * DAY
 SEARCH: Final = "sha256:" + "1" * 64
 
 
@@ -37,6 +40,8 @@ class Bucket:
         return self.objects[key][: max_bytes + 1]
 
     def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+        if self.failing:
+            raise StorageUnavailableError("ListObjectsV2")
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
@@ -45,7 +50,7 @@ class Bucket:
 
 
 def _journal() -> jn.Journal:
-    journal = jn.Journal(NOW - 3 * DAY, NOW - 3 * DAY)
+    journal = jn.Journal(LAST_MONDAY, LAST_MONDAY)
     journal.searches[SEARCH] = jn.SearchEntry(
         search_id=SEARCH,
         engine_version="1.0.0",
@@ -65,8 +70,8 @@ def _journal() -> jn.Journal:
         running, "1.0.0", "frxXAUUSD", "ticks", NOW - 10, NOW, "running"
     )
     pattern = Pattern("autocorrelation", "R_100", None, 1, NOW - 9 * DAY, NOW - 2 * DAY, -51, 900)
-    journal.studies[(NOW - 3 * DAY, "R_100")] = jn.StudyEntry(
-        NOW - 3 * DAY, "R_100", NOW - DAY, (pattern,)
+    journal.studies[(LAST_MONDAY, "R_100")] = jn.StudyEntry(
+        LAST_MONDAY, "R_100", NOW - DAY, (pattern,)
     )
     return journal
 
@@ -89,6 +94,10 @@ def test_el_registro_sale_igual_de_su_jcs() -> None:
         lambda text: text + b"\n",
         lambda text: text.replace(b'"first_week_ms"', b'"otra":1,"first_week_ms"'),
         lambda text: text.replace(b'"data":"ticks"', b'"data":"velas"', 1),
+        lambda text: text.replace(
+            f'"reported_until_ms":{LAST_MONDAY}'.encode(),
+            f'"reported_until_ms":{LAST_MONDAY + DAY}'.encode(),
+        ),
     ],
 )
 def test_un_registro_que_no_es_el_del_motor_no_se_usa(change: object) -> None:
@@ -105,7 +114,7 @@ def test_un_vps_reconstruido_toma_la_copia_mas_nueva_de_estado(tmp_path: Path) -
     store = jn.JournalStore(tmp_path / "a", bucket, codes.append)
     journal = _journal()
     store.save(journal, NOW, upload=True)
-    journal.reported_until_ms = NOW
+    journal.reported_until_ms = MONDAY
     store.save(journal, NOW + 1, upload=True)
     # Un objeto que no es un registro, o que no tiene el SHA-256 de su nombre, más nuevo, no cuenta.
     bucket.put_if_absent("estado/" + "9" * 64, b"{}")
@@ -115,7 +124,7 @@ def test_un_vps_reconstruido_toma_la_copia_mas_nueva_de_estado(tmp_path: Path) -
     rebuilt = jn.JournalStore(tmp_path / "b", bucket, codes.append)
     found = rebuilt.load(NOW + 2)
     assert found is not None
-    assert found.reported_until_ms == NOW
+    assert found.reported_until_ms == MONDAY
     assert codes == []
     # Un registro del disco que no se puede usar cuenta, y se toma el de `estado/`.
     (tmp_path / "b" / "registro.json").parent.mkdir(parents=True)
@@ -140,14 +149,27 @@ def test_se_copia_a_estado_al_cambiar_y_una_vez_al_dia(tmp_path: Path) -> None:
     assert len(bucket.objects) == 3
     # Si R2 falla, cuenta y el disco sigue valiendo.
     bucket.failing = True
-    journal.reported_until_ms = NOW
-    store.save(journal, NOW + 3 * DAY, upload=True)
+    journal.reported_until_ms = MONDAY
+    store.save(journal, NOW + 2000 + jn.UPLOAD_INTERVAL_MS + 1000, upload=True)
     assert codes == ["storage_unavailable", "checkpoint_failed"]
-    assert store.load(NOW) is not None
-    assert (store.load(NOW) or journal).reported_until_ms == NOW
+    assert len(bucket.objects) == 3
+    # La copia que no llegó va en el guardado siguiente, sin esperar un día.
+    bucket.failing = False
+    store.save(journal, NOW + 2000 + jn.UPLOAD_INTERVAL_MS + 2000, upload=False)
+    assert len(bucket.objects) == 4
+    store.save(journal, NOW + 2000 + jn.UPLOAD_INTERVAL_MS + 3000, upload=False)
+    assert len(bucket.objects) == 4
+    loaded = store.load(NOW)
+    assert loaded is not None
+    assert loaded.reported_until_ms == MONDAY
+    # Un fallo de R2 al buscar el registro sale, para que el ciclo lo vuelva a intentar.
+    bucket.failing = True
+    rebuilt = jn.JournalStore(tmp_path / "otro", bucket, codes.append)
+    with pytest.raises(StorageUnavailableError):
+        rebuilt.load(NOW)
 
 
-def test_guarda_las_busquedas_de_90_dias_y_los_estudios_sin_informe() -> None:
+def test_guarda_las_busquedas_de_90_dias_las_en_curso_de_8_y_los_estudios_sin_informe() -> None:
     journal = _journal()
     old = dataclasses.replace(
         journal.searches[SEARCH],
@@ -160,7 +182,8 @@ def test_guarda_las_busquedas_de_90_dias_y_los_estudios_sin_informe() -> None:
         journal.searches["sha256:" + "3" * 64], search_id="sha256:" + "6" * 64, last_ms=0
     )
     journal.searches[stale.search_id] = stale
-    journal.reported_until_ms = NOW - 2 * DAY
+    journal.reported_until_ms = MONDAY
     journal.prune(NOW)
-    assert sorted(journal.searches) == [SEARCH, "sha256:" + "3" * 64, stale.search_id]
+    # La en curso que no avanza en 8 días sale, y la que sí avanza queda.
+    assert sorted(journal.searches) == [SEARCH, "sha256:" + "3" * 64]
     assert journal.studies == {}

@@ -1,7 +1,11 @@
 """El ciclo del motor (ADR-0023 §1 y §10; PR 4d3b de su §14).
 
-`Engine.run` recorre la agenda (`buoh_research.agenda`) sin parar, en vueltas. En cada vuelta pide a
-la API los períodos que cubren los datasets y, de cada entrada, en orden:
+`Engine.run` recorre la agenda (`buoh_research.agenda`) sin parar, en vueltas. Cada vuelta sigue
+primero las búsquedas que su registro tiene en curso, como la que cortó un reinicio: con datos de
+otro día, su entrada daría otra especificación, y la cortada no se resumiría nunca (ADR-0023 §6 y
+§8). Pide su especificación a la API (`GET /api/v1/investigacion/busquedas/{id}`) y la corre desde
+su punto de control. Después pide a la API los períodos que cubren los datasets y, de cada entrada,
+en orden:
 
 1. compone la especificación con esos datos. Sin datos suficientes, pasa a la siguiente;
 2. si su búsqueda ya está resumida en el registro (`buoh_research.journal`), pasa a la siguiente:
@@ -77,6 +81,8 @@ REPORT_MAX_BYTES: Final = 1024 * 1024
 class CycleApi(Protocol):
     def datasets(self) -> Mapping[str, Any]: ...
 
+    def search(self, search_id: str) -> Mapping[str, Any]: ...
+
     def register_search(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
 
     def register_summary(
@@ -137,13 +143,17 @@ class Engine:
         self.closes: Final = ClosesStore(context.state_dir)
         now = context.clock.now_ms()
         self.reporter.start(now)
-        loaded = self.journals.load(now)
-        self.journal: Journal = (
-            loaded if loaded is not None else Journal(week_start(now), week_start(now))
-        )
         self._started_ms = 0
         self._measured = 0
         self._search_id: str | None = None
+        # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
+        # `estado/`, pasaría por el más nuevo.
+        self.journal = Journal(week_start(now), week_start(now))
+        self._journal_ready = False
+        loaded = retry(lambda: self.journals.load(now), self.retrying)
+        if loaded is not None:
+            self.journal = loaded
+        self._journal_ready = True
 
     # -- El estado, el registro y el informe
 
@@ -165,10 +175,11 @@ class Engine:
             self.reporter.write(now_ms)
         except ValueError:
             self.reporter.error("internal", now_ms)
-        self.journals.save(self.journal, now_ms, upload=False)
+        if self._journal_ready:
+            self.journals.save(self.journal, now_ms, upload=False)
 
     def _reports(self, now_ms: int) -> None:
-        while self.journal.reported_until_ms + WEEK_MS <= now_ms:
+        while self._journal_ready and self.journal.reported_until_ms + WEEK_MS <= now_ms:
             week = self.journal.reported_until_ms
             report = weekly_report(self.journal, week, engine_version=gr.ENGINE_VERSION)
             data = canonical_json(report)
@@ -294,14 +305,8 @@ class Engine:
         )
         self.journals.save(self.journal, now, upload=True)
 
-    def run_entry(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> bool:
-        """Corre la búsqueda de `entry` si tiene datos y no está resumida. Dice si la corrió."""
-        spec = compose_spec(entry, coverage)
-        if spec is None:
-            return False
-        search_id = search_id_of(spec)
-        if self.journal.done(search_id):
-            return False
+    def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
+        """Corre la búsqueda de `spec`. Dice si terminó con su resumen."""
         context = ServiceContext(
             api=self.context.api,
             bucket=self.context.bucket,
@@ -317,7 +322,7 @@ class Engine:
         try:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
         except DatasetsExcludedError, ApiRejectedError, StorageRejectedError:
-            # Ya contados: la entrada vuelve en la vuelta siguiente.
+            # Ya contados: la búsqueda vuelve en la vuelta siguiente.
             return False
         finally:
             self.reporter.finished(self._measured)
@@ -326,13 +331,50 @@ class Engine:
         self._finish(spec, search_id, outcome)
         return True
 
+    def run_entry(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> bool:
+        """Corre la búsqueda de `entry` si tiene datos y no está resumida. Dice si la corrió."""
+        spec = compose_spec(entry, coverage)
+        if spec is None:
+            return False
+        search_id = search_id_of(spec)
+        if self.journal.done(search_id):
+            return False
+        return self._run_spec(spec, search_id)
+
+    def resume(self) -> bool:
+        """Sigue las búsquedas en curso del registro, de la versión del motor, de la más vieja a la
+        más nueva. Dice si terminó alguna."""
+        ran = False
+        running = sorted(
+            (
+                entry
+                for entry in self.journal.searches.values()
+                if not entry.done and entry.engine_version == gr.ENGINE_VERSION
+            ),
+            key=lambda entry: (entry.started_ms, entry.search_id),
+        )
+        for entry in running:
+            try:
+                search = retry(
+                    functools.partial(self.context.api.search, entry.search_id), self.retrying
+                )
+            except ApiRejectedError:
+                continue
+            spec = search["spec"]
+            if search_id_of(spec) != entry.search_id:
+                self._error("api_rejected")
+                continue
+            ran = self._run_spec(spec, entry.search_id) or ran
+            self.tick(self.context.clock.now_ms())
+        return ran
+
     # -- Las vueltas
 
     def run_round(self) -> bool:
         """Una vuelta a la agenda. Dice si corrió alguna búsqueda."""
         self.tick(self.context.clock.now_ms())
+        ran = self.resume()
         coverage = retry(self.context.api.datasets, self.retrying)
-        ran = False
         for entry in self.agenda.entries:
             ran = self.run_entry(entry, coverage) or ran
             self.tick(self.context.clock.now_ms())

@@ -179,3 +179,25 @@ def test_la_historia_y_la_captura_se_siguen_si_la_captura_empieza_en_su_log_1() 
 def test_una_agenda_que_no_es_la_del_motor_no_carga(document: Any, message: str) -> None:
     with pytest.raises(ag.AgendaError, match=message):
         ag.parse_agenda(copy.deepcopy(document))
+
+
+def test_la_serie_no_lleva_las_secuencias_que_no_tocan_su_periodo() -> None:
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    end = ds.START + 20 * DAY + 5 * HOUR
+    # La captura en vivo cubre sola los 8 días: la historia termina antes del período.
+    spec = ag.compose_spec(
+        entry,
+        _coverage(
+            ("R_100", "ticks", [_interval(ds.START + 6 * DAY, end)]),
+            ("lotes_historia_r_100", "ticks", [_interval(ds.START, ds.START + 6 * DAY)]),
+        ),
+    )
+    assert spec is not None
+    assert spec["period"]["from_utc"] == ds.iso(ds.START + 12 * DAY)
+    for item in spec["series"]:
+        assert item["sequences"] == ["R_100", "lotes_cotizaciones", "lotes_horarios"]
+    assert ag.spec_errors(spec) == []

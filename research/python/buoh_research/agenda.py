@@ -14,7 +14,9 @@ datos que hay (`compose_spec`):
 - el final de la serie es el principio del día UTC del final de ese tramo, en la serie que termina
   antes, así que una entrada da otra búsqueda como mucho una vez al día, cuando hay datos nuevos;
 - la serie va hacia atrás desde su final: la validación, el entrenamiento y el arranque, con sus
-  días. Si algún tramo no llega tan atrás, la entrada no tiene datos suficientes y espera;
+  días. Si algún tramo no llega tan atrás, la entrada no tiene datos suficientes y espera. Cada
+  serie lleva solo las secuencias de datos que tocan su período, porque la API rechaza una que no
+  lo toca: cuando la captura en vivo cubra sola el período, la historia sale de la especificación;
 - la semilla sale del SHA-256 del JCS de la entrada y del período, así que los mismos datos dan la
   misma especificación, con la misma identidad, y el motor no la vuelve a correr si ya la resumió.
 
@@ -92,7 +94,12 @@ def _days(value: Any, name: str) -> None:
         raise AgendaError(f"{name}: la serie tiene {MAX_DAYS} días como mucho.")
 
 
-def _spec(entry: AgendaEntry, from_ms: int, end_ms: int) -> dict[str, Any]:
+def _spec(
+    entry: AgendaEntry,
+    from_ms: int,
+    end_ms: int,
+    series: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     document = entry.document
     days = document["days"]
     train_from = from_ms + days["warmup"] * DAY_MS
@@ -112,7 +119,7 @@ def _spec(entry: AgendaEntry, from_ms: int, end_ms: int) -> dict[str, Any]:
         "primary_metric": "daily_sharpe",
         "schema_version": "1.0.0",
         "seed": str(int.from_bytes(digest[:8], "big")),
-        "series": document["series"],
+        "series": document["series"] if series is None else list(series),
         "versions": {"engine": gr.ENGINE_VERSION, "evaluator": EVALUATOR_VERSION},
         "windows": {
             "train": {"from_utc": utc_text(train_from), "to_utc": utc_text(validation_from)},
@@ -221,6 +228,15 @@ def _block(sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]]) 
     return _Interval(from_ms, last.to_ms, first_log)
 
 
+def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
+    """Si una secuencia toca el período: una de registros, siempre, porque va entera."""
+    if item["data"] not in _DATA_KINDS:
+        return True
+    return any(
+        interval.from_ms < to_ms and interval.to_ms > from_ms for interval in _intervals(item)
+    )
+
+
 def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> dict[str, Any] | None:
     """La especificación de `entry` con los datos de `coverage_document` (lo que da
     `GET /api/v1/investigacion/datasets`), o `None` si no hay datos suficientes."""
@@ -235,7 +251,16 @@ def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> di
     from_ms = end_ms - entry.total_days * DAY_MS
     if any(block.from_ms > from_ms for block in blocks):
         return None
-    spec = _spec(entry, from_ms, end_ms)
+    series = [
+        {
+            **item,
+            "sequences": [
+                name for name in item["sequences"] if _touches(coverage[name], from_ms, end_ms)
+            ],
+        }
+        for item in entry.document["series"]
+    ]
+    spec = _spec(entry, from_ms, end_ms, series)
     errors = spec_errors(spec)
     if errors:
         raise AgendaError(f"{entry.name}: no da una especificación válida: {', '.join(errors)}.")
