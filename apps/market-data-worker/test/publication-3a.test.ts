@@ -56,7 +56,35 @@ describe('perfil de publicación de Deriv (ADR-0020 §1 y §2)', () => {
     expect(profile.rules.quality_rule_version).toBe('3.0.0');
     expect(DERIV_PUBLICATION_THRESHOLDS).toEqual({
       R_100: { maximum_delivery_delay_ms: 3000, maximum_event_gap_ms: 2000 },
+      frxXAUUSD: { maximum_delivery_delay_ms: 2000, maximum_event_gap_ms: 1000 },
     });
+  });
+
+  it('fija los umbrales medidos del oro con la misma regla: 1 s de intervalo nominal (precisión del PR 7 de ADR-0021 §9)', () => {
+    const profile = createDerivPublicationProfile({ schemas, symbol: 'frxXAUUSD' });
+    const expected = {
+      allowed_symbols: ['frxXAUUSD'],
+      gap_detection: 'after_reconnection',
+      // El intervalo nominal más el segundo que trunca la hora de fuente, y el intervalo nominal.
+      maximum_delivery_delay_ms: 1000 + 1000,
+      maximum_event_gap_ms: 1000,
+      non_tick_msg_types: ['active_symbols', 'forget_all', 'history', 'ping', 'time'],
+      profile_id: 'deriv_options-publication-v1-frxXAUUSD',
+      quality_rule_version: '3.0.0',
+      source: 'deriv_options',
+    };
+    expect(Buffer.from(profile.quality_profile_bytes).toString('utf8')).toBe(
+      canonicalJson(expected),
+    );
+    expect(profile.quality_profile_sha256).toBe(sha256Hex(canonicalJson(expected)));
+    expect(profile).toMatchObject({
+      purpose: 'publication',
+      source_schema_release: schemas.release,
+    });
+    // El de R_100 no cambia.
+    expect(
+      createDerivPublicationProfile({ schemas, symbol: 'R_100' }).quality_profile_sha256,
+    ).not.toBe(profile.quality_profile_sha256);
   });
 
   it('usa el mismo esquema de fuente que el perfil de medición, que no cambia', () => {

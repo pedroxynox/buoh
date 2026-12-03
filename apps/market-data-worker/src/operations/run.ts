@@ -172,7 +172,8 @@ export function nextLogToPrepare(
  * La fila del perfil que reciben los logs nuevos de la secuencia (ADR-0020 §4; ADR-0021 §2 y §3): en
  * una secuencia por lotes, la de su perfil de los lotes (precisión del PR 5b de ADR-0021 §9); en una
  * en vivo, la del perfil de publicación de su símbolo, si tiene umbrales medidos (ADR-0020 §1), como
- * R_100; si no, ninguna, y sus logs se derivan con el perfil de medición, como el oro hasta su PR 7.
+ * R_100 y, desde el PR 7 de ADR-0021 §9, el oro; si no, ninguna, y sus logs se derivan con el perfil
+ * de medición, como los del oro preparados antes de ese PR.
  * Una secuencia por lotes sin perfil (`batchProfileKindOf`) lanza `TypeError`: sus logs no se
  * preparan.
  */

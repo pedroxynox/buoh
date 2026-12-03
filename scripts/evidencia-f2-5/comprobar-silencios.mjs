@@ -1,6 +1,7 @@
-// Comprueba si Deriv generó ticks de R_100 dentro de los silencios que encontró la medición de los
-// umbrales (ADR-0020, «Medición»): intervalos de más de 2 s entre ticks seguidos de una conexión
-// abierta. No es un comando del producto. Pide la historia de cada silencio por el WebSocket público
+// Comprueba si Deriv generó ticks dentro de los silencios que encontró la medición de los umbrales
+// (ADR-0020, «Medición», y, para el oro, la precisión del PR 7 de ADR-0021 §9): intervalos mayores
+// que el nominal entre ticks seguidos de una conexión abierta. El símbolo es el de la medición
+// (`symbol`), R_100 si no lo dice. No es un comando del producto. Pide la historia de cada silencio por el WebSocket público
 // de Deriv, sin autenticación, como la recuperación de `ingest` (ADR-0015 §4), y solo escribe
 // conteos y horas, nunca una cotización.
 //
@@ -11,7 +12,8 @@
 //
 // Para cada silencio, de S a E, pide `ticks_history` con `style: ticks`, `start` = S y `end` = E, y
 // cuenta los tiempos que devuelve y los que caen estrictamente entre los dos. Ninguno dentro quiere
-// decir que la fuente no generó ticks en ese silencio.
+// decir que la fuente no generó ticks en ese silencio. Pide uno cada 2,1 s, el ritmo con el que Deriv
+// no respondió `RateLimit` (precisión del PR 6a de ADR-0021 §9).
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
@@ -23,15 +25,17 @@ const requireFromWorker = createRequire(
 );
 const WebSocket = requireFromWorker('ws');
 
-const SYMBOL = 'R_100';
 const TIMEOUT_MS = 15_000;
+const PACE_MS = 2100;
 
 const { values } = parseArgs({ options: { medicion: { type: 'string' } } });
 if (values.medicion === undefined) {
   console.error('Uso: node scripts/evidencia-f2-5/comprobar-silencios.mjs --medicion <archivo>');
   process.exit(2);
 }
-const silences = JSON.parse(readFileSync(values.medicion, 'utf8')).silences;
+const measurement = JSON.parse(readFileSync(values.medicion, 'utf8'));
+const SYMBOL = measurement.symbol ?? 'R_100';
+const silences = measurement.silences;
 if (
   !Array.isArray(silences) ||
   silences.some(
@@ -76,7 +80,10 @@ try {
     socket.once('error', reject);
   });
   const results = [];
-  for (const silence of silences) {
+  for (const [index, silence] of silences.entries()) {
+    if (index > 0) {
+      await new Promise((resolve) => setTimeout(resolve, PACE_MS));
+    }
     const start = Date.parse(silence.from_utc) / 1000;
     const end = Date.parse(silence.to_utc) / 1000;
     const reply = await ask({ count: 5000, end, start, style: 'ticks', ticks_history: SYMBOL });

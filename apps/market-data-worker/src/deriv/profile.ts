@@ -81,11 +81,13 @@ export function createDerivMeasurementProfileFromSourceSchema(input: {
 
 /**
  * Umbrales live medidos por símbolo (ADR-0020 §1): el retraso de entrega, el intervalo nominal más
- * la resolución de la hora de fuente, y el hueco, el intervalo nominal. Solo R_100 está medido; otro
- * símbolo se mide aparte y lleva otro perfil.
+ * la resolución de la hora de fuente, y el hueco, el intervalo nominal. R_100, con un tick cada 2 s,
+ * y el oro, con uno por segundo (precisión del PR 7 de ADR-0021 §9), están medidos; otro símbolo se
+ * mide aparte y lleva otro perfil.
  */
 export const DERIV_PUBLICATION_THRESHOLDS = {
   R_100: { maximum_delivery_delay_ms: 3000, maximum_event_gap_ms: 2000 },
+  frxXAUUSD: { maximum_delivery_delay_ms: 2000, maximum_event_gap_ms: 1000 },
 } as const satisfies Record<
   string,
   { readonly maximum_delivery_delay_ms: number; readonly maximum_event_gap_ms: number }

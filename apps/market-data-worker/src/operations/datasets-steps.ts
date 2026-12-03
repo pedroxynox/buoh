@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import { failureReason } from '../source-log/source-event-log.js';
 import {
+  GOLD_SEQUENCE,
   isLogExpired,
   LOG_SEQUENCES,
   R_100_SEQUENCE,
@@ -30,15 +31,29 @@ import { SANITIZED } from './sanitized.js';
 /** El paso 6: la publicación. */
 export const PUBLICATION_STEP = 'publication';
 /**
- * La secuencia que publica el paso 6, la única con umbrales medidos (ADR-0020 §1): pasa su símbolo a
+ * La primera secuencia que publica el paso 6, la de R_100 (ADR-0020 §1): pasa su símbolo a
  * `datasets:publish` (`--symbol`). En el estado, solo un log de otra secuencia lleva `sequence`;
  * uno sin ella es de R_100 (`storedState`; ADR-0021 §1).
- * El PR 7 de ADR-0021 §9 publica también el oro.
  */
 export const PUBLISHED_SEQUENCE = R_100_SEQUENCE;
 /**
- * Las secuencias por lotes que publica el paso 6 después de la de `PUBLISHED_SEQUENCE`, con el tiempo
- * que sobra (ADR-0021 §3; precisión del PR 5d2 de su §9): pasa su nombre a `datasets:publish`
+ * Las secuencias en vivo que publica el paso 6 después de R_100, en orden, cada una con sus umbrales
+ * medidos: el oro, desde el PR 7 de ADR-0021 §9. Cada una solo corre si las anteriores no tenían nada
+ * pendiente (`nothing_due`) y quedan al menos `LIVE_PUBLICATION_MIN_MS` del paso, y lleva su cuenta
+ * sin resultado en `live_state` del informe, que el código anterior no lee.
+ */
+export const PUBLISHED_LIVE_SEQUENCES: readonly LogSequence[] = Object.freeze([GOLD_SEQUENCE]);
+/**
+ * Lo que tiene que quedar de los 60 s del paso para lanzar una secuencia en vivo después de R_100
+ * (precisión del PR 7 de ADR-0021 §9): un dataset del oro llega al techo de 16 000 elementos (ADR-0021
+ * §2), y en producción uno de R_100, con unos 11 000, tardó como mucho 20,2 s (evidencia de los
+ * datasets vivos, «Memoria y duración de cada proceso»), así que uno en el techo tardaría unos 30 s.
+ * Con menos, esa ejecución no la lanza, ni a los lotes, y lo intenta la siguiente.
+ */
+export const LIVE_PUBLICATION_MIN_MS = 40_000;
+/**
+ * Las secuencias por lotes que publica el paso 6 después de las en vivo, con el tiempo que sobra
+ * (ADR-0021 §3; precisión del PR 5d2 de su §9): pasa su nombre a `datasets:publish`
  * (`--sequence`). Una por ejecución, por turnos (`BATCH_PUBLICATION_TURN_MS`), entre las que tienen
  * algún log que no venció. No están las historias, que publica su propio comando (precisiones de los
  * PR 6c y 6d de ADR-0021 §9).
@@ -88,6 +103,7 @@ const behindSchema = z.strictObject({ expires_at_utc: utcTimestampMsSchema, log:
  */
 const publishedSequence = z.enum([
   PUBLISHED_SEQUENCE.name,
+  ...PUBLISHED_LIVE_SEQUENCES.map((sequence) => sequence.name),
   ...PUBLISHED_BATCH_SEQUENCES.map((sequence) => sequence.name),
 ] as [string, ...string[]]);
 
@@ -166,29 +182,35 @@ const publicationStateSchema = z.strictObject({
 type PublicationState = z.infer<typeof publicationStateSchema>;
 /** Una cuenta sin resultado: el dataset, por su log y su primer segmento, y las ejecuciones. */
 type Attempts = NonNullable<PublicationState['attempts']>;
+/** Una cuenta sin resultado por secuencia, de las de `sequences`. */
+const perSequenceAttemptsSchema = (sequences: readonly LogSequence[]) =>
+  z.strictObject({
+    attempts: z
+      .array(
+        z.strictObject({
+          count,
+          first_segment: count,
+          log: logNumber,
+          sequence: z.enum(sequences.map((sequence) => sequence.name) as [string, ...string[]]),
+        }),
+      )
+      .refine(
+        (items) => new Set(items.map((item) => item.sequence)).size === items.length,
+        'Una cuenta por secuencia.',
+      ),
+  });
 /**
  * Las cuentas sin resultado de los lotes (precisión del PR 5d2 de ADR-0021 §9), una por secuencia,
  * en `batch_state` del informe y no en `state`: así no comparten la de R_100 ni se sustituyen entre
  * ellas, y el código anterior, que solo lee `state`, no las ve.
  */
-const batchPublicationStateSchema = z.strictObject({
-  attempts: z
-    .array(
-      z.strictObject({
-        count,
-        first_segment: count,
-        log: logNumber,
-        sequence: z.enum(
-          PUBLISHED_BATCH_SEQUENCES.map((sequence) => sequence.name) as [string, ...string[]],
-        ),
-      }),
-    )
-    .refine(
-      (items) => new Set(items.map((item) => item.sequence)).size === items.length,
-      'Una cuenta por secuencia.',
-    ),
-});
+const batchPublicationStateSchema = perSequenceAttemptsSchema(PUBLISHED_BATCH_SEQUENCES);
 type BatchPublicationState = z.infer<typeof batchPublicationStateSchema>;
+/**
+ * Las de las secuencias en vivo después de R_100 (precisión del PR 7 de ADR-0021 §9), en
+ * `live_state`, por lo mismo: el código anterior, que no las publica, no las lee.
+ */
+const livePublicationStateSchema = perSequenceAttemptsSchema(PUBLISHED_LIVE_SEQUENCES);
 
 /**
  * El estado como se guarda en el informe: los logs de R_100 sin `sequence`, como antes de las
@@ -413,8 +435,15 @@ function classifyPublish(result: ChildResult, sequence: string): PublishResult {
  * de los logs de esa secuencia (`PUBLISHED_SEQUENCE`; ADR-0021 §1). Una línea de otra secuencia no
  * es concluyente (`publish_output_invalid`).
  *
- * - **Los lotes, después** (ADR-0021 §3; precisión del PR 5d2 de su §9). Si R_100 no tiene nada
- *   pendiente (`nothing_due`), la ejecución lleva menos de `DATASETS_START_LIMIT_MS` y quedan al
+ * - **El oro, después** (precisión del PR 7 de ADR-0021 §9). Si R_100 no tiene nada pendiente, la
+ *   ejecución lleva menos de `DATASETS_START_LIMIT_MS` y quedan al menos `LIVE_PUBLICATION_MIN_MS`
+ *   de los 60 s del paso, `datasets:publish --symbol frxXAUUSD` con lo que queda, para como mucho un
+ *   dataset del oro, y así cada secuencia de `PUBLISHED_LIVE_SEQUENCES`, en orden. Lo suyo va en
+ *   `live` del informe, y su cuenta sin resultado, en `live_state`. Si la lista de sus logs falla,
+ *   R_100 se publica igual, sus detenciones y su cuenta se conservan, y cuando le toca no corre y el
+ *   paso falla con el código en `live`.
+ * - **Los lotes, después** (ADR-0021 §3; precisión del PR 5d2 de su §9). Si ninguna secuencia en vivo
+ *   tiene nada pendiente (`nothing_due`), la ejecución lleva menos de `DATASETS_START_LIMIT_MS` y quedan al
  *   menos `BATCH_PUBLICATION_MIN_MS` de los 60 s del paso, busca los logs de las secuencias por
  *   lotes y publica como mucho un dataset de una de ellas, con `datasets:publish --sequence
  *   <nombre>` y lo que queda del plazo. Le toca a una por ejecución, por turnos
@@ -431,16 +460,18 @@ function classifyPublish(result: ChildResult, sequence: string): PublishResult {
  *   que intentaba, que dicen su línea o su aviso `publication_attempt`. A la tercera seguida con el
  *   mismo dataset, el log se detiene con `publication_incomplete`. Un almacén que no responde o un
  *   `COMMIT` ambiguo se repiten sin contar; una publicación, o nada pendiente, ponen la cuenta a
- *   cero. Cada secuencia lleva su cuenta: la de R_100 en `state`, como antes, y la de cada secuencia
- *   por lotes en `batch_state`, que el código anterior no lee. La tercera seguida de sus turnos con
- *   el mismo dataset detiene su log.
+ *   cero. Cada secuencia lleva su cuenta: la de R_100 en `state`, como antes, la del oro en
+ *   `live_state` y la de cada secuencia por lotes en `batch_state`, que el código anterior no lee. La
+ *   tercera seguida de sus ejecuciones o de sus turnos con el mismo dataset detiene su log.
  * - **Atraso.** Con `behind`, también en una línea `failed`, la alerta `publication_behind`, con su
  *   secuencia.
  *
  * El estado va en el informe del paso, en el log activo de R_100, y la ejecución siguiente lo lee del
  * más reciente de cualquier log que lo lleva: el informe de un fallo de antes de leerlo no lo lleva,
- * y no lo cambia. El paso falla si una orden falló o hay algún log detenido. El informe se guarda si
- * publicó, si el paso falló o si el estado cambió; lo de los lotes va en su `batch`.
+ * y no lo cambia. El paso falla si una orden falló, si no pudo listar los logs de una secuencia
+ * cuando le tocaba o si hay algún log detenido. El informe se guarda si
+ * publicó, si el paso falló o si el estado cambió; lo del oro va en su `live`, y lo de los lotes, en
+ * su `batch`.
  */
 export async function publicationStep(
   input: OperationsInput,
@@ -451,8 +482,10 @@ export async function publicationStep(
   }
   const stepStartedMs = Date.parse(input.now());
   let logs: CaptureLog[];
+  const liveSequenceLogs = new Map<string, CaptureLog[]>();
   let loaded: PublicationState | 'invalid';
   let loadedBatch: BatchPublicationState | 'invalid';
+  let loadedLive: BatchPublicationState | 'invalid';
   try {
     // El estado va en los informes del paso, en el log activo de R_100.
     logs = await input.database.listLogs(R_100_SEQUENCE);
@@ -465,16 +498,33 @@ export async function publicationStep(
       batchPublicationStateSchema.optional(),
       undefined,
     ) ?? { attempts: [] };
+    // Ni uno sin `live_state`, como los de antes del PR 7, de las secuencias en vivo después de R_100.
+    loadedLive = reportField(
+      report,
+      'live_state',
+      livePublicationStateSchema.optional(),
+      undefined,
+    ) ?? { attempts: [] };
   } catch (error) {
     return { log: null, report: { reason: failureReason(error) }, status: 'failed', store: true };
   }
-  if (loaded === 'invalid' || loadedBatch === 'invalid') {
+  if (loaded === 'invalid' || loadedBatch === 'invalid' || loadedLive === 'invalid') {
     return {
       log: null,
       report: { reason: 'publication_state_invalid' },
       status: 'failed',
       store: true,
     };
+  }
+  // Los logs de las demás secuencias en vivo, cada una aparte: si no responden, R_100 se publica
+  // igual, y la secuencia conserva su estado y, cuando le toca, no corre y deja su fallo.
+  const liveListFailures = new Map<string, string>();
+  for (const item of PUBLISHED_LIVE_SEQUENCES) {
+    try {
+      liveSequenceLogs.set(item.name, await input.database.listLogs(item));
+    } catch (error) {
+      liveListFailures.set(item.name, failureReason(error));
+    }
   }
   const notExpired = (of: readonly CaptureLog[]) => {
     const now = input.now();
@@ -485,29 +535,45 @@ export async function publicationStep(
   const batchNames: ReadonlySet<string> = new Set(
     PUBLISHED_BATCH_SEQUENCES.map((item) => item.name),
   );
-  // Los logs de la secuencia que publica primero: `logs` son los de R_100, que es esa.
-  const liveLogs = notExpired(logs);
+  // Los logs que no vencieron de cada secuencia en vivo: `logs` son los de R_100, que va primero.
+  const liveLogs = new Map<string, Set<number>>([[sequence, notExpired(logs)]]);
+  for (const [name, found] of liveSequenceLogs) {
+    liveLogs.set(name, notExpired(found));
+  }
+  const isLiveLog = (name: string, log: number) => liveLogs.get(name)?.has(log) === true;
+  const liveNames: ReadonlySet<string> = new Set([
+    sequence,
+    ...PUBLISHED_LIVE_SEQUENCES.map((item) => item.name),
+  ]);
+  /** Si cuenta lo de un log de una secuencia en vivo: sin la lista de sus logs, se conserva. */
+  const keepLive = (name: string, log: number) => !liveLogs.has(name) || isLiveLog(name, log);
   const state: { attempts: PublicationState['attempts']; stopped: Stop[] } = {
     attempts:
       loaded.attempts !== null &&
       loaded.attempts.sequence === sequence &&
-      liveLogs.has(loaded.attempts.log)
+      isLiveLog(sequence, loaded.attempts.log)
         ? loaded.attempts
         : null,
-    // Los de R_100, con sus logs que no vencieron; los de los lotes, hasta que se buscan sus logs.
+    // Los de las secuencias en vivo, con sus logs que no vencieron; los de los lotes, hasta que se
+    // buscan sus logs.
     stopped: loaded.stopped.filter(
       (stop) =>
         stop.code_version === code &&
-        (stop.sequence === sequence ? liveLogs.has(stop.log) : batchNames.has(stop.sequence)),
+        (liveNames.has(stop.sequence)
+          ? keepLive(stop.sequence, stop.log)
+          : batchNames.has(stop.sequence)),
     ),
   };
   const batchState: BatchPublicationState = { attempts: [...loadedBatch.attempts] };
-  /** La cuenta de una secuencia por lotes, que solo cambia la suya. */
-  const batchCounter = (of: string) => ({
-    get: () => batchState.attempts.find((item) => item.sequence === of) ?? null,
+  const liveState: BatchPublicationState = {
+    attempts: loadedLive.attempts.filter((item) => keepLive(item.sequence, item.log)),
+  };
+  /** La cuenta de una secuencia en `holder`, que solo cambia la suya. */
+  const counterIn = (holder: BatchPublicationState, of: string) => ({
+    get: () => holder.attempts.find((item) => item.sequence === of) ?? null,
     set: (value: Attempts | null) => {
-      batchState.attempts = [
-        ...batchState.attempts.filter((item) => item.sequence !== of),
+      holder.attempts = [
+        ...holder.attempts.filter((item) => item.sequence !== of),
         ...(value === null ? [] : [value]),
       ].sort((left, right) => sequenceOrder(left.sequence) - sequenceOrder(right.sequence));
     },
@@ -617,18 +683,49 @@ export async function publicationStep(
       state.attempts = value;
     },
   });
-  // Los lotes, solo si R_100 no tiene nada pendiente y queda tiempo (ADR-0021 §3).
+  /** Lo que queda de los 60 s del paso. */
+  const remaining = () => DATASETS_STEP_DEADLINE_MS - (Date.parse(input.now()) - stepStartedMs);
+  // Las demás secuencias en vivo, cada una solo si las anteriores no tenían nada pendiente y queda
+  // tiempo (precisión del PR 7 de ADR-0021 §9).
+  const liveRuns: (Awaited<ReturnType<typeof publish>> & { readonly sequence: string })[] = [];
+  let liveDone = first.kind === 'nothing_due';
+  for (const item of PUBLISHED_LIVE_SEQUENCES) {
+    if (!liveDone) {
+      break;
+    }
+    const listFailure = liveListFailures.get(item.name);
+    if (listFailure !== undefined) {
+      liveRuns.push({
+        behind: null,
+        failed: true,
+        kind: 'invalid',
+        outcome: { reason: listFailure, status: 'failed' },
+        sequence: item.name,
+        skipped: [],
+      });
+      liveDone = false;
+      break;
+    }
+    const left = remaining();
+    if (left < LIVE_PUBLICATION_MIN_MS || tooLate(input, startedAt)) {
+      liveDone = false;
+      break;
+    }
+    const ran = await publish(
+      item.name,
+      ['--symbol', item.name],
+      left,
+      counterIn(liveState, item.name),
+    );
+    liveRuns.push({ ...ran, sequence: item.name });
+    liveDone = ran.kind === 'nothing_due';
+  }
+  // Los lotes, solo si ninguna secuencia en vivo tiene nada pendiente y queda tiempo (ADR-0021 §3).
   let batch:
     | (Awaited<ReturnType<typeof publish>> & { readonly sequence: string })
     | { readonly failure: string }
     | null = null;
-  /** Lo que queda de los 60 s del paso. */
-  const remaining = () => DATASETS_STEP_DEADLINE_MS - (Date.parse(input.now()) - stepStartedMs);
-  if (
-    first.kind === 'nothing_due' &&
-    remaining() >= BATCH_PUBLICATION_MIN_MS &&
-    !tooLate(input, startedAt)
-  ) {
+  if (liveDone && remaining() >= BATCH_PUBLICATION_MIN_MS && !tooLate(input, startedAt)) {
     try {
       const candidates: LogSequence[] = [];
       const live = new Map<string, Set<number>>();
@@ -642,7 +739,7 @@ export async function publicationStep(
       }
       const isLive = (name: string, log: number) => live.get(name)?.has(log) === true;
       state.stopped = state.stopped.filter(
-        (stop) => stop.sequence === sequence || isLive(stop.sequence, stop.log),
+        (stop) => liveNames.has(stop.sequence) || isLive(stop.sequence, stop.log),
       );
       // La cuenta de un log que venció o ya no existe deja de contar.
       batchState.attempts = batchState.attempts.filter((item) => isLive(item.sequence, item.log));
@@ -654,7 +751,12 @@ export async function publicationStep(
       const left = remaining();
       if (turn !== undefined && left >= BATCH_PUBLICATION_MIN_MS) {
         batch = {
-          ...(await publish(turn.name, ['--sequence', turn.name], left, batchCounter(turn.name))),
+          ...(await publish(
+            turn.name,
+            ['--sequence', turn.name],
+            left,
+            counterIn(batchState, turn.name),
+          )),
           sequence: turn.name,
         };
       }
@@ -678,6 +780,7 @@ export async function publicationStep(
   const ran = batch !== null && 'sequence' in batch ? batch : null;
   for (const [behind, of] of [
     [first.behind, sequence],
+    ...liveRuns.map((item) => [item.behind, item.sequence] as const),
     [ran?.behind ?? null, ran?.sequence ?? sequence],
   ] as const) {
     if (behind !== null) {
@@ -692,14 +795,19 @@ export async function publicationStep(
   const next: PublicationState = { attempts: state.attempts, stopped: state.stopped };
   const changed =
     JSON.stringify(storedState(next)) !== JSON.stringify(storedState(loaded)) ||
-    JSON.stringify(batchState) !== JSON.stringify(loadedBatch);
+    JSON.stringify(batchState) !== JSON.stringify(loadedBatch) ||
+    JSON.stringify(liveState) !== JSON.stringify(loadedLive);
   const failureOf = (outcome: Report) =>
     typeof outcome['reason'] === 'string' ? outcome['reason'] : null;
   const batchFailure =
     batch === null ? null : 'failure' in batch ? batch.failure : failureOf(batch.outcome);
-  const reason = failureOf(first.outcome) ?? batchFailure ?? state.stopped[0]?.reason ?? null;
+  const liveFailure =
+    liveRuns.map((item) => failureOf(item.outcome)).find((item) => item !== null) ?? null;
+  const reason =
+    failureOf(first.outcome) ?? liveFailure ?? batchFailure ?? state.stopped[0]?.reason ?? null;
   const failed =
     first.failed ||
+    liveRuns.some((item) => item.failed) ||
     (batch !== null && ('failure' in batch || batch.failed)) ||
     next.stopped.length > 0;
   return {
@@ -710,6 +818,16 @@ export async function publicationStep(
       ...(reason === null ? {} : { reason }),
       result: first.outcome,
       skipped: first.skipped,
+      ...(liveRuns.length === 0
+        ? {}
+        : {
+            live: liveRuns.map((item) => ({
+              behind: item.behind,
+              result: item.outcome,
+              sequence: item.sequence,
+              skipped: item.skipped,
+            })),
+          }),
       ...(batch === null
         ? {}
         : {
@@ -727,11 +845,17 @@ export async function publicationStep(
       ...(batchState.attempts.length === 0
         ? {}
         : { batch_state: { attempts: batchState.attempts } }),
+      ...(liveState.attempts.length === 0 ? {} : { live_state: { attempts: liveState.attempts } }),
       state: storedState(next),
     },
     status: failed ? 'failed' : 'completed',
     // Siempre que falla (§8), también con un log detenido y nada nuevo; y si el estado cambió.
-    store: failed || first.kind === 'published' || ran?.kind === 'published' || changed,
+    store:
+      failed ||
+      first.kind === 'published' ||
+      liveRuns.some((item) => item.kind === 'published') ||
+      ran?.kind === 'published' ||
+      changed,
   };
 }
 

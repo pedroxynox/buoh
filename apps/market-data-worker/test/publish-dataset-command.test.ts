@@ -16,6 +16,7 @@ import {
   PublicationLimitError,
   publicationFailure,
   publishDatasetCommand,
+  R_100_SEQUENCE,
   replayDataset,
   type CaptureLog,
   type PublicationStores,
@@ -24,6 +25,7 @@ import {
 import type { LogQualityProfileRow } from '../src/deriv/log-profile.js';
 import { createDerivPublicationProfile, DERIV_SOURCE } from '../src/deriv/profile.js';
 import { SOURCE_SCHEMA_ENTRY } from '../src/deriv/schema-release.js';
+import { GOLD_SEQUENCE, type LogSequence } from '../src/successive-logs.js';
 import { syntheticSchemas } from './support/connection-harness.js';
 import { syntheticSchemaArchive } from './support/deriv-fixtures.js';
 import {
@@ -41,6 +43,10 @@ import { liveEvents, writeLiveLog, type LiveConnection } from './support/live-lo
 
 const fixture = syntheticSchemaArchive();
 const profile = createDerivPublicationProfile({ schemas: syntheticSchemas(), symbol: 'R_100' });
+const goldProfile = createDerivPublicationProfile({
+  schemas: syntheticSchemas(),
+  symbol: 'frxXAUUSD',
+});
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const T0 = Date.parse('2026-11-10T00:00:30.000Z');
@@ -59,6 +65,8 @@ interface FakeLog {
   readonly objects: MemoryObjectStore;
   /** La fila de `log_quality_profile` del log; los de R_100 de estas pruebas no la tienen. */
   readonly profile?: LogQualityProfileRow | null;
+  /** Su secuencia; R_100 sin ella. */
+  readonly sequence?: LogSequence;
   readonly store: InMemorySourceLogStore;
   lastWriteUtc: string | null;
   readable: boolean;
@@ -67,7 +75,7 @@ interface FakeLog {
 async function fakeLog(
   number: number,
   connections: readonly LiveConnection[],
-  options: { schema?: boolean } = {},
+  options: { schema?: boolean; sequence?: LogSequence } = {},
 ): Promise<FakeLog> {
   const objects = new MemoryObjectStore('buoh-captura');
   const store = new InMemorySourceLogStore();
@@ -77,7 +85,11 @@ async function fakeLog(
       fixture.entries[SOURCE_SCHEMA_ENTRY],
     );
   }
-  const events = liveEvents(profile, connections);
+  const sequence = options.sequence ?? R_100_SEQUENCE;
+  const events =
+    sequence === GOLD_SEQUENCE
+      ? liveEvents(goldProfile, connections, GOLD_SEQUENCE.name)
+      : liveEvents(profile, connections);
   if (events.length > 0) {
     await writeLiveLog({ events, objects, source: DERIV_SOURCE, store });
   }
@@ -87,6 +99,7 @@ async function fakeLog(
     number,
     objects,
     readable: true,
+    sequence,
     store,
   };
 }
@@ -121,18 +134,23 @@ function harness(logs: FakeLog[], nowUtc: string) {
         },
         datasetObjects,
         datasets,
-        listLogs: () =>
+        listLogs: (sequence) =>
           failList
             ? Promise.reject(Object.assign(new Error('caído'), { code: 'ECONNREFUSED' }))
             : Promise.resolve(
-                logs.map((log): CaptureLog => ({
-                  lastWriteUtc: log.lastWriteUtc,
-                  location: logLocation(log.number),
-                  readable: log.readable,
-                })),
+                logs
+                  .filter((log) => (log.sequence ?? R_100_SEQUENCE) === sequence)
+                  .map((log): CaptureLog => ({
+                    lastWriteUtc: log.lastWriteUtc,
+                    location: logLocation(log.number, sequence),
+                    readable: log.readable,
+                  })),
               ),
         log: (location) => {
-          const found = logs.find((log) => log.number === location.number);
+          const found = logs.find(
+            (log) =>
+              logLocation(log.number, log.sequence ?? R_100_SEQUENCE).schema === location.schema,
+          );
           if (found === undefined) throw new TypeError('sin log');
           return logReader({
             objects: found.objects,
@@ -546,6 +564,60 @@ describe('datasets:publish (ADR-0020 §8, paso 6)', () => {
       'nothing_due',
     );
     expect((await run(['--symbol', 'R_50'])).exitCode).toBe(2);
+    // El nombre de una secuencia por lotes no es un símbolo.
+    expect((await run(['--symbol', 'lotes_velas'])).exitCode).toBe(2);
+  });
+
+  it('publica el oro con su perfil desde el segmento 0 de un log sin fila de perfil, y no toca R_100 (PR 7 de ADR-0021 §9)', async () => {
+    // Los logs del oro capturados con el perfil de medición no tienen fila de perfil (ADR-0021 §2):
+    // se publican igual con el de publicación del oro, como los de R_100 del PR 4 de ADR-0020.
+    const gold = await fakeLog(1, [requested(T0, T0 + 20 * 60_000)], { sequence: GOLD_SEQUENCE });
+    const goldNext = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)], {
+      sequence: GOLD_SEQUENCE,
+    });
+    const r100 = await fakeLog(1, [requested(T0, T0 + 20 * 60_000)]);
+    const r100Next = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)]);
+    const { datasetObjects, datasets, run } = harness(
+      [r100, r100Next, gold, goldNext],
+      '2026-11-11T01:00:00.000Z',
+    );
+    const { exitCode, report } = await run(['--symbol', 'frxXAUUSD']);
+    expect(exitCode).toBe(0);
+    expect(report).toMatchObject({
+      first_segment: 0,
+      last_segment: gold.store.closed.length - 1,
+      log: 1,
+      sequence: 'frxXAUUSD',
+      status: 'published',
+    });
+    const datasetId = String(report['dataset_id']);
+    expect(datasets.ranges.get(datasetId)?.range).toMatchObject({
+      first_segment: 0,
+      log_number: 1,
+      sequence: 'frxXAUUSD',
+    });
+    const core = JSON.parse(datasets.datasets.get(datasetId) ?? '{}') as Record<string, unknown>;
+    expect(core['quality_profile_id']).toBe('deriv_options-publication-v1-frxXAUUSD');
+    // Se reproduce en los dos modos con el mismo dataset_id.
+    const root = new InMemoryObjectStore('buoh-captura', datasetObjects.objects);
+    for (const mode of ['verify-only', 'recompute'] as const) {
+      const replay = await replayDataset({
+        datasetId,
+        environment: 'production',
+        keyPrefix: DATASETS_PREFIX,
+        metadata: datasets,
+        mode,
+        objects: root,
+      });
+      expect(replay.dataset_id).toBe(datasetId);
+    }
+    // Los de R_100 no entran en la orden del oro.
+    expect((await run(['--symbol', 'frxXAUUSD'])).report).toMatchObject({
+      sequence: 'frxXAUUSD',
+      status: 'nothing_due',
+    });
+    expect(datasets.records).toHaveLength(1);
+    expect((await run()).report).toMatchObject({ log: 1, sequence: 'R_100', status: 'published' });
   });
 });
 

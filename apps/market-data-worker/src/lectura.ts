@@ -34,6 +34,7 @@ export {
   findActiveLog,
   isLogExpired,
   listCaptureLogs,
+  liveSequenceOf,
   LOG_RETENTION_MS,
   logLocation,
   logNumberOf,

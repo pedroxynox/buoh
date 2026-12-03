@@ -1,4 +1,5 @@
-// Medición de los umbrales live de R_100 (`F2-THRESHOLD-001`; ADR-0020, «Medición»). No es un
+// Medición de los umbrales live de un símbolo (`F2-THRESHOLD-001`; ADR-0020, «Medición», y, para el
+// oro, ADR-0021 §2 y la precisión de su PR 7). No es un
 // comando del producto: lee la captura de producción con el acceso de solo lectura del agente
 // (ADR-0018 §12), con la librería compilada del worker, y solo saca horas, tiempos y conteos, nunca
 // una cotización.
@@ -8,17 +9,21 @@
 // `BUOH_AGENTE_S3_ENDPOINT`, `BUOH_AGENTE_S3_ACCESS_KEY_ID` y `BUOH_AGENTE_S3_SECRET_ACCESS_KEY`):
 //
 //   node scripts/evidencia-f2-5/medir-umbrales.mjs --logs 2,3 [--hasta 2026-11-13T00:00:00.000Z]
+//     [--simbolo frxXAUUSD]
+//
+// `--simbolo` elige el símbolo y su secuencia de logs, R_100 sin él. El intervalo nominal es el de
+// `NOMINAL_INTERVAL_MS`: 2 s en R_100 y 1 s en el oro, el de su ritmo medido (ADR-0021, «Medición»).
 //
 // Con `--hasta`, ignora los eventos de esa hora en adelante (la de recepción de un frame o la del
 // evento), para que la misma ventana dé siempre las mismas cifras mientras los logs no venzan.
 //
 // Recorre los segmentos cerrados de cada log, en orden y con lecturas adelantadas, y mide:
 //
-// - el retraso de entrega de cada tick de R_100 (recepción menos hora de fuente), aparte el del primer
+// - el retraso de entrega de cada tick del símbolo (recepción menos hora de fuente), aparte el del primer
 //   tick de cada conexión, que espera la suscripción. La hora de fuente de Deriv tiene segundos
 //   enteros, así que el retraso medido puede pasar del real hasta en 999 ms;
-// - el intervalo entre ticks seguidos de una misma conexión, y cada intervalo mayor que el nominal
-//   de 2 s, con sus horas;
+// - el intervalo entre ticks seguidos de una misma conexión, y cada intervalo mayor que el nominal,
+//   con sus horas;
 // - la separación tras cada cierre no pedido: del high-watermark del primer cierre al primer tick
 //   posterior al high-watermark del último cierre (las reglas de continuidad de los contratos de
 //   dominio). Aparte, la de cada cierre pedido;
@@ -36,20 +41,29 @@ import {
   createPool,
   createS3Client,
   DERIV_SOURCE,
+  liveSequenceOf,
   logLocation,
   PostgresSourceLogStore,
   S3ObjectStore,
   SourceEventLog,
 } from '../../apps/market-data-worker/dist/lectura.js';
 
-const SYMBOL = 'R_100';
-const NOMINAL_INTERVAL_MS = 2000;
+const NOMINAL_INTERVAL_MS = { R_100: 2000, frxXAUUSD: 1000 };
 const PREFETCH = 8;
 const BUCKET = 'buoh-captura';
 
 const { values } = parseArgs({
-  options: { hasta: { type: 'string' }, logs: { type: 'string' } },
+  options: { hasta: { type: 'string' }, logs: { type: 'string' }, simbolo: { type: 'string' } },
 });
+const SYMBOL = values.simbolo ?? 'R_100';
+const SEQUENCE = liveSequenceOf(SYMBOL);
+if (SEQUENCE === null || !Object.hasOwn(NOMINAL_INTERVAL_MS, SYMBOL)) {
+  console.error(`--simbolo admite ${Object.keys(NOMINAL_INTERVAL_MS).join(' y ')}.`);
+  process.exit(2);
+}
+const NOMINAL = NOMINAL_INTERVAL_MS[SYMBOL];
+// Un tick va tarde con más que el intervalo nominal y el segundo que trunca su hora (ADR-0020 §1).
+const LATE_MS = NOMINAL + 1000;
 const logs = (values.logs ?? '')
   .split(',')
   .filter((value) => value !== '')
@@ -115,10 +129,7 @@ const iso = (ms) => new Date(ms).toISOString();
 
 /** Ticks que faltan en las separaciones de un histograma, con un tick cada intervalo nominal. */
 const missingTicks = (map) =>
-  [...map.entries()].reduce(
-    (sum, [separation, n]) => sum + n * (separation / NOMINAL_INTERVAL_MS - 1),
-    0,
-  );
+  [...map.entries()].reduce((sum, [separation, n]) => sum + n * (separation / NOMINAL - 1), 0);
 
 const totals = {
   delay: new Map(),
@@ -146,7 +157,7 @@ const report = {
 
 /** Mide un log entero y suma lo suyo a `totals` y `report`. */
 async function measureLog(pool, s3, number) {
-  const location = logLocation(number);
+  const location = logLocation(number, SEQUENCE);
   const objects = new S3ObjectStore(s3, BUCKET, location.prefix);
   const store = new PostgresSourceLogStore(pool, { schema: location.schema });
   const refuse = () => Promise.reject(new Error('solo lectura'));
@@ -182,12 +193,12 @@ async function measureLog(pool, s3, number) {
       bump(totals.firstTickDelay, delay);
     } else {
       bump(totals.delay, delay);
-      if (delay > 3000) {
+      if (delay > LATE_MS) {
         report.late_ticks.push({ event_time_utc: iso(epochMs), delay_ms: delay });
       }
       if (epochMs > last) {
         bump(totals.interval, epochMs - last);
-        if (epochMs - last > NOMINAL_INTERVAL_MS) {
+        if (epochMs - last > NOMINAL) {
           report.silences.push({
             from_utc: iso(last),
             to_utc: iso(epochMs),
@@ -385,14 +396,18 @@ try {
         logs: report.logs,
         delivery_delay_ms: distribution(totals.delay),
         first_tick_delay_ms: distribution(totals.firstTickDelay),
-        late_ticks_over_3000_ms: report.late_ticks,
+        symbol: SYMBOL,
+        late_ticks_over_ms: LATE_MS,
+        late_ticks: report.late_ticks,
         interval_ms: distribution(totals.interval),
         silences: report.silences,
         reconnection_separation_ms: distribution(totals.separation),
-        reconnections_at_nominal_interval: totals.separation.get(NOMINAL_INTERVAL_MS) ?? 0,
+        reconnections_at_nominal_interval: totals.separation.get(NOMINAL) ?? 0,
         reconnection_missing_ticks: missingTicks(totals.separation),
         reconnection_reasons: reasons,
         longest_reconnections: report.reconnections.slice(0, 5),
+        reconnections: report.reconnections,
+        requested_stops: report.requested_stops,
         requested_separation_ms: distribution(totals.requestedSeparation),
         requested_missing_ticks: missingTicks(totals.requestedSeparation),
         history: report.history,

@@ -1507,7 +1507,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     }
   });
 
-  it('con el oro en BUOH_OPERACIONES_SIMBOLOS (ADR-0021 §1): el paso 1 prepara su log 1 con sus migraciones y sus privilegios y sin perfil, la salud lo observa con su símbolo y guarda su informe en él, el espacio lo mide y la retención trabaja bajo su prefijo', async () => {
+  it('con el oro en BUOH_OPERACIONES_SIMBOLOS (ADR-0021 §1): el paso 1 prepara su log 1 con sus migraciones, sus privilegios y, desde el PR 7 de su §9, su perfil, la salud lo observa con su símbolo y guarda su informe en él, el espacio lo mide y la retención trabaja bajo su prefijo', async () => {
     const gold = logLocation(1, GOLD_SEQUENCE);
     const env = { ...operationsEnvironment(), BUOH_OPERACIONES_SIMBOLOS: 'R_100,frxXAUUSD' };
     const run = await operations(env);
@@ -1520,9 +1520,9 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       profiles_assigned: unknown[];
     };
     expect(report.prepared).toContainEqual({ log: 1, sequence: 'frxXAUUSD' });
-    expect(report.profiles_assigned).not.toContainEqual({ log: 1, sequence: 'frxXAUUSD' });
-    // Sus siete migraciones, de buoh_dueno, el uso de buoh_ingesta y ningún perfil: se deriva con el
-    // de medición (ADR-0021 §2).
+    expect(report.profiles_assigned).toContainEqual({ log: 1, sequence: 'frxXAUUSD' });
+    // Sus siete migraciones, de buoh_dueno, el uso de buoh_ingesta y el perfil de publicación del oro
+    // (precisión del PR 7 de ADR-0021 §9).
     const { rows: applied } = await ready(admin).query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${gold.schema}.buoh_schema_migrations`,
     );
@@ -1533,7 +1533,9 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       [gold.schema, POSTGRES_ROLES.ingest],
     );
     expect(owners).toEqual([{ owner: POSTGRES_ROLES.owner, usage: true }]);
-    expect(await readLogQualityProfile(ready(admin), gold.schema)).toBeNull();
+    expect(await readLogQualityProfile(ready(admin), gold.schema)).toMatchObject(
+      derivLogProfileRow('frxXAUUSD'),
+    );
 
     // Una salud por secuencia: la del oro, con su símbolo, va a su log.
     const healths = run.steps.filter((line) => line['step'] === 'health');
