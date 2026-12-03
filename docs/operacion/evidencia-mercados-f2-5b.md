@@ -1,0 +1,87 @@
+# Evidencia de F2.5b: mercados reales
+
+Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones de «Pendiente», como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
+
+Este documento no trae secretos, IDs de cuenta ni precios.
+
+## Cómo se midió
+
+- **El agente**, con su acceso de solo lectura ([runbook de ingesta](runbook-ingesta-de-datos.md), «Acceso del agente»): el rol `buoh_agente`, con verificación del certificado y del nombre del servidor, en transacciones de solo lectura, y el token `agente`. Leyó el 2026-12-03, de las 07:58 a las 10:45 UTC, `buoh_datasets`, los informes de `buoh-operaciones` (`operations_reports`), los segmentos cerrados y el índice de los source events de los logs del oro y de los lotes y, con el token, los `HistoryRecoveryResult` del 2026-11-30 y los `trading_times` que guardó la secuencia `lotes_horarios`. Las cifras de los datasets son de su manifiesto. En cada lectura, la única sesión de `buoh_agente` era la suya.
+- **El propietario** mandó el 2026-12-03, entre las 10:10 y las 10:30 UTC, capturas de Cloudflare (el resumen de R2 de la cuenta y el de `buoh-captura`) y de Render (la facturación de noviembre y **Metrics** de `buoh-ingesta` de los últimos 7 días). El agente las leyó a ojo. Son imágenes de la conversación, no archivos del repositorio.
+
+## Lo capturado: el oro en vivo
+
+Desde su primer tick, el 2026-11-25 a las 05:09:43 UTC ([runbook](runbook-ingesta-de-datos.md), «El oro (PR 3 de ADR-0021)»), hasta las 10:45 del 2026-12-03:
+
+- **Los logs.** El log 1, cortado el 2026-11-30, tiene 747 segmentos y 198 646 eventos, con 151 conexiones, también las que no capturaron nada antes del arreglo del catálogo del 2026-11-25. El log 2, el activo, tenía 960 segmentos cerrados y 238 conexiones. El log 3 está preparado y sin escrituras.
+- **La publicación** se puso al día el 2026-12-03 a las 10:21 UTC, cuando el paso 6 ya no tenía nada pendiente del oro (`nothing_due`). A las 10:45 tenía 47 datasets con 478 016 ticks, del segmento 0 del log 1 al 955 del log 2, seguidos. Cada uno pasó la verificación en los dos modos. Lo que falta del log 2 espera a cerrar su dataset, en su techo (ADR-0021 §2). La publicación de las 08:57 terminó con `child_timeout` y la ejecución siguiente la repitió; ningún log quedó detenido ni con `publication_behind`. Un dataset, del 497 al 548 del log 2, termina con continuidad pendiente del oro (`clean: false`).
+- **Las incidencias de los datasets del oro:** 632 `duplicate_exact`, 285 `connection_lost`, 36 `invalid_source_frame` (`source_error_response`), 4 `delivery_delayed` y 1 `event_gap_unresolved`.
+
+**La salud**, de los informes de `buoh-operaciones` de los 7 días desde el 2026-11-26 a las 10:00, explicada con el horario guardado de cada día (ADR-0021 §2, «Silencio»):
+
+- el viernes 2026-11-27, Deriv cerró el oro a las 19:45 («Closes early»), y el sábado y el domingo no cotizó. Los informes del oro dieron `recovering` y `disconnected` desde las 20:35 de ese viernes hasta el lunes 2026-11-30 a las 00:00, sin condiciones abiertas: un corte sin pedirlo con el mercado cerrado queda pendiente hasta el primer tick. El 2026-11-26, sin horario guardado, porque los lotes empezaron el 2026-11-27, Deriv cortó la conexión del oro a las 16:30:58 (`close_code_1001`) y la suscripción siguiente respondió `MarketIsClosed`, así que dio lo mismo de las 16:31 a las 23:55;
+- en el cierre diario, de 22:00 a 23:00, dio `recovering` o `paused` y `disconnected`;
+- desde el 2026-11-30 a las 14:01, el oro y R_100 están `degraded`, con `event_gap_unresolved`. Las dos recuperaciones de historia del hueco de las 13:49:06 a las 13:59 de ese día volvieron `unavailable`, la de R_100 a las 14:00:55 y la del oro a las 14:01:06, así que faltan unos 10 minutos de cada símbolo. La condición sigue abierta hasta el corte del log, el 2026-12-07 ([runbook](runbook-ingesta-de-datos.md), «Desconexión de WebSocket», paso 8). `data:health` dio a las 10:43 del 2026-12-03, en los dos, `degraded`, `connected` y salida 1;
+- los `paused` con `persistence_unavailable` del 2026-12-01 y el 2026-12-02 son escrituras en R2 que fallaron, los fallos pasajeros que registra la descripción del [PR #189](https://github.com/pedroxynox/buoh/pull/189).
+
+## Lo capturado: los lotes
+
+Desde el 2026-11-27 a las 04:40 UTC ([runbook](runbook-ingesta-de-datos.md), «Los lotes (PR 5f de ADR-0021)»):
+
+| Secuencia | Datasets | Contenido | Verificados en los dos modos |
+|---|---|---|---|
+| `lotes_cotizaciones` | 50 | 25 110 cotizaciones | 50 |
+| `lotes_velas` | 6 | 43 875 velas, del 2026-11-26 al 2026-12-01 | 6 |
+| `lotes_horarios` | 1 | 48 horarios y 24 ofertas | 1 |
+
+- **Las cotizaciones** guardaron 6048 respuestas los días enteros sin fallos, el 2026-11-28 y el 2026-11-29 (las 126 de cada media hora), 5890 el 2026-11-30, 5542 el 2026-12-01 y 5901 el 2026-12-02. Sus datasets tienen 9635 `invalid_source_frame` (`source_error_response`), las respuestas de error de Deriv, como los sube/baja que no ofrece cerca de su cierre diario (ADR-0021 §9, precisión del PR 5a), y 1845 `contract_rejected`. Las velas tienen 2 `candle_missing`.
+- **Los fallos del paso de los lotes.** De los 1798 informes `batch` desde el 2026-11-26 a las 10:40, 111 terminaron `failed`. 85 fueron `download_status`: la descarga de los esquemas de la release, que el paso hace en cada ejecución, respondió con un estado de error en 85 de los 270 informes `batch` del 2026-11-30 a las 20:00 al 2026-12-01 a las 18:30, el primero a las 20:21 y el último a las 18:26. Los otros 26 fueron `persistence_failed`, escrituras en R2 que fallaron, el 2026-11-30 a las 13:32, el 2026-12-01 de las 21:42 a las 23:57 y el 2026-12-02 de las 00:04 a las 03:47. Lo que una ejecución no pide lo pide la siguiente de la misma vuelta, y lo que no se pide antes de que la vuelta cambie se pierde ([runbook](runbook-ingesta-de-datos.md), «Lotes (`batch`)», «Las vueltas»): de ahí las cotizaciones que faltan esos días.
+
+## Lo descargado: la historia
+
+La descargó y publicó `buoh-historia` del 2026-11-27 a las 22:18 al 2026-11-29 a las 09:37 UTC ([runbook](runbook-ingesta-de-datos.md), «La historia en producción (PR 6e de ADR-0021)»). Deriv guarda 365 días (ADR-0021 §9, precisiones de los PR 6a y 6e), así que empieza el 2025-11-28 en los ticks y el 2025-11-29 en las velas:
+
+| Secuencia | Datasets | Contenido | Hasta | Incidencias | Verificados en los dos modos |
+|---|---|---|---|---|---|
+| `lotes_historia_r_100` | 1353 | 14 601 623 ticks | 2026-11-01 00:06:06, el segundo antes de su captura | 51 `tick_gap` | 534 |
+| `lotes_historia_frxxauusd` | 2174 | 20 466 002 ticks | 2026-11-25 05:09:42, el segundo antes de su captura | 89 `tick_gap` | 801 |
+| `lotes_historia_velas` | 362 | 2 805 009 velas de los siete mercados y 2527 horarios | 2026-11-25 | 392 `candle_missing` y 1 `invalid_source_frame` | 133 |
+
+Ninguna verificación de ningún dataset ha fallado. El paso 7 verifica unos 275 datasets de las historias al día, detrás de los de las demás secuencias (ADR-0020 §8, punto 7), así que los 2421 que faltaban a las 10:45 del 2026-12-03 terminan hacia el 2026-12-12 (estimación).
+
+## La memoria
+
+- **`buoh-ingesta`**, con las dos sesiones, en **Metrics** de los últimos 7 días: unos 100 MB, por debajo de la línea de 200 MB en todo el gráfico, con una instancia, así que queda por debajo de los 256 MB de ADR-0021 §1. La CPU, cerca de 0 de 0,5.
+- **`buoh-operaciones`**, con el paso `memory`, en sus 2017 ejecuciones desde el 2026-11-26 a las 10:40: el proceso principal más su hijo más grande sumaron como mucho 309,0 MB, a las 08:07:42 del 2026-12-03, por debajo de los 384 MB de las decisiones vigentes («Memoria medida de `buoh-operaciones`»). Un hijo quedó sin medida (`null`): el `datasets:publish` que el plazo cortó a las 08:57 de ese día.
+- **`buoh-historia`**: como mucho unos 230 MB de los 512 MB del Starter ([runbook](runbook-ingesta-de-datos.md), «Quitar `buoh-historia`»).
+
+## El espacio
+
+- **PostgreSQL:** 672 052 927 bytes (`pg_database_size`) a las 10:45 del 2026-12-03, por debajo de los 3 GB de ADR-0021 §6. Los logs de R_100 ocupan 442,7 MB; los del oro, 141,7 MB; `buoh_datasets`, 30,4 MB; las historias, 21,5 MB; y los demás lotes, 14,8 MB.
+- **R2:** `buoh-captura` mide 5,27 GB, por debajo de los 8 GB en que se revisa lo que se guarda (ADR-0020 §6) y de los 10 GB gratuitos. ADR-0021 §6 estimaba que pasaría de 8 GB el mes de la descarga.
+
+## El costo
+
+| Recurso | Lo que mostraron las capturas | Al mes (cálculo) | Estimación de ADR-0021 §6 |
+|---|---|---|---|
+| R2, clase A | 466 410 en la cuenta desde el 2026-11-30; 312 570 en `buoh-captura` del 2026-12-01 al 2026-12-03 | unos 3,6 millones con los fines de semana del oro cerrados: R2 cobra 3, unos 13,50 USD | unos 3,45 millones, 13,50 USD |
+| R2, clase B | 1,6 millones en la cuenta desde el 2026-11-30; 1,07 millones en `buoh-captura` del 2026-12-01 al 2026-12-03 | de 13,5 a 14,5 millones: R2 cobra de 4 a 5 millones por encima de los 10 gratuitos, de 1,44 a 1,80 USD | unos 12 millones, 0,72 USD |
+| R2, espacio | 5,27 GB | dentro de los 10 GB gratuitos, 0 USD | — |
+| Tráfico de salida de `buoh-ingesta` | 1,16 GB en diciembre; unos 20 MB por hora con el oro abierto y unos 7 MB con el oro cerrado | unos 12 GB | el oro, unos 11 GB más |
+| Render, noviembre | `buoh-ingesta`, 7,00 USD; `buoh-postgres`, 6,54; `buoh-api`, 6,35; `buoh-operaciones`, 1,32; y `buoh-historia`, 0,44, una sola vez. El tráfico de salida de la cuenta, 8 GB facturables, 1,20 USD, también de servicios que no son de buoh | — | `buoh-historia`, menos de 1 USD |
+
+La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de lo estimado en hasta unos 1,10 USD al mes, que el propietario aceptó el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). En parte es la verificación de las historias, que termina hacia el 2026-12-12. Con eso, lo que corre hoy cuesta unos 40 USD al mes (cálculo con lo medido), dentro de los unos 59,60 USD aprobados para la Fase 2, que cuentan también el VPS y el motor `shadow`, que todavía no existen (plan de Fase 2, §11).
+
+## Pendiente
+
+Lo comprueba el agente con su acceso, y lo registra un PR de documentación:
+
+- después del corte del 2026-12-07, que el log 4 del oro tiene la fila `deriv_options-publication-v1-frxXAUUSD` ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»);
+- al terminar la verificación de las historias, hacia el 2026-12-12, que todos sus datasets pasaron en los dos modos;
+- las lecturas de clase B de R2 sin esa verificación, que no pasen de lo que aceptó el propietario.
+
+## Límites
+
+- **Las capturas** se leyeron a ojo. No consta en qué hora cuentan los días los paneles de Cloudflare, ni si el resumen de la cuenta incluye algo más que `buoh-captura`, el único bucket. El tráfico de salida de noviembre de Render es de toda la cuenta.
+- **Las cifras al mes** son cálculos con días laborables de diciembre, del 2026-11-30 al 2026-12-03. El mes tiene 23 días laborables y 8 de fin de semana, en los que el oro no cotiza.
+- **La salud** se guarda cada 5 minutos, así que lo que dura menos puede no caer en ningún informe. Los informes `paused` y `disconnected` del oro fuera del cierre, como los 23 del 2026-11-26 de las 13:21 a las 16:16, no se investigaron uno por uno.
