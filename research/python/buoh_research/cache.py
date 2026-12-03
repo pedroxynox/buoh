@@ -10,8 +10,8 @@ entera en memoria: una parte son como mucho 50 000 eventos.
 La caché se puede borrar cuando sea: se vuelve a armar desde las partes. La escribe solo el
 motor, con su usuario; `buoh-backtest` solo la lee, con el grupo que comparten las dos unidades
 (ADR-0023 §8; ADR-0024 §9). Por eso las partes no se vuelven a comprobar al leerlas.
-Quién deja las partes de la vista y con qué encargo llega con el PR 5 de ADR-0023; aquí se reciben
-sus bytes y su referencia.
+Las partes de la vista las pide el encargo de la vista (`buoh_research.view_jobs`, PR 5a de
+ADR-0023 §14), que las guarda aquí con sus bytes y su referencia.
 """
 
 import itertools

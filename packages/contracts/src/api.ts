@@ -1135,7 +1135,7 @@ const researchSegmentSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGE
  * 4b de ADR-0024 §12; PR 4d2 de ADR-0023 §14.) Lleva también su lugar en `dataset_log_ranges`: su
  * secuencia, su log y sus segmentos, para que `apps/backtest` derive cada log desde su segmento 0.
  */
-const researchDatasetManifestSchema = z.strictObject({
+export const researchDatasetManifestSchema = z.strictObject({
   dataset_id: datasetIdSchema,
   sequence: logSequenceNameSchema,
   log_number: researchLogNumberSchema,

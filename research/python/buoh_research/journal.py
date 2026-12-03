@@ -22,7 +22,7 @@ búsqueda que la API ya tenía resumida con otro resumen (`already_summarized`) 
 
 Quien tenga el token `motor-investigacion` puede dejar en `estado/` un registro que dé búsquedas por
 hechas o informes por escritos, como puede dejar un punto de control (ADR-0023 §14, precisión del
-PR 4d3a): qué hacer tras una sospecha sobre ese token lo decide el runbook del motor (PR 5).
+PR 4d3a): qué hacer tras una sospecha sobre ese token lo decide el runbook del motor (PR 5d).
 """
 
 import hashlib

@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ResearchViewJobResult",
+  "$defs": {
+    "ResearchViewJobResult": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "job_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "internal",
+                "interrupted",
+                "job_invalid",
+                "log_not_derivable",
+                "out_of_memory",
+                "part_integrity_failed",
+                "part_too_large",
+                "series_not_contiguous",
+                "timeout",
+                "version_unsupported"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datasets": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataset_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "parts": {
+                "maxItems": 1000,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "part_index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 999
+                    },
+                    "row_count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 50000
+                    },
+                    "object_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "object_bytes": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 16777216
+                    },
+                    "logical_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "logical_bytes": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 67108864
+                    }
+                  },
+                  "required": [
+                    "part_index",
+                    "row_count",
+                    "object_sha256",
+                    "object_bytes",
+                    "logical_sha256",
+                    "logical_bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "saved_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "saved_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16777216
+              }
+            },
+            "required": [
+              "dataset_id",
+              "parts",
+              "saved_sha256",
+              "saved_bytes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "end_parts": {
+          "anyOf": [
+            {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "part_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 999
+                  },
+                  "row_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50000
+                  },
+                  "object_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "object_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16777216
+                  },
+                  "logical_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "logical_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 67108864
+                  }
+                },
+                "required": [
+                  "part_index",
+                  "row_count",
+                  "object_sha256",
+                  "object_bytes",
+                  "logical_sha256",
+                  "logical_bytes"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "job_sha256",
+        "status",
+        "error_code",
+        "datasets",
+        "end_parts"
+      ],
+      "additionalProperties": false,
+      "title": "ResearchViewJobResult"
+    }
+  }
+}
