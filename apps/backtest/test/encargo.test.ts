@@ -487,6 +487,8 @@ describe('la caché del motor', () => {
   });
 });
 
+// Cada prueba lanza Node una o más veces: en un runner lento de CI, seis tardaron 5,8 s el
+// 2026-12-03, más que los 5 s por defecto.
 describe('la orden de buoh-backtest', () => {
   const CLI = resolve(PACKAGE_ROOT, 'dist/encargo-cli.js');
 
@@ -495,21 +497,25 @@ describe('la orden de buoh-backtest', () => {
     return spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env, timeout: 60_000 });
   }
 
-  it('corre los encargos y, al terminar, deja el resultado de los que quedaron en curso', async () => {
-    const published = await publish();
-    const sha256 = await leave(job({ datasets: [jobDataset(published.log[0])] }));
-    const ran = cli(['correr', '--carpeta', folder, '--cache', cache, '--version', VERSION]);
-    expect([ran.status, ran.stdout]).toEqual([0, '{"encargos":1}\n']);
-    expect((await resultOf(sha256)).status).toBe('completed');
+  it(
+    'corre los encargos y, al terminar, deja el resultado de los que quedaron en curso',
+    { timeout: 60_000 },
+    async () => {
+      const published = await publish();
+      const sha256 = await leave(job({ datasets: [jobDataset(published.log[0])] }));
+      const ran = cli(['correr', '--carpeta', folder, '--cache', cache, '--version', VERSION]);
+      expect([ran.status, ran.stdout]).toEqual([0, '{"encargos":1}\n']);
+      expect((await resultOf(sha256)).status).toBe('completed');
 
-    const left = '3'.repeat(64);
-    await writeFile(join(folder, VIEW_JOB_FOLDERS.running, `${left}.json`), '{}');
-    const ended = cli(['terminar', '--carpeta', folder], { SERVICE_RESULT: 'timeout' });
-    expect([ended.status, ended.stdout]).toEqual([0, '{"sin_resultado":1}\n']);
-    expect((await resultOf(left)).error_code).toBe('timeout');
-  });
+      const left = '3'.repeat(64);
+      await writeFile(join(folder, VIEW_JOB_FOLDERS.running, `${left}.json`), '{}');
+      const ended = cli(['terminar', '--carpeta', folder], { SERVICE_RESULT: 'timeout' });
+      expect([ended.status, ended.stdout]).toEqual([0, '{"sin_resultado":1}\n']);
+      expect((await resultOf(left)).error_code).toBe('timeout');
+    },
+  );
 
-  it('sale con 2 si la orden no es válida', () => {
+  it('sale con 2 si la orden no es válida', { timeout: 60_000 }, () => {
     for (const args of [
       [],
       ['otra'],
