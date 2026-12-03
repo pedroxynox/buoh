@@ -90,7 +90,7 @@ No consta si las tarjetas eran del bucket o de la cuenta. Si eran de la cuenta, 
 **El día del primer borrado.** Las capturas que mandó el propietario el 2026-12-03, leídas a ojo, muestran:
 
 - en **Metrics** de `buoh-operaciones`, en los últimos 7 días, una sola hora de unos 60 MB de tráfico de salida, hacia el 2026-12-02 a las 00:00 UTC, y alrededor de 10 MB en las demás: unos 50 MB más, lo que dan unos 45 000 borrados de alrededor de 1 KB (runbook, «Paso 3, `retention`»). Lleva 513 MB en diciembre, todos iniciados por el servicio;
-- en las métricas de R2, unas 138 060 operaciones de clase A (138,06 mil) el 2026-12-02 en la hora del propietario (UTC−3), de las 03:00 UTC de ese día a las 03:00 del siguiente, sin el borrado: de unas 5700 a 6100 por hora, salvo una hora de unas 2200. Al mismo ritmo serían unos 4,1 millones al mes, más que los unos 3,45 millones que estima ADR-0021 §6, y R2 cobraría unos 14 USD al mes en lugar de unos 13,50 (cálculo). Es la lectura de un día, no la del mes: el PR 8 de ADR-0021 §9 mide ese costo y, si no cabe en lo aprobado, se lo presenta al propietario (ADR-0018 §14).
+- en las métricas de R2, unas 138 060 operaciones de clase A (138,06 mil) el 2026-12-02 en la hora del propietario (UTC−3), de las 03:00 UTC de ese día a las 03:00 del siguiente, sin el borrado: de unas 5700 a 6100 por hora, salvo una hora de unas 2200. Al mismo ritmo serían unos 4,1 millones al mes, más que los unos 3,45 millones que estima ADR-0021 §6, y R2 cobraría 4 millones en lugar de 3, porque redondea al millón siguiente (plan de Fase 2, §11; cálculo). Es la lectura de un día, no la del mes: el PR 8 de ADR-0021 §9 mide ese costo y, si no cabe en lo aprobado, se presenta al propietario (plan de Fase 2, §11 y §4, punto 8).
 
 ## Límites
 
