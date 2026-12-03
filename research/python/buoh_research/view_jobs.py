@@ -7,10 +7,10 @@ del motor. `ViewJobs.views` da la de los datasets de una secuencia de la captura
 `DatasetView` de la caché de las series (`buoh_research.cache`). De cada log:
 
 1. toma de su índice, en la caché, la vista de los datasets que ya tiene, del primero en adelante.
-   Cada dataset se nombra por la versión instalada del motor, el dataset y el nombre del anterior
-   de su log, así que la vista de un dataset vale solo después de los mismos datasets y con el
-   mismo `apps/backtest`. El final del log, por el nombre de su último dataset y el primer dataset
-   del log siguiente;
+   Cada dataset se nombra por la versión del motor de la búsqueda, el dataset y el nombre del
+   anterior de su log, así que la vista de un dataset vale solo después de los mismos datasets y
+   con el mismo `apps/backtest`. El final del log, por el nombre de su último dataset y el primer
+   dataset del log siguiente;
 2. pide lo que falta en encargos de como mucho `RESEARCH_VIEW_JOB_MAX_DATASETS` datasets, cada uno
    desde el estado con el que sigue el log después del anterior (`SavedLogView`), que guarda la
    caché, y con el final del log en el último. Deja un encargo a la vez, con su nombre, en
@@ -27,6 +27,8 @@ una parte que no es la de su nombre, `part_integrity_failed`.
 import hashlib
 import json
 import os
+import shutil
+import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,14 +111,26 @@ def _write_atomic(path: Path, data: bytes) -> None:
 
 
 def _read_capped(path: Path, max_bytes: int) -> bytes | None:
-    """Los bytes de un archivo normal, hasta `max_bytes`; `None` si no está o pasa del tope."""
+    """Los bytes de un archivo normal, hasta `max_bytes`; `None` si no está, no es un archivo
+    normal o pasa del tope. Lo abre sin seguir un enlace y lee como mucho un byte más que el tope,
+    así que un archivo que cambia entre medias no le hace leer más."""
     try:
-        if not path.is_file() or path.is_symlink() or path.stat().st_size > max_bytes:
-            return None
-        data = path.read_bytes()
-    except FileNotFoundError:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
         return None
+    with os.fdopen(descriptor, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            return None
+        data = file.read(max_bytes + 1)
     return data if len(data) <= max_bytes else None
+
+
+def _remove(path: Path) -> None:
+    """Quita un archivo, un enlace o una carpeta que no debería estar ahí."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _canonical_document(data: bytes) -> Any:
@@ -160,8 +174,9 @@ def _logs(refs: Sequence[DatasetRef]) -> Iterator[list[DatasetRef]]:
 class ViewJobs:
     """Los encargos de la vista en `folder`, la carpeta que comparten el motor y `buoh-backtest`,
     con la caché del motor en `cache_root` (la de `ObjectCache` y `SeriesCache`). `version` es la
-    versión instalada del motor, el commit de `main`. `on_wait`, si está, se llama en cada espera,
-    para que el ciclo escriba su estado (ADR-0023 §10)."""
+    versión del motor de la búsqueda, el commit de `main` de esa versión instalada, que puede no ser
+    la más nueva si la búsqueda sigue de un punto de control (ADR-0024 §9). `on_wait`, si está, se
+    llama en cada espera, para que el ciclo escriba su estado (ADR-0023 §10)."""
 
     folder: Path
     cache_root: Path
@@ -312,14 +327,15 @@ class ViewJobs:
             ref = ViewPartRef(part["object_sha256"], part["logical_sha256"], part["row_count"])
             path = self.folder / RESULTS / f"{ref.object_sha256}.ndjson.gz"
             files.append(path)
-            if not self.series.has_view_part(ref):
-                data = _read_capped(path, VIEW_PART_MAX_OBJECT_BYTES)
-                if data is None or len(data) != part["object_bytes"]:
-                    raise ViewJobError("part_integrity_failed")
-                try:
-                    self.series.add_view_part(data, ref)
-                except ViewPartError:
-                    raise ViewJobError("part_integrity_failed") from None
+            # Se comprueba entera también si la caché ya la tiene: así lo que guarda el índice, su
+            # NDJSON y sus filas, es lo de esa parte y no solo lo que dice el resultado.
+            data = _read_capped(path, VIEW_PART_MAX_OBJECT_BYTES)
+            if data is None or len(data) != part["object_bytes"]:
+                raise ViewJobError("part_integrity_failed")
+            try:
+                self.series.add_view_part(data, ref)
+            except ViewPartError:
+                raise ViewJobError("part_integrity_failed") from None
             refs.append(ref)
         return tuple(refs)
 
@@ -337,7 +353,7 @@ class ViewJobs:
 
     def _discard(self, files: Sequence[Path]) -> None:
         for path in files:
-            path.unlink(missing_ok=True)
+            _remove(path)
 
     # -- Un encargo
 
@@ -355,7 +371,7 @@ class ViewJobs:
             if result["status"] == "completed":
                 self._check(job, result)
                 return result, [path]
-            path.unlink(missing_ok=True)
+            _remove(path)
             if result["error_code"] == "interrupted" and not retried:
                 retried = True
                 continue
@@ -367,7 +383,7 @@ class ViewJobs:
         if [item["dataset_id"] for item in result["datasets"]] != ids or (
             (result["end_parts"] is None) != (job["next_log_first"] is None)
         ):
-            (self.folder / RESULTS / f"{result['job_sha256']}.json").unlink(missing_ok=True)
+            _remove(self.folder / RESULTS / f"{result['job_sha256']}.json")
             raise ViewJobError("internal")
 
     def _wait(self, sha256: str, data: bytes) -> dict[str, Any]:
@@ -376,13 +392,13 @@ class ViewJobs:
         name = f"{sha256}.json"
         results = self.folder / RESULTS
         result_path = results / name
-        if not result_path.is_file():
+        if not result_path.exists():
             self._leave(name, data)
         deadline = self.clock.now_ms() + JOB_DEADLINE_MS
-        while not result_path.is_file():
+        while not result_path.exists():
             if self.clock.now_ms() >= deadline:
                 for folder in (JOBS, RUNNING):
-                    (self.folder / folder / name).unlink(missing_ok=True)
+                    _remove(self.folder / folder / name)
                 raise ViewJobError("timeout")
             if self.on_wait is not None:
                 self.on_wait()
@@ -395,23 +411,23 @@ class ViewJobs:
             or result_rule_errors(document)
             or document["job_sha256"] != sha256
         ):
-            result_path.unlink(missing_ok=True)
+            _remove(result_path)
             raise ViewJobError("internal")
         return document
 
     def _leave(self, name: str, data: bytes) -> None:
-        """Deja el encargo en `encargos/`, salvo si ya está o en curso. Antes quita los encargos
-        que no son este y, si no hay ninguno en curso, los restos de resultados anteriores: el
-        motor deja un encargo a la vez."""
+        """Deja el encargo en `encargos/`, salvo si ya está o en curso, como el que dejó un motor
+        que se cortó: `buoh-backtest` puede estar escribiendo ya sus partes. Si no, quita los
+        encargos que no son este y, si no hay ninguno en curso, los restos de resultados
+        anteriores: el motor deja un encargo a la vez."""
         jobs, running, results = (self.folder / item for item in (JOBS, RUNNING, RESULTS))
+        if (jobs / name).exists() or (running / name).exists():
+            return
         for path in jobs.iterdir():
-            if path.name != name:
-                path.unlink(missing_ok=True)
+            _remove(path)
         if not any(running.iterdir()):
             for path in results.iterdir():
-                path.unlink(missing_ok=True)
-        if (jobs / name).is_file() or (running / name).is_file():
-            return
+                _remove(path)
         preparing = self.folder / PREPARING / name
         preparing.parent.mkdir(parents=True, exist_ok=True)
         preparing.write_bytes(data)

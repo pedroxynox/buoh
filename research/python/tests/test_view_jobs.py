@@ -399,6 +399,47 @@ def test_otra_version_instalada_no_usa_la_vista_de_la_cache(harness: Harness) ->
     assert [job["version"] for job in harness.backtest.jobs] == [VERSION, "b" * 40]
 
 
+def test_con_su_encargo_ya_dejado_no_toca_los_resultados(harness: Harness) -> None:
+    """Un motor que se cortó dejó el encargo, y `buoh-backtest` puede estar escribiendo ya sus
+    partes: el motor que vuelve no borra nada de `resultados/` y espera el resultado."""
+    harness.publish(*LOG_2)
+    job = {
+        "schema_version": "1.0.0",
+        "version": VERSION,
+        "resume": None,
+        "datasets": [vj._manifest(LOG_2[0])],
+        "next_log_first": None,
+    }
+    data = canonical_json(job)
+    (harness.folder / vj.JOBS / f"{hashlib.sha256(data).hexdigest()}.json").write_bytes(data)
+    writing = harness.folder / vj.RESULTS / f"{'5' * 64}.ndjson.gz"
+    writing.write_bytes(b"x")
+    harness.jobs().views(LOG_2)
+    assert writing.exists()
+    assert len(harness.backtest.jobs) == 1
+
+
+def test_lo_que_no_es_un_archivo_normal_no_se_lee(harness: Harness) -> None:
+    harness.publish(*LOG_2)
+    results = harness.folder / vj.RESULTS
+
+    def linked(result: dict[str, Any]) -> None:
+        part = results / f"{result['datasets'][0]['parts'][0]['object_sha256']}.ndjson.gz"
+        target = harness.folder.parent / "fuera.gz"
+        part.rename(target)
+        part.symlink_to(target)
+
+    harness.backtest.edit = linked
+    with pytest.raises(vj.ViewJobError) as error:
+        harness.jobs().views(LOG_2)
+    assert error.value.code == "part_integrity_failed"
+    # Una carpeta en `encargos/` o en `resultados/` no detiene al motor.
+    harness.backtest.edit = None
+    (harness.folder / vj.JOBS / "carpeta").mkdir()
+    (results / "carpeta").mkdir()
+    assert len(harness.jobs().views(LOG_2)) == 1
+
+
 def test_tras_un_reinicio_usa_el_resultado_que_ya_estaba(harness: Harness) -> None:
     harness.publish(*LOG_2)
     views = harness.jobs().views(LOG_2)

@@ -433,6 +433,17 @@ describe('al terminar la unidad', () => {
     expect(await readdir(running)).toEqual([]);
   });
 
+  it('al arrancar, lo que quedó en curso de una unidad cortada sin ExecStopPost es una interrupción', async () => {
+    const published = await publish();
+    const left = '4'.repeat(64);
+    await writeFile(join(folder, VIEW_JOB_FOLDERS.running, `${left}.json`), '{}');
+    const sha256 = await leave(job({ datasets: [jobDataset(published.log[0])] }));
+    await run();
+    expect((await resultOf(left)).error_code).toBe('interrupted');
+    expect((await resultOf(sha256)).status).toBe('completed');
+    expect(await readdir(join(folder, VIEW_JOB_FOLDERS.running))).toEqual([]);
+  });
+
   it('el código sigue a lo que dice systemd', () => {
     expect(serviceResultCode('oom-kill')).toBe('out_of_memory');
     expect(serviceResultCode('timeout')).toBe('timeout');

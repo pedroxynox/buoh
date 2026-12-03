@@ -9,7 +9,8 @@
  *   `resultados/` las partes de la vista (`<SHA-256 del gzip>.ndjson.gz`), el estado con el que sigue
  *   el log después de cada dataset (`<SHA-256>.estado.json`, su JCS) y, al final, el resultado
  *   (`<SHA-256 del encargo>.json`), cada archivo con otro nombre antes de ponerlo en el suyo. Borra
- *   de `encargos/` lo que no es un encargo, para que la unidad `.path` no arranque sin fin.
+ *   de `encargos/` lo que no es un encargo, para que la unidad `.path` no arranque sin fin. Antes
+ *   da `interrupted` a lo que quedó en `en-curso/` de una unidad que se cortó sin `ExecStopPost=`.
  * - `finishViewJobs` corre al terminar la unidad (`ExecStopPost=`): a cada encargo de `en-curso/` sin
  *   resultado le deja uno fallido con el código que corresponde a lo que dice systemd.
  */
@@ -189,7 +190,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * El estado guardado de la caché con el que sigue el log después de `dataset`: su SHA-256 es su
- * nombre, es su JCS y es el de ese dataset. Lo que lleva dentro la vista lo comprueba `DataView`.
+ * nombre, es su JCS y es el de ese dataset. De lo que lleva dentro la vista, `DataView` solo
+ * comprueba su versión: el estado lo escribió `apps/backtest`, y su SHA-256 lo ata a ese archivo.
  */
 async function readSaved(
   cache: string,
@@ -357,7 +359,7 @@ export interface ViewJobOptions {
   readonly folder: string;
   /** La raíz de la caché del motor, de solo lectura. */
   readonly cache: string;
-  /** La versión instalada que corre: el commit de `main` (ADR-0023 §9). */
+  /** La versión del motor que corre: el commit de `main` de esa versión instalada (ADR-0023 §9). */
   readonly version: string;
 }
 
@@ -366,7 +368,9 @@ export async function runViewJobs(options: ViewJobOptions): Promise<number> {
   const jobs = join(options.folder, VIEW_JOB_FOLDERS.jobs);
   const running = join(options.folder, VIEW_JOB_FOLDERS.running);
   const results = join(options.folder, VIEW_JOB_FOLDERS.results);
-  let count = 0;
+  // La unidad corre de una en una, así que lo que está en curso al empezar quedó de una que se
+  // cortó sin `ExecStopPost=`, como con un corte de luz: es una interrupción.
+  let count = await failRunning(options.folder, 'interrupted');
   for (;;) {
     const names = (await readdir(jobs)).sort();
     for (const name of names.filter((item) => !JOB_NAME.test(item))) {
@@ -425,9 +429,12 @@ export async function finishViewJobs(
   folder: string,
   serviceResult: string | undefined,
 ): Promise<number> {
+  return failRunning(folder, serviceResultCode(serviceResult));
+}
+
+async function failRunning(folder: string, code: ResearchViewJobError): Promise<number> {
   const running = join(folder, VIEW_JOB_FOLDERS.running);
   const results = join(folder, VIEW_JOB_FOLDERS.results);
-  const code = serviceResultCode(serviceResult);
   let count = 0;
   for (const name of (await readdir(running)).sort()) {
     const match = JOB_NAME.exec(name);

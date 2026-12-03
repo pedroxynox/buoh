@@ -45,7 +45,11 @@ export const RESEARCH_VIEW_JOB_ERRORS = [
 
 const MIB = 1024 * 1024;
 
-/** La versión instalada del motor que corre el encargo: el commit de `main` (ADR-0023 §9). */
+/**
+ * La versión del motor de la búsqueda que pide el encargo: el commit de `main` de esa versión
+ * instalada, que puede no ser la más nueva si la búsqueda sigue de un punto de control (ADR-0023
+ * §9; ADR-0024 §9, «Versión»).
+ */
 const installedVersionSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 
 /**
