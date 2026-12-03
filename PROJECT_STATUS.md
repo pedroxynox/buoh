@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 156
-updated_at_utc: "2026-12-03T07:30:00.000Z"
+updated_at_utc: "2026-12-03T07:05:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -68,7 +68,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 
 **Próximos pasos, en orden** (desde el 2026-11-26: plan de Fase 2, §9; [decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Orden del código desde el 2026-11-26»). El detalle de cada incremento está en su ADR.
 
-1. **La publicación del oro en producción.** Empezó el 2026-12-03 con el PR 7 de ADR-0021 (runbook de ingesta, «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Falta que el agente compruebe con su acceso (runbook de ingesta, «Acceso del agente») que su publicación se pone al día con lo capturado, con cada dataset verificado y sin logs detenidos ni `publication_behind`, y, después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil. Lo que no se publique antes de que venza el log 1 del oro, hacia el 2026-12-30, se pierde.
+1. **La publicación del oro en producción.** Empezó el 2026-12-03 con el PR 7 de ADR-0021 (runbook de ingesta, «El oro (PR 3 de ADR-0021)», «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Falta que el agente compruebe con su acceso (runbook de ingesta, «Acceso del agente») que su publicación se pone al día con lo capturado, con cada dataset verificado y sin logs detenidos ni `publication_behind`, y, después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil. Lo que no se publique antes de que venza el log 1 del oro, hacia el 2026-12-30, se pierde.
 2. **El PR 8 de ADR-0021**, y después el VPS, el PR 5 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) (§14).
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
