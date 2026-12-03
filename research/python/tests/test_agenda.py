@@ -201,3 +201,23 @@ def test_la_serie_no_lleva_las_secuencias_que_no_tocan_su_periodo() -> None:
     for item in spec["series"]:
         assert item["sequences"] == ["R_100", "lotes_cotizaciones", "lotes_horarios"]
     assert ag.spec_errors(spec) == []
+
+
+def test_una_secuencia_que_termina_justo_al_principio_del_periodo_lo_toca() -> None:
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    end = ds.START + 20 * DAY + 5 * HOUR
+    # La historia termina en el primer instante del período: la API la cuenta (`dataSelection`).
+    spec = ag.compose_spec(
+        entry,
+        _coverage(
+            ("R_100", "ticks", [_interval(ds.START + 12 * DAY + 1, end)]),
+            ("lotes_historia_r_100", "ticks", [_interval(ds.START, ds.START + 12 * DAY)]),
+        ),
+    )
+    assert spec is not None
+    assert spec["period"]["from_utc"] == ds.iso(ds.START + 12 * DAY)
+    assert "lotes_historia_r_100" in spec["series"][0]["sequences"]

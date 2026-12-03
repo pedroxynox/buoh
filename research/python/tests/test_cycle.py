@@ -23,7 +23,12 @@ from buoh_research.agenda import Agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import DatasetExclusion, DatasetRef, ObjectCache, VerifiedDataset
-from buoh_research.storage import ListedObject, ObjectReadError, StorageUnavailableError
+from buoh_research.storage import (
+    ListedObject,
+    ObjectReadError,
+    StorageRejectedError,
+    StorageUnavailableError,
+)
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
 
@@ -118,8 +123,9 @@ class Bucket:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.modified: dict[str, int] = {}
-        # Los listados que fallan antes de responder.
+        # Los listados que fallan antes de responder, y con qué.
         self.list_failures = 0
+        self.list_error: Exception = StorageUnavailableError("ListObjectsV2")
 
     def put_if_absent(self, key: str, data: bytes) -> bool:
         if key in self.objects:
@@ -141,7 +147,7 @@ class Bucket:
     def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
         if self.list_failures:
             self.list_failures -= 1
-            raise StorageUnavailableError("ListObjectsV2")
+            raise self.list_error
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
@@ -172,6 +178,7 @@ class Api:
         self.coverage = coverage
         self.registered: list[str] = []
         self.specs: dict[str, Any] = {}
+        self.searched: list[str] = []
         self.summaries: dict[str, dict[str, Any]] = {}
         # Las entradas cuyo registro rechaza, por su presupuesto al azar.
         self.rejected_budgets: set[int] = set()
@@ -189,6 +196,7 @@ class Api:
         return {"datasets": [DATASET], "search_id": search_id}, new
 
     def search(self, search_id: str) -> dict[str, Any]:
+        self.searched.append(search_id)
         if search_id not in self.specs:
             raise ApiRejectedError(404, "not_found")
         return {"datasets": [DATASET], "search_id": search_id, "spec": self.specs[search_id]}
@@ -494,33 +502,82 @@ class CrashError(Exception):
     """El proceso se corta: el ciclo no lo atrapa."""
 
 
-def test_un_reinicio_con_datos_de_otro_dia_sigue_la_busqueda_cortada(harness: Harness) -> None:
-    harness.clock.step_ms = 10 * 60_000
-    engine = harness.engine(_agenda("primera"))
+def _crash(engine: cy.Engine, at_batch: int) -> None:
+    """Corta el proceso en el lote `at_batch`."""
     batches = [0]
     original = engine.batch
 
     def batch(now_ms: int, progress: Any, checkpoint_ms: Any) -> None:
         original(now_ms, progress, checkpoint_ms)
         batches[0] += 1
-        if batches[0] == 12:
+        if batches[0] == at_batch:
             raise CrashError
 
     engine.batch = batch  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("stopped_days", [1, 9], ids=["un-dia", "nueve-dias"])
+def test_un_reinicio_con_datos_de_otro_dia_sigue_la_busqueda_cortada(
+    harness: Harness, stopped_days: int
+) -> None:
+    harness.clock.step_ms = 10 * 60_000
+    engine = harness.engine(_agenda("primera"))
+    _crash(engine, 12)
     with pytest.raises(CrashError):
         engine.run(rounds=1)
     (first,) = harness.api.registered
     assert engine.journal.searches[first].status == "running"
-    # Vuelve al día siguiente, con un día más de datos: su entrada da otra especificación.
-    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
-    harness.clock.now += DAY
+    # Vuelve días después, con más datos: su entrada da otra especificación. Con 9 días parado, la
+    # búsqueda pasó su tope y se resume con su punto de control del disco.
+    harness.api.coverage = _coverage(ds.START + (8 + stopped_days) * DAY + 5 * HOUR)
+    harness.clock.now += stopped_days * DAY
     restarted = harness.engine(_agenda("primera"))
     restarted.run(rounds=1)
     # Primero sigue la cortada, desde su punto de control, y después corre la nueva.
     assert harness.api.registered[:2] == [first, first]
     assert len(set(harness.api.registered)) == 2
     assert set(harness.api.summaries) == set(harness.api.registered)
+    expected = "completed" if stopped_days == 1 else "interrupted"
+    assert harness.api.summaries[first]["outcome"] == expected
     assert all(entry.done for entry in restarted.journal.searches.values())
+
+
+def test_un_corte_antes_de_leer_los_datos_tambien_se_sigue(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"))
+
+    def broken(_registration: Any, _verified: Any) -> Any:
+        raise CrashError
+
+    engine = cy.Engine(engine.agenda, dataclasses.replace(engine.context, view_loader=broken))
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    harness.engine(_agenda("primera")).run(rounds=1)
+    assert first in harness.api.summaries
+
+
+def test_una_busqueda_cortada_con_un_dataset_fuera_se_intenta_una_vez_por_vuelta(
+    harness: Harness,
+) -> None:
+    engine = harness.engine(_agenda("primera"))
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    # Con los mismos datos y un dataset que ahora falla: la sigue una vez, no la vuelve a correr
+    # desde la agenda en la misma vuelta, y queda en curso.
+    harness.fetch = _excluded
+    restarted = harness.engine(_agenda("primera"))
+    restarted.run(rounds=1)
+    assert harness.api.registered == [first, first]
+    assert restarted.journal.searches[first].status == "running"
+    # Una de otra versión del motor no se sigue: la cambia el actualizador, entre búsquedas.
+    restarted.journal.update(first, engine_version="0.9.0")
+    harness.api.searched.clear()
+    restarted.run(rounds=1)
+    assert harness.api.searched == []
 
 
 def test_una_busqueda_en_curso_que_no_avanza_en_8_dias_sale_del_registro(
@@ -541,9 +598,27 @@ def test_una_busqueda_en_curso_que_no_avanza_en_8_dias_sale_del_registro(
     assert search_id not in engine.journal.searches
 
 
+def _journals(bucket: Bucket) -> int:
+    return sum(b'"format":"buoh-research-journal"' in data for data in bucket.objects.values())
+
+
 def test_si_r2_falla_al_buscar_el_registro_lo_vuelve_a_intentar(harness: Harness) -> None:
     harness.engine(_agenda("primera")).run(rounds=1)
     harness.bucket.list_failures = 1
+    journals = _journals(harness.bucket)
     rebuilt = harness.engine(_agenda("primera"), state="otro-estado")
     assert harness.clock.sleeps == [30.0]
     assert rebuilt.journal.done(harness.api.registered[0])
+    # Mientras esperaba, escribió su estado, pero no un registro vacío.
+    assert _journals(harness.bucket) == journals
+    assert [item["code"] for item in harness.statuses()[-1]["errors"]] == ["storage_unavailable"]
+
+
+def test_un_4xx_de_r2_al_buscar_el_registro_deja_el_estado_y_sale(harness: Harness) -> None:
+    harness.bucket.list_failures = 1
+    harness.bucket.list_error = StorageRejectedError("ListObjectsV2")
+    with pytest.raises(StorageRejectedError):
+        harness.engine(_agenda("primera"))
+    (status,) = harness.statuses()
+    assert [item["code"] for item in status["errors"]] == ["storage_rejected"]
+    assert _journals(harness.bucket) == 0

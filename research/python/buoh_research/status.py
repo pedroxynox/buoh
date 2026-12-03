@@ -226,7 +226,7 @@ class StatusReporter:
             self._search.role, self._search.stage, self._search.evaluated = role, stage, evaluated
         self._checkpoint_ms = checkpoint_ms
         self._current = measured
-        self._seen(now_ms if checkpoint_ms is None else max(now_ms, checkpoint_ms))
+        self._seen(now_ms)
         self._sample(now_ms)
 
     def stage(self, stage: str) -> None:
@@ -269,9 +269,11 @@ class StatusReporter:
                 {"code": code, "dataset_id": dataset_id}
                 for dataset_id, code in sorted(self._excluded.items())
             ][:MAX_EXCLUDED],
+            # Un punto de control con la hora adelantada, si el reloj retrocedió, va con la del
+            # estado, que no cuenta nada posterior a la suya.
             "last_checkpoint_utc": None
             if self._checkpoint_ms is None
-            else utc_text(self._checkpoint_ms),
+            else utc_text(min(self._checkpoint_ms, written)),
             "last_update": None,
             "memory": {"anon_bytes": anon, "max_bytes": maximum},
             "schema_version": "1.0.0",

@@ -14,11 +14,11 @@ El VPS no tiene estado propio (ADR-0023 §8): uno reconstruido toma la copia má
 Lo que se lee se comprueba entero; uno que no pasa no se usa (`checkpoint_failed`).
 
 Guarda las búsquedas de los últimos 90 días, 2000 como mucho, y los estudios de las semanas sin
-informe. El ciclo sigue cada búsqueda en curso del registro (`buoh_research.cycle`); una que no
-avanza en 8 días, como una con un dataset que queda fuera de su conjunto y sin punto de control,
-sale del registro: queda registrada en la API, sin resumen. Una búsqueda que la API ya tenía
-resumida con otro resumen (`already_summarized`) queda como `elsewhere`: no se vuelve a correr y no
-va al informe, porque su resumen no es el del motor.
+informe. El ciclo sigue cada búsqueda en curso del registro (`buoh_research.cycle`) antes de
+podarlo; una que no consigue seguir en 8 días, como una con un dataset que queda fuera de su
+conjunto y sin punto de control, sale del registro: queda registrada en la API, sin resumen. Una
+búsqueda que la API ya tenía resumida con otro resumen (`already_summarized`) queda como
+`elsewhere`: no se vuelve a correr y no va al informe, porque su resumen no es el del motor.
 
 Quien tenga el token `motor-investigacion` puede dejar en `estado/` un registro que dé búsquedas por
 hechas o informes por escritos, como puede dejar un punto de control (ADR-0023 §14, precisión del

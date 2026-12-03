@@ -142,7 +142,10 @@ def test_un_punto_de_control_con_la_hora_adelantada_no_rompe_el_estado() -> None
         NOW + 10, role="market", stage="random", evaluated=1, measured=1, checkpoint_ms=NOW + 99
     )
     assert reporter.write(NOW + 20)
-    assert bucket.last()["written_at_utc"] == "2026-11-30T00:53:20.099Z"
+    # El estado va con su hora, y el punto de control, con la del estado.
+    last = bucket.last()
+    assert last["written_at_utc"] == last["last_checkpoint_utc"] == "2026-11-30T00:53:20.020Z"
+    assert not reporter.due(NOW + 20 + HOUR - 1)
 
 
 def test_los_datasets_fuera_hasta_que_se_comprueban_bien() -> None:

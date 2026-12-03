@@ -4,8 +4,9 @@
 primero las búsquedas que su registro tiene en curso, como la que cortó un reinicio: con datos de
 otro día, su entrada daría otra especificación, y la cortada no se resumiría nunca (ADR-0023 §6 y
 §8). Pide su especificación a la API (`GET /api/v1/investigacion/busquedas/{id}`) y la corre desde
-su punto de control. Después pide a la API los períodos que cubren los datasets y, de cada entrada,
-en orden:
+su punto de control, una vez por vuelta. Una búsqueda entra en el registro al empezar, antes de leer
+sus datos, y sale de él si no corrió porque un dataset quedó fuera. Después pide a la API los
+períodos que cubren los datasets y, de cada entrada, en orden:
 
 1. compone la especificación con esos datos. Sin datos suficientes, pasa a la siguiente;
 2. si su búsqueda ya está resumida en el registro (`buoh_research.journal`), pasa a la siguiente:
@@ -146,11 +147,21 @@ class Engine:
         self._started_ms = 0
         self._measured = 0
         self._search_id: str | None = None
+        self._spec: Mapping[str, Any] | None = None
+        # Si la búsqueda en curso entró en el registro en este intento.
+        self._created = False
+        # Las búsquedas que ya intentó la vuelta en curso.
+        self._attempted: set[str] = set()
         # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
         # `estado/`, pasaría por el más nuevo.
         self.journal = Journal(week_start(now), week_start(now))
         self._journal_ready = False
-        loaded = retry(lambda: self.journals.load(now), self.retrying)
+        try:
+            loaded = retry(lambda: self.journals.load(now), self.retrying)
+        except Exception:
+            # Un 4xx de R2, como un token sin permiso: el estado lo dice antes de salir.
+            self._status(context.clock.now_ms())
+            raise
         if loaded is not None:
             self.journal = loaded
         self._journal_ready = True
@@ -199,8 +210,30 @@ class Engine:
     # -- SearchObserver
 
     def started(self, search_id: str, started_ms: int) -> None:
+        """La búsqueda entra en el registro antes de leer sus datos, para seguirla si se corta."""
         self._search_id, self._started_ms = search_id, started_ms
         self.reporter.started(search_id, started_ms, started_ms)
+        spec = self._spec
+        if spec is None or search_id in self.journal.searches:
+            return
+        market = spec["market"]
+        now = self.context.clock.now_ms()
+        self.journal.searches[search_id] = SearchEntry(
+            search_id=search_id,
+            engine_version=spec["versions"]["engine"],
+            symbol=market["symbol"],
+            data=market["data"],
+            started_ms=started_ms,
+            last_ms=max(now, started_ms),
+            status="running",
+            controls=tuple(
+                (item["role"], "not_computed")
+                for item in spec["series"]
+                if item["role"] != "market"
+            ),
+        )
+        self._created = True
+        self.journals.save(self.journal, now, upload=True)
 
     def batch(self, now_ms: int, progress: se.SearchProgress, checkpoint_ms: int | None) -> None:
         status = progress.status()
@@ -241,24 +274,6 @@ class Engine:
         data = self.context.view_loader(registration, verified)
         now = self.context.clock.now_ms()
         self._study(spec, data, now)
-        search_id = registration["search_id"]
-        entry = self.journal.searches.get(search_id)
-        if entry is None or entry.done:
-            market = spec["market"]
-            self.journal.searches[search_id] = SearchEntry(
-                search_id=search_id,
-                engine_version=spec["versions"]["engine"],
-                symbol=market["symbol"],
-                data=market["data"],
-                started_ms=self._started_ms,
-                last_ms=max(now, self._started_ms),
-                status="running",
-                controls=tuple(
-                    (item["role"], "not_computed")
-                    for item in spec["series"]
-                    if item["role"] != "market"
-                ),
-            )
         self.journals.save(self.journal, now, upload=True)
         return data
 
@@ -319,15 +334,24 @@ class Engine:
             work_dir=self.context.work_dir,
             observer=self,
         )
+        self._spec, self._created = spec, False
+        self._attempted.add(search_id)
         try:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
-        except DatasetsExcludedError, ApiRejectedError, StorageRejectedError:
+        except DatasetsExcludedError:
+            # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
+            # siguiente si la agenda da la misma especificación.
+            if self._created:
+                self.journal.searches.pop(search_id, None)
+                self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+            return False
+        except ApiRejectedError, StorageRejectedError:
             # Ya contados: la búsqueda vuelve en la vuelta siguiente.
             return False
         finally:
             self.reporter.finished(self._measured)
             self._measured = 0
-            self._search_id = None
+            self._search_id, self._spec, self._created = None, None, False
         self._finish(spec, search_id, outcome)
         return True
 
@@ -337,7 +361,7 @@ class Engine:
         if spec is None:
             return False
         search_id = search_id_of(spec)
-        if self.journal.done(search_id):
+        if self.journal.done(search_id) or search_id in self._attempted:
             return False
         return self._run_spec(spec, search_id)
 
@@ -371,9 +395,12 @@ class Engine:
     # -- Las vueltas
 
     def run_round(self) -> bool:
-        """Una vuelta a la agenda. Dice si corrió alguna búsqueda."""
-        self.tick(self.context.clock.now_ms())
+        """Una vuelta a la agenda. Dice si corrió alguna búsqueda. Sigue las en curso antes que
+        nada, antes de que el registro quite las que no avanzaron en 8 días, como las de un motor
+        que estuvo parado."""
+        self._attempted = set()
         ran = self.resume()
+        self.tick(self.context.clock.now_ms())
         coverage = retry(self.context.api.datasets, self.retrying)
         for entry in self.agenda.entries:
             ran = self.run_entry(entry, coverage) or ran

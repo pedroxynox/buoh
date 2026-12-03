@@ -232,8 +232,9 @@ def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
     """Si una secuencia toca el período: una de registros, siempre, porque va entera."""
     if item["data"] not in _DATA_KINDS:
         return True
+    # Con los extremos incluidos, como `dataSelection` de la API.
     return any(
-        interval.from_ms < to_ms and interval.to_ms > from_ms for interval in _intervals(item)
+        interval.from_ms <= to_ms and interval.to_ms >= from_ms for interval in _intervals(item)
     )
 
 
