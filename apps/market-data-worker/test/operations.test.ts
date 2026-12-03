@@ -6447,6 +6447,13 @@ describe('el paso 6 con los lotes (ADR-0021 §3, precisión del PR 5d2 de su §9
     const nothing = { exitCode: 0, stdout: nothingDueLine() };
     const goldNothing = { exitCode: 0, stdout: nothingDueLine(null, 'frxXAUUSD') };
     const goldPublished = { exitCode: 0, stdout: goldPublishedLine(1, 0, 51) };
+    const goldFailed = {
+      exitCode: 1,
+      stdout: JSON.stringify({
+        ...(JSON.parse(failedLine('storage_unavailable', 1, 52)) as Record<string, unknown>),
+        sequence: 'frxXAUUSD',
+      }),
+    };
     for (const [answer, advanceMs, goldAnswer, goldMs, goldLaunched, launched] of [
       // Después de R_100 quedan 39 999 ms: ni el oro ni los lotes; quedan 40 000: los dos.
       [nothing, 60_000 - 40_000 + 1, goldNothing, 0, false, false],
@@ -6456,6 +6463,8 @@ describe('el paso 6 con los lotes (ADR-0021 §3, precisión del PR 5d2 de su §9
       [nothing, 60_000 - 40_000, goldNothing, 15_000, true, true],
       [{ exitCode: 0, stdout: publishedLine(1, 0, 71) }, 0, goldNothing, 0, false, false],
       [nothing, 0, goldPublished, 0, true, false],
+      // El oro falla: tampoco los lotes, y el paso falla con su motivo.
+      [nothing, 0, goldFailed, 0, true, false],
     ] as const) {
       let clock = Date.parse(NOW);
       const turn = turnAt(NOW);
@@ -6503,10 +6512,16 @@ describe('el paso 6 con los lotes (ADR-0021 §3, precisión del PR 5d2 de su §9
         const result: unknown =
           goldAnswer === goldPublished
             ? expect.objectContaining({ sequence: 'frxXAUUSD', status: 'published' })
-            : { status: 'nothing_due' };
+            : goldAnswer === goldFailed
+              ? expect.objectContaining({ reason: 'storage_unavailable', status: 'failed' })
+              : { status: 'nothing_due' };
         expect(report?.['live'], label).toEqual([
           { behind: null, result, sequence: 'frxXAUUSD', skipped: [] },
         ]);
+        if (goldAnswer === goldFailed) {
+          expect(report?.['reason'], label).toBe('storage_unavailable');
+          expect(stepLine(lines, 'publication')?.['status'], label).toBe('failed');
+        }
       } else if (report !== undefined) {
         expect(report, label).not.toHaveProperty('live');
       }
@@ -6593,7 +6608,7 @@ describe('el paso 6 con el oro (precisión del PR 7 de ADR-0021 §9)', () => {
     readable: true,
   });
   /** Una base con los logs de R_100 de `datasetsDatabase` y el 1 terminado y el 2 activo del oro. */
-  const database = () =>
+  const database = (extra: readonly CaptureLog[] = []) =>
     datasetsDatabase({
       logs: [
         log(1, '2026-03-01T00:00:00.000Z'),
@@ -6602,6 +6617,7 @@ describe('el paso 6 con el oro (precisión del PR 7 de ADR-0021 §9)', () => {
         goldAt(1, '2026-03-01T00:00:00.000Z'),
         goldAt(2, '2026-03-02T09:59:00.000Z'),
         goldAt(3, null),
+        ...extra,
       ],
     });
   const goldRuns = (children: ReturnType<typeof fakeChildren>) =>
@@ -6758,5 +6774,147 @@ describe('el paso 6 con el oro (precisión del PR 7 de ADR-0021 §9)', () => {
       status: 'failed',
     });
     expect(children.runs.filter((item) => item.child === 'publish')).toEqual([]);
+  });
+
+  it('el oro no empieza si la ejecución lleva ya 150 s, aunque quede tiempo del paso', async () => {
+    for (const [r100Ms, launched] of [
+      [15_000, false],
+      [9_999, true],
+    ] as const) {
+      const start = Date.parse(NOW);
+      let calls = 0;
+      // La primera hora es la del inicio de la ejecución; después, 140 s más tarde, más lo que
+      // tarda R_100.
+      let clock = start + 140_000;
+      const children = datasetsChildren({
+        publish: () => {
+          clock += r100Ms;
+          return { exitCode: 0, stdout: nothingDueLine() };
+        },
+      });
+      await run(database(), children, {
+        config: DATASETS_CONFIG,
+        nextId: growing,
+        now: () => new Date(calls++ === 0 ? start : clock).toISOString(),
+      });
+      expect(goldRuns(children).length, String(r100Ms)).toBe(launched ? 1 : 0);
+    }
+  });
+
+  it('con los logs del oro vencidos, su detención y su cuenta dejan de contar, también si el oro no corre', async () => {
+    for (const r100 of [nothingDueLine(), publishedLine(3, 0, 71)]) {
+      const db = database();
+      db.reports.push({
+        log: 2,
+        row: {
+          observed_at_utc: NOW,
+          report: {
+            live_state: {
+              attempts: [{ count: 2, first_segment: 6, log: 1, sequence: 'frxXAUUSD' }],
+            },
+            state: {
+              attempts: null,
+              stopped: [
+                {
+                  code_version: COMMIT_A,
+                  first_segment: 0,
+                  log: 2,
+                  reason: 'publication_conflict',
+                  sequence: 'frxXAUUSD',
+                },
+              ],
+            },
+          },
+          report_id: uuid(820),
+          run_id: uuid(821),
+          status: 'failed',
+          step: 'publication',
+        },
+        schema: logLocation(2).schema,
+      });
+      const children = datasetsChildren({ publish: () => ({ exitCode: 0, stdout: r100 }) });
+      // Los dos, 30 días después de su última escritura.
+      const { alerts, lines } = await run(db, children, {
+        config: DATASETS_CONFIG,
+        nextId: growing,
+        now: () => '2026-04-02T10:00:00.000Z',
+      });
+      expect(goldRuns(children).map((item) => item.args)).toEqual(
+        r100 === nothingDueLine() ? [['--symbol', 'frxXAUUSD']] : [],
+      );
+      expect(alerts).toEqual([]);
+      const report = stepLine(lines, 'publication')?.['report'] as Record<string, unknown>;
+      expect(report['state']).toEqual({ attempts: null, stopped: [] });
+      expect(report).not.toHaveProperty('live_state');
+    }
+  });
+
+  it('si los logs del oro no responden, R_100 se publica igual, el oro conserva su detención y su cuenta y, cuando le toca, el paso lleva su motivo', async () => {
+    const stop = {
+      code_version: COMMIT_A,
+      first_segment: 0,
+      log: 1,
+      reason: 'publication_conflict',
+      sequence: 'frxXAUUSD',
+    };
+    for (const [answer, status] of [
+      [{ exitCode: 0, stdout: publishedLine(1, 0, 71) }, 'failed'],
+      [{ exitCode: 0, stdout: nothingDueLine() }, 'failed'],
+    ] as const) {
+      // Con un log de los lotes, que no se publica: el oro no terminó sin nada pendiente.
+      const db = database([
+        {
+          lastWriteUtc: '2026-03-02T09:55:00.000Z',
+          location: logLocation(1, BATCH_QUOTES_SEQUENCE),
+          readable: true,
+        },
+      ]);
+      db.reports.push({
+        log: 2,
+        row: {
+          observed_at_utc: NOW,
+          report: {
+            live_state: {
+              attempts: [{ count: 1, first_segment: 6, log: 2, sequence: 'frxXAUUSD' }],
+            },
+            state: { attempts: null, stopped: [stop] },
+          },
+          report_id: uuid(830),
+          run_id: uuid(831),
+          status: 'failed',
+          step: 'publication',
+        },
+        schema: logLocation(2).schema,
+      });
+      const list = db.database.listLogs.bind(db.database);
+      db.database.listLogs = (sequence) =>
+        sequence === GOLD_SEQUENCE ? Promise.reject(coded('57P01')) : list(sequence);
+      const children = datasetsChildren({ publish: () => answer });
+      const { lines } = await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+      expect(
+        children.runs.filter((item) => item.child === 'publish').map((item) => item.args),
+      ).toEqual([['--symbol', 'R_100']]);
+      const line = stepLine(lines, 'publication');
+      expect(line?.['status']).toBe(status);
+      const report = line?.['report'] as Record<string, unknown>;
+      // Su detención y su cuenta siguen, sin saber si sus logs vencieron.
+      expect(report['state']).toEqual({ attempts: null, stopped: [stop] });
+      expect(report['live_state']).toEqual({
+        attempts: [{ count: 1, first_segment: 6, log: 2, sequence: 'frxXAUUSD' }],
+      });
+      if (answer.stdout === nothingDueLine()) {
+        expect(report['live']).toEqual([
+          {
+            behind: null,
+            result: { reason: '57P01', status: 'failed' },
+            sequence: 'frxXAUUSD',
+            skipped: [],
+          },
+        ]);
+        expect(report['reason']).toBe('57P01');
+      } else {
+        expect(report).not.toHaveProperty('live');
+      }
+    }
   });
 });

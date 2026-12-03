@@ -439,7 +439,9 @@ function classifyPublish(result: ChildResult, sequence: string): PublishResult {
  *   ejecución lleva menos de `DATASETS_START_LIMIT_MS` y quedan al menos `LIVE_PUBLICATION_MIN_MS`
  *   de los 60 s del paso, `datasets:publish --symbol frxXAUUSD` con lo que queda, para como mucho un
  *   dataset del oro, y así cada secuencia de `PUBLISHED_LIVE_SEQUENCES`, en orden. Lo suyo va en
- *   `live` del informe, y su cuenta sin resultado, en `live_state`.
+ *   `live` del informe, y su cuenta sin resultado, en `live_state`. Si la lista de sus logs falla,
+ *   R_100 se publica igual, sus detenciones y su cuenta se conservan, y cuando le toca no corre y el
+ *   paso falla con el código en `live`.
  * - **Los lotes, después** (ADR-0021 §3; precisión del PR 5d2 de su §9). Si ninguna secuencia en vivo
  *   tiene nada pendiente (`nothing_due`), la ejecución lleva menos de `DATASETS_START_LIMIT_MS` y quedan al
  *   menos `BATCH_PUBLICATION_MIN_MS` de los 60 s del paso, busca los logs de las secuencias por
@@ -486,9 +488,6 @@ export async function publicationStep(
   try {
     // El estado va en los informes del paso, en el log activo de R_100.
     logs = await input.database.listLogs(R_100_SEQUENCE);
-    for (const item of PUBLISHED_LIVE_SEQUENCES) {
-      liveSequenceLogs.set(item.name, await input.database.listLogs(item));
-    }
     const report = await latestStateReport(input, logs, PUBLICATION_STEP);
     loaded = reportField(report, 'state', publicationStateSchema, { attempts: null, stopped: [] });
     // Un informe sin `batch_state`, como los de antes del 5d2, no tiene cuenta de los lotes.
@@ -516,6 +515,16 @@ export async function publicationStep(
       store: true,
     };
   }
+  // Los logs de las demás secuencias en vivo, cada una aparte: si no responden, R_100 se publica
+  // igual, y la secuencia conserva su estado y, cuando le toca, no corre y deja su fallo.
+  const liveListFailures = new Map<string, string>();
+  for (const item of PUBLISHED_LIVE_SEQUENCES) {
+    try {
+      liveSequenceLogs.set(item.name, await input.database.listLogs(item));
+    } catch (error) {
+      liveListFailures.set(item.name, failureReason(error));
+    }
+  }
   const notExpired = (of: readonly CaptureLog[]) => {
     const now = input.now();
     return new Set(of.filter((log) => !isLogExpired(log, now)).map((log) => log.location.number));
@@ -531,6 +540,12 @@ export async function publicationStep(
     liveLogs.set(name, notExpired(found));
   }
   const isLiveLog = (name: string, log: number) => liveLogs.get(name)?.has(log) === true;
+  const liveNames: ReadonlySet<string> = new Set([
+    sequence,
+    ...PUBLISHED_LIVE_SEQUENCES.map((item) => item.name),
+  ]);
+  /** Si cuenta lo de un log de una secuencia en vivo: sin la lista de sus logs, se conserva. */
+  const keepLive = (name: string, log: number) => !liveLogs.has(name) || isLiveLog(name, log);
   const state: { attempts: PublicationState['attempts']; stopped: Stop[] } = {
     attempts:
       loaded.attempts !== null &&
@@ -543,14 +558,14 @@ export async function publicationStep(
     stopped: loaded.stopped.filter(
       (stop) =>
         stop.code_version === code &&
-        (liveLogs.has(stop.sequence)
-          ? isLiveLog(stop.sequence, stop.log)
+        (liveNames.has(stop.sequence)
+          ? keepLive(stop.sequence, stop.log)
           : batchNames.has(stop.sequence)),
     ),
   };
   const batchState: BatchPublicationState = { attempts: [...loadedBatch.attempts] };
   const liveState: BatchPublicationState = {
-    attempts: loadedLive.attempts.filter((item) => isLiveLog(item.sequence, item.log)),
+    attempts: loadedLive.attempts.filter((item) => keepLive(item.sequence, item.log)),
   };
   /** La cuenta de una secuencia en `holder`, que solo cambia la suya. */
   const counterIn = (holder: BatchPublicationState, of: string) => ({
@@ -677,6 +692,19 @@ export async function publicationStep(
     if (!liveDone) {
       break;
     }
+    const listFailure = liveListFailures.get(item.name);
+    if (listFailure !== undefined) {
+      liveRuns.push({
+        behind: null,
+        failed: true,
+        kind: 'invalid',
+        outcome: { reason: listFailure, status: 'failed' },
+        sequence: item.name,
+        skipped: [],
+      });
+      liveDone = false;
+      break;
+    }
     const left = remaining();
     if (left < LIVE_PUBLICATION_MIN_MS || tooLate(input, startedAt)) {
       liveDone = false;
@@ -710,7 +738,7 @@ export async function publicationStep(
       }
       const isLive = (name: string, log: number) => live.get(name)?.has(log) === true;
       state.stopped = state.stopped.filter(
-        (stop) => liveLogs.has(stop.sequence) || isLive(stop.sequence, stop.log),
+        (stop) => liveNames.has(stop.sequence) || isLive(stop.sequence, stop.log),
       );
       // La cuenta de un log que venció o ya no existe deja de contar.
       batchState.attempts = batchState.attempts.filter((item) => isLive(item.sequence, item.log));
