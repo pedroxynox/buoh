@@ -486,7 +486,7 @@ Un ensayo en vivo o en producción nunca sustituye una prueba sin red, porque la
 |---|---|---|
 | Render Postgres Basic-256mb, con 1 GB de disco | F2.2 | 6,30 USD |
 | Background worker Starter para `ingest` | F2.2 | 7 USD |
-| Cron job de Render para las operaciones del sistema de datos (ADR-0018 §11) | F2.2 | 1 USD, el mínimo |
+| Cron job de Render para las operaciones del sistema de datos (ADR-0018 §11) | F2.2 | 1 USD, el mínimo; 1,32 USD en noviembre, aceptado el 2026-12-03 (§12) |
 | Cloudflare R2 | F2.2 | 4,50 USD; unos 13,50 con el oro en vivo (F2.5b, estimación) |
 | Servicio web Starter para la API y la web | F2.3 | 7 USD |
 | VPS-2 de OVHcloud para el motor de investigación y los backtests de su búsqueda (ADR-0023 §12) | F2.6b | unos 10 USD |
