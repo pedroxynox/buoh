@@ -23,9 +23,10 @@ ellos ninguna finalista se puede congelar, y solo las listas de las búsquedas c
 pueden congelar van a `permanente/` (ADR-0023 §6).
 
 El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
-real. La agenda, el estudio, el estado de cada hora y el informe semanal son del PR 4d3b, y la
-lectura de las series de cada búsqueda desde la caché, que necesita la vista que escribe
-`apps/backtest`, del PR 5: aquí llega como `load_series`.
+real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
+`buoh_research.cycle` (PR 4d3b), que sigue la búsqueda con un `SearchObserver`. La lectura de las
+series de cada búsqueda desde la caché, que necesita la vista que escribe `apps/backtest`, es del
+PR 5: aquí llega como `load_series`.
 """
 
 import datetime
@@ -128,6 +129,25 @@ class ResearchStore(Protocol):
 type SeriesLoader = Callable[[Mapping[str, Any]], Mapping[str, se.SeriesData]]
 
 
+class SearchObserver(Protocol):
+    """Quien sigue la búsqueda para el estado del motor (`buoh_research.cycle`). Recibe la hora que
+    ya leyó el servicio, sin leer el reloj otra vez, y no lanza excepciones: una suya cortaría la
+    búsqueda."""
+
+    def started(self, search_id: str, started_ms: int) -> None:
+        """La búsqueda empieza o sigue, con la hora en que empezó."""
+        ...
+
+    def batch(self, now_ms: int, progress: se.SearchProgress, checkpoint_ms: int | None) -> None:
+        """Terminó un lote, a `now_ms`; `checkpoint_ms` es la hora del último punto de control de
+        la búsqueda, si lo tiene."""
+        ...
+
+    def summarizing(self) -> None:
+        """La búsqueda escribe sus listas y registra su resumen."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class ServiceContext:
     """Lo que necesita el servicio: la API, `buoh-investigacion`, los puntos de control, el reloj,
@@ -142,6 +162,7 @@ class ServiceContext:
     responsible: str
     processes: int = 1
     work_dir: Path | None = None
+    observer: SearchObserver | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,10 +214,12 @@ class _Tracker:
         if self.replay is not None and _within(mark, self.replay):
             # Repetir lo guardado puede tardar: si pasa el tope mientras tanto, se resume lo
             # guardado sin terminar de repetirlo.
-            if self.context.clock.now_ms() > self.deadline_ms:
+            now = self.context.clock.now_ms()
+            if now > self.deadline_ms:
                 raise _ReplayDeadlineError
             self._lists(progress, mark)
             self.last_mark, self.last_ms = mark, self.replay_ms
+            self._observe(now, progress)
             return
         self.replay = None
         now = self.context.clock.now_ms()
@@ -208,6 +231,12 @@ class _Tracker:
             completed or now - self.checkpoint_ms >= CHECKPOINT_INTERVAL_MS
         ):
             self.save(progress, mark, now)
+        self._observe(now, progress)
+
+    def _observe(self, now: int, progress: se.SearchProgress) -> None:
+        if self.context.observer is not None:
+            checkpoint = self.checkpoint_ms if self.checkpoint_mark is not None else None
+            self.context.observer.batch(now, progress, checkpoint)
 
     def _lists(self, progress: se.SearchProgress, mark: se.SearchMark) -> bool:
         """Escribe las partes de las series que terminaron desde el lote anterior, si no estaban
@@ -333,6 +362,8 @@ def run_registered_search(
         started_ms, record = now, None
 
     tracker = _Tracker(spec, search_id, started_ms, context, last_ms=started_ms)
+    if context.observer is not None:
+        context.observer.started(search_id, started_ms)
     if loaded is not None and record is not None:
         tracker.written = {
             index: state.list_sha256
@@ -353,6 +384,8 @@ def run_registered_search(
     else:
         result, outcome, finished_ms = _run(spec, load_series(registration), record, tracker)
 
+    if context.observer is not None:
+        context.observer.summarizing()
     lists = [
         tracker.lists.get(index) or se.candidate_list(search_id, series)
         for index, series in enumerate(result.series)

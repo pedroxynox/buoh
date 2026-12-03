@@ -1,0 +1,273 @@
+"""La agenda del motor (ADR-0023 §1, paso 1; PR 4d3b de su §14).
+
+La agenda es un archivo versionado de `research/python`, `agenda.json`, que dice qué estudiar: en
+cada entrada, el mercado y sus datos, la parte de la gramática que se recorre, las series con sus
+secuencias, el presupuesto de cada etapa, la latencia y cuántos días de la serie van al arranque de
+los indicadores, al entrenamiento y a la validación. Cambiarla es un PR. El motor la recorre en
+orden (`buoh_research.cycle`) y, de cada entrada, compone la especificación de su búsqueda con los
+datos que hay (`compose_spec`):
+
+- de cada serie, el tramo de sus secuencias de datos (ticks o velas) que llega al dataset más
+  reciente, como lo compone la API (contratos de dominio, «Mensajes de la API», «El conjunto»): el
+  último tramo de la secuencia que empieza más tarde y, si empieza en el log 1, el último de la
+  anterior, que llega hasta ella;
+- el final de la serie es el principio del día UTC del final de ese tramo, en la serie que termina
+  antes, así que una entrada da otra búsqueda como mucho una vez al día, cuando hay datos nuevos;
+- la serie va hacia atrás desde su final: la validación, el entrenamiento y el arranque, con sus
+  días. Si algún tramo no llega tan atrás, la entrada no tiene datos suficientes y espera. Cada
+  serie lleva solo las secuencias de datos que tocan su período, porque la API rechaza una que no
+  lo toca: cuando la captura en vivo cubra sola el período, la historia sale de la especificación;
+- la semilla sale del SHA-256 del JCS de la entrada y del período, así que los mismos datos dan la
+  misma especificación, con la misma identidad, y el motor no la vuelve a correr si ya la resumió.
+
+La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
+y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
+entradas: ADR-0023 §1 lo permite, según lo visto en entrenamiento, y llegará con un PR propio si
+hace falta.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+from buoh_research import grammar as gr
+from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.evaluator import STRATEGY_EVALUATOR_VERSION
+from buoh_research.service import utc_text
+from buoh_research.view import instant_ms
+
+#: La agenda de `research/python`.
+AGENDA_PATH: Final = Path(__file__).resolve().parents[1] / "agenda.json"
+FORMAT: Final = "buoh-research-agenda"
+FORMAT_VERSION: Final = 1
+DAY_MS: Final = 86_400_000
+MAX_ENTRIES: Final = 64
+#: Los días de una serie, como mucho: algo más de un año (ADR-0023 §11).
+MAX_DAYS: Final = 400
+AGENDA_MAX_BYTES: Final = 1024 * 1024
+#: La versión del evaluador de la especificación, la de `packages/strategy-sdk`.
+EVALUATOR_VERSION: Final = STRATEGY_EVALUATOR_VERSION.removeprefix("strategy-evaluator-")
+_ENTRY_KEYS: Final = frozenset(
+    {"days", "grammar", "latency_ms", "market", "methods", "name", "series"}
+)
+_DAYS_KEYS: Final = frozenset({"train", "validation", "warmup"})
+_NAME: Final = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z", re.ASCII)
+_DATA_KINDS: Final = frozenset({"candles", "ticks"})
+# Un final cualquiera, para comprobar al cargar la agenda que cada entrada da una especificación
+# válida: 400 días después del lunes 2026-01-05 a las 00:00 UTC.
+_PROBE_END_MS: Final = 1_767_571_200_000 + 400 * DAY_MS
+
+
+class AgendaError(ValueError):
+    """La agenda no es la del motor."""
+
+
+@dataclass(frozen=True, slots=True)
+class AgendaEntry:
+    name: str
+    document: Mapping[str, Any]
+
+    @property
+    def total_days(self) -> int:
+        days = self.document["days"]
+        return int(days["warmup"]) + int(days["train"]) + int(days["validation"])
+
+
+@dataclass(frozen=True, slots=True)
+class Agenda:
+    entries: tuple[AgendaEntry, ...]
+
+
+def _days(value: Any, name: str) -> None:
+    if not isinstance(value, dict) or set(value) != _DAYS_KEYS:
+        raise AgendaError(f"{name}: days tiene warmup, train y validation.")
+    for key in sorted(_DAYS_KEYS):
+        item = value[key]
+        low = 0 if key == "warmup" else 1
+        if not isinstance(item, int) or isinstance(item, bool) or not low <= item <= MAX_DAYS:
+            raise AgendaError(f"{name}: days.{key} es un entero de {low} a {MAX_DAYS}.")
+    if sum(value.values()) > MAX_DAYS:
+        raise AgendaError(f"{name}: la serie tiene {MAX_DAYS} días como mucho.")
+
+
+def _spec(
+    entry: AgendaEntry,
+    from_ms: int,
+    end_ms: int,
+    series: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    document = entry.document
+    days = document["days"]
+    train_from = from_ms + days["warmup"] * DAY_MS
+    validation_from = train_from + days["train"] * DAY_MS
+    period = {"from_utc": utc_text(from_ms), "to_utc": utc_text(end_ms)}
+    digest = hashlib.sha256(canonical_json({"entry": document, "period": period})).digest()
+    return {
+        "execution": {
+            "before_first_quote": "first_quote_backwards",
+            "cost_scale": "1",
+            "latency_ms": document["latency_ms"],
+        },
+        "grammar": document["grammar"],
+        "market": document["market"],
+        "methods": document["methods"],
+        "period": period,
+        "primary_metric": "daily_sharpe",
+        "schema_version": "1.0.0",
+        "seed": str(int.from_bytes(digest[:8], "big")),
+        "series": document["series"] if series is None else list(series),
+        "versions": {"engine": gr.ENGINE_VERSION, "evaluator": EVALUATOR_VERSION},
+        "windows": {
+            "train": {"from_utc": utc_text(train_from), "to_utc": utc_text(validation_from)},
+            "validation": {"from_utc": utc_text(validation_from), "to_utc": utc_text(end_ms)},
+        },
+    }
+
+
+def spec_errors(spec: Mapping[str, Any]) -> list[str]:
+    """Lo que no cumple una especificación: su JSON Schema y sus reglas entre campos."""
+    errors = load_validator("research-search-spec").errors(spec)
+    if errors:
+        return ["/".join(str(part) for part in error.path) for error in errors]
+    return gr.spec_rule_errors(spec)
+
+
+def parse_agenda(document: Any) -> Agenda:
+    """La agenda de un documento ya leído, con cada entrada comprobada: sus claves, sus días y la
+    especificación que da con un período cualquiera."""
+    if not isinstance(document, dict) or set(document) != {"entries", "format", "format_version"}:
+        raise AgendaError("La agenda tiene format, format_version y entries.")
+    if document["format"] != FORMAT or document["format_version"] != FORMAT_VERSION:
+        raise AgendaError("La agenda no es de este formato.")
+    raw = document["entries"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_ENTRIES:
+        raise AgendaError(f"La agenda tiene de 1 a {MAX_ENTRIES} entradas.")
+    entries: list[AgendaEntry] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict) or set(item) != _ENTRY_KEYS:
+            raise AgendaError(f"La entrada {index} tiene solo {', '.join(sorted(_ENTRY_KEYS))}.")
+        name = item["name"]
+        if not isinstance(name, str) or len(name) > 64 or _NAME.match(name) is None:
+            raise AgendaError(f"La entrada {index} tiene un nombre en minúsculas, con guiones.")
+        if any(entry.name == name for entry in entries):
+            raise AgendaError(f"{name}: el nombre se repite.")
+        _days(item["days"], name)
+        entry = AgendaEntry(name, item)
+        probe = _spec(entry, _PROBE_END_MS - entry.total_days * DAY_MS, _PROBE_END_MS)
+        errors = spec_errors(probe)
+        if errors:
+            raise AgendaError(f"{name}: no da una especificación válida: {', '.join(errors)}.")
+        entries.append(entry)
+    return Agenda(tuple(entries))
+
+
+def load_agenda(path: Path = AGENDA_PATH) -> Agenda:
+    """La agenda de `path`."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise AgendaError("No se puede leer la agenda.") from None
+    if len(data) > AGENDA_MAX_BYTES:
+        raise AgendaError("La agenda pasa de su tope.")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except UnicodeDecodeError, json.JSONDecodeError:
+        raise AgendaError("La agenda no es JSON en UTF-8.") from None
+    return parse_agenda(document)
+
+
+@dataclass(frozen=True, slots=True)
+class _Interval:
+    from_ms: int
+    to_ms: int
+    first_log: int
+
+
+def _intervals(item: Mapping[str, Any]) -> list[_Interval]:
+    found = [
+        _Interval(
+            instant_ms(interval["from_utc"]), instant_ms(interval["to_utc"]), interval["first_log"]
+        )
+        for interval in item["intervals"]
+        if interval["from_utc"] is not None and interval["to_utc"] is not None
+    ]
+    return sorted(found, key=lambda interval: (interval.from_ms, interval.to_ms))
+
+
+def _block(sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]]) -> _Interval | None:
+    """El tramo de las secuencias de datos de una serie que llega al dataset más reciente."""
+    chains: list[list[_Interval]] = []
+    for name in sequences:
+        item = coverage.get(name)
+        if item is None:
+            return None
+        if item["data"] not in _DATA_KINDS:
+            continue
+        intervals = _intervals(item)
+        if not intervals:
+            return None
+        chains.append(intervals)
+    if not chains:
+        return None
+    chains.sort(key=lambda intervals: (intervals[0].from_ms, intervals[-1].to_ms))
+    last = chains[-1][-1]
+    from_ms, first_log = last.from_ms, last.first_log
+    for intervals in reversed(chains[:-1]):
+        # La secuencia siguiente empieza en el segmento 0 de su log 1 y sigue a la anterior hasta
+        # su último dataset (contratos de dominio, «El conjunto»).
+        if first_log != 1:
+            break
+        previous = intervals[-1]
+        if previous.from_ms >= from_ms:
+            break
+        from_ms, first_log = previous.from_ms, previous.first_log
+    return _Interval(from_ms, last.to_ms, first_log)
+
+
+def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
+    """Si una secuencia toca el período: una de registros, siempre, porque va entera."""
+    if item["data"] not in _DATA_KINDS:
+        return True
+    # Con los extremos incluidos, como `dataSelection` de la API.
+    return any(
+        interval.from_ms <= to_ms and interval.to_ms >= from_ms for interval in _intervals(item)
+    )
+
+
+def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> dict[str, Any] | None:
+    """La especificación de `entry` con los datos de `coverage_document` (lo que da
+    `GET /api/v1/investigacion/datasets`), o `None` si no hay datos suficientes."""
+    coverage = {item["sequence"]: item for item in coverage_document["sequences"]}
+    blocks = []
+    for series in entry.document["series"]:
+        block = _block(series["sequences"], coverage)
+        if block is None:
+            return None
+        blocks.append(block)
+    end_ms = min(block.to_ms for block in blocks) // DAY_MS * DAY_MS
+    from_ms = end_ms - entry.total_days * DAY_MS
+    if any(block.from_ms > from_ms for block in blocks):
+        return None
+    series = [
+        {
+            **item,
+            "sequences": [
+                name for name in item["sequences"] if _touches(coverage[name], from_ms, end_ms)
+            ],
+        }
+        for item in entry.document["series"]
+    ]
+    spec = _spec(entry, from_ms, end_ms, series)
+    errors = spec_errors(spec)
+    if errors:
+        raise AgendaError(f"{entry.name}: no da una especificación válida: {', '.join(errors)}.")
+    return spec
+
+
+def search_id_of(spec: Mapping[str, Any]) -> str:
+    """La identidad de una especificación (`deriveResearchSearchId`)."""
+    return "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()

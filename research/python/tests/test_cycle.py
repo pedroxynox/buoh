@@ -1,0 +1,624 @@
+"""El ciclo del motor (PR 4d3b de ADR-0023 §14; ADR-0023 §1, §4, §8 y §10): la agenda recorrida en
+vueltas, sin volver a correr una búsqueda ya resumida, tampoco en un VPS reconstruido; una búsqueda
+con un dataset fuera de su conjunto, que no corre; un registro rechazado, que pasa a la entrada
+siguiente; el estado de cada hora y el informe de cada lunes. La API, `buoh-captura` y
+`buoh-investigacion` son falsos y en memoria, y el reloj es el de cada prueba."""
+
+import copy
+import dataclasses
+import hashlib
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+
+from buoh_research import cycle as cy
+from buoh_research import journal as jn
+from buoh_research import report as rp
+from buoh_research import search as se
+from buoh_research import status as stt
+from buoh_research.agenda import Agenda, parse_agenda
+from buoh_research.api_client import ApiRejectedError
+from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.datasets import DatasetExclusion, DatasetRef, ObjectCache, VerifiedDataset
+from buoh_research.storage import (
+    ListedObject,
+    ObjectReadError,
+    StorageRejectedError,
+    StorageUnavailableError,
+)
+from buoh_research.view import instant_ms
+from scripts import datos_sinteticos as ds
+
+RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
+ENVIRONMENT: Final = {
+    "cpu_model": "sintetica",
+    "engine_version": "1.0.0",
+    "packages": [{"name": "numba", "version": "0.68.1"}],
+    "python_version": "3.14.10",
+}
+DAY: Final = ds.DAY
+HOUR: Final = ds.HOUR
+# El martes 2026-01-13 a las 06:00 UTC: los datos llegan hasta las 05:00.
+NOW: Final = ds.START + 8 * DAY + 6 * HOUR
+DATASET: Final = {
+    "dataset_id": "sha256:" + "a" * 64,
+    "sequence": "R_100",
+    "log_number": 1,
+    "first_segment": 0,
+    "last_segment": 3,
+    "manifest_key": "datasets/sha256/" + "b" * 64,
+    "manifest_document_sha256": "b" * 64,
+    "manifest_object_bytes_sha256": "b" * 64,
+}
+
+
+def _coverage(to_ms: int = ds.START + 8 * DAY + 5 * HOUR) -> dict[str, Any]:
+    records: list[dict[str, Any]] = [
+        {"data": "records", "intervals": [], "sequence": name}
+        for name in ("lotes_cotizaciones", "lotes_horarios")
+    ]
+    ticks = {
+        "data": "ticks",
+        "intervals": [
+            {
+                "dataset_count": 3,
+                "first_log": 1,
+                "from_utc": ds.iso(ds.START),
+                "last_log": 3,
+                "to_utc": ds.iso(to_ms),
+            }
+        ],
+        "sequence": "R_100",
+    }
+    return {"sequences": [ticks, *records]}
+
+
+def _entry(name: str, *, seed_random: int = 40) -> dict[str, Any]:
+    spec = ds.spec(days=8, train_days=5, random=seed_random, generations=2)
+    return {
+        "days": {"train": 4, "validation": 3, "warmup": 1},
+        "grammar": spec["grammar"],
+        "latency_ms": 1000,
+        "market": spec["market"],
+        "methods": spec["methods"],
+        "name": name,
+        "series": spec["series"],
+    }
+
+
+def _agenda(*names: str) -> Agenda:
+    return parse_agenda(
+        {
+            "entries": [_entry(name, seed_random=40 + index) for index, name in enumerate(names)],
+            "format": "buoh-research-agenda",
+            "format_version": 1,
+        }
+    )
+
+
+class Clock:
+    """Un reloj que avanza `step_ms` en cada lectura y lo que duerme el ciclo."""
+
+    def __init__(self, now: int, step_ms: int = 60_000) -> None:
+        self.now = now
+        self.step_ms = step_ms
+        self.sleeps: list[float] = []
+
+    def now_ms(self) -> int:
+        value = self.now
+        self.now += self.step_ms
+        return value
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += round(seconds * 1000)
+
+
+class Bucket:
+    """`buoh-investigacion` en memoria, con la hora de escritura de cada objeto."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.modified: dict[str, int] = {}
+        # Los listados que fallan antes de responder, y con qué.
+        self.list_failures = 0
+        self.list_error: Exception = StorageUnavailableError("ListObjectsV2")
+
+    def put_if_absent(self, key: str, data: bytes) -> bool:
+        if key in self.objects:
+            return False
+        self.objects[key] = data
+        self.modified[key] = len(self.modified)
+        return True
+
+    def copy_if_absent(self, source_key: str, key: str) -> bool:
+        return self.put_if_absent(key, self.objects[source_key])
+
+    def get(self, key: str, max_bytes: int) -> bytes:
+        if key not in self.objects:
+            raise ObjectReadError("not_found")
+        if len(self.objects[key]) > max_bytes:
+            raise ObjectReadError("too_large")
+        return self.objects[key]
+
+    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+        if self.list_failures:
+            self.list_failures -= 1
+            raise self.list_error
+        return tuple(
+            ListedObject(key, len(data), self.modified[key])
+            for key, data in sorted(self.objects.items())
+            if key.startswith(prefix)
+        )
+
+    def documents(self, prefix: str, schema: str) -> list[dict[str, Any]]:
+        """Los documentos de `prefix` que cumplen `schema`, en el orden en que se escribieron."""
+        validator = load_validator(schema)
+        found = []
+        for key in sorted(self.objects, key=lambda item: self.modified[item]):
+            if not key.startswith(prefix):
+                continue
+            try:
+                document = json.loads(self.objects[key])
+            except ValueError:
+                continue
+            if isinstance(document, dict) and validator.is_valid(document):
+                assert hashlib.sha256(self.objects[key]).hexdigest() == key.removeprefix(prefix)
+                found.append(document)
+        return found
+
+
+class Api:
+    """La API del motor: los períodos de los datasets, el registro y el resumen."""
+
+    def __init__(self, coverage: dict[str, Any]) -> None:
+        self.coverage = coverage
+        self.registered: list[str] = []
+        self.specs: dict[str, Any] = {}
+        self.searched: list[str] = []
+        self.summaries: dict[str, dict[str, Any]] = {}
+        # Las entradas cuyo registro rechaza, por su presupuesto al azar.
+        self.rejected_budgets: set[int] = set()
+
+    def datasets(self) -> dict[str, Any]:
+        return self.coverage
+
+    def register_search(self, spec: Any) -> tuple[dict[str, Any], bool]:
+        if spec["methods"]["random"]["candidates"] in self.rejected_budgets:
+            raise ApiRejectedError(422, "search_rejected", reason="datasets_not_covered")
+        search_id = "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest()
+        self.registered.append(search_id)
+        self.specs[search_id] = copy.deepcopy(spec)
+        new = search_id not in self.registered[:-1]
+        return {"datasets": [DATASET], "search_id": search_id}, new
+
+    def search(self, search_id: str) -> dict[str, Any]:
+        self.searched.append(search_id)
+        if search_id not in self.specs:
+            raise ApiRejectedError(404, "not_found")
+        return {"datasets": [DATASET], "search_id": search_id, "spec": self.specs[search_id]}
+
+    def register_summary(self, search_id: str, summary: Any) -> tuple[dict[str, Any], bool]:
+        existing = self.summaries.get(search_id)
+        if existing is not None and existing != summary:
+            raise ApiRejectedError(422, "summary_rejected", reason="already_summarized")
+        self.summaries[search_id] = dict(summary)
+        summary_id = "sha256:" + hashlib.sha256(canonical_json(summary)).hexdigest()
+        return {"search_id": search_id, "summary_id": summary_id}, existing is None
+
+
+class Probe:
+    def __init__(self) -> None:
+        self.oom_kills = 0
+
+    def disk(self) -> tuple[int, int]:
+        return 1000, 5000
+
+    def memory(self) -> tuple[int, int, int]:
+        return 300, 6 * 1024**3, self.oom_kills
+
+
+@pytest.fixture(scope="module")
+def market() -> se.SeriesData:
+    return ds.series("R_100", 8, seed=1, pattern=True)
+
+
+class Harness:
+    def __init__(self, tmp_path: Path, market: se.SeriesData) -> None:
+        self.tmp_path = tmp_path
+        self.bucket = Bucket()
+        self.api = Api(_coverage())
+        self.clock = Clock(NOW)
+        self.probe = Probe()
+        self.market = market
+        self.loads = 0
+        self.fetch: Callable[[tuple[DatasetRef, ...]], Any] = _verified
+
+    def engine(self, agenda: Agenda, state: str = "estado") -> cy.Engine:
+        def view_loader(
+            registration: Any, verified: tuple[VerifiedDataset, ...]
+        ) -> dict[str, se.SeriesData]:
+            assert [item.ref.dataset_id for item in verified] == [DATASET["dataset_id"]]
+            assert registration["search_id"].startswith("sha256:")
+            self.loads += 1
+            return {"market": self.market}
+
+        return cy.Engine(
+            agenda,
+            cy.CycleContext(
+                api=self.api,
+                capture=self.bucket,
+                objects=ObjectCache(self.tmp_path / "cache"),
+                bucket=self.bucket,
+                clock=self.clock,
+                sleep=self.clock.sleep,
+                state_dir=self.tmp_path / state,
+                probe=self.probe,
+                environment=ENVIRONMENT,
+                responsible=RESPONSIBLE,
+                view_loader=view_loader,
+            ),
+        )
+
+    def statuses(self) -> list[dict[str, Any]]:
+        return self.bucket.documents("estado/", "research-engine-status")
+
+
+def _verified(refs: tuple[DatasetRef, ...]) -> Any:
+    return tuple(VerifiedDataset(ref, ()) for ref in refs), ()
+
+
+def _excluded(refs: tuple[DatasetRef, ...]) -> Any:
+    return (), tuple(DatasetExclusion(ref.dataset_id, "object_hash_mismatch") for ref in refs)
+
+
+@pytest.fixture
+def harness(tmp_path: Path, market: se.SeriesData, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    created = Harness(tmp_path, market)
+
+    def fetch(_source: Any, _cache: Any, refs: Any) -> Any:
+        return created.fetch(tuple(refs))
+
+    monkeypatch.setattr(cy, "fetch_datasets", fetch)
+    return created
+
+
+def _later(engine: cy.Engine, clock: Clock) -> None:
+    """Dos horas después: el estado vuelve a tocar."""
+    clock.now += 2 * HOUR
+    engine.tick(clock.now_ms())
+
+
+def _check_status(status: dict[str, Any]) -> None:
+    assert stt.status_rule_errors(status) == []
+
+
+def test_una_vuelta_corre_cada_entrada_y_la_vuelta_siguiente_no_repite_lo_resumido(
+    harness: Harness,
+) -> None:
+    # Diez minutos por lectura del reloj: la búsqueda dura varias horas y escribe su estado.
+    harness.clock.step_ms = 10 * 60_000
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=2)
+    # Una búsqueda: la segunda vuelta compone la misma especificación y ve que ya está resumida.
+    assert len(harness.api.registered) == 1
+    search_id = harness.api.registered[0]
+    summary = harness.api.summaries[search_id]
+    entry = engine.journal.searches[search_id]
+    assert entry.status == "completed"
+    assert entry.summary_sha256 == hashlib.sha256(canonical_json(summary)).hexdigest()
+    assert entry.candidates_evaluated == sum(
+        sum(item["evaluated"].values()) for item in summary["series"]
+    )
+    assert entry.finalists == len(summary["finalists"]) > 0
+    assert entry.controls == (("shuffled", "not_computed"),)
+    assert summary["started_at_utc"] >= ds.iso(NOW)
+    # Los estados: uno al empezar, sin búsqueda, y después cada hora, con la búsqueda en curso.
+    statuses = harness.statuses()
+    assert statuses
+    assert statuses[0]["search"] is None
+    for status in statuses:
+        _check_status(status)
+        assert status["disk"] == {"total_bytes": 5000, "used_bytes": 1000}
+        assert status["excluded_datasets"] == []
+    running = [status["search"] for status in statuses if status["search"] is not None]
+    assert running
+    assert {item["search_id"] for item in running} == {search_id}
+    assert {item["stage"] for item in running} <= {
+        "study",
+        "random",
+        "evolutionary",
+        "optuna",
+        "validation",
+        "summary",
+    }
+    assert any(status["candidates_per_hour"] > 0 for status in statuses)
+    # Los patrones del estudio quedan en el registro, de su semana.
+    (study,) = engine.journal.studies.values()
+    assert study.symbol == "R_100"
+    assert study.week_ms == rp.week_start(NOW)
+    assert {pattern.pattern for pattern in study.patterns} >= {"autocorrelation", "hour_of_day"}
+
+
+def test_un_vps_reconstruido_toma_el_registro_de_estado_y_no_repite_lo_resumido(
+    harness: Harness,
+) -> None:
+    harness.engine(_agenda("primera")).run(rounds=1)
+    assert len(harness.api.registered) == 1
+    rebuilt = harness.engine(_agenda("primera"), state="otro-estado")
+    assert rebuilt.journal.done(harness.api.registered[0])
+    rebuilt.run(rounds=1)
+    assert len(harness.api.registered) == 1
+
+
+def test_una_busqueda_con_un_dataset_fuera_de_su_conjunto_no_corre_y_vuelve_en_la_vuelta_siguiente(
+    harness: Harness,
+) -> None:
+    harness.fetch = _excluded
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=1)
+    # Registrada, pero sin datos ni resumen, y fuera del registro del ciclo.
+    assert len(harness.api.registered) == 1
+    assert harness.api.summaries == {}
+    assert harness.loads == 0
+    assert engine.journal.searches == {}
+    _later(engine, harness.clock)
+    last = harness.statuses()[-1]
+    _check_status(last)
+    assert last["excluded_datasets"] == [
+        {"code": "object_hash_mismatch", "dataset_id": DATASET["dataset_id"]}
+    ]
+    assert [item["code"] for item in last["errors"]] == ["dataset_excluded"]
+    # Con los mismos datos, la vuelta siguiente vuelve a comprobarlos y, ya bien, la corre.
+    harness.fetch = _verified
+    engine.run(rounds=1)
+    assert harness.api.registered == [harness.api.registered[0]] * 2
+    assert len(harness.api.summaries) == 1
+    _later(engine, harness.clock)
+    assert harness.statuses()[-1]["excluded_datasets"] == []
+
+
+def test_un_registro_rechazado_pasa_a_la_entrada_siguiente_y_cuenta_su_codigo(
+    harness: Harness,
+) -> None:
+    agenda = _agenda("rechazada", "segunda")
+    harness.api.rejected_budgets = {40}
+    engine = harness.engine(agenda)
+    engine.run(rounds=1)
+    assert len(harness.api.summaries) == 1
+    (summary,) = harness.api.summaries.values()
+    assert engine.journal.done(summary["search_id"])
+    _later(engine, harness.clock)
+    codes = {item["code"] for status in harness.statuses() for item in status["errors"]}
+    assert "api_rejected" in codes
+
+
+def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=1)
+    (search_id,) = harness.api.summaries
+    summary = harness.api.summaries[search_id]
+    monday = rp.week_start(NOW) + rp.WEEK_MS
+    engine.tick(monday - 1)
+    assert harness.bucket.documents("permanente/", "research-weekly-report") == []
+    # Dos semanas después: los informes de las dos, el segundo sin búsquedas.
+    engine.tick(monday + rp.WEEK_MS + 5)
+    first, second = harness.bucket.documents("permanente/", "research-weekly-report")
+    for report in (first, second):
+        assert rp.report_rule_errors(report) == []
+    assert first["week"] == {"from_utc": ds.iso(monday - rp.WEEK_MS), "to_utc": ds.iso(monday)}
+    (item,) = first["searches"]
+    assert item == {
+        "candidates_evaluated": engine.journal.searches[search_id].candidates_evaluated,
+        "controls": [{"result": "not_computed", "role": "shuffled"}],
+        "data": "ticks",
+        "engine_version": "1.0.0",
+        "finalists": len(summary["finalists"]),
+        "search_id": search_id,
+        "status": "completed",
+        "summary_sha256": hashlib.sha256(canonical_json(summary)).hexdigest(),
+        "symbol": "R_100",
+    }
+    assert first["candidates_evaluated"] == item["candidates_evaluated"]
+    assert first["controls"] == {
+        "approved": 0,
+        "considered": 0,
+        "engine_version": "1.0.0",
+        "failing": False,
+    }
+    assert first["patterns"]
+    assert {pattern["symbol"] for pattern in first["patterns"]} == {"R_100"}
+    assert first["proposals"] == first["not_live_findings"] == first["not_found"] == []
+    assert second["searches"] == second["patterns"] == []
+    assert engine.journal.reported_until_ms == monday + rp.WEEK_MS
+    # No los vuelve a escribir.
+    engine.tick(monday + rp.WEEK_MS + 10)
+    assert len(harness.bucket.documents("permanente/", "research-weekly-report")) == 2
+
+
+def test_un_fallo_del_motor_deja_el_estado_escrito_y_sale(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"))
+
+    def broken(_registration: Any, _verified: Any) -> Any:
+        raise RuntimeError("fallo del motor")
+
+    engine = cy.Engine(engine.agenda, dataclasses.replace(engine.context, view_loader=broken))
+    with pytest.raises(RuntimeError):
+        engine.run()
+    last = harness.statuses()[-1]
+    _check_status(last)
+    assert [item["code"] for item in last["errors"]] == ["internal"]
+
+
+def test_sin_datos_suficientes_espera_una_hora_y_escribe_el_estado_cada_hora(
+    harness: Harness,
+) -> None:
+    harness.api.coverage = _coverage(ds.START + 3 * DAY)
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=2)
+    assert harness.api.registered == []
+    assert sum(harness.clock.sleeps) == cy.POLL_MS / 1000
+    statuses = harness.statuses()
+    assert len(statuses) >= 2
+    times = [instant_ms(status["written_at_utc"]) for status in statuses]
+    assert times[-1] - times[0] >= HOUR
+
+
+def test_un_proceso_muerto_por_memoria_cuenta_como_out_of_memory(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"))
+    engine.tick(NOW)
+    harness.probe.oom_kills = 2
+    engine.tick(NOW + 2 * HOUR)
+    last = harness.statuses()[-1]
+    assert last["errors"] == [
+        {"code": "out_of_memory", "count": 2, "last_at_utc": last["written_at_utc"]}
+    ]
+
+
+def test_un_informe_que_no_cumple_su_contrato_no_se_escribe(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = harness.engine(_agenda("primera"))
+    original = rp.weekly_report
+
+    def broken(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        report = original(*args, **kwargs)
+        report["candidates_evaluated"] += 1
+        return report
+
+    monkeypatch.setattr(cy, "weekly_report", broken)
+    week = engine.journal.reported_until_ms
+    harness.clock.now = week + rp.WEEK_MS + HOUR
+    engine.tick(harness.clock.now_ms())
+    assert harness.bucket.documents("permanente/", "research-weekly-report") == []
+    assert engine.journal.reported_until_ms == week
+    assert [item["code"] for item in harness.statuses()[-1]["errors"]] == ["internal"]
+
+
+class CrashError(Exception):
+    """El proceso se corta: el ciclo no lo atrapa."""
+
+
+def _crash(engine: cy.Engine, at_batch: int) -> None:
+    """Corta el proceso en el lote `at_batch`."""
+    batches = [0]
+    original = engine.batch
+
+    def batch(now_ms: int, progress: Any, checkpoint_ms: Any) -> None:
+        original(now_ms, progress, checkpoint_ms)
+        batches[0] += 1
+        if batches[0] == at_batch:
+            raise CrashError
+
+    engine.batch = batch  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("stopped_days", [1, 9], ids=["un-dia", "nueve-dias"])
+def test_un_reinicio_con_datos_de_otro_dia_sigue_la_busqueda_cortada(
+    harness: Harness, stopped_days: int
+) -> None:
+    harness.clock.step_ms = 10 * 60_000
+    engine = harness.engine(_agenda("primera"))
+    _crash(engine, 12)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    assert engine.journal.searches[first].status == "running"
+    # Vuelve días después, con más datos: su entrada da otra especificación. Con 9 días parado, la
+    # búsqueda pasó su tope y se resume con su punto de control del disco.
+    harness.api.coverage = _coverage(ds.START + (8 + stopped_days) * DAY + 5 * HOUR)
+    harness.clock.now += stopped_days * DAY
+    restarted = harness.engine(_agenda("primera"))
+    restarted.run(rounds=1)
+    # Primero sigue la cortada, desde su punto de control, y después corre la nueva.
+    assert harness.api.registered[:2] == [first, first]
+    assert len(set(harness.api.registered)) == 2
+    assert set(harness.api.summaries) == set(harness.api.registered)
+    expected = "completed" if stopped_days == 1 else "interrupted"
+    assert harness.api.summaries[first]["outcome"] == expected
+    assert all(entry.done for entry in restarted.journal.searches.values())
+
+
+def test_un_corte_antes_de_leer_los_datos_tambien_se_sigue(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"))
+
+    def broken(_registration: Any, _verified: Any) -> Any:
+        raise CrashError
+
+    engine = cy.Engine(engine.agenda, dataclasses.replace(engine.context, view_loader=broken))
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    harness.engine(_agenda("primera")).run(rounds=1)
+    assert first in harness.api.summaries
+
+
+def test_una_busqueda_cortada_con_un_dataset_fuera_se_intenta_una_vez_por_vuelta(
+    harness: Harness,
+) -> None:
+    engine = harness.engine(_agenda("primera"))
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    # Con los mismos datos y un dataset que ahora falla: la sigue una vez, no la vuelve a correr
+    # desde la agenda en la misma vuelta, y queda en curso.
+    harness.fetch = _excluded
+    restarted = harness.engine(_agenda("primera"))
+    restarted.run(rounds=1)
+    assert harness.api.registered == [first, first]
+    assert restarted.journal.searches[first].status == "running"
+    # Una de otra versión del motor no se sigue: la cambia el actualizador, entre búsquedas.
+    restarted.journal.update(first, engine_version="0.9.0")
+    harness.api.searched.clear()
+    restarted.run(rounds=1)
+    assert harness.api.searched == []
+
+
+def test_una_busqueda_en_curso_que_no_avanza_en_8_dias_sale_del_registro(
+    harness: Harness,
+) -> None:
+    harness.fetch = _excluded
+    engine = harness.engine(_agenda("primera"))
+    search_id = "sha256:" + "7" * 64
+    engine.journal.searches[search_id] = engine_entry = jn.SearchEntry(
+        search_id, "1.0.0", "R_100", "ticks", NOW - DAY, NOW - DAY, "running"
+    )
+    # La API no la tiene: el ciclo no la puede seguir, y queda en el registro.
+    engine.run(rounds=1)
+    assert engine.journal.searches[search_id] == engine_entry
+    engine.journal.prune(NOW + 7 * DAY)
+    assert search_id in engine.journal.searches
+    engine.journal.prune(NOW + 7 * DAY + 1)
+    assert search_id not in engine.journal.searches
+
+
+def _journals(bucket: Bucket) -> int:
+    return sum(b'"format":"buoh-research-journal"' in data for data in bucket.objects.values())
+
+
+def test_si_r2_falla_al_buscar_el_registro_lo_vuelve_a_intentar(harness: Harness) -> None:
+    harness.engine(_agenda("primera")).run(rounds=1)
+    harness.bucket.list_failures = 1
+    journals = _journals(harness.bucket)
+    rebuilt = harness.engine(_agenda("primera"), state="otro-estado")
+    assert harness.clock.sleeps == [30.0]
+    assert rebuilt.journal.done(harness.api.registered[0])
+    # Mientras esperaba, escribió su estado, pero no un registro vacío.
+    assert _journals(harness.bucket) == journals
+    assert [item["code"] for item in harness.statuses()[-1]["errors"]] == ["storage_unavailable"]
+
+
+def test_un_4xx_de_r2_al_buscar_el_registro_deja_el_estado_y_sale(harness: Harness) -> None:
+    harness.bucket.list_failures = 1
+    harness.bucket.list_error = StorageRejectedError("ListObjectsV2")
+    with pytest.raises(StorageRejectedError):
+        harness.engine(_agenda("primera"))
+    (status,) = harness.statuses()
+    assert [item["code"] for item in status["errors"]] == ["storage_rejected"]
+    assert _journals(harness.bucket) == 0
