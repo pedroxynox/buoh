@@ -48,6 +48,14 @@ describe('derivLogProfileRow (ADR-0020 §4)', () => {
   it('rechaza un símbolo sin umbrales medidos', () => {
     expect(() => derivLogProfileRow('R_50')).toThrow(/R_50 no tiene umbrales medidos/u);
   });
+
+  it('el oro tiene la suya desde el PR 7 de ADR-0021 §9: su perfil de publicación', () => {
+    const publication = createDerivPublicationProfile({ schemas, symbol: 'frxXAUUSD' });
+    expect(derivLogProfileRow('frxXAUUSD')).toEqual({
+      profile_id: 'deriv_options-publication-v1-frxXAUUSD',
+      quality_profile_sha256: publication.quality_profile_sha256,
+    });
+  });
 });
 
 describe('createDerivLogProfile (ADR-0020 §4)', () => {
@@ -68,6 +76,16 @@ describe('createDerivLogProfile (ADR-0020 §4)', () => {
       identity(createDerivPublicationProfile({ schemas, symbol: 'R_100' })),
     );
     expect(profile.rules.quality_rule_version).toBe('3.0.0');
+  });
+
+  it('un log del oro: con su fila, su perfil de publicación; sin ella, el de medición, como los preparados antes del PR 7', () => {
+    const gold = { ...source, symbol: 'frxXAUUSD' };
+    expect(
+      identity(createDerivLogProfile({ ...gold, row: derivLogProfileRow('frxXAUUSD') })),
+    ).toEqual(identity(createDerivPublicationProfile({ schemas, symbol: 'frxXAUUSD' })));
+    expect(identity(createDerivLogProfile({ ...gold, row: null }))).toEqual(
+      identity(createDerivMeasurementProfile({ schemas, symbol: 'frxXAUUSD' })),
+    );
   });
 
   it.each([
@@ -91,6 +109,8 @@ describe('createDerivLogProfile (ADR-0020 §4)', () => {
       'R_100',
     ],
     ['el perfil de otro símbolo', derivLogProfileRow('R_100'), 'R_50'],
+    ['el perfil de R_100 en un log del oro', derivLogProfileRow('R_100'), 'frxXAUUSD'],
+    ['el perfil del oro en un log de R_100', derivLogProfileRow('frxXAUUSD'), 'R_100'],
   ] as const)(
     '%s falla cerrado: LogProfileUnknownError, un LogIntegrityError',
     (_name, row, symbol) => {

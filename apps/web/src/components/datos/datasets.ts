@@ -43,12 +43,14 @@ const SEQUENCE_NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
- * Cuánto cubre cada dataset de una secuencia y cuándo llega uno nuevo (ADR-0020 §7; ADR-0021 §9,
- * precisión del PR 5d2), o `null` si la web no conoce la secuencia.
+ * Cuánto cubre cada dataset de una secuencia y cuándo llega uno nuevo (ADR-0020 §7; ADR-0021 §2 y
+ * las precisiones de los PR 5d2 y 7 de su §9), o `null` si la web no conoce la secuencia.
  */
 const SEQUENCE_INTERVALS: Readonly<Record<string, string>> = {
   R_100:
     'Cada dataset tiene unas 6 horas de captura, cortadas cerca de las 00:00, 06:00, 12:00 o 18:00 UTC, y uno nuevo suele llegar poco después de esas horas.',
+  frxXAUUSD:
+    'Cada dataset tiene hasta 6 horas de captura, cortadas cerca de las 00:00, 06:00, 12:00 o 18:00 UTC, o antes, a los 16 000 elementos: unas 4 horas con el mercado abierto.',
   lotes_horarios:
     'Cada dataset tiene una semana de horarios y de contratos ofrecidos, cortada el lunes a las 00:00 UTC.',
   lotes_cotizaciones:

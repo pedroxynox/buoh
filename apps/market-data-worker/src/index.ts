@@ -382,7 +382,9 @@ export {
   PUBLICATION_STEP,
   PUBLICATION_STOP_REASONS,
   publicationStep,
+  LIVE_PUBLICATION_MIN_MS,
   PUBLISHED_BATCH_SEQUENCES,
+  PUBLISHED_LIVE_SEQUENCES,
   PUBLISHED_SEQUENCE,
 } from './operations/datasets-steps.js';
 export {

@@ -499,7 +499,10 @@ describe('los textos de cada dataset', () => {
     expect(sequenceInterval('lotes_historia_velas')).toBe(
       'Cada dataset tiene un día de velas de 1 minuto de los siete mercados reales, del año anterior a las velas de cada día, con el horario de ese día.',
     );
-    expect(sequenceInterval('frxXAUUSD')).toBeNull();
+    // El oro llega al techo de 16 000 elementos antes de las 6 horas (ADR-0021 §2).
+    expect(sequenceInterval('frxXAUUSD')).toBe(
+      'Cada dataset tiene hasta 6 horas de captura, cortadas cerca de las 00:00, 06:00, 12:00 o 18:00 UTC, o antes, a los 16 000 elementos: unas 4 horas con el mercado abierto.',
+    );
     expect(sequenceInterval('lotes_nuevos')).toBeNull();
   });
 });

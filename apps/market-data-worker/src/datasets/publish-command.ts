@@ -16,7 +16,11 @@ import {
 import { historyPlan } from '../deriv/history-pages.js';
 import { batchProfileKindOf } from '../deriv/batch-rounds.js';
 import type { LogQualityProfileRow } from '../deriv/log-profile.js';
-import { createDerivPublicationProfileFromSourceSchema, DERIV_SOURCE } from '../deriv/profile.js';
+import {
+  createDerivPublicationProfileFromSourceSchema,
+  DERIV_PUBLICATION_THRESHOLDS,
+  DERIV_SOURCE,
+} from '../deriv/profile.js';
 import type { ExpectedSchemaArchive } from '../deriv/schema-release.js';
 import {
   readStoredBatchSourceSchema,
@@ -45,6 +49,7 @@ import {
 import {
   BATCH_SEQUENCES,
   isLogExpired,
+  liveSequenceOf,
   LOG_RETENTION_MS,
   MAX_LOG_NUMBER,
   productionLogConfigErrors,
@@ -61,11 +66,12 @@ import { publishLiveDataset, type PublishLiveDatasetInput } from './publish-live
 // `datasets:publish` (ADR-0020 §7 y §8, paso 6 de `buoh-operaciones`): publica como mucho un dataset
 // vivo por ejecución, desde los segmentos cerrados de los logs sucesivos, en `buoh_datasets` y bajo
 // el prefijo `datasets/` del bucket de la captura, y escribe una línea JSON. Los logs detenidos los
-// lleva `buoh-operaciones` en sus informes y se los pasa con `--skip`. Con `--sequence`, los de una
-// secuencia por lotes (precisión del PR 5d2 de ADR-0021 §9).
+// lleva `buoh-operaciones` en sus informes y se los pasa con `--skip`. Con `--symbol`, los de un
+// símbolo con umbrales medidos, R_100 sin él, y desde el PR 7 de ADR-0021 §9 también el oro; con
+// `--sequence`, los de una secuencia por lotes (precisión del PR 5d2 de ADR-0021 §9).
 
 export const PUBLISH_USAGE =
-  'Uso: pnpm --filter @buoh/market-data-worker run datasets:publish -- [--skip <n>[,<n>...]] [--symbol R_100 | --sequence <secuencia por lotes>]';
+  'Uso: pnpm --filter @buoh/market-data-worker run datasets:publish -- [--skip <n>[,<n>...]] [--symbol R_100|frxXAUUSD | --sequence <secuencia por lotes>]';
 
 /** Lo que le queda a un log para vencer por debajo de lo cual la publicación va atrasada (§8). */
 export const PUBLICATION_BEHIND_MS = 3 * 24 * 3_600_000;
@@ -334,14 +340,17 @@ function parsePublishArgs(argv: readonly string[]): PublishArgs {
     }
     return { kind: 'batch', ...batch, skip };
   }
-  const symbol = values.symbol ?? 'R_100';
-  if (symbol !== 'R_100') {
-    // Solo R_100 tiene umbrales medidos (ADR-0020 §1).
+  const symbol = values.symbol ?? R_100_SEQUENCE.name;
+  const sequence = liveSequenceOf(symbol);
+  if (sequence === null || !Object.hasOwn(DERIV_PUBLICATION_THRESHOLDS, symbol)) {
+    // Solo publica un símbolo con su secuencia y sus umbrales medidos (ADR-0020 §1).
     throw new PublishUsageError(
-      '--symbol solo admite R_100, el único símbolo con umbrales medidos.',
+      `--symbol admite los símbolos con umbrales medidos: ${Object.keys(
+        DERIV_PUBLICATION_THRESHOLDS,
+      ).join(', ')}.`,
     );
   }
-  return { kind: 'live', sequence: R_100_SEQUENCE, skip, symbol };
+  return { kind: 'live', sequence, skip, symbol };
 }
 
 /** Cómo se planea y se publica un log: el perfil en vivo o lo de los lotes. */
