@@ -6,7 +6,7 @@ current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
 next_delivery: "F2.6b"
-next_requirements: ["F2-RESEARCH-001"]
+next_requirements: ["F2-RESEARCH-001", "F2-SEARCH-001", "F2-AUDIT-001", "F2-GOV-001"]
 plan: "docs/plan/fase-2-laboratorio-y-bot-shadow.md"
 parallel_plans: []
 ---
@@ -56,7 +56,7 @@ Quedan abiertos de las entregas hechas:
 - comprobar que los estadísticos suficientes de Python son, en millonésimas, los de TypeScript (ADR-0025 §14): hoy ningún código de TypeScript los calcula, y la comparación llega con el PR 4 de ADR-0025, cuando la API los recalcule desde las listas (PR 4c de ADR-0023);
 - dos casos del evaluador que los vectores de `strategy-evaluator/v1` no separan, y que solo prueba Python (`research/python/tests/test_rules.py` y `test_evaluator.py`): una ventana de horas de la entrada que rechaza un instante, y una salud degradada con el mercado abierto que cambia de causa durante el cierre y detiene en la gracia de la reapertura. `packages/strategy-sdk/test/evaluator.test.ts` no los cubre (PR 2c de ADR-0023);
 - la velocidad del bucle compilado del evaluador, que recorre cada evento con cada candidata: en local, con ticks sintéticos de uno por segundo, una candidata que opera a menudo tarda unos 22 ms por día, unos 8 s por año, lejos del criterio de ADR-0023 §11, un millón de candidatas sobre un año, con sus dos controles, en menos de 24 horas en el VPS-2. El PR 4c lo midió con la búsqueda entera, en local, con 3 días de entrenamiento sintéticos de R_100: unas 67 000 candidatas por hora con un proceso y unas 88 000 con cuatro, que no escalan porque cada proceso arma los eventos de cada grupo. Desde el PR 4d1, la búsqueda no guarda la serie ni los eventos de un grupo y, con su carpeta de trabajo, deja sus arrays en archivos: en local, con un proceso y velas de 1 minuto, su memoria anónima queda entre unos 322 y 358 MiB con 3 y con 14 días de R_100. Lo que depende de los puntos de la serie, como los indicadores, sigue creciendo con ella, y la temporalidad `tick` no se midió. Leer la serie de la caché hace la búsqueda entre un 15 y un 19 % más lenta, y los archivos ocupan 272 bytes por evento de ticks, grupo y ventana, y 304 con `tick`: de 4 a 4,5 GiB por grupo con un año de R_100 en la de validación. Con muchos grupos no caben en los 75 GB del VPS-2, y los que se borran se vuelven a armar (PR 4a, 4c y 4d1 de ADR-0023; las cifras, en sus descripciones);
-- el paso de los lotes descarga los esquemas de la release en cada ejecución, y si la descarga falla no pide nada: falló en 85 de los 270 informes `batch` del 2026-11-30 a las 20:00 al 2026-12-01 a las 18:30, y las cotizaciones que no se pidieron se perdieron ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Lo capturado: los lotes»);
+- el paso de los lotes descarga los esquemas de la release en cada ejecución, y si la descarga falla no pide nada: así se perdieron cotizaciones el 2026-11-30 y el 2026-12-01 ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Lo capturado: los lotes»);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado

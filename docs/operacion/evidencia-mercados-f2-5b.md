@@ -21,8 +21,8 @@ Desde su primer tick, el 2026-11-25 a las 05:09:43 UTC ([runbook](runbook-ingest
 
 - el viernes 2026-11-27, Deriv cerró el oro a las 19:45 («Closes early»), y el sábado y el domingo no cotizó. Los informes del oro dieron `recovering` y `disconnected` desde las 20:35 de ese viernes hasta el lunes 2026-11-30 a las 00:00, sin condiciones abiertas: un corte sin pedirlo con el mercado cerrado queda pendiente hasta el primer tick. El 2026-11-26, sin horario guardado, porque los lotes empezaron el 2026-11-27, Deriv cortó la conexión del oro a las 16:30:58 (`close_code_1001`) y la suscripción siguiente respondió `MarketIsClosed`, así que dio lo mismo de las 16:31 a las 23:55;
 - en el cierre diario, de 22:00 a 23:00, dio `recovering` o `paused` y `disconnected`;
-- desde el 2026-11-30 a las 14:01, el oro y R_100 están `degraded`, con `event_gap_unresolved`. Las dos recuperaciones de historia del hueco de las 13:49:06 a las 13:59 de ese día volvieron `unavailable`, la de R_100 a las 14:00:55 y la del oro a las 14:01:06, así que faltan unos 10 minutos de cada símbolo. La condición sigue abierta hasta el corte del log, el 2026-12-07 ([runbook](runbook-ingesta-de-datos.md), «Desconexión de WebSocket», paso 8). `data:health` dio a las 10:43 del 2026-12-03, en los dos, `degraded`, `connected` y salida 1;
-- los `paused` con `persistence_unavailable` del 2026-12-01 y el 2026-12-02 son escrituras en R2 que fallaron, los fallos pasajeros que registra la descripción del [PR #189](https://github.com/pedroxynox/buoh/pull/189).
+- desde el 2026-11-30 a las 14:01, el oro y R_100 están `degraded`, con `event_gap_unresolved`. Las dos recuperaciones de historia del hueco de las 13:49:06 a las 13:59 de ese día volvieron `unavailable`, la de R_100 a las 14:00:55 y la del oro a las 14:01:06, así que faltan unos 10 minutos de cada símbolo. La condición sigue abierta hasta el corte del log, el 2026-12-07 (ADR-0021 §9, precisión del PR 6b). `data:health` dio a las 10:43 del 2026-12-03, en los dos, `degraded`, `connected` y salida 1;
+- los `paused` con `persistence_unavailable` del 2026-12-01 y el 2026-12-02 son escrituras en R2 que fallaron. Los del oro de las 05:41 del 2026-12-01 y las 13:17 del 2026-12-02 siguen a incidencias `raw_object_write` con `InternalError` y `ServiceUnavailable`, y los demás caen en los fallos pasajeros del 2026-12-01 a las 23:16 al 2026-12-02 a las 03:47 que registra la descripción del [PR #189](https://github.com/pedroxynox/buoh/pull/189).
 
 ## Lo capturado: los lotes
 
@@ -43,8 +43,8 @@ La descargó y publicó `buoh-historia` del 2026-11-27 a las 22:18 al 2026-11-29
 
 | Secuencia | Datasets | Contenido | Hasta | Incidencias | Verificados en los dos modos |
 |---|---|---|---|---|---|
-| `lotes_historia_r_100` | 1353 | 14 601 623 ticks | 2026-11-01 00:06:06, el segundo antes de su captura | 51 `tick_gap` | 534 |
-| `lotes_historia_frxxauusd` | 2174 | 20 466 002 ticks | 2026-11-25 05:09:42, el segundo antes de su captura | 89 `tick_gap` | 801 |
+| `lotes_historia_r_100` | 1353 | 14 601 623 ticks | 2026-11-01 00:06:06, su último tick antes de la captura, que empieza a las 00:06:08 | 51 `tick_gap` | 534 |
+| `lotes_historia_frxxauusd` | 2174 | 20 466 002 ticks | 2026-11-25 05:09:42, su último tick antes de la captura, que empieza a las 05:09:43 | 89 `tick_gap` | 801 |
 | `lotes_historia_velas` | 362 | 2 805 009 velas de los siete mercados y 2527 horarios | 2026-11-25 | 392 `candle_missing` y 1 `invalid_source_frame` | 133 |
 
 Ninguna verificación de ningún dataset ha fallado. El paso 7 verifica unos 275 datasets de las historias al día, detrás de los de las demás secuencias (ADR-0020 §8, punto 7), así que los 2421 que faltaban a las 10:45 del 2026-12-03 terminan hacia el 2026-12-12 (estimación).
@@ -67,10 +67,10 @@ Ninguna verificación de ningún dataset ha fallado. El paso 7 verifica unos 275
 | R2, clase A | 466 410 en la cuenta desde el 2026-11-30; 312 570 en `buoh-captura` del 2026-12-01 al 2026-12-03 | unos 3,6 millones con los fines de semana del oro cerrados: R2 cobra 3, unos 13,50 USD | unos 3,45 millones, 13,50 USD |
 | R2, clase B | 1,6 millones en la cuenta desde el 2026-11-30; 1,07 millones en `buoh-captura` del 2026-12-01 al 2026-12-03 | de 13,5 a 14,5 millones: R2 cobra de 4 a 5 millones por encima de los 10 gratuitos, de 1,44 a 1,80 USD | unos 12 millones, 0,72 USD |
 | R2, espacio | 5,27 GB | dentro de los 10 GB gratuitos, 0 USD | — |
-| Tráfico de salida de `buoh-ingesta` | 1,16 GB en diciembre; unos 20 MB por hora con el oro abierto y unos 7 MB con el oro cerrado | unos 12 GB | el oro, unos 11 GB más |
+| Tráfico de salida de `buoh-ingesta` | 1,16 GB en diciembre; unos 20 MB por hora con el oro abierto y unos 7 MB, solo R_100, con el oro cerrado | unos 12 GB, unos 7 de ellos del oro | el oro, unos 11 GB más |
 | Render, noviembre | `buoh-ingesta`, 7,00 USD; `buoh-postgres`, 6,54; `buoh-api`, 6,35; `buoh-operaciones`, 1,32; y `buoh-historia`, 0,44, una sola vez. El tráfico de salida de la cuenta, 8 GB facturables, 1,20 USD, también de servicios que no son de buoh | — | `buoh-historia`, menos de 1 USD |
 
-La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de lo estimado en hasta unos 1,10 USD al mes, que el propietario aceptó el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). En parte es la verificación de las historias, que termina hacia el 2026-12-12. Con eso, lo que corre hoy cuesta unos 40 USD al mes (cálculo con lo medido), dentro de los unos 59,60 USD aprobados para la Fase 2, que cuentan también el VPS y el motor `shadow`, que todavía no existen (plan de Fase 2, §11).
+La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de lo estimado en hasta unos 1,10 USD al mes, que el propietario aceptó el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). En parte es la verificación de las historias, que termina hacia el 2026-12-12. Con eso, lo que corre hoy cuesta unos 40 USD al mes (cálculo con lo medido): en Render, 7 de `buoh-ingesta`, 7 de `buoh-api`, 7,50 de `buoh-postgres` con 5 GB, 1,32 de `buoh-operaciones` y unos 2 de tráfico de salida, y en R2, unos 15, dentro de los unos 59,60 USD aprobados para la Fase 2, que cuentan también el VPS y el motor `shadow`, que todavía no existen (plan de Fase 2, §11).
 
 ## Pendiente
 
