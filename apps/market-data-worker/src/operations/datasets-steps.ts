@@ -468,7 +468,8 @@ function classifyPublish(result: ChildResult, sequence: string): PublishResult {
  *
  * El estado va en el informe del paso, en el log activo de R_100, y la ejecución siguiente lo lee del
  * más reciente de cualquier log que lo lleva: el informe de un fallo de antes de leerlo no lo lleva,
- * y no lo cambia. El paso falla si una orden falló o hay algún log detenido. El informe se guarda si
+ * y no lo cambia. El paso falla si una orden falló, si no pudo listar los logs de una secuencia
+ * cuando le tocaba o si hay algún log detenido. El informe se guarda si
  * publicó, si el paso falló o si el estado cambió; lo del oro va en su `live`, y lo de los lotes, en
  * su `batch`.
  */

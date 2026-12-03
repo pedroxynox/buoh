@@ -6917,4 +6917,30 @@ describe('el paso 6 con el oro (precisión del PR 7 de ADR-0021 §9)', () => {
       }
     }
   });
+
+  it('sin detenciones, una lista de los logs del oro que falla hace fallar el paso cuando le toca al oro, y no lanza los lotes', async () => {
+    const db = database([
+      {
+        lastWriteUtc: '2026-03-02T09:55:00.000Z',
+        location: logLocation(1, BATCH_QUOTES_SEQUENCE),
+        readable: true,
+      },
+    ]);
+    const list = db.database.listLogs.bind(db.database);
+    db.database.listLogs = (sequence) =>
+      sequence === GOLD_SEQUENCE ? Promise.reject(coded('57P01')) : list(sequence);
+    const children = datasetsChildren({});
+    const { lines } = await run(db, children, { config: DATASETS_CONFIG, nextId: growing });
+    expect(
+      children.runs.filter((item) => item.child === 'publish').map((item) => item.args),
+    ).toEqual([['--symbol', 'R_100']]);
+    expect(stepLine(lines, 'publication')).toMatchObject({
+      report: {
+        live: [{ result: { reason: '57P01', status: 'failed' }, sequence: 'frxXAUUSD' }],
+        reason: '57P01',
+        state: { attempts: null, stopped: [] },
+      },
+      status: 'failed',
+    });
+  });
 });
