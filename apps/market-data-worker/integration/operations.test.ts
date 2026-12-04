@@ -1212,7 +1212,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(await asApi(text), text).toBe('42501');
     }
     // En cada tabla de la API, también las de las cuentas (migración 0002) y las del motor de
-    // investigación (0005 y 0006) y las del registro de estrategias (0007), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
+    // investigación (0005, 0006 y 0008) y las del registro de estrategias (0007), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
     // modifica, borra ni cambia la tabla; y buoh_lectura, con buoh_salud y buoh_agente, no la lee.
     const { rows: tables } = await ready(admin).query<{ name: string; first_column: string }>(
       `SELECT c.relname AS name, a.attname AS first_column
@@ -1222,7 +1222,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
         WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.relname`,
       [API_ROLE],
     );
-    expect(tables).toHaveLength(19);
+    expect(tables).toHaveLength(20);
     for (const { name, first_column: column } of tables) {
       const table = `buoh_api.${name}`;
       expect(await asApi(`SELECT count(*) FROM ${table}`), table).toBeNull();
