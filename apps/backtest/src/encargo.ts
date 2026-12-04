@@ -1,0 +1,460 @@
+/**
+ * El encargo de la vista en el VPS (ADR-0024 §9, «Encargos», «Fallos» y «Las series del motor»;
+ * precisión del PR 5a de ADR-0023 §14; contratos de dominio, «El encargo de la vista»), que corre
+ * `buoh-backtest` cuando el motor deja un encargo en su carpeta. Lee de la carpeta de los encargos y
+ * de la caché del motor, y solo escribe en la de los resultados: no tiene red ni credenciales.
+ *
+ * - `runViewJobs` toma los encargos de `encargos/` de uno en uno, por su nombre, y mueve cada uno a
+ *   `en-curso/` antes de empezar, así que uno terminado nunca vuelve a arrancar la unidad. Escribe en
+ *   `resultados/` las partes de la vista (`<SHA-256 del gzip>.ndjson.gz`), el estado con el que sigue
+ *   el log después de cada dataset (`<SHA-256>.estado.json`, su JCS) y, al final, el resultado
+ *   (`<SHA-256 del encargo>.json`), cada archivo con otro nombre antes de ponerlo en el suyo. Borra
+ *   de `encargos/` lo que no es un encargo, para que la unidad `.path` no arranque sin fin. Antes
+ *   da `interrupted` a lo que quedó en `en-curso/` de una unidad que se cortó sin `ExecStopPost=`.
+ * - `finishViewJobs` corre al terminar la unidad (`ExecStopPost=`): a cada encargo de `en-curso/` sin
+ *   resultado le deja uno fallido con el código que corresponde a lo que dice systemd.
+ */
+import { lstat, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import {
+  canonicalJson,
+  RESEARCH_VIEW_JOB_DOCUMENT_MAX_BYTES,
+  RESEARCH_VIEW_JOB_ERRORS,
+  RESEARCH_VIEW_JOB_SCHEMA_VERSION,
+  RESEARCH_VIEW_STATE_MAX_BYTES,
+  researchViewJobSchema,
+  sha256Hex,
+  type JsonValue,
+  type ResearchViewJob,
+  type ResearchViewJobError,
+  type ResearchViewJobResult,
+} from '@buoh/contracts';
+
+import { BacktestError } from './errors.js';
+import type { ObjectReader } from './parts.js';
+import { BACKTEST_SEQUENCES, type SeriesDataset } from './series.js';
+import {
+  logStartInstant,
+  writeDatasetView,
+  writeLogEndView,
+  type SavedLogView,
+  type ViewPart,
+} from './view.js';
+
+/** Las carpetas de los encargos, dentro de la que comparten el motor y `buoh-backtest`. */
+export const VIEW_JOB_FOLDERS = {
+  jobs: 'encargos',
+  running: 'en-curso',
+  results: 'resultados',
+} as const;
+
+/** Dónde guarda el motor los objetos verificados y los estados de la vista, en su caché. */
+export const CACHE_OBJECTS = 'objetos';
+export const CACHE_STATES = join('vista-1', 'estados');
+
+const JOB_NAME = /^([0-9a-f]{64})\.json$/u;
+const SHA256 = /^[0-9a-f]{64}$/u;
+const KEY = /^[A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*$/u;
+const KEY_MAX_BYTES = 512;
+const ERRORS: ReadonlySet<string> = new Set(RESEARCH_VIEW_JOB_ERRORS);
+
+/** Un objeto que no está o pasa de su tope, con el `reason` que espera la lectura por partes. */
+class CacheReadError extends Error {
+  constructor(readonly reason: 'not_found' | 'too_large') {
+    super(reason);
+    this.name = 'CacheReadError';
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+/** Los bytes de un archivo normal, hasta `maxBytes`. */
+async function readCapped(path: string, maxBytes: number): Promise<Uint8Array> {
+  let size: number;
+  try {
+    const info = await lstat(path);
+    if (!info.isFile()) {
+      throw new CacheReadError('not_found');
+    }
+    size = info.size;
+  } catch (error) {
+    if (isMissing(error)) {
+      throw new CacheReadError('not_found');
+    }
+    throw error;
+  }
+  if (size > maxBytes) {
+    throw new CacheReadError('too_large');
+  }
+  const bytes = await readFile(path);
+  if (bytes.byteLength > maxBytes) {
+    throw new CacheReadError('too_large');
+  }
+  return bytes;
+}
+
+/**
+ * Los objetos verificados de la caché del motor, en `<raíz>/objetos/<clave de R2>`, tal como están
+ * en R2 (`ObjectCache` de `research/python`). Una clave que no es la de un objeto, sin segmentos
+ * vacíos, `.` ni `..`, no está.
+ */
+export class CacheReader implements ObjectReader {
+  constructor(private readonly root: string) {}
+
+  async get(key: string, maxBytes: number): Promise<Uint8Array> {
+    if (
+      Buffer.byteLength(key) > KEY_MAX_BYTES ||
+      !KEY.test(key) ||
+      key.split('/').some((segment) => segment === '.' || segment === '..')
+    ) {
+      throw new CacheReadError('not_found');
+    }
+    return readCapped(join(this.root, CACHE_OBJECTS, ...key.split('/')), maxBytes);
+  }
+}
+
+/** Escribe `bytes` con otro nombre y después lo pone en el suyo, así nadie lo ve a medias. */
+async function writeAtomic(folder: string, name: string, bytes: Uint8Array): Promise<void> {
+  const partial = join(folder, `${name}.${String(process.pid)}.parcial`);
+  try {
+    await writeFile(partial, bytes);
+    await rename(partial, join(folder, name));
+  } finally {
+    await rm(partial, { force: true });
+  }
+}
+
+function failed(jobSha256: string, code: ResearchViewJobError): ResearchViewJobResult {
+  return {
+    datasets: [],
+    end_parts: null,
+    error_code: code,
+    job_sha256: jobSha256,
+    schema_version: RESEARCH_VIEW_JOB_SCHEMA_VERSION,
+    status: 'failed',
+  };
+}
+
+class JobInvalidError extends Error {
+  constructor() {
+    super('El encargo no es válido.');
+    this.name = 'JobInvalidError';
+  }
+}
+
+/** El encargo de esos bytes: su SHA-256 es su nombre, es su JCS y cumple su contrato. */
+function parseJob(bytes: Uint8Array, sha256: string): ResearchViewJob {
+  if (sha256Hex(bytes) !== sha256) {
+    throw new JobInvalidError();
+  }
+  let value: unknown;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    value = JSON.parse(text);
+  } catch {
+    throw new JobInvalidError();
+  }
+  const parsed = researchViewJobSchema.safeParse(value);
+  if (!parsed.success || canonicalJson(value as JsonValue) !== text) {
+    throw new JobInvalidError();
+  }
+  return parsed.data;
+}
+
+type JobDataset = ResearchViewJob['datasets'][number];
+
+/** Un dataset del encargo como lo lee la vista: el motor solo usa datasets verificados. */
+function seriesDataset(dataset: JobDataset): SeriesDataset {
+  return {
+    dataset_id: dataset.dataset_id,
+    first_segment: dataset.first_segment,
+    last_segment: dataset.last_segment,
+    log_number: dataset.log_number,
+    manifest: {
+      manifest_document_sha256: dataset.manifest_document_sha256,
+      manifest_key: dataset.manifest_key,
+      manifest_object_bytes_sha256: dataset.manifest_object_bytes_sha256,
+    },
+    sequence: dataset.sequence,
+    verified: true,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * El estado guardado de la caché con el que sigue el log después de `dataset`: su SHA-256 es su
+ * nombre, es su JCS y es el de ese dataset. De lo que lleva dentro la vista, `DataView` solo
+ * comprueba su versión: el estado lo escribió `apps/backtest`, y su SHA-256 lo ata a ese archivo.
+ */
+async function readSaved(
+  cache: string,
+  sha256: string,
+  dataset: JobDataset,
+): Promise<SavedLogView> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await readCapped(
+      join(cache, CACHE_STATES, `${sha256}.json`),
+      RESEARCH_VIEW_STATE_MAX_BYTES,
+    );
+  } catch (error) {
+    if (error instanceof CacheReadError) {
+      throw new JobInvalidError();
+    }
+    throw error;
+  }
+  if (sha256Hex(bytes) !== sha256) {
+    throw new JobInvalidError();
+  }
+  let value: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    value = JSON.parse(text);
+    if (canonicalJson(value as JsonValue) !== text) {
+      throw new JobInvalidError();
+    }
+  } catch {
+    throw new JobInvalidError();
+  }
+  const hash = (field: unknown) => typeof field === 'string' && SHA256.test(field);
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 7 ||
+    value['sequence'] !== dataset.sequence ||
+    value['log_number'] !== dataset.log_number ||
+    value['last_dataset_id'] !== dataset.dataset_id ||
+    value['next_segment'] !== dataset.last_segment + 1 ||
+    !hash(value['quality_profile_sha256']) ||
+    !hash(value['source_schema_sha256']) ||
+    !isRecord(value['view'])
+  ) {
+    throw new JobInvalidError();
+  }
+  return value as unknown as SavedLogView;
+}
+
+type PartRef = Omit<ViewPart, 'bytes'>;
+
+/** Escribe cada parte en `resultados/` por el SHA-256 de su gzip y da su referencia. */
+function partSink(results: string, parts: PartRef[]) {
+  return async (part: ViewPart): Promise<void> => {
+    await writeAtomic(results, `${part.object_sha256}.ndjson.gz`, part.bytes);
+    parts.push({
+      logical_bytes: part.logical_bytes,
+      logical_sha256: part.logical_sha256,
+      object_bytes: part.object_bytes,
+      object_sha256: part.object_sha256,
+      part_index: part.part_index,
+      row_count: part.row_count,
+    });
+  };
+}
+
+/** Corre un encargo ya validado y da su resultado. Un fallo de la vista sale tal cual. */
+async function runJob(
+  job: ResearchViewJob,
+  jobSha256: string,
+  cache: string,
+  results: string,
+): Promise<ResearchViewJobResult> {
+  const reader = new CacheReader(cache);
+  let saved =
+    job.resume === null
+      ? null
+      : await readSaved(cache, job.resume.saved_sha256, job.resume.dataset);
+  let last = job.resume?.dataset ?? null;
+  const datasets: ResearchViewJobResult['datasets'] = [];
+  for (const dataset of job.datasets) {
+    const parts: PartRef[] = [];
+    const output = await writeDatasetView({
+      dataset: seriesDataset(dataset),
+      reader,
+      saved,
+      write: partSink(results, parts),
+    });
+    const state = Buffer.from(canonicalJson(output.saved as unknown as JsonValue), 'utf8');
+    if (state.byteLength > RESEARCH_VIEW_STATE_MAX_BYTES) {
+      throw new BacktestError('part_too_large', 'El estado de la vista pasa de 16 MiB.');
+    }
+    const stateSha256 = sha256Hex(state);
+    await writeAtomic(results, `${stateSha256}.estado.json`, state);
+    datasets.push({
+      dataset_id: dataset.dataset_id,
+      parts,
+      saved_bytes: state.byteLength,
+      saved_sha256: stateSha256,
+    });
+    saved = output.saved;
+    last = dataset;
+  }
+  let endParts: PartRef[] | null = null;
+  if (job.next_log_first !== null) {
+    if (saved === null || last === null) {
+      throw new JobInvalidError();
+    }
+    endParts = [];
+    await writeLogEndView({
+      dataset: seriesDataset(last),
+      instant_utc: await logStartInstant(reader, seriesDataset(job.next_log_first)),
+      reader,
+      saved,
+      write: partSink(results, endParts),
+    });
+  }
+  return {
+    datasets,
+    end_parts: endParts,
+    error_code: null,
+    job_sha256: jobSha256,
+    schema_version: RESEARCH_VIEW_JOB_SCHEMA_VERSION,
+    status: 'completed',
+  };
+}
+
+/** El resultado de los bytes de un encargo: el de correrlo, o su fallo con su código. */
+async function resultOf(
+  bytes: Uint8Array | null,
+  jobSha256: string,
+  options: ViewJobOptions,
+  results: string,
+): Promise<ResearchViewJobResult> {
+  try {
+    if (bytes === null) {
+      throw new JobInvalidError();
+    }
+    const job = parseJob(bytes, jobSha256);
+    if (job.version !== options.version) {
+      return failed(jobSha256, 'version_unsupported');
+    }
+    const sequence = (job.resume?.dataset ?? job.datasets[0] ?? job.next_log_first)?.sequence;
+    if (sequence === undefined || BACKTEST_SEQUENCES[sequence]?.data !== 'live_ticks') {
+      throw new JobInvalidError();
+    }
+    return await runJob(job, jobSha256, options.cache, results);
+  } catch (error) {
+    if (error instanceof JobInvalidError) {
+      return failed(jobSha256, 'job_invalid');
+    }
+    if (error instanceof BacktestError && ERRORS.has(error.code)) {
+      return failed(jobSha256, error.code as ResearchViewJobError);
+    }
+    return failed(jobSha256, 'internal');
+  }
+}
+
+async function writeResult(results: string, result: ResearchViewJobResult): Promise<void> {
+  const bytes = Buffer.from(canonicalJson(result as unknown as JsonValue), 'utf8');
+  await writeAtomic(results, `${result.job_sha256}.json`, bytes);
+}
+
+export interface ViewJobOptions {
+  /** La carpeta que comparten el motor y `buoh-backtest`, con `encargos/`, `en-curso/` y `resultados/`. */
+  readonly folder: string;
+  /** La raíz de la caché del motor, de solo lectura. */
+  readonly cache: string;
+  /** La versión del motor que corre: el commit de `main` de esa versión instalada (ADR-0023 §9). */
+  readonly version: string;
+}
+
+/**
+ * Corre los encargos de `encargos/` hasta que no queda ninguno, y da cuántos trató: los que corrió y
+ * los que encontró en curso al empezar, a los que dio `interrupted`.
+ */
+export async function runViewJobs(options: ViewJobOptions): Promise<number> {
+  const jobs = join(options.folder, VIEW_JOB_FOLDERS.jobs);
+  const running = join(options.folder, VIEW_JOB_FOLDERS.running);
+  const results = join(options.folder, VIEW_JOB_FOLDERS.results);
+  // La unidad corre de una en una, así que lo que está en curso al empezar quedó de una que se
+  // cortó sin `ExecStopPost=`, como con un corte de luz: es una interrupción.
+  let count = await failRunning(options.folder, 'interrupted');
+  for (;;) {
+    const names = (await readdir(jobs)).sort();
+    for (const name of names.filter((item) => !JOB_NAME.test(item))) {
+      await rm(join(jobs, name), { force: true, recursive: true });
+    }
+    const name = names.find((item) => JOB_NAME.test(item));
+    if (name === undefined) {
+      return count;
+    }
+    try {
+      await rename(join(jobs, name), join(running, name));
+    } catch (error) {
+      // El motor lo quitó entre medias.
+      if (isMissing(error)) {
+        continue;
+      }
+      throw error;
+    }
+    const jobSha256 = name.slice(0, 64);
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await readCapped(join(running, name), RESEARCH_VIEW_JOB_DOCUMENT_MAX_BYTES);
+    } catch (error) {
+      if (!(error instanceof CacheReadError)) {
+        throw error;
+      }
+      bytes = null;
+    }
+    await writeResult(results, await resultOf(bytes, jobSha256, options, results));
+    await rm(join(running, name), { force: true });
+    count += 1;
+  }
+}
+
+/**
+ * El código de un encargo que se quedó sin resultado, por el `SERVICE_RESULT` que systemd da a
+ * `ExecStopPost=`: pasar de `MemoryMax`, el plazo, un fallo de Node y, con cualquier otro, como una
+ * señal o una parada para reiniciar, una interrupción (ADR-0024 §9, «Fallos»).
+ */
+export function serviceResultCode(serviceResult: string | undefined): ResearchViewJobError {
+  switch (serviceResult ?? '') {
+    case 'oom-kill':
+      return 'out_of_memory';
+    case 'timeout':
+      return 'timeout';
+    case 'exit-code':
+    case 'core-dump':
+      return 'internal';
+    default:
+      return 'interrupted';
+  }
+}
+
+/** Deja un resultado fallido a cada encargo de `en-curso/` que no tiene el suyo, y da cuántos. */
+export async function finishViewJobs(
+  folder: string,
+  serviceResult: string | undefined,
+): Promise<number> {
+  return failRunning(folder, serviceResultCode(serviceResult));
+}
+
+async function failRunning(folder: string, code: ResearchViewJobError): Promise<number> {
+  const running = join(folder, VIEW_JOB_FOLDERS.running);
+  const results = join(folder, VIEW_JOB_FOLDERS.results);
+  let count = 0;
+  for (const name of (await readdir(running)).sort()) {
+    const match = JOB_NAME.exec(name);
+    if (match?.[1] === undefined) {
+      await rm(join(running, name), { force: true, recursive: true });
+      continue;
+    }
+    try {
+      await lstat(join(results, name));
+    } catch (error) {
+      if (!isMissing(error)) {
+        throw error;
+      }
+      await writeResult(results, failed(match[1], code));
+      count += 1;
+    }
+    await rm(join(running, name), { force: true });
+  }
+  return count;
+}

@@ -8,7 +8,8 @@ su NDJSON (precisión del PR 4b de ADR-0024 §12). El final de cada log, los tic
 retenía con el instante del primer evento del log siguiente, va en sus propias partes. Aquí se
 comprueba cada parte y sus eventos pasan a entradas del anfitrión (`buoh_research.host`), como
 `viewInput` en `apps/backtest/src/inputs.ts`. Cómo quedan en la caché del motor está en
-`buoh_research.cache` (PR 4d1 de ADR-0023 §14); qué encargo las pide llega con el PR 5 de ADR-0023.
+`buoh_research.cache` (PR 4d1 de ADR-0023 §14), y el encargo que las pide, en
+`buoh_research.view_jobs` (PR 5a).
 
 Python no vuelve a derivar la vista ni reimplementa sus reglas de calidad (ADR-0023 §3).
 """

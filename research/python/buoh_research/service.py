@@ -26,7 +26,7 @@ El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las prueba
 real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
 `buoh_research.cycle` (PR 4d3b), que sigue la búsqueda con un `SearchObserver`. La lectura de las
 series de cada búsqueda desde la caché, que necesita la vista que escribe `apps/backtest`, es del
-PR 5: aquí llega como `load_series`.
+PR 5b: aquí llega como `load_series`.
 """
 
 import datetime

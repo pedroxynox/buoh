@@ -15,6 +15,10 @@
       "types": "./dist/ejecutar.d.ts",
       "import": "./dist/ejecutar.js"
     },
+    "./encargo": {
+      "types": "./dist/encargo.d.ts",
+      "import": "./dist/encargo.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

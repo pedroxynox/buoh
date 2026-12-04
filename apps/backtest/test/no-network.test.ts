@@ -17,6 +17,9 @@ const PACKAGE_ROOT = resolve(import.meta.dirname, '..');
 const ENTRIES = [
   { name: '@buoh/backtest', path: resolve(PACKAGE_ROOT, 'dist/index.js') },
   { name: '@buoh/backtest/ejecutar', path: resolve(PACKAGE_ROOT, 'dist/ejecutar.js') },
+  // Lo que corre `buoh-backtest` en el VPS: `dist/encargo-cli.js` solo importa esta ruta
+  // (precisión del PR 5a de ADR-0023 §14).
+  { name: '@buoh/backtest/encargo', path: resolve(PACKAGE_ROOT, 'dist/encargo.js') },
 ];
 
 const PROBE = `

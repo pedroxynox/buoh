@@ -40,6 +40,10 @@ import {
   researchSearchSummaryStructuralSchema,
   researchWeeklyReportStructuralSchema,
 } from '../src/research.js';
+import {
+  researchViewJobResultStructuralSchema,
+  researchViewJobStructuralSchema,
+} from '../src/research-view.js';
 import { sourceCatalogSnapshotStructuralSchema } from '../src/source-catalog.js';
 import { ingestionCursorSchema, sourceEventStructuralSchema } from '../src/source-events.js';
 import { strategyDefinitionStructuralSchema } from '../src/strategy-definition.js';
@@ -80,6 +84,8 @@ const schemas = [
   ['research-search-summary-registration.schema.json', researchSearchSummaryRegistrationSchema],
   ['research-search-summary.schema.json', researchSearchSummaryStructuralSchema],
   ['research-search.schema.json', researchSearchStructuralSchema],
+  ['research-view-job-result.schema.json', researchViewJobResultStructuralSchema],
+  ['research-view-job.schema.json', researchViewJobStructuralSchema],
   ['research-weekly-report.schema.json', researchWeeklyReportStructuralSchema],
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],

@@ -1,0 +1,107 @@
+{
+  "job": {
+    "schema_version": "1.0.0",
+    "version": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "resume": {
+      "saved_sha256": "f81f83f9c78ac7b124c037ca5e607b42bb0f6033fe343d00b656b66f4709108f",
+      "dataset": {
+        "dataset_id": "sha256:8b39793d95ce9e9571a79b45048e3731c480de5d80ed4536c2ff461ef0df7dc1",
+        "sequence": "R_100",
+        "log_number": 3,
+        "first_segment": 0,
+        "last_segment": 3,
+        "manifest_key": "datasets/manifests/1/ca0df2c95aa144c1d0ff2ff3c8f967fdc1de9ef0c4120b3726416701b519d619.json",
+        "manifest_document_sha256": "bb0e4f49443794d901e8969ff11bd112e34208a0dcdf0e1eedb480cc9b3c7293",
+        "manifest_object_bytes_sha256": "bb0e4f49443794d901e8969ff11bd112e34208a0dcdf0e1eedb480cc9b3c7293"
+      }
+    },
+    "datasets": [
+      {
+        "dataset_id": "sha256:85de3f8788ede6c8cf8f62cf09a8b6e7f4133d09385bd75e2fc035f4e9c61ca2",
+        "sequence": "R_100",
+        "log_number": 3,
+        "first_segment": 4,
+        "last_segment": 5,
+        "manifest_key": "datasets/manifests/2/29c1b289e7522195b362e44f54e05470b69ad20540ab60a18a05e5bf6951f13d.json",
+        "manifest_document_sha256": "664b4034b8fc71c0322dbf8d32631aed9255598e90b3fc32e74760ff1346b83f",
+        "manifest_object_bytes_sha256": "664b4034b8fc71c0322dbf8d32631aed9255598e90b3fc32e74760ff1346b83f"
+      },
+      {
+        "dataset_id": "sha256:bd6662596366308a3acf07e5d6b07def03870d8626489fc5fd89642fe63c68ab",
+        "sequence": "R_100",
+        "log_number": 3,
+        "first_segment": 6,
+        "last_segment": 6,
+        "manifest_key": "datasets/manifests/3/153812ae5fea0b73a011bf28bd7cea93644437c3fe3260b7b2d7e1e2f9f46bde.json",
+        "manifest_document_sha256": "f0d4c476cf15853d3e6e93439e5e036be70f6d6643311cc937bad1b6f26f8b71",
+        "manifest_object_bytes_sha256": "f0d4c476cf15853d3e6e93439e5e036be70f6d6643311cc937bad1b6f26f8b71"
+      }
+    ],
+    "next_log_first": {
+      "dataset_id": "sha256:26c88a664061c40b02d6379aa08aef5ee95cdb16cf0475cd150196321374d212",
+      "sequence": "R_100",
+      "log_number": 4,
+      "first_segment": 0,
+      "last_segment": 1,
+      "manifest_key": "datasets/manifests/4/2396a1256ac4b1c6849c931ddb8018bdd984bb2383be21bb819a33b95d8d603f.json",
+      "manifest_document_sha256": "b08f1d661bff63697bdea88f56449b0db0ef3a733edc09860cb7f2a59816989f",
+      "manifest_object_bytes_sha256": "b08f1d661bff63697bdea88f56449b0db0ef3a733edc09860cb7f2a59816989f"
+    }
+  },
+  "job_sha256": "25d636dff48eda21b37ce518ba49de61422db75a50ff450a126e54877f9da36a",
+  "result": {
+    "schema_version": "1.0.0",
+    "job_sha256": "25d636dff48eda21b37ce518ba49de61422db75a50ff450a126e54877f9da36a",
+    "status": "completed",
+    "error_code": null,
+    "datasets": [
+      {
+        "dataset_id": "sha256:85de3f8788ede6c8cf8f62cf09a8b6e7f4133d09385bd75e2fc035f4e9c61ca2",
+        "parts": [
+          {
+            "part_index": 0,
+            "row_count": 50000,
+            "object_sha256": "f9aaa9b5770d1bb24d3a7fde1a9a1242adc9d84ccb11b40a16069533d36a0e62",
+            "object_bytes": 1000,
+            "logical_sha256": "c35007be84b4595a0fe46ef0cdccd457aa0b67c01d6fc0bcd63c4263accbc759",
+            "logical_bytes": 5000
+          },
+          {
+            "part_index": 1,
+            "row_count": 17,
+            "object_sha256": "9d792e77439b7ac266a8611c2d0e1f0b0ce1f892f6c4a467035f954976e99075",
+            "object_bytes": 1001,
+            "logical_sha256": "8ce4cae01ce866830b52bfb943719720eb4d092b69a9dc2df4cf672f27d725b2",
+            "logical_bytes": 5001
+          }
+        ],
+        "saved_sha256": "44c07452c57e41e03edd8c7debd377a4e8880da4e55e855d5f88801fd7d4af41",
+        "saved_bytes": 4096
+      },
+      {
+        "dataset_id": "sha256:bd6662596366308a3acf07e5d6b07def03870d8626489fc5fd89642fe63c68ab",
+        "parts": [],
+        "saved_sha256": "da8370fb15ac01bb67ac9d1b1d7ef958e567b82b37eaf76d4436a7fdb0c9db7f",
+        "saved_bytes": 4100
+      }
+    ],
+    "end_parts": [
+      {
+        "part_index": 0,
+        "row_count": 3,
+        "object_sha256": "5bd7c6ca580caa2493badd64274d0266f843ab16dbf15f9e910ccfda21346f90",
+        "object_bytes": 1000,
+        "logical_sha256": "c273217113c8f649daf4907aab6a8460b11c0395e1d6013bd474ce096c57ae2a",
+        "logical_bytes": 5000
+      }
+    ]
+  },
+  "failed": {
+    "schema_version": "1.0.0",
+    "job_sha256": "25d636dff48eda21b37ce518ba49de61422db75a50ff450a126e54877f9da36a",
+    "status": "failed",
+    "error_code": "out_of_memory",
+    "datasets": [],
+    "end_parts": null
+  }
+}

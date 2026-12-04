@@ -10,7 +10,7 @@ estado anterior, por su código. Un proceso que el kernel mató por memoria (`oo
 
 Nunca lleva un mensaje, una variable del entorno, una línea de comandos, una dirección ni una
 credencial: solo códigos de listas cerradas, números, fechas UTC y hashes (ADR-0023 §5). La última
-actualización (`last_update`) la escribe el actualizador del VPS, que llega con el PR 5: hasta
+actualización (`last_update`) la escribe el actualizador del VPS, que llega con el PR 5c: hasta
 entonces va `null`.
 
 El motor no usa hilos, porque crea sus procesos con `fork` (`buoh_research.search`): el estado se

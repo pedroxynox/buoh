@@ -39,8 +39,8 @@ vuelve a intentar en la vuelta siguiente. Así:
 
 Un fallo que no es de esos, como un error del propio motor, cuenta como `internal`, deja el estado
 escrito y sale: systemd reinicia `buoh-motor` (ADR-0023 §8), y la búsqueda sigue desde su punto de
-control. Las series de cada búsqueda desde la caché llegan con la vista que escribe `apps/backtest`
-en el VPS (PR 5): aquí llegan como `view_loader`.
+control. Las series de cada búsqueda desde la caché, con la vista que escribe `apps/backtest` en el
+VPS (`buoh_research.view_jobs`, PR 5a), llegan con el PR 5b: aquí llegan como `view_loader`.
 """
 
 import functools
