@@ -40,6 +40,11 @@ import {
   deriveResearchSearchId,
   RESEARCH_SEARCH_REJECTIONS,
   RESEARCH_SUMMARY_REJECTIONS,
+  RESEARCH_BACKTEST_PARITIES,
+  RESEARCH_BACKTEST_REJECTIONS,
+  RESEARCH_BACKTEST_VARIANTS,
+  researchBacktestRegistrationSchema,
+  researchBacktestSchema,
   researchDatasetsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
@@ -106,6 +111,7 @@ describe('ApiError', () => {
       'search_rejected',
       'limit_reached',
       'summary_rejected',
+      'backtest_rejected',
     ]);
     expect(apiErrorCodeSchema.options).toEqual(API_ERROR_CODES);
     for (const code of ['forbidden', 'logged_out', 'INTERNAL', 'invalid-credentials', '']) {
@@ -1302,6 +1308,86 @@ describe('los mensajes del motor de investigación', () => {
       { code: 'search_rejected', request_id: REQUEST_ID, reason: 'list_missing' },
     ]) {
       expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('backtest_rejected lleva siempre uno de sus motivos (PR 5a de ADR-0024)', () => {
+    expect(RESEARCH_BACKTEST_REJECTIONS).toEqual([
+      'already_registered',
+      'execution_mismatch',
+      'not_a_finalist',
+      'parity_invalid',
+      'part_missing',
+      'result_invalid',
+      'result_mismatch',
+      'result_missing',
+      'search_not_summarized',
+      'series_mismatch',
+      'spec_invalid',
+      'spec_missing',
+      'window_mismatch',
+    ]);
+    for (const reason of RESEARCH_BACKTEST_REJECTIONS) {
+      expect(
+        accepts(apiErrorSchema, {
+          error: { code: 'backtest_rejected', request_id: REQUEST_ID, reason },
+        }),
+      ).toBe(true);
+    }
+    for (const error of [
+      { code: 'backtest_rejected', request_id: REQUEST_ID },
+      { code: 'backtest_rejected', request_id: REQUEST_ID, reason: 'list_missing' },
+      { code: 'summary_rejected', request_id: REQUEST_ID, reason: 'spec_missing' },
+    ]) {
+      expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('el registro de una repetición nombra sus objetos por su hash y devuelve su ventana, su variante y su paridad (PR 5a de ADR-0024)', () => {
+    expect(RESEARCH_BACKTEST_VARIANTS).toEqual([
+      'cost_scale_1.5',
+      'cost_scale_2',
+      'latency_0',
+      'latency_2000',
+    ]);
+    expect(RESEARCH_BACKTEST_PARITIES).toEqual(['match', 'mismatch', 'not_compared']);
+    const body = {
+      search_id: deriveResearchSearchId(spec),
+      backtest_id: `sha256:${'d'.repeat(64)}`,
+      result_sha256: 'e'.repeat(64),
+      parity: 'match',
+    };
+    expect(researchBacktestSchema.parse(body)).toEqual(body);
+    for (const value of [
+      { ...body, backtest_id: 'd'.repeat(64) },
+      { ...body, result_sha256: `sha256:${'e'.repeat(64)}` },
+      { ...body, parity: 'equal' },
+      { ...body, spec: {} },
+      { search_id: body.search_id, backtest_id: body.backtest_id, parity: 'match' },
+    ]) {
+      expect(accepts(researchBacktestSchema, value), JSON.stringify(value)).toBe(false);
+    }
+    const registration = {
+      search_id: body.search_id,
+      backtest_id: body.backtest_id,
+      result_sha256: body.result_sha256,
+      window: 'validation',
+      variant: 'cost_scale_1.5',
+      status: 'completed',
+      parity: 'not_compared',
+      registered_at_utc: '2026-12-04T12:00:00.000Z',
+    };
+    expect(researchBacktestRegistrationSchema.parse(registration)).toEqual(registration);
+    expect(
+      researchBacktestRegistrationSchema.parse({ ...registration, variant: null, window: 'train' }),
+    ).toEqual({ ...registration, variant: null, window: 'train' });
+    for (const value of [
+      { ...registration, window: 'test' },
+      { ...registration, variant: 'cost_scale_3' },
+      { ...registration, status: 'interrupted' },
+      { ...registration, registered_at_utc: '2026-12-04T12:00:00Z' },
+    ]) {
+      expect(accepts(researchBacktestRegistrationSchema, value), JSON.stringify(value)).toBe(false);
     }
   });
 

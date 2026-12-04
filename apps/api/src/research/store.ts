@@ -1,10 +1,12 @@
+import type { ResearchBacktestVariant } from '@buoh/contracts';
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from '../accounts/store.js';
 
 /**
- * Las consultas de la credencial del motor, de sus búsquedas y de sus resúmenes sobre las tablas de
- * las migraciones `0005_investigacion.sql` y `0006_resumenes.sql` (ADR-0023 §5 y §6). Solo leen e
+ * Las consultas de la credencial del motor, de sus búsquedas, de sus resúmenes y de las
+ * repeticiones de sus finalistas sobre las tablas de las migraciones `0005_investigacion.sql`,
+ * `0006_resumenes.sql` y `0008_repeticiones.sql` (ADR-0023 §5 y §6; ADR-0024 §10). Solo leen e
  * insertan: anular una credencial es una fila nueva.
  */
 
@@ -253,6 +255,108 @@ export async function insertResearchSearchSummary(
       summary.summaryId,
       summary.summaryJcs,
       summary.summarizedAtUtc,
+    ],
+  );
+}
+
+/** Una repetición registrada de una cuenta (migración `0008_repeticiones.sql`). */
+export interface ResearchBacktestRow {
+  readonly backtestId: string;
+  readonly searchId: string;
+  readonly strategyVersionId: string;
+  readonly window: 'train' | 'validation';
+  readonly variant: ResearchBacktestVariant | null;
+  readonly resultSha256: string;
+  readonly resultLogicalSha256: string;
+  readonly status: 'completed' | 'failed';
+  readonly errorCode: string | null;
+  readonly parity: 'match' | 'mismatch' | 'not_compared';
+  readonly registeredAtUtc: string;
+}
+
+export async function findResearchBacktest(
+  client: Queryable,
+  accountId: string,
+  backtestId: string,
+): Promise<ResearchBacktestRow | null> {
+  const { rows } = await client.query<{
+    backtest_id: string;
+    search_id: string;
+    strategy_version_id: string;
+    window_role: ResearchBacktestRow['window'];
+    variant: ResearchBacktestVariant | null;
+    result_sha256: string;
+    result_logical_sha256: string;
+    status: ResearchBacktestRow['status'];
+    error_code: string | null;
+    parity: ResearchBacktestRow['parity'];
+    registered_at_utc: string;
+  }>(
+    `SELECT backtest_id, search_id, strategy_version_id, window_role, variant, result_sha256,
+            result_logical_sha256, status, error_code, parity, registered_at_utc
+       FROM buoh_api.research_backtests
+      WHERE account_id = $1 AND backtest_id = $2`,
+    [accountId, backtestId],
+  );
+  const row = rows[0];
+  return row === undefined
+    ? null
+    : {
+        backtestId: row.backtest_id,
+        searchId: row.search_id,
+        strategyVersionId: row.strategy_version_id,
+        window: row.window_role,
+        variant: row.variant,
+        resultSha256: row.result_sha256,
+        resultLogicalSha256: row.result_logical_sha256,
+        status: row.status,
+        errorCode: row.error_code,
+        parity: row.parity,
+        registeredAtUtc: row.registered_at_utc,
+      };
+}
+
+/** Cuántas repeticiones registró la cuenta desde `fromUtc`: el límite diario (ADR-0024 §10). */
+export async function countResearchBacktestsSince(
+  client: Queryable,
+  accountId: string,
+  fromUtc: string,
+): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM buoh_api.research_backtests
+      WHERE account_id = $1 AND registered_at_utc >= $2`,
+    [accountId, fromUtc],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+export async function insertResearchBacktest(
+  client: Queryable,
+  backtest: ResearchBacktestRow & {
+    readonly accountId: string;
+    readonly credentialId: string;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO buoh_api.research_backtests
+       (account_id, backtest_id, search_id, credential_id, strategy_version_id, window_role,
+        variant, result_sha256, result_logical_sha256, status, error_code, parity,
+        registered_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      backtest.accountId,
+      backtest.backtestId,
+      backtest.searchId,
+      backtest.credentialId,
+      backtest.strategyVersionId,
+      backtest.window,
+      backtest.variant,
+      backtest.resultSha256,
+      backtest.resultLogicalSha256,
+      backtest.status,
+      backtest.errorCode,
+      backtest.parity,
+      backtest.registeredAtUtc,
     ],
   );
 }

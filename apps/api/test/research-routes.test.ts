@@ -4,6 +4,8 @@ import {
   apiErrorSchema,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
+  type ResearchBacktest,
+  type ResearchBacktestRegistration,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -12,6 +14,7 @@ import {
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it } from 'vitest';
 
+import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
 import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
@@ -77,10 +80,29 @@ const SUMMARY_REGISTRATION: ResearchSearchSummaryRegistration = {
   summarized_at_utc: '2026-11-30T12:00:00.000Z',
 };
 
+const BACKTEST: ResearchBacktest = {
+  search_id: SEARCH_ID,
+  backtest_id: `sha256:${'f'.repeat(64)}`,
+  result_sha256: '1'.repeat(64),
+  parity: 'match',
+};
+
+const BACKTEST_REGISTRATION: ResearchBacktestRegistration = {
+  search_id: SEARCH_ID,
+  backtest_id: BACKTEST.backtest_id,
+  result_sha256: BACKTEST.result_sha256,
+  window: 'validation',
+  variant: null,
+  status: 'completed',
+  parity: 'match',
+  registered_at_utc: '2026-12-04T12:00:00.000Z',
+};
+
 function fakeResearch(
   behavior: {
     readonly register?: ResearchService['register'];
     readonly summarize?: ResearchService['summarize'];
+    readonly registerBacktest?: ResearchService['registerBacktest'];
   } = {},
 ) {
   const calls: unknown[] = [];
@@ -109,6 +131,17 @@ function fakeResearch(
         Promise.resolve(
           input.searchId === SEARCH_ID
             ? { created: true, registration: SUMMARY_REGISTRATION }
+            : null,
+        )
+      );
+    },
+    registerBacktest: (input) => {
+      calls.push({ registerBacktest: input });
+      return (
+        behavior.registerBacktest?.(input) ??
+        Promise.resolve(
+          input.backtest.search_id === SEARCH_ID
+            ? { created: true, registration: BACKTEST_REGISTRATION }
             : null,
         )
       );
@@ -451,6 +484,112 @@ describe('las rutas del motor de investigación', () => {
       503,
       'not_ready',
     );
+  });
+
+  it('POST backtests: 201 la primera vez y 200 si ya lo tenía, sin Origin ni CSRF (PR 5a de ADR-0024)', async () => {
+    const url = '/api/v1/investigacion/backtests';
+    const created = appWith();
+    const first = await created.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: BACKTEST,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual(BACKTEST_REGISTRATION);
+    expect(created.calls[1]).toEqual({
+      registerBacktest: {
+        principal: PRINCIPAL,
+        backtest: BACKTEST,
+        requestId: expect.any(String) as string,
+      },
+    });
+    const again = appWith({
+      registerBacktest: () =>
+        Promise.resolve({ created: false, registration: BACKTEST_REGISTRATION }),
+    });
+    const second = await again.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: BACKTEST,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual(BACKTEST_REGISTRATION);
+    expectError(
+      await again.app.inject({
+        method: 'POST',
+        url,
+        headers: { ...JSON_BODY, origin: TEST_ORIGIN },
+        payload: BACKTEST,
+      }),
+      403,
+      'csrf_rejected',
+    );
+  });
+
+  it('una repetición de una búsqueda que la cuenta no tiene es 404, y una que no cumple su contrato, 400', async () => {
+    const { app, calls } = appWith();
+    const url = '/api/v1/investigacion/backtests';
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url,
+        headers: JSON_BODY,
+        payload: { ...BACKTEST, search_id: `sha256:${'0'.repeat(64)}` },
+      }),
+      404,
+      'not_found',
+    );
+    for (const payload of [
+      { ...BACKTEST, extra: 1 },
+      { ...BACKTEST, parity: 'equal' },
+      { ...BACKTEST, backtest_id: 'f'.repeat(64) },
+      { ...BACKTEST, result_sha256: `sha256:${'1'.repeat(64)}` },
+    ]) {
+      expectError(
+        await app.inject({ method: 'POST', url, headers: JSON_BODY, payload }),
+        400,
+        'invalid_request',
+      );
+    }
+    expect(calls.filter((call) => 'registerBacktest' in (call as object))).toHaveLength(1);
+  });
+
+  it('backtest_rejected lleva su motivo; tras 500 en el día, limit_reached; sin el token api-investigacion, not_ready', async () => {
+    for (const reason of ['already_registered', 'not_a_finalist', 'part_missing'] as const) {
+      const { app } = appWith({
+        registerBacktest: () => Promise.reject(new ResearchBacktestRejectedError(reason)),
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/backtests',
+        headers: JSON_BODY,
+        payload: BACKTEST,
+      });
+      expectError(response, 422, 'backtest_rejected');
+      expect(response.json()).toEqual({
+        error: { code: 'backtest_rejected', request_id: expect.any(String) as string, reason },
+      });
+    }
+    for (const [status, code] of [
+      [429, 'limit_reached'],
+      [503, 'not_ready'],
+    ] as const) {
+      const { app } = appWith({
+        registerBacktest: () => Promise.reject(new ApiRequestError({ status, code })),
+      });
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/investigacion/backtests',
+          headers: JSON_BODY,
+          payload: BACKTEST,
+        }),
+        status,
+        code,
+      );
+    }
   });
 
   it('sin el servicio del motor, o sin las migraciones, responden not_ready', async () => {

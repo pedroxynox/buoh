@@ -7,8 +7,11 @@ import {
   researchDatasetSetSchema,
   researchDocumentSha256,
   researchSearchSchema,
+  researchSearchSummarySchema,
   researchSummaryMismatches,
   type DeploymentEnvironment,
+  type ResearchBacktest,
+  type ResearchBacktestRegistration,
   type ResearchDatasets,
   type ResearchSearch,
   type ResearchSearchRegistration,
@@ -27,6 +30,7 @@ import { insertAuditEvent } from '../audit.js';
 import type { ApiKeys } from '../config.js';
 import { ApiRequestError, NOT_READY_FAILURE } from '../errors.js';
 import { withTransaction } from '../postgres/transaction.js';
+import { checkResearchBacktest, ResearchBacktestRejectedError } from './backtests.js';
 import { researchDatasetsOf, selectResearchDatasets } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
 import type {
@@ -37,16 +41,20 @@ import type {
 } from './rejections.js';
 import {
   activeResearchCredential,
+  countResearchBacktestsSince,
   countResearchSearchesSince,
+  findResearchBacktest,
   findResearchCredentialByDigest,
   findResearchSearch,
   findResearchSearchSummary,
+  insertResearchBacktest,
   insertResearchCredential,
   insertResearchCredentialRevocation,
   insertResearchDatasetSet,
   insertResearchSearch,
   insertResearchSearchSummary,
   lockAccountResearch,
+  type ResearchBacktestRow,
   type ResearchSearchRow,
   type ResearchSummaryRow,
 } from './store.js';
@@ -62,6 +70,8 @@ export const RESEARCH_REQUEST_LIMIT = 60;
 export const RESEARCH_REQUEST_WINDOW_MS = 60_000;
 /** Como mucho 20 búsquedas registradas por día UTC de cada cuenta (ADR-0023 §5). */
 export const RESEARCH_SEARCHES_PER_DAY = 20;
+/** Como mucho 500 repeticiones registradas por día UTC de cada cuenta (ADR-0024 §10). */
+export const RESEARCH_BACKTESTS_PER_DAY = 500;
 /** Cuántas credenciales recuerda el límite por minuto: en uso propio hay una. */
 const MAX_COUNTED_CREDENTIALS = 1_000;
 
@@ -140,6 +150,24 @@ export interface ResearchService {
   }): Promise<{
     readonly created: boolean;
     readonly registration: ResearchSearchSummaryRegistration;
+  } | null>;
+  /**
+   * Registra la repetición de una finalista de una búsqueda de la cuenta (ADR-0024 §10), con su
+   * entrada `research_backtest_registered`, después de comprobarla con su `BacktestSpec` y su
+   * resultado en `permanente/` (`checkResearchBacktest`); o devuelve la ya registrada, si es igual,
+   * sin otra entrada. `null` si la cuenta no tiene la búsqueda. Lanza
+   * `ResearchBacktestRejectedError` (`already_registered` si está registrada de otra forma,
+   * `search_not_summarized` sin el resumen), `ApiRequestError` con `limit_reached` tras 500 en el
+   * día UTC o `not_ready` sin el token `api-investigacion`, o `StorageUnavailableError` si R2 no
+   * responde.
+   */
+  registerBacktest(input: {
+    readonly principal: ResearchPrincipal;
+    readonly backtest: ResearchBacktest;
+    readonly requestId: string;
+  }): Promise<{
+    readonly created: boolean;
+    readonly registration: ResearchBacktestRegistration;
   } | null>;
   /** Escribe las ventanas de rechazos pendientes, al parar la API. */
   flushPendingRejections(): Promise<void>;
@@ -244,6 +272,48 @@ function sameSummary(
     summarized_at_utc: row.summarizedAtUtc,
   };
 }
+
+/** El resumen guardado de una búsqueda, validado con su contrato: su JCS tiene que ser el guardado. */
+function summaryOf(row: ResearchSummaryRow): ResearchSearchSummary {
+  const parsed = researchSearchSummarySchema.safeParse(parseStored(row.summaryJcs));
+  if (!parsed.success || canonicalJson(parsed.data) !== row.summaryJcs) {
+    throw new ResearchSearchIntegrityError();
+  }
+  return parsed.data;
+}
+
+function backtestRegistrationOf(row: ResearchBacktestRow): ResearchBacktestRegistration {
+  return {
+    search_id: row.searchId,
+    backtest_id: row.backtestId,
+    result_sha256: row.resultSha256,
+    window: row.window,
+    variant: row.variant,
+    status: row.status,
+    parity: row.parity,
+    registered_at_utc: row.registeredAtUtc,
+  };
+}
+
+/**
+ * La repetición ya registrada: la misma búsqueda, el mismo resultado y la misma paridad devuelven
+ * su registro, y lo demás es `already_registered`, porque cada backtest se registra una sola vez.
+ */
+function sameBacktest(
+  row: ResearchBacktestRow,
+  backtest: ResearchBacktest,
+): ResearchBacktestRegistration {
+  if (
+    row.searchId !== backtest.search_id ||
+    row.resultSha256 !== backtest.result_sha256 ||
+    row.parity !== backtest.parity
+  ) {
+    throw new ResearchBacktestRejectedError('already_registered');
+  }
+  return backtestRegistrationOf(row);
+}
+
+const dayStartOf = (now: number): string => `${iso(now).slice(0, 10)}T00:00:00.000Z`;
 
 const UNAUTHENTICATED = { status: 401, code: 'unauthenticated' } as const;
 
@@ -644,6 +714,115 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
           registration: { search_id: searchId, summary_id: summaryId, summarized_at_utc: nowUtc },
         };
       });
+    },
+
+    async registerBacktest({ principal, backtest, requestId }) {
+      const searchRow = await findResearchSearch(
+        deps.pool,
+        principal.accountId,
+        backtest.search_id,
+      );
+      if (searchRow === null) {
+        return null;
+      }
+      const existing = await findResearchBacktest(
+        deps.pool,
+        principal.accountId,
+        backtest.backtest_id,
+      );
+      if (existing !== null) {
+        return { created: false, registration: sameBacktest(existing, backtest) };
+      }
+      const summaryRow = await findResearchSearchSummary(
+        deps.pool,
+        principal.accountId,
+        backtest.search_id,
+      );
+      if (summaryRow === null) {
+        throw new ResearchBacktestRejectedError('search_not_summarized');
+      }
+      const limitReached = async (now: number): Promise<never> => {
+        await reject('limit_reached', principal, now);
+        throw new ApiRequestError({ status: 429, code: 'limit_reached' });
+      };
+      const before = deps.clock();
+      if (
+        (await countResearchBacktestsSince(deps.pool, principal.accountId, dayStartOf(before))) >=
+        RESEARCH_BACKTESTS_PER_DAY
+      ) {
+        await limitReached(before);
+      }
+      if (deps.objects === null) {
+        throw new ApiRequestError(NOT_READY_FAILURE);
+      }
+      const checked = await checkResearchBacktest(
+        backtest,
+        searchOf(searchRow),
+        summaryOf(summaryRow),
+        deps.objects,
+      );
+      const result = await withTransaction<{
+        readonly created: boolean;
+        readonly registration: ResearchBacktestRegistration | null;
+        readonly now?: number;
+      }>(deps.pool, async (client) => {
+        await lockAccountResearch(client, principal.accountId);
+        const raced = await findResearchBacktest(client, principal.accountId, backtest.backtest_id);
+        if (raced !== null) {
+          return { created: false, registration: sameBacktest(raced, backtest) };
+        }
+        const now = deps.clock();
+        if (
+          (await countResearchBacktestsSince(client, principal.accountId, dayStartOf(now))) >=
+          RESEARCH_BACKTESTS_PER_DAY
+        ) {
+          return { created: false, registration: null, now };
+        }
+        const nowUtc = iso(now);
+        const row: ResearchBacktestRow = {
+          backtestId: backtest.backtest_id,
+          searchId: backtest.search_id,
+          strategyVersionId: checked.strategyVersionId,
+          window: checked.window,
+          variant: checked.variant,
+          resultSha256: backtest.result_sha256,
+          resultLogicalSha256: checked.resultLogicalSha256,
+          status: checked.status,
+          errorCode: checked.errorCode,
+          parity: backtest.parity,
+          registeredAtUtc: nowUtc,
+        };
+        await insertResearchBacktest(client, {
+          ...row,
+          accountId: principal.accountId,
+          credentialId: principal.credentialId,
+        });
+        await insertAuditEvent(client, {
+          ...event(
+            {
+              account_id: principal.accountId,
+              actor: 'research_engine',
+              action: 'research_backtest_registered',
+              reason: checked.status,
+              objects: auditObjects(
+                { kind: 'account', id: principal.accountId },
+                { kind: 'research_backtest', id: backtest.backtest_id },
+                { kind: 'research_backtest_result', id: `sha256:${backtest.result_sha256}` },
+                { kind: 'research_search', id: backtest.search_id },
+                { kind: 'strategy_version', id: checked.strategyVersionId },
+              ),
+              request_id: requestId,
+            },
+            nowUtc,
+          ),
+          schema_version: '1.2.0',
+        });
+        return { created: true, registration: backtestRegistrationOf(row) };
+      });
+      if (result.registration === null) {
+        return limitReached(result.now ?? deps.clock());
+      }
+      return { created: result.created, registration: result.registration };
     },
 
     async flushPendingRejections() {

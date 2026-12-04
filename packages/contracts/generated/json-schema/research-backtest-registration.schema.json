@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ResearchBacktestRegistration",
+  "$defs": {
+    "ResearchBacktestRegistration": {
+      "type": "object",
+      "properties": {
+        "search_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "backtest_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "result_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "window": {
+          "type": "string",
+          "enum": [
+            "train",
+            "validation"
+          ]
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "cost_scale_1.5",
+                "cost_scale_2",
+                "latency_0",
+                "latency_2000"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "parity": {
+          "type": "string",
+          "enum": [
+            "match",
+            "mismatch",
+            "not_compared"
+          ]
+        },
+        "registered_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        }
+      },
+      "required": [
+        "search_id",
+        "backtest_id",
+        "result_sha256",
+        "window",
+        "variant",
+        "status",
+        "parity",
+        "registered_at_utc"
+      ],
+      "additionalProperties": false,
+      "title": "ResearchBacktestRegistration"
+    }
+  }
+}

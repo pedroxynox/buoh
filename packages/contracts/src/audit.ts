@@ -11,10 +11,11 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
 
 /**
  * Versiones de `AuditEvent` con lector. Cada incremento que suma acciones sube el minor (plan de
- * Fase 2, §9); la 1.0.0 trae las de F2.3, y la 1.1.0, las del motor de investigación (ADR-0023 §5),
- * que solo existen en ella. Otra versión se rechaza.
+ * Fase 2, §9); la 1.0.0 trae las de F2.3; la 1.1.0, las del motor de investigación (ADR-0023 §5); y
+ * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10), que solo
+ * existen en ella. Lo del motor de la 1.1.0 vale en las dos últimas. Otra versión se rechaza.
  */
-export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0'] as const;
+export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'] as const;
 
 /**
  * El autor de una entrada: la cuenta de la sesión (`account`), la orden `cuenta` desde la consola
@@ -40,13 +41,24 @@ const UUID_OBJECT_KINDS = [
 /**
  * Las de la investigación que se nombran por su hash (ADR-0023 §5), `sha256:` y el SHA-256 de su
  * JCS: el conjunto de datasets, la búsqueda, cuyo identificador es el de su especificación, y su
- * resumen.
+ * resumen; y, desde la 1.2.0 (ADR-0024 §10), el backtest, cuyo identificador es el de su
+ * `BacktestSpec`, su resultado y la versión de la estrategia (`deriveStrategyVersionId`).
  */
 const HASH_OBJECT_KINDS = [
+  'research_backtest',
+  'research_backtest_result',
   'research_dataset_set',
   'research_search',
   'research_search_summary',
+  'strategy_version',
 ] as const;
+
+/** Las clases de objeto que solo existen desde la 1.2.0. */
+const V1_2_OBJECT_KINDS: readonly string[] = [
+  'research_backtest',
+  'research_backtest_result',
+  'strategy_version',
+];
 
 /** Las clases de los objetos que afecta una entrada. */
 export const auditObjectKindSchema = z.enum([...UUID_OBJECT_KINDS, ...HASH_OBJECT_KINDS]);
@@ -63,7 +75,7 @@ export const auditObjectSchema = z.union([
   }),
 ]);
 
-/** Las acciones de la versión 1.1.0: las de F2.3 (ADR-0019 §5) y las del motor, en orden. */
+/** Las acciones de la versión 1.2.0: las de F2.3 (ADR-0019 §5) y las del motor, en orden. */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
   'credential_disabled',
@@ -72,6 +84,7 @@ export const AUDIT_ACTIONS = [
   'link_used',
   'login_failed',
   'login_failures',
+  'research_backtest_registered',
   'research_credential_created',
   'research_credential_revoked',
   'research_requests_rejected',
@@ -82,10 +95,20 @@ export const AUDIT_ACTIONS = [
   'sessions_closed',
 ] as const;
 
-/** Las acciones del motor de investigación (ADR-0023 §5), que solo admite la versión 1.1.0. */
+/** Las acciones del motor de investigación (ADR-0023 §5), que solo admiten la 1.1.0 y la 1.2.0. */
 const RESEARCH_ACTIONS: readonly string[] = AUDIT_ACTIONS.filter((action) =>
   action.startsWith('research_'),
 );
+
+/** Las acciones que solo existen desde la 1.2.0. */
+const V1_2_ACTIONS: readonly string[] = ['research_backtest_registered'];
+
+/**
+ * Las clases que solo nombran las acciones del motor: las suyas y, mientras no la nombre otra
+ * acción, la versión de la estrategia.
+ */
+const researchKind = (kind: string): boolean =>
+  kind.startsWith('research_') || kind === 'strategy_version';
 
 const schemaVersion = z.enum(AUDIT_EVENT_SCHEMA_VERSIONS);
 /** El identificador de la petición que causó la entrada: el UUID de `ApiError` (ADR-0019 §6). */
@@ -289,6 +312,22 @@ const researchSearchSummarizedSchema = z.strictObject({
 });
 
 /**
+ * El motor registró la repetición de una finalista en `apps/backtest`, terminada o fallida, con su
+ * resultado en `permanente/` de `buoh-investigacion` (ADR-0024 §10).
+ */
+const researchBacktestRegisteredSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_backtest_registered'),
+  reason: z.enum(['completed', 'failed']),
+  objects,
+  request_id: requestId,
+});
+
+/**
  * Las peticiones de las rutas del motor que rechazó la credencial o un límite en una ventana de 5
  * minutos, agrupadas por motivo y por credencial, como `login_failures` (ADR-0023 §5). Con un token
  * que existe, también revocado, lleva su cuenta y su credencial; con uno que no existe
@@ -323,6 +362,7 @@ export const auditEventStructuralSchema = z
     linkUsedSchema,
     loginFailedSchema,
     loginFailuresSchema,
+    researchBacktestRegisteredSchema,
     researchCredentialCreatedSchema,
     researchCredentialRevokedSchema,
     researchRequestsRejectedSchema,
@@ -347,6 +387,12 @@ const SESSIONS_CLOSED_ACTOR = {
  * `research_requests_rejected` los lleva solo con cuenta.
  */
 const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  research_backtest_registered: {
+    research_backtest: 1,
+    research_backtest_result: 1,
+    research_search: 1,
+    strategy_version: 1,
+  },
   research_credential_created: { research_credential: 1 },
   research_credential_replaced: { research_credential: 2 },
   research_credential_revoked: { research_credential: 1 },
@@ -364,9 +410,9 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  *   petición cuando lo pide la orden `cuenta`;
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
- * - las acciones, los autores y las clases de objeto del motor, solo en la versión 1.1.0, y esas
- *   clases, solo en sus acciones; cada acción del motor, con la cuenta y exactamente sus objetos
- *   (`RESEARCH_OBJECTS`), y en
+ * - las acciones, los autores y las clases de objeto del motor, solo en las versiones 1.1.0 y
+ *   1.2.0, las de F2.7, solo en la 1.2.0, y esas clases, solo en sus acciones; cada acción del
+ *   motor, con la cuenta y exactamente sus objetos (`RESEARCH_OBJECTS`), y en
  *   `research_requests_rejected`, sin cuenta ni objetos solo con `unknown_credential`, y la ventana
  *   como la de `login_failures`.
  */
@@ -416,13 +462,19 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   const research =
     RESEARCH_ACTIONS.includes(event.action) ||
     event.actor === 'research_engine' ||
-    event.objects.some((object) => object.kind.startsWith('research_'));
-  if (research && event.schema_version !== '1.1.0') {
+    event.objects.some((object) => researchKind(object.kind));
+  if (research && event.schema_version === '1.0.0') {
     issue('schema_version', 'Lo del motor de investigación solo existe desde la versión 1.1.0.');
+  }
+  const fromV1_2 =
+    V1_2_ACTIONS.includes(event.action) ||
+    event.objects.some((object) => V1_2_OBJECT_KINDS.includes(object.kind));
+  if (fromV1_2 && event.schema_version !== '1.2.0') {
+    issue('schema_version', 'Lo de F2.7 solo existe desde la versión 1.2.0.');
   }
   if (RESEARCH_ACTIONS.includes(event.action)) {
     checkResearchObjects(event, issue);
-  } else if (event.objects.some((object) => object.kind.startsWith('research_'))) {
+  } else if (event.objects.some((object) => researchKind(object.kind))) {
     issue('objects', 'Solo una acción del motor nombra sus objetos.');
   }
 });

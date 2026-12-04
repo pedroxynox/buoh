@@ -6,6 +6,8 @@ import { z } from 'zod';
 
 import {
   apiErrorSchema,
+  researchBacktestRegistrationSchema,
+  researchBacktestSchema,
   researchDatasetsSchema,
   researchSearchRegistrationStructuralSchema,
   researchSearchStructuralSchema,
@@ -75,6 +77,8 @@ const schemas = [
   ['market-tick.schema.json', marketTickStructuralSchema],
   ['operational-condition-event.schema.json', operationalConditionEventStructuralSchema],
   ['published-manifest-record.schema.json', publishedManifestRecordStructuralSchema],
+  ['research-backtest-registration.schema.json', researchBacktestRegistrationSchema],
+  ['research-backtest.schema.json', researchBacktestSchema],
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
   ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
   ['research-dataset-set.schema.json', researchDatasetSetStructuralSchema],

@@ -569,6 +569,150 @@
         }
       }
     },
+    "/api/v1/investigacion/backtests": {
+      "post": {
+        "operationId": "postInvestigacionBacktests",
+        "summary": "Registra la repetición de una finalista de una búsqueda de la cuenta de la credencial en apps/backtest, después de comprobar su BacktestSpec y su resultado en permanente/ de buoh-investigacion; el mismo registro devuelve el ya registrado (ADR-0024 §10).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchBacktest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchBacktestRegistration"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchBacktestRegistration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el cuerpo no es un ResearchBacktest válido (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "El backtest no es de una finalista de la búsqueda, con su serie y sus ventanas, ya está registrado de otra forma, o su BacktestSpec o su resultado no están en permanente/ como dice, con su motivo (backtest_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 500 repeticiones del día UTC (limit_reached).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/investigacion/busquedas": {
       "post": {
         "operationId": "postInvestigacionBusquedas",
@@ -1871,6 +2015,44 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "backtest_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "already_registered",
+                      "execution_mismatch",
+                      "not_a_finalist",
+                      "parity_invalid",
+                      "part_missing",
+                      "result_invalid",
+                      "result_mismatch",
+                      "result_missing",
+                      "search_not_summarized",
+                      "series_mismatch",
+                      "spec_invalid",
+                      "spec_missing",
+                      "window_mismatch"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -1904,7 +2086,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -1966,9 +2149,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2011,7 +2197,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2073,9 +2260,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2118,7 +2308,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2180,9 +2371,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2225,7 +2419,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2290,9 +2485,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2333,7 +2531,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2398,9 +2597,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2443,7 +2645,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2505,9 +2708,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2550,7 +2756,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2623,9 +2830,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2678,7 +2888,122 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "research_engine"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_backtest_registered"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed"
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_summary",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2743,9 +3068,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2786,7 +3114,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2848,9 +3177,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -2891,7 +3223,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -2966,9 +3299,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -3021,7 +3357,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -3083,9 +3420,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -3128,7 +3468,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -3193,9 +3534,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -3238,7 +3582,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -3306,9 +3651,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -3351,7 +3699,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -3413,9 +3762,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -3458,7 +3810,8 @@
                 "type": "string",
                 "enum": [
                   "1.0.0",
-                  "1.1.0"
+                  "1.1.0",
+                  "1.2.0"
                 ]
               },
               "audit_event_id": {
@@ -3528,9 +3881,12 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "research_backtest",
+                            "research_backtest_result",
                             "research_dataset_set",
                             "research_search",
-                            "research_search_summary"
+                            "research_search_summary",
+                            "strategy_version"
                           ]
                         },
                         "id": {
@@ -5137,6 +5493,111 @@
         ],
         "additionalProperties": false,
         "title": "PreferencesRequest"
+      },
+      "ResearchBacktest": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "backtest_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "result_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "parity": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "not_compared"
+            ]
+          }
+        },
+        "required": [
+          "search_id",
+          "backtest_id",
+          "result_sha256",
+          "parity"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchBacktest"
+      },
+      "ResearchBacktestRegistration": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "backtest_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "result_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "train",
+              "validation"
+            ]
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cost_scale_1.5",
+                  "cost_scale_2",
+                  "latency_0",
+                  "latency_2000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ]
+          },
+          "parity": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "not_compared"
+            ]
+          },
+          "registered_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          }
+        },
+        "required": [
+          "search_id",
+          "backtest_id",
+          "result_sha256",
+          "window",
+          "variant",
+          "status",
+          "parity",
+          "registered_at_utc"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchBacktestRegistration"
       },
       "ResearchDatasetSet": {
         "type": "object",

@@ -3,13 +3,19 @@ import { readFileSync } from 'node:fs';
 
 import {
   auditEventSchema,
+  backtestResultSchema,
+  backtestSpecSchema,
   canonicalJson,
+  deriveBacktestId,
+  deriveBacktestResultLogicalSha256,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
   type AuditEvent,
+  type BacktestResult,
+  type BacktestSpec,
   type LinkSecret,
   type ResearchCandidateList,
   type ResearchSearchSpec,
@@ -29,6 +35,7 @@ import { createUuidV7Generator } from '../src/ids.js';
 import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.js';
 import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
+import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
 import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
@@ -66,6 +73,7 @@ const NEW_TABLES = {
   research_dataset_sets: 'set_jcs',
   research_searches: 'registered_at_utc',
   research_search_summaries: 'summarized_at_utc',
+  research_backtests: 'registered_at_utc',
 } as const;
 const HASH = `$argon2id$v=19$m=19456,t=2,p=1$${'A'.repeat(22)}$${'A'.repeat(43)}`;
 
@@ -1104,6 +1112,321 @@ describe('los resúmenes contra PostgreSQL y el S3 local (ADR-0023 §6; PR 3c)',
         }),
       ),
     ).toBe('part_missing');
+  });
+});
+
+const BACKTEST_EXAMPLE = JSON.parse(
+  readFileSync(
+    new URL('../../../packages/contracts/test/fixtures/backtest-contracts.json', import.meta.url),
+    'utf8',
+  ),
+) as { spec: BacktestSpec; result: BacktestResult; failed: BacktestResult };
+
+describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a)', () => {
+  let principal: ResearchPrincipal;
+
+  beforeAll(async () => {
+    const { command, research } = services();
+    const { token } = await command.createCredential({ username: 'pedro' });
+    principal = await research.authenticate({
+      authorization: `Bearer ${token}`,
+      address: '192.0.2.10',
+    });
+  });
+
+  const reason = (promise: Promise<unknown>) =>
+    promise.then(
+      (value) => (value === null ? 'null' : 'aceptado'),
+      (error: unknown) =>
+        error instanceof ResearchBacktestRejectedError
+          ? error.reason
+          : error instanceof ApiRequestError
+            ? error.failure.code
+            : (error as Error).name,
+    );
+
+  /** Una búsqueda registrada, con su resumen si `summarized`, en un día que no llenan las demás. */
+  const searchOf = async (seed: number, summarized = true) => {
+    const { research } = services(testClock(Date.parse('2026-12-03T08:00:00.000Z')));
+    const spec = specOf(seed);
+    const { registration } = await research.register({
+      principal,
+      spec,
+      requestId: '00000000-0000-4000-8000-000000000301',
+    });
+    if (summarized) {
+      await research.summarize({
+        principal,
+        searchId: registration.search_id,
+        summary: await storedSummary(spec, 'permanente'),
+        requestId: '00000000-0000-4000-8000-000000000302',
+      });
+    }
+    return { spec, registration };
+  };
+
+  /**
+   * La repetición de la finalista del ejemplo en el entrenamiento de la búsqueda, con su serie del
+   * mercado: su `BacktestSpec`, su resultado y sus partes en `permanente/`, salvo con `write: false`.
+   */
+  const storedBacktest = async (
+    search: Awaited<ReturnType<typeof searchOf>>,
+    options: { readonly failed?: boolean; readonly write?: boolean } = {},
+  ) => {
+    const [market] = search.registration.dataset_set.series;
+    const spec = backtestSpecSchema.parse({
+      ...BACKTEST_EXAMPLE.spec,
+      strategy_version_id: SUMMARY_EXAMPLE.finalists[0]?.strategy_version_id,
+      series: [market],
+      indicators_from_utc: search.spec.period.from_utc,
+      window_from_utc: search.spec.windows.train.from_utc,
+      // Uno distinto por búsqueda: un BacktestSpec no nombra su búsqueda, y la definición de una
+      // finalista real sí, por su origen (ADR-0022 §1).
+      window_to_utc: new Date(
+        Date.parse(search.spec.windows.train.to_utc) - Number(search.spec.seed) * 1000,
+      ).toISOString(),
+    });
+    const backtestId = deriveBacktestId(spec);
+    const result = backtestResultSchema.parse({
+      ...(options.failed === true ? BACKTEST_EXAMPLE.failed : BACKTEST_EXAMPLE.result),
+      backtest_id: backtestId,
+    });
+    const specText = canonicalJson(spec);
+    const resultText = canonicalJson(result);
+    if (options.write !== false) {
+      const encoder = new TextEncoder();
+      await researchObjects.putIfAbsent(
+        `permanente/${sha256Hex(specText)}`,
+        encoder.encode(specText),
+        'application/json',
+      );
+      await researchObjects.putIfAbsent(
+        `permanente/${sha256Hex(resultText)}`,
+        encoder.encode(resultText),
+        'application/json',
+      );
+      // La API solo lee la cabecera de cada parte: unos bytes del tamaño de su manifiesto.
+      for (const part of result.parts) {
+        await researchObjects.putIfAbsent(
+          `permanente/${part.object_sha256}`,
+          randomBytes(part.object_bytes),
+          'application/gzip',
+        );
+      }
+    }
+    return {
+      spec,
+      result,
+      body: {
+        search_id: search.registration.search_id,
+        backtest_id: backtestId,
+        result_sha256: sha256Hex(resultText),
+        parity: options.failed === true ? ('not_compared' as const) : ('match' as const),
+      },
+    };
+  };
+
+  it('registra la repetición una vez, con su entrada de auditoría 1.2.0; la misma devuelve la registrada', async () => {
+    const search = await searchOf(400);
+    const { spec, result, body } = await storedBacktest(search);
+    const clock = testClock(Date.parse('2026-12-05T09:00:00.000Z'));
+    const { research } = services(clock);
+    const before = (await researchAudit()).length;
+    const registration = {
+      search_id: body.search_id,
+      backtest_id: body.backtest_id,
+      result_sha256: body.result_sha256,
+      window: 'train',
+      variant: null,
+      status: 'completed',
+      parity: 'match',
+      registered_at_utc: '2026-12-05T09:00:00.000Z',
+    };
+    expect(
+      await research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: '00000000-0000-4000-8000-000000000303',
+      }),
+    ).toEqual({ created: true, registration });
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    const registered = audit.filter((event) => event.action === 'research_backtest_registered');
+    expect(registered).toHaveLength(1);
+    expect(registered[0]).toMatchObject({
+      schema_version: '1.2.0',
+      occurred_at_utc: '2026-12-05T09:00:00.000Z',
+      account_id: principal.accountId,
+      actor: 'research_engine',
+      reason: 'completed',
+      request_id: '00000000-0000-4000-8000-000000000303',
+    });
+    expect(registered[0]?.objects).toEqual([
+      { kind: 'account', id: principal.accountId },
+      { kind: 'research_backtest', id: body.backtest_id },
+      { kind: 'research_backtest_result', id: `sha256:${body.result_sha256}` },
+      { kind: 'research_search', id: body.search_id },
+      { kind: 'strategy_version', id: spec.strategy_version_id },
+    ]);
+    const { rows } = await ready(admin).query(
+      `SELECT credential_id, strategy_version_id, window_role, variant, result_logical_sha256,
+              status, error_code, parity
+         FROM buoh_api.research_backtests WHERE backtest_id = $1`,
+      [body.backtest_id],
+    );
+    expect(rows).toEqual([
+      {
+        credential_id: principal.credentialId,
+        strategy_version_id: spec.strategy_version_id,
+        window_role: 'train',
+        variant: null,
+        result_logical_sha256: deriveBacktestResultLogicalSha256(result),
+        status: 'completed',
+        error_code: null,
+        parity: 'match',
+      },
+    ]);
+
+    // La misma, más tarde y sin el token: la registrada, sin otra entrada ni leer R2.
+    clock.advance(60_000);
+    expect(
+      await services(clock, 'test', ready(api), null).research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: '00000000-0000-4000-8000-000000000304',
+      }),
+    ).toEqual({ created: false, registration });
+    // El mismo backtest con otra paridad: ya está registrado.
+    expect(
+      await reason(
+        research.registerBacktest({
+          principal,
+          backtest: { ...body, parity: 'mismatch' },
+          requestId: '00000000-0000-4000-8000-000000000305',
+        }),
+      ),
+    ).toBe('already_registered');
+    // O con otro resultado.
+    expect(
+      await reason(
+        research.registerBacktest({
+          principal,
+          backtest: { ...body, result_sha256: 'b'.repeat(64) },
+          requestId: '00000000-0000-4000-8000-000000000309',
+        }),
+      ),
+    ).toBe('already_registered');
+    expect(await researchAudit()).toHaveLength(before + 1);
+  });
+
+  it('uno fallido se registra con su código y sin paridad', async () => {
+    const search = await searchOf(401);
+    const { body } = await storedBacktest(search, { failed: true });
+    const { research } = services(testClock(Date.parse('2026-12-05T10:00:00.000Z')));
+    expect(
+      await research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: '00000000-0000-4000-8000-000000000306',
+      }),
+    ).toMatchObject({ created: true, registration: { status: 'failed', parity: 'not_compared' } });
+    const { rows } = await ready(admin).query(
+      'SELECT status, error_code FROM buoh_api.research_backtests WHERE backtest_id = $1',
+      [body.backtest_id],
+    );
+    expect(rows).toEqual([{ status: 'failed', error_code: 'interrupted' }]);
+  });
+
+  it('sin la búsqueda en la cuenta, null; sin su resumen, sin el token o sin su BacktestSpec, se rechaza sin registrar nada', async () => {
+    const call = (
+      body: Awaited<ReturnType<typeof storedBacktest>>['body'],
+      objects: ResearchObjects | null = researchObjects,
+    ) =>
+      services(
+        testClock(Date.parse('2026-12-05T11:00:00.000Z')),
+        'test',
+        ready(api),
+        objects,
+      ).research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: '00000000-0000-4000-8000-000000000307',
+      });
+    const search = await searchOf(402);
+    const { body } = await storedBacktest(search, { write: false });
+    expect(await reason(call({ ...body, search_id: `sha256:${'0'.repeat(64)}` }))).toBe('null');
+    const unsummarized = await searchOf(403, false);
+    const other = await storedBacktest(unsummarized, { write: false });
+    const before = (await researchAudit()).length;
+    expect(await reason(call(other.body))).toBe('search_not_summarized');
+    expect(await reason(call(body, null))).toBe('not_ready');
+    expect(await reason(call(body))).toBe('spec_missing');
+    expect(await researchAudit()).toHaveLength(before);
+    const { rows } = await ready(admin).query(
+      'SELECT 1 FROM buoh_api.research_backtests WHERE search_id = ANY($1)',
+      [[body.search_id, other.body.search_id]],
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it('como mucho 500 repeticiones por día UTC; la 501.ª es limit_reached', async () => {
+    const search = await searchOf(404);
+    const { body } = await storedBacktest(search);
+    // 500 filas del mismo día, escritas por su dueño: el límite cuenta las de la cuenta.
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_backtests
+         (account_id, backtest_id, search_id, credential_id, strategy_version_id, window_role,
+          variant, result_sha256, result_logical_sha256, status, error_code, parity,
+          registered_at_utc)
+       SELECT $1, 'sha256:' || encode(sha256(convert_to('limite ' || n, 'UTF8')), 'hex'), $2, $3,
+              $4, 'train', NULL, $5, $5, 'completed', NULL, 'match', '2026-12-06T00:00:00.000Z'
+         FROM generate_series(1, 500) AS n`,
+      [
+        principal.accountId,
+        body.search_id,
+        principal.credentialId,
+        SUMMARY_EXAMPLE.finalists[0]?.strategy_version_id,
+        'a'.repeat(64),
+      ],
+    );
+    const at = (iso: string) =>
+      services(testClock(Date.parse(iso))).research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: '00000000-0000-4000-8000-000000000308',
+      });
+    expect(await reason(at('2026-12-06T23:59:59.999Z'))).toBe('limit_reached');
+    expect(await reason(at('2026-12-07T00:00:00.000Z'))).toBe('aceptado');
+  });
+
+  it('la base no deja una paridad, una variante o un código que no corresponden, ni una búsqueda sin resumen', async () => {
+    const { rows } = await ready(admin).query<Record<string, unknown>>(
+      'SELECT * FROM buoh_api.research_backtests ORDER BY registered_at_utc LIMIT 1',
+    );
+    const row = rows[0] ?? {};
+    const insert = (changes: Record<string, unknown>) => {
+      const values = { ...row, backtest_id: `sha256:${'9'.repeat(64)}`, ...changes };
+      const columns = Object.keys(values);
+      return ready(api)
+        .query(
+          `INSERT INTO buoh_api.research_backtests (${columns.join(', ')})
+           VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+          Object.values(values),
+        )
+        .then(
+          () => null,
+          (error: unknown) => String((error as { code?: unknown }).code),
+        );
+    };
+    expect(await insert({ parity: 'not_compared' })).toBe('23514');
+    expect(await insert({ variant: 'latency_0', parity: 'not_compared' })).toBe('23514');
+    expect(await insert({ variant: 'latency_0', window_role: 'validation' })).toBe('23514');
+    expect(await insert({ status: 'failed' })).toBe('23514');
+    expect(await insert({ error_code: 'timeout' })).toBe('23514');
+    expect(await insert({ result_sha256: `sha256:${'a'.repeat(64)}` })).toBe('23514');
+    const unsummarized = await searchOf(405, false);
+    expect(await insert({ search_id: unsummarized.registration.search_id })).toBe('23503');
+    expect(await insert({ account_id: await accountId('lara') })).toBe('23503');
   });
 });
 

@@ -14,6 +14,8 @@ import {
   linkUseRequestSchema,
   linkUseSchema,
   preferencesRequestSchema,
+  researchBacktestRegistrationSchema,
+  researchBacktestSchema,
   researchDatasetsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
@@ -29,6 +31,7 @@ import {
   strategyVersionsSchema,
   type DataChartQuery,
   type PreferencesRequest,
+  type ResearchBacktest,
   type ResearchSearchParams,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -61,6 +64,7 @@ import type { MarketDataReader } from './data/market.js';
 import type { DataReader } from './data/reader.js';
 import { ApiRequestError, CSRF_REJECTED_FAILURE, NOT_READY_FAILURE } from './errors.js';
 import type { Readiness } from './readiness.js';
+import { ResearchBacktestRejectedError } from './research/backtests.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
@@ -438,6 +442,33 @@ const INVESTIGACION_RESUMEN = {
   },
 } as const satisfies ApiRouteSpec;
 
+const INVESTIGACION_BACKTESTS = {
+  method: 'POST',
+  url: '/api/v1/investigacion/backtests',
+  operationId: 'postInvestigacionBacktests',
+  summary:
+    'Registra la repetición de una finalista de una búsqueda de la cuenta de la credencial en apps/backtest, después de comprobar su BacktestSpec y su resultado en permanente/ de buoh-investigacion; el mismo registro devuelve el ya registrado (ADR-0024 §10).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  body: researchBacktestSchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: {
+    200: researchBacktestRegistrationSchema,
+    201: researchBacktestRegistrationSchema,
+  },
+  errors: {
+    400: 'La petición no cumple su contrato: el cuerpo no es un ResearchBacktest válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'El backtest no es de una finalista de la búsqueda, con su serie y sus ventanas, ya está registrado de otra forma, o su BacktestSpec o su resultado no están en permanente/ como dice, con su motivo (backtest_rejected).',
+    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 500 repeticiones del día UTC (limit_reached).`,
+    503: 'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 const R2_NOT_READY =
   'Faltan las migraciones de la API, la credencial de lectura de los datos o el token api de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).';
 
@@ -491,6 +522,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
   INVESTIGACION_RESUMEN,
+  INVESTIGACION_BACKTESTS,
 ];
 
 /**
@@ -963,6 +995,32 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
             throw new ApiRequestError({
               status: 422,
               code: 'summary_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      ...INVESTIGACION_BACKTESTS,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        try {
+          const result = await research().registerBacktest({
+            principal: researchPrincipal(request),
+            backtest: request.body as ResearchBacktest,
+            requestId: request.id,
+          });
+          if (result === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: result.created ? 201 : 200, body: result.registration };
+        } catch (error) {
+          if (error instanceof ResearchBacktestRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'backtest_rejected',
               reason: error.reason,
             });
           }
