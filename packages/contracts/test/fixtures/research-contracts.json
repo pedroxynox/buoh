@@ -528,5 +528,101 @@
         "data": "deriv_candles"
       }
     ]
+  },
+  "diagnostic": {
+    "schema_version": "1.0.0",
+    "written_at_utc": "2026-11-24T12:00:00.000Z",
+    "engine_version": "1.0.0",
+    "versions": {
+      "current": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "installed": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "in_use": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    },
+    "units": [
+      {
+        "unit": "buoh-backtest.path",
+        "load_state": "loaded",
+        "active_state": "active",
+        "result": "success",
+        "since_utc": "2026-11-24T04:01:00.000Z",
+        "restarts": null,
+        "exit_status": null,
+        "memory_bytes": null
+      },
+      {
+        "unit": "buoh-backtest.service",
+        "load_state": "loaded",
+        "active_state": "inactive",
+        "result": "success",
+        "since_utc": "2026-11-24T11:20:00.000Z",
+        "restarts": 0,
+        "exit_status": 0,
+        "memory_bytes": 0
+      },
+      {
+        "unit": "buoh-motor-actualizar.service",
+        "load_state": "loaded",
+        "active_state": "inactive",
+        "result": "success",
+        "since_utc": "2026-11-24T11:45:10.000Z",
+        "restarts": 0,
+        "exit_status": 0,
+        "memory_bytes": 0
+      },
+      {
+        "unit": "buoh-motor-actualizar.timer",
+        "load_state": "loaded",
+        "active_state": "active",
+        "result": "success",
+        "since_utc": "2026-11-24T04:01:00.000Z",
+        "restarts": null,
+        "exit_status": null,
+        "memory_bytes": null
+      },
+      {
+        "unit": "buoh-motor-probar.service",
+        "load_state": "loaded",
+        "active_state": "inactive",
+        "result": "exit-code",
+        "since_utc": "2026-11-23T20:10:00.000Z",
+        "restarts": 0,
+        "exit_status": 1,
+        "memory_bytes": 0
+      },
+      {
+        "unit": "buoh-motor.service",
+        "load_state": "loaded",
+        "active_state": "active",
+        "result": "success",
+        "since_utc": "2026-11-24T04:01:30.000Z",
+        "restarts": 1,
+        "exit_status": 0,
+        "memory_bytes": 3300000000
+      }
+    ],
+    "disk": {
+      "used_bytes": 21000000000,
+      "total_bytes": 75000000000
+    },
+    "memory": {
+      "available_bytes": 4100000000,
+      "total_bytes": 8300000000
+    },
+    "last_update": {
+      "checked_at_utc": "2026-11-24T11:45:00.000Z",
+      "commit": null,
+      "result": "failed",
+      "code": "tests_failed"
+    },
+    "probes": {
+      "capture_delete": "denied",
+      "permanent_rewrite": "locked"
+    }
   }
 }

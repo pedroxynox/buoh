@@ -206,23 +206,46 @@ def _r2_key(data: bytes, name: str) -> R2Key:
     return R2Key(key_id, secret)
 
 
-def load_credentials(directory: Path) -> EngineCredentials:
-    """Las tres credenciales de `directory`, la carpeta de `LoadCredentialEncrypted`. Otro archivo
-    en ella es un error, así que el motor no admite ninguna otra credencial."""
+def _check_credential_names(directory: Path, expected: frozenset[str]) -> None:
+    """Que la carpeta de las credenciales tiene `expected` y ningún otro archivo."""
     try:
         names = {entry.name for entry in directory.iterdir()}
     except OSError:
         raise ConfigError("No se puede leer la carpeta de las credenciales.") from None
-    if names != CREDENTIAL_FILES:
-        unknown = sorted(names - CREDENTIAL_FILES)
-        missing = sorted(CREDENTIAL_FILES - names)
+    if names != expected:
+        unknown = sorted(names - expected)
+        missing = sorted(expected - names)
         raise ConfigError(
             "La carpeta de las credenciales tiene solo "
-            + ", ".join(sorted(CREDENTIAL_FILES))
+            + ", ".join(sorted(expected))
             + (f"; sobran: {', '.join(unknown)}" if unknown else "")
             + (f"; faltan: {', '.join(missing)}" if missing else "")
             + "."
         )
+
+
+def load_diagnostic_keys(directory: Path) -> tuple[R2Key, R2Key]:
+    """Los tokens `motor-lectura` y `motor-investigacion`, las credenciales de
+    `buoh-motor-diagnostico` (PR 5d2 de ADR-0023 §14), y ninguna más: sin la credencial del motor,
+    el diagnóstico no puede llamar a la API."""
+    _check_credential_names(directory, frozenset({CAPTURE_CREDENTIAL, RESEARCH_CREDENTIAL}))
+    capture = _r2_key(
+        _read(directory / CAPTURE_CREDENTIAL, CREDENTIAL_MAX_BYTES, CAPTURE_CREDENTIAL),
+        CAPTURE_CREDENTIAL,
+    )
+    research = _r2_key(
+        _read(directory / RESEARCH_CREDENTIAL, CREDENTIAL_MAX_BYTES, RESEARCH_CREDENTIAL),
+        RESEARCH_CREDENTIAL,
+    )
+    if capture.access_key_id == research.access_key_id:
+        raise ConfigError("Cada bucket tiene su propio token de R2.")
+    return capture, research
+
+
+def load_credentials(directory: Path) -> EngineCredentials:
+    """Las tres credenciales de `directory`, la carpeta de `LoadCredentialEncrypted`. Otro archivo
+    en ella es un error, así que el motor no admite ninguna otra credencial."""
+    _check_credential_names(directory, CREDENTIAL_FILES)
     raw = _read(directory / API_CREDENTIAL, CREDENTIAL_MAX_BYTES, API_CREDENTIAL)
     try:
         token = raw.decode("ascii").removesuffix("\n")

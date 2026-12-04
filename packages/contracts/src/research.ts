@@ -4,7 +4,8 @@
  * antes de empezar (`ResearchSearchSpec`), el conjunto de datasets que le da la API
  * (`ResearchDatasetSet`), la lista de sus candidatas (`ResearchCandidateList`, con sus filas,
  * `ResearchCandidateRow`), su resumen (`ResearchSearchSummary`), el estado de cada hora
- * (`ResearchEngineStatus`) y el informe semanal (`ResearchWeeklyReport`). Salvo el conjunto de
+ * (`ResearchEngineStatus`), el diagnóstico del VPS (`ResearchEngineDiagnostic`, desde el PR 5d2) y
+ * el informe semanal (`ResearchWeeklyReport`). Salvo el conjunto de
  * datasets, que compone la API, los escribe el VPS, así que son dato no confiable (ADR-0023 §5):
  * solo códigos de listas cerradas, números, fechas UTC y hashes, y ningún texto libre salvo las
  * versiones, los nombres de los paquetes y la CPU del entorno, con su patrón. Las cifras de la
@@ -111,6 +112,66 @@ export const RESEARCH_ENGINE_ERRORS = [
   'storage_rejected',
   'storage_unavailable',
 ] as const;
+
+/**
+ * Las unidades de systemd del VPS que lleva el diagnóstico, en orden (ADR-0023 §8; PR 5d2 de su
+ * §14). La plantilla `buoh-motor-compilar@` no está: su fallo es el `tests_failed` del actualizador.
+ */
+export const RESEARCH_VPS_UNITS = [
+  'buoh-backtest.path',
+  'buoh-backtest.service',
+  'buoh-motor-actualizar.service',
+  'buoh-motor-actualizar.timer',
+  'buoh-motor-probar.service',
+  'buoh-motor.service',
+] as const;
+/** Los valores de systemd de cada unidad (`LoadState`, `ActiveState` y `Result`), y `other`. */
+export const SYSTEMD_LOAD_STATES = [
+  'bad-setting',
+  'error',
+  'loaded',
+  'masked',
+  'not-found',
+  'other',
+] as const;
+export const SYSTEMD_ACTIVE_STATES = [
+  'activating',
+  'active',
+  'deactivating',
+  'failed',
+  'inactive',
+  'maintenance',
+  'other',
+  'refreshing',
+  'reloading',
+] as const;
+export const SYSTEMD_RESULTS = [
+  'core-dump',
+  'exec-condition',
+  'exit-code',
+  'oom-kill',
+  'other',
+  'protocol',
+  'resources',
+  'signal',
+  'start-limit-hit',
+  'success',
+  'timeout',
+  'trigger-limit-hit',
+  'unit-start-limit-hit',
+  'watchdog',
+] as const;
+/** Lo que dan las sondas del diagnóstico (ADR-0023 §13): `denied` y `locked` son lo esperado. */
+export const RESEARCH_CAPTURE_DELETE_PROBES = ['accepted', 'denied', 'failed'] as const;
+export const RESEARCH_PERMANENT_REWRITE_PROBES = [
+  'accepted',
+  'failed',
+  'locked',
+  'no_object',
+  'not_locked',
+] as const;
+/** Como mucho estas versiones en el diagnóstico: el actualizador guarda pocas (ADR-0023 §9). */
+const DIAGNOSTIC_MAX_VERSIONS = 16;
 
 /** Las filas de una parte de una lista, salvo la última, que tiene de 1 a esas (ADR-0023 §7). */
 export const RESEARCH_PART_ROWS = 50_000;
@@ -941,6 +1002,33 @@ export function researchSummaryMismatches(
   return mismatches;
 }
 
+/** La última comprobación del actualizador (ADR-0023 §9), en el estado y en el diagnóstico. */
+const researchUpdateSchema = z.strictObject({
+  checked_at_utc: utcTimestampMsSchema,
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/u)
+    .nullable(),
+  result: z.enum(['installed', 'unchanged', 'rejected', 'failed']),
+  code: z.enum(RESEARCH_UPDATE_CODES).nullable(),
+});
+
+/**
+ * Las reglas de una comprobación del actualizador: solo una versión instalada lleva su commit, y un
+ * rechazo o un fallo, su código de su clase.
+ */
+function updateIssues(update: z.infer<typeof researchUpdateSchema>, issue: Issue): void {
+  if ((update.result === 'installed') !== (update.commit !== null)) {
+    issue('Solo una versión instalada lleva su commit.', ['last_update', 'commit']);
+  }
+  if (UPDATE_RESULT[update.result] !== (update.code === null ? null : UPDATE_KIND[update.code])) {
+    issue('Un rechazo o un fallo del actualizador lleva su código, y nada más.', [
+      'last_update',
+      'code',
+    ]);
+  }
+}
+
 /**
  * `ResearchEngineStatus` 1.0.0 (ADR-0023 §10): el estado de cada hora, en `estado/`. Los errores van
  * por su código, nunca con un mensaje, una variable del entorno, una dirección ni una credencial.
@@ -963,17 +1051,7 @@ export const researchEngineStatusStructuralSchema = z
     candidates_per_hour: countSchema,
     last_checkpoint_utc: utcTimestampMsSchema.nullable(),
     /** La última comprobación del actualizador (ADR-0023 §9). */
-    last_update: z
-      .strictObject({
-        checked_at_utc: utcTimestampMsSchema,
-        commit: z
-          .string()
-          .regex(/^[0-9a-f]{40}$/u)
-          .nullable(),
-        result: z.enum(['installed', 'unchanged', 'rejected', 'failed']),
-        code: z.enum(RESEARCH_UPDATE_CODES).nullable(),
-      })
-      .nullable(),
+    last_update: researchUpdateSchema.nullable(),
     disk: z.strictObject({ used_bytes: countSchema, total_bytes: countSchema }),
     /** La memoria anónima del servicio y su tope (ADR-0023 §11). */
     memory: z.strictObject({ anon_bytes: countSchema, max_bytes: countSchema }),
@@ -1002,21 +1080,8 @@ export const researchEngineStatusSchema = researchEngineStatusStructuralSchema.s
     if (status.disk.used_bytes > status.disk.total_bytes) {
       issue('El disco usado no pasa del total.', ['disk']);
     }
-    if (
-      status.last_update !== null &&
-      (status.last_update.result === 'installed') !== (status.last_update.commit !== null)
-    ) {
-      issue('Solo una versión instalada lleva su commit.', ['last_update', 'commit']);
-    }
-    const update = status.last_update;
-    if (
-      update !== null &&
-      UPDATE_RESULT[update.result] !== (update.code === null ? null : UPDATE_KIND[update.code])
-    ) {
-      issue('Un rechazo o un fallo del actualizador lleva su código, y nada más.', [
-        'last_update',
-        'code',
-      ]);
+    if (status.last_update !== null) {
+      updateIssues(status.last_update, issue);
     }
     if (!isSortedUnique(status.excluded_datasets.map((item) => item.dataset_id))) {
       issue('excluded_datasets va por dataset_id, sin repetirlo.', ['excluded_datasets']);
@@ -1041,6 +1106,117 @@ export const researchEngineStatusSchema = researchEngineStatusStructuralSchema.s
 );
 
 export type ResearchEngineStatus = z.infer<typeof researchEngineStatusStructuralSchema>;
+
+const commitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
+
+/**
+ * `ResearchEngineDiagnostic` 1.0.0 (ADR-0023 §8; PR 5d2 de su §14): el informe que deja en `estado/`
+ * `buoh-motor-diagnostico` cuando lo arranca el propietario. Lleva las versiones, el estado de cada
+ * unidad, el disco, la memoria, la última actualización y dos sondas de los tokens; sus errores son
+ * el `result` de systemd de cada unidad y el código del actualizador. Solo valores de listas
+ * cerradas, números, fechas UTC y commits: nunca un mensaje, una variable del entorno, una línea de
+ * comandos, una dirección ni una credencial.
+ */
+export const researchEngineDiagnosticStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+    written_at_utc: utcTimestampMsSchema,
+    /** La versión del motor que corre el diagnóstico, la actual del actualizador. */
+    engine_version: semverSchema,
+    versions: z.strictObject({
+      /** La actual, la última de `installed`, o `null` sin ninguna. */
+      current: commitSchema.nullable(),
+      installed: z.array(commitSchema).max(DIAGNOSTIC_MAX_VERSIONS),
+      /** Las que deja el motor en `versiones-en-uso.json`, en orden. */
+      in_use: z.array(commitSchema).max(DIAGNOSTIC_MAX_VERSIONS),
+    }),
+    units: z
+      .array(
+        z.strictObject({
+          unit: z.enum(RESEARCH_VPS_UNITS),
+          load_state: z.enum(SYSTEMD_LOAD_STATES),
+          active_state: z.enum(SYSTEMD_ACTIVE_STATES),
+          result: z.enum(SYSTEMD_RESULTS),
+          /** El último cambio de estado, o `null` si no cambió desde que arrancó el VPS. */
+          since_utc: utcTimestampMsSchema.nullable(),
+          /** Solo de un servicio: sus reinicios, su última salida y su memoria. */
+          restarts: countSchema.nullable(),
+          exit_status: z.number().int().min(0).max(255).nullable(),
+          memory_bytes: countSchema.nullable(),
+        }),
+      )
+      .length(RESEARCH_VPS_UNITS.length),
+    /** El disco de la carpeta del motor. */
+    disk: z.strictObject({ used_bytes: countSchema, total_bytes: countSchema }),
+    /** La memoria del VPS, de `/proc/meminfo`. */
+    memory: z.strictObject({ available_bytes: countSchema, total_bytes: countSchema }),
+    last_update: researchUpdateSchema.nullable(),
+    /**
+     * Las sondas de ADR-0023 §13 desde el VPS: borrar con `motor-lectura` una clave que no existe en
+     * `buoh-captura` (`denied`, su 403) y escribir con `motor-investigacion` y `If-None-Match: *`
+     * sobre un objeto de `permanente/` (`locked`, el 409 de su regla de bloqueo).
+     */
+    probes: z.strictObject({
+      capture_delete: z.enum(RESEARCH_CAPTURE_DELETE_PROBES),
+      permanent_rewrite: z.enum(RESEARCH_PERMANENT_REWRITE_PROBES),
+    }),
+  })
+  .meta({ id: 'ResearchEngineDiagnostic', title: 'ResearchEngineDiagnostic' });
+
+export const researchEngineDiagnosticSchema = researchEngineDiagnosticStructuralSchema.superRefine(
+  (diagnostic, context) => {
+    const issue = issuer(context);
+    const { current, installed, in_use: inUse } = diagnostic.versions;
+    if (
+      (current === null) !== (installed.length === 0) ||
+      (current !== null && installed.at(-1) !== current)
+    ) {
+      issue('La versión actual es la última de las instaladas.', ['versions', 'current']);
+    }
+    if (new Set(installed).size !== installed.length) {
+      issue('Cada versión instalada va una vez.', ['versions', 'installed']);
+    }
+    if (!isSortedUnique(inUse)) {
+      issue('in_use va en orden, sin repetir.', ['versions', 'in_use']);
+    }
+    diagnostic.units.forEach((unit, index) => {
+      if (unit.unit !== RESEARCH_VPS_UNITS[index]) {
+        issue('Las unidades son las de RESEARCH_VPS_UNITS, en su orden.', ['units', index, 'unit']);
+      }
+      const service = unit.unit.endsWith('.service');
+      for (const field of ['restarts', 'exit_status', 'memory_bytes'] as const) {
+        if (!service && unit[field] !== null) {
+          issue('Solo un servicio lleva sus reinicios, su salida y su memoria.', [
+            'units',
+            index,
+            field,
+          ]);
+        }
+      }
+      if (service && (unit.restarts === null || unit.exit_status === null)) {
+        issue('Un servicio lleva sus reinicios y su última salida.', ['units', index]);
+      }
+      if (unit.since_utc !== null && unit.since_utc > diagnostic.written_at_utc) {
+        issue('El diagnóstico no cuenta nada posterior a su hora.', ['units', index, 'since_utc']);
+      }
+    });
+    if (diagnostic.disk.used_bytes > diagnostic.disk.total_bytes) {
+      issue('El disco usado no pasa del total.', ['disk']);
+    }
+    if (diagnostic.memory.available_bytes > diagnostic.memory.total_bytes) {
+      issue('La memoria disponible no pasa del total.', ['memory']);
+    }
+    if (diagnostic.last_update !== null) {
+      updateIssues(diagnostic.last_update, issue);
+      if (diagnostic.last_update.checked_at_utc > diagnostic.written_at_utc) {
+        issue('El diagnóstico no cuenta nada posterior a su hora.', ['last_update']);
+      }
+    }
+  },
+  WHEN_VALID,
+);
+
+export type ResearchEngineDiagnostic = z.infer<typeof researchEngineDiagnosticStructuralSchema>;
 
 const proposalSchema = z.strictObject({
   search_id: prefixedSha256Schema,

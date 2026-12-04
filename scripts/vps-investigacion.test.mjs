@@ -15,9 +15,10 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// El VPS del motor de investigación (ADR-0023 §8 y §13; ADR-0024 §9; PR 5d1 de ADR-0023 §14): que
-// cada unidad de systemd lleva sus directivas de aislamiento, su usuario y sus límites, que solo
-// buoh-motor tiene credenciales, y que las unidades, el script y las reglas nombran lo mismo que
+// El VPS del motor de investigación (ADR-0023 §8 y §13; ADR-0024 §9; PR 5d1 y 5d2 de ADR-0023
+// §14): que cada unidad de systemd lleva sus directivas de aislamiento, su usuario y sus límites,
+// que solo buoh-motor tiene sus tres credenciales y buoh-motor-diagnostico sus dos tokens de R2, y
+// que las unidades, el script y las reglas nombran lo mismo que
 // el código del motor y de apps/backtest. `systemd-analyze verify`, `shellcheck` y la prueba sin
 // red corren en CI, en el trabajo infra:vps.
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,6 +94,12 @@ const EXPECTED = {
     UMask: '0027',
     RestrictAddressFamilies: 'AF_INET AF_INET6 AF_UNIX',
   },
+  'buoh-motor-diagnostico.service': {
+    User: 'buoh-motor',
+    MemoryMax: '512M',
+    UMask: '0077',
+    RestrictAddressFamilies: 'AF_INET AF_INET6 AF_UNIX',
+  },
   'buoh-motor-actualizar.service': {
     User: 'buoh-actualizador',
     MemoryMax: '1G',
@@ -139,22 +146,60 @@ test('cada servicio lleva el aislamiento de buoh-motor, su usuario y sus límite
   }
 });
 
-test('solo buoh-motor tiene credenciales, las tres de su configuración', () => {
+test('solo buoh-motor tiene credenciales, las tres de su configuración, y el diagnóstico sus dos tokens de R2', () => {
   const config = read('research/python/buoh_research/config.py');
   const names = ['API_CREDENTIAL', 'CAPTURE_CREDENTIAL', 'RESEARCH_CREDENTIAL'].map(
     (constant) => new RegExp(`^${constant}: Final = "([a-z0-9-]+)"$`, 'mu').exec(config)?.[1],
   );
+  const path = (name) => `${name}:/etc/buoh-motor/credenciales/${name}.cred`;
   const motor = parseUnit('buoh-motor.service').get('Service');
-  assert.deepEqual(
-    motor.get('LoadCredentialEncrypted'),
-    names.map((name) => `${name}:/etc/buoh-motor/credenciales/${name}.cred`),
-  );
-  for (const name of SERVICES.filter((item) => item !== 'buoh-motor.service')) {
+  assert.deepEqual(motor.get('LoadCredentialEncrypted'), names.map(path));
+  // El diagnóstico, sin la credencial del motor: no llama a la API (load_diagnostic_keys).
+  const diagnostic = parseUnit('buoh-motor-diagnostico.service').get('Service');
+  assert.deepEqual(diagnostic.get('LoadCredentialEncrypted'), names.slice(1).map(path));
+  for (const name of SERVICES.filter(
+    (item) => item !== 'buoh-motor.service' && item !== 'buoh-motor-diagnostico.service',
+  )) {
     const service = parseUnit(name).get('Service');
     for (const key of service.keys()) {
       assert.ok(!/Credential/u.test(key), `${name}: ${key}`);
     }
   }
+  for (const key of diagnostic.keys()) {
+    assert.ok(!/Credential/u.test(key) || key === 'LoadCredentialEncrypted', key);
+  }
+});
+
+test('el diagnóstico corre desde la versión actual, solo cuando lo arranca el propietario, y lleva las unidades del contrato', () => {
+  const unit = parseUnit('buoh-motor-diagnostico.service');
+  const service = unit.get('Service');
+  assert.equal(one(service, 'Type'), 'oneshot');
+  assert.equal(
+    one(service, 'ExecStart'),
+    '/var/lib/buoh-actualizador/actual/research/python/.venv/bin/python -m buoh_research.diagnostic --config /etc/buoh-motor/motor.json',
+  );
+  assert.equal(
+    one(service, 'WorkingDirectory'),
+    '/var/lib/buoh-actualizador/actual/research/python',
+  );
+  // Solo lee: ninguna carpeta con escritura, y nada lo arranca solo.
+  assert.equal(service.has('ReadWritePaths'), false);
+  assert.equal(unit.has('Install'), false);
+  // Las unidades que lleva son las de este directorio, salvo él mismo y la plantilla.
+  const contract = read('packages/contracts/src/research.ts');
+  const block =
+    /^export const RESEARCH_VPS_UNITS = \[\n([^\]]+)\] as const;$/mu.exec(contract)?.[1] ?? '';
+  const listed = [...block.matchAll(/'([a-z.@-]+)'/gu)].map((match) => match[1]);
+  assert.deepEqual(
+    listed,
+    UNITS.filter((name) => name !== 'buoh-motor-diagnostico.service' && !name.includes('@')),
+  );
+  const python = read('research/python/buoh_research/diagnostic.py');
+  const units = /^UNITS: Final = \(\n([^)]+)\)$/mu.exec(python)?.[1] ?? '';
+  assert.deepEqual(
+    [...units.matchAll(/"([a-z.@-]+)"/gu)].map((match) => match[1]),
+    listed,
+  );
 });
 
 test('buoh-motor arranca la orden del servicio y se reinicia con una espera que crece', () => {

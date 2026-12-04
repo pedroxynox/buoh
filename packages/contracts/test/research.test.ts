@@ -15,6 +15,7 @@ import {
   researchCandidateRowSchema,
   researchDatasetSetSchema,
   researchDocumentSha256,
+  researchEngineDiagnosticSchema,
   researchEngineStatusSchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
@@ -35,6 +36,7 @@ const fixtures = JSON.parse(
 ) as {
   dataset_set: Json;
   dataset_set_id: string;
+  diagnostic: Json;
   list: Json;
   list_sha256: string;
   report: Json;
@@ -104,6 +106,12 @@ describe('los ejemplos válidos', () => {
     ['list', researchCandidateListSchema, 'research-candidate-list', fixtures.list],
     ['summary', researchSearchSummarySchema, 'research-search-summary', fixtures.summary],
     ['status', researchEngineStatusSchema, 'research-engine-status', fixtures.status],
+    [
+      'diagnostic',
+      researchEngineDiagnosticSchema,
+      'research-engine-diagnostic',
+      fixtures.diagnostic,
+    ],
     ['report', researchWeeklyReportSchema, 'research-weekly-report', fixtures.report],
   ];
 
@@ -598,6 +606,161 @@ describe('ResearchEngineStatus', () => {
     for (const code of ['La API no responde', 'API_UNAVAILABLE', 'token=abc', '']) {
       expect(researchEngineStatusSchema.safeParse(error(code)).success, code).toBe(false);
     }
+  });
+});
+
+describe('ResearchEngineDiagnostic', () => {
+  const diagnostic = (changes: Json) => ({ ...clone(fixtures.diagnostic), ...changes });
+  const units = (edit: (list: Json[]) => void) => {
+    const list = clone(fixtures.diagnostic['units'] as Json[]);
+    edit(list);
+    return diagnostic({ units: list });
+  };
+  const versions = (changes: Json) =>
+    diagnostic({ versions: { ...(fixtures.diagnostic['versions'] as Json), ...changes } });
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+
+  it('la versión actual es la última de las instaladas, sin repetir, y sin ninguna, null', () => {
+    expect(rejected(researchEngineDiagnosticSchema, versions({ current: a }))).toEqual([
+      'versions.current',
+    ]);
+    expect(rejected(researchEngineDiagnosticSchema, versions({ current: null }))).toEqual([
+      'versions.current',
+    ]);
+    expect(rejected(researchEngineDiagnosticSchema, versions({ installed: [] }))).toEqual([
+      'versions.current',
+    ]);
+    expect(
+      researchEngineDiagnosticSchema.safeParse(versions({ current: null, installed: [] })).success,
+    ).toBe(true);
+    expect(rejected(researchEngineDiagnosticSchema, versions({ installed: [b, a, b] }))).toEqual([
+      'versions.installed',
+    ]);
+    expect(rejected(researchEngineDiagnosticSchema, versions({ in_use: [b, a] }))).toEqual([
+      'versions.in_use',
+    ]);
+    expect(rejected(researchEngineDiagnosticSchema, versions({ in_use: [a, a] }))).toEqual([
+      'versions.in_use',
+    ]);
+  });
+
+  it('lleva cada unidad de RESEARCH_VPS_UNITS, en su orden, y solo un servicio su salida', () => {
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => {
+          const [first, second] = list.splice(0, 2);
+          list.unshift(defined(second ?? null), defined(first ?? null));
+        }),
+      ),
+    ).toEqual(['units.0.unit', 'units.1.unit']);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => list.pop()),
+      ),
+    ).toEqual(['units']);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => (at(list, 0)['restarts'] = 0)),
+      ),
+    ).toEqual(['units.0.restarts']);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => (at(list, 3)['memory_bytes'] = 1)),
+      ),
+    ).toEqual(['units.3.memory_bytes']);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => (at(list, 5)['exit_status'] = null)),
+      ),
+    ).toEqual(['units.5']);
+    expect(
+      researchEngineDiagnosticSchema.safeParse(
+        units((list) => (at(list, 5)['memory_bytes'] = null)),
+      ).success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => (at(list, 5)['exit_status'] = 256)),
+      ),
+    ).toEqual(['units.5.exit_status']);
+  });
+
+  it('solo admite los valores de systemd de sus listas, nunca un mensaje', () => {
+    for (const [field, value] of [
+      ['active_state', 'running'],
+      ['result', 'Main process exited, code=exited'],
+      ['load_state', ''],
+      ['unit', 'ssh.service'],
+    ] as const) {
+      expect(
+        rejected(
+          researchEngineDiagnosticSchema,
+          units((list) => (at(list, 5)[field] = value)),
+        ),
+        field,
+      ).toEqual([`units.5.${field}`]);
+    }
+  });
+
+  it('da cada sonda de ADR-0023 §13 con un código de su lista', () => {
+    const probes = (changes: Json) =>
+      diagnostic({ probes: { ...(fixtures.diagnostic['probes'] as Json), ...changes } });
+    expect(
+      researchEngineDiagnosticSchema.safeParse(
+        probes({ capture_delete: 'accepted', permanent_rewrite: 'no_object' }),
+      ).success,
+    ).toBe(true);
+    expect(rejected(researchEngineDiagnosticSchema, probes({ capture_delete: '403' }))).toEqual([
+      'probes.capture_delete',
+    ]);
+    expect(
+      rejected(researchEngineDiagnosticSchema, probes({ permanent_rewrite: 'denied' })),
+    ).toEqual(['probes.permanent_rewrite']);
+    expect(rejected(researchEngineDiagnosticSchema, diagnostic({ probes: undefined }))).toEqual([
+      'probes',
+    ]);
+  });
+
+  it('no cuenta nada posterior a su hora, y cada actualización con lo que le toca', () => {
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        units((list) => (at(list, 2)['since_utc'] = '2026-11-24T12:00:00.001Z')),
+      ),
+    ).toEqual(['units.2.since_utc']);
+    const update = (changes: Json) =>
+      diagnostic({ last_update: { ...(fixtures.diagnostic['last_update'] as Json), ...changes } });
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        update({ checked_at_utc: '2026-11-24T12:00:00.001Z' }),
+      ),
+    ).toEqual(['last_update']);
+    expect(
+      rejected(researchEngineDiagnosticSchema, update({ code: 'not_merged_by_owner' })),
+    ).toEqual(['last_update.code']);
+    expect(rejected(researchEngineDiagnosticSchema, update({ commit: a }))).toEqual([
+      'last_update.commit',
+    ]);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        diagnostic({ disk: { used_bytes: 2, total_bytes: 1 } }),
+      ),
+    ).toEqual(['disk']);
+    expect(
+      rejected(
+        researchEngineDiagnosticSchema,
+        diagnostic({ memory: { available_bytes: 2, total_bytes: 1 } }),
+      ),
+    ).toEqual(['memory']);
   });
 });
 

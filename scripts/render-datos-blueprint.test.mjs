@@ -564,11 +564,53 @@ test('buoh-operaciones: las variables de loadOperationsConfig, con la credencial
   assert.equal(vars.get('BUOH_DUENO_POSTGRES_SSLMODE').value, 'require');
 });
 
-test('buoh-api: las variables de la API en production, con buoh_api, la contraseña de buoh_api_lectura, el token api y las tres claves (ADR-0019 §8 y §10)', () => {
+/**
+ * Los nombres de las variables de una constante de `apps/api/src/config.ts`: su texto, o los de un
+ * objeto `{ campo: 'VARIABLE', … }`.
+ */
+function apiConfigVariables(constant) {
+  const source = read('apps/api/src/config.ts');
+  const match = new RegExp(
+    `^const ${constant} = (?:'([A-Z0-9_]+)'|\\{([^}]+)\\} as const);$`,
+    'mu',
+  ).exec(source);
+  assert.ok(match, `apps/api/src/config.ts define ${constant}`);
+  return match[1] === undefined
+    ? [...match[2].matchAll(/'([A-Z0-9_]+)'/gu)].map((item) => item[1])
+    : [match[1]];
+}
+
+test('buoh-api: el token api-investigacion y las direcciones del VPS del motor, que pega el propietario (ADR-0023 §5 y §7; PR 5d2 de su §14)', () => {
+  const vars = variables('buoh-api');
+  const research = [
+    ...apiConfigVariables('RESEARCH_STORAGE_VARIABLES'),
+    ...apiConfigVariables('RESEARCH_ADDRESSES_VARIABLE'),
+  ];
+  assert.deepEqual(research, [
+    'BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID',
+    'BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY',
+    'BUOH_API_MOTOR_IPS',
+  ]);
+  // Nunca su valor en el archivo: las direcciones del VPS tampoco se publican (ADR-0023 §5).
+  for (const key of research) {
+    assert.equal(sourceOf(vars.get(key)), 'sync', key);
+  }
+  // El endpoint y la región son los del token api: los dos buckets son de la misma cuenta de R2.
+  assert.ok(
+    ![...vars.keys()].some((key) =>
+      /^BUOH_API_INVESTIGACION_S3_(?:ENDPOINT|REGION|BUCKET)$/u.test(key),
+    ),
+  );
+});
+
+test('buoh-api: las variables de la API en production, con buoh_api, la contraseña de buoh_api_lectura, los tokens api y api-investigacion, las direcciones del motor y las tres claves (ADR-0019 §8 y §10; ADR-0023 §5 y §7)', () => {
   const vars = variables('buoh-api');
   assert.equal(vars.size, service('buoh-api').envVars.length, 'sin claves repetidas');
   assert.deepEqual([...vars.keys()].sort(), [
+    'BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID',
+    'BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY',
     'BUOH_API_LECTURA_POSTGRES_PASSWORD',
+    'BUOH_API_MOTOR_IPS',
     'BUOH_API_ORIGIN',
     'BUOH_API_PASSWORD_PEPPER',
     'BUOH_API_S3_ACCESS_KEY_ID',

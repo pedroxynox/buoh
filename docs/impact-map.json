@@ -77,9 +77,12 @@
     },
     {
       "id": "vps-investigacion",
-      "description": "El VPS del motor de investigación, su script, sus unidades y sus pruebas deben seguir su ADR.",
+      "description": "El VPS del motor de investigación, su script, sus unidades y sus pruebas deben seguir su ADR y su runbook.",
       "includes": ["infra/vps-investigacion/**", "scripts/vps-investigacion.test.mjs"],
-      "requires_any": ["docs/arquitectura/adr/0023-motor-de-investigacion.md"]
+      "requires_any": [
+        "docs/arquitectura/adr/0023-motor-de-investigacion.md",
+        "docs/operacion/runbook-motor-de-investigacion.md"
+      ]
     },
     {
       "id": "infrastructure",

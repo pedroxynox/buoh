@@ -1209,8 +1209,12 @@ describe('la orden cuenta compilada (ADR-0019 §3)', () => {
     expect(created.stderr).toBe('');
     const lines = created.stdout.split('\n');
     expect(lines).toHaveLength(3);
+    // Con el identificador de la cuenta, que preparar.sh pide (PR 5d2 de ADR-0023 §14).
+    const { rows: accounts } = await poolsOf(DATABASE).admin.query<{ account_id: string }>(
+      "SELECT account_id FROM buoh_api.accounts WHERE username = 'julia'",
+    );
     expect(lines[0]).toBe(
-      'Credencial del motor de investigación de la cuenta «julia». Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.',
+      `Credencial del motor de investigación de la cuenta «julia», con el identificador ${accounts[0]?.account_id ?? ''}. Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.`,
     );
     expect(lines[1]).toMatch(/^buoh_motor_[A-Za-z0-9_-]{43}$/u);
     const { rows } = await poolsOf(DATABASE).admin.query<{ event_jcs: string }>(

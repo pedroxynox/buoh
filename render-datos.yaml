@@ -331,6 +331,16 @@ services:
         sync: false
       - key: BUOH_API_S3_SECRET_ACCESS_KEY
         sync: false
+      # El token api-investigacion de R2, de solo lectura sobre buoh-investigacion, con el endpoint y
+      # la región del token api, y las direcciones IPv4 e IPv6 del VPS del motor, separadas por comas
+      # (ADR-0023 §5 y §7). Los pega el propietario (runbook del motor). Sin el token, el resumen de
+      # una búsqueda responde not_ready; sin las direcciones, ninguna credencial del motor vale.
+      - key: BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID
+        sync: false
+      - key: BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: BUOH_API_MOTOR_IPS
+        sync: false
       # Las tres claves del servidor, de 256 bits que genera Render y viven fuera de la base, para la
       # contraseña (pepper), el secreto TOTP y los tokens de sesiones, CSRF y enlaces (ADR-0019 §1, §2).
       - key: BUOH_API_PASSWORD_PEPPER

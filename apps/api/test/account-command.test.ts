@@ -21,6 +21,7 @@ const ENV = {
   BUOH_POSTGRES_PASSWORD: 'contraseña-de-la-prueba',
 };
 const URL_WITH_TOKEN = 'https://buoh.test/enlace/#AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+const ACCOUNT = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const RESEARCH_TOKEN = 'buoh_motor_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
 const USAGE =
   'Uso: cuenta alta <usuario> | cuenta restablecer <usuario> | cuenta cerrar-sesiones <usuario> | cuenta motor crear <usuario> | cuenta motor revocar <usuario>. El usuario tiene de 3 a 32 caracteres: minúsculas sin acentos, cifras, - y _.\n';
@@ -65,7 +66,7 @@ function deps(behavior: {
             calls.push({ createCredential: input.username });
             return (
               behavior.createCredential?.(input) ??
-              Promise.resolve({ token: RESEARCH_TOKEN, replaced: false })
+              Promise.resolve({ token: RESEARCH_TOKEN, replaced: false, accountId: ACCOUNT })
             );
           },
           revokeCredential: (input) => {
@@ -176,11 +177,12 @@ describe('accountCommand', () => {
       [true, ' La anterior dejó de valer.'],
     ] as const) {
       const fake = deps({
-        createCredential: () => Promise.resolve({ token: RESEARCH_TOKEN, replaced }),
+        createCredential: () =>
+          Promise.resolve({ token: RESEARCH_TOKEN, replaced, accountId: ACCOUNT }),
       });
       expect(await accountCommand(['--', 'motor', 'crear', 'pedro'], ENV, fake.value)).toEqual({
         exitCode: 0,
-        stdout: `Credencial del motor de investigación de la cuenta «pedro». Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.${extra}\n${RESEARCH_TOKEN}\n`,
+        stdout: `Credencial del motor de investigación de la cuenta «pedro», con el identificador ${ACCOUNT}. Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.${extra}\n${RESEARCH_TOKEN}\n`,
         stderr: '',
       });
       expect(fake.calls).toEqual([

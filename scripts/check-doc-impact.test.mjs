@@ -147,6 +147,10 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'docs/arquitectura/adr/0023-motor-de-investigacion.md',
     ],
     ['scripts/vps-investigacion.test.mjs', 'docs/arquitectura/adr/0023-motor-de-investigacion.md'],
+    [
+      'infra/vps-investigacion/systemd/buoh-motor-diagnostico.service',
+      'docs/operacion/runbook-motor-de-investigacion.md',
+    ],
     ['render.yaml', 'docs/operacion/despliegue-en-render.md'],
     ['render.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],
     ['scripts/render-blueprint.test.mjs', 'docs/operacion/despliegue-en-render.md'],

@@ -186,8 +186,10 @@ export async function accountCommand(
       return { exitCode: 0, stdout: `${closedSessionsMessage(username, closed)}\n`, stderr: '' };
     }
     if (action.kind === 'research-create') {
-      const { token, replaced } = await opened.research.createCredential({ username });
-      const description = `Credencial del motor de investigación de la cuenta «${username}». Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.${replaced ? ' La anterior dejó de valer.' : ''}`;
+      const { token, replaced, accountId } = await opened.research.createCredential({ username });
+      // El identificador de la cuenta no es secreto: preparar.sh lo pide para la configuración del
+      // motor (PR 5d2 de ADR-0023 §14).
+      const description = `Credencial del motor de investigación de la cuenta «${username}», con el identificador ${accountId}. Se muestra solo esta vez: pégala en el VPS y no la guardes en ningún otro sitio.${replaced ? ' La anterior dejó de valer.' : ''}`;
       return { exitCode: 0, stdout: `${description}\n${token}\n`, stderr: '' };
     }
     if (action.kind === 'research-revoke') {
