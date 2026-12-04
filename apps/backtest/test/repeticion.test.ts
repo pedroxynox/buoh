@@ -241,7 +241,10 @@ describe('un encargo de la repetición que falla entero', { timeout: 60_000 }, (
       ],
     });
     const malformed = await leave({ backtests: 'x', version: VERSION });
-    expect(await run()).toBe(3);
+    // La versión se mira antes que el contrato: el de otra versión puede ser otro.
+    const newer = await leave({ backtests: [{ otro: 1 }], version: 'c'.repeat(40) });
+    expect(await run()).toBe(4);
+    expect((await resultOf(newer)).error_code).toBe('version_unsupported');
     expect(await resultOf(other)).toEqual({
       backtests: [],
       error_code: 'version_unsupported',
@@ -313,6 +316,17 @@ describe('las partes en la carpeta de los resultados', () => {
     void other.write(Buffer.from('a'));
     await other.abort();
     await store.discard();
+
+    // Una escritura que falla, con la carpeta en su sitio: la parte no queda, ni a medias.
+    const results = join(folder, JOB_FOLDERS.results);
+    const working = new FolderResultStore(results);
+    const failing = working.openPart();
+    await failing.write(Buffer.from('a'));
+    await failing.write({} as Uint8Array);
+    await failing.write(Buffer.from('b'));
+    await expect(Promise.resolve(failing.close('c'.repeat(64)))).rejects.toBeInstanceOf(Error);
+    await working.discard();
+    expect(await readdir(results)).toEqual([]);
   });
 
   it('al cortarse un encargo, las abiertas se borran', async () => {

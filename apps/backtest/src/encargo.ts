@@ -223,9 +223,19 @@ async function kindOfFile(path: string): Promise<JobKind> {
   }
 }
 
+/** Un encargo de otra versión del motor que la que corre. */
+class OtherVersionError extends Error {
+  constructor() {
+    super('El encargo es de otra versión del motor.');
+    this.name = 'OtherVersionError';
+  }
+}
+
 /**
- * El documento de un encargo: su SHA-256 es su nombre, es su JCS y cumple su contrato, y no pasa de
- * su tope. Si no, `JobInvalidError`.
+ * El documento de un encargo: su SHA-256 es su nombre, es su JCS, no pasa de su tope, es de la
+ * versión que corre y cumple su contrato. La versión se mira antes que el contrato, porque el de
+ * otra versión puede ser otro: si `backtest.sh` no la tiene instalada, corre la actual, y el encargo
+ * es `version_unsupported` (`OtherVersionError`), no `job_invalid` (`JobInvalidError`).
  */
 function parseJob<T>(
   bytes: Uint8Array,
@@ -233,6 +243,7 @@ function parseJob<T>(
   json: { readonly text: string; readonly value: unknown } | undefined,
   schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
   maxBytes: number,
+  version: string,
 ): T {
   if (json === undefined || bytes.byteLength > maxBytes || sha256Hex(bytes) !== sha256) {
     throw new JobInvalidError();
@@ -243,8 +254,15 @@ function parseJob<T>(
   } catch {
     throw new JobInvalidError();
   }
+  if (canonical !== json.text) {
+    throw new JobInvalidError();
+  }
+  const claimed = isRecord(json.value) ? json.value['version'] : undefined;
+  if (typeof claimed === 'string' && claimed !== version) {
+    throw new OtherVersionError();
+  }
   const parsed = schema.safeParse(json.value);
-  if (!parsed.success || canonical !== json.text) {
+  if (!parsed.success) {
     throw new JobInvalidError();
   }
   return parsed.data;
@@ -418,10 +436,8 @@ async function viewResultOf(
       json,
       researchViewJobSchema,
       RESEARCH_VIEW_JOB_DOCUMENT_MAX_BYTES,
+      options.version,
     );
-    if (job.version !== options.version) {
-      return viewFailed(jobSha256, 'version_unsupported');
-    }
     const sequence = (job.resume?.dataset ?? job.datasets[0] ?? job.next_log_first)?.sequence;
     if (sequence === undefined || BACKTEST_SEQUENCES[sequence]?.data !== 'live_ticks') {
       throw new JobInvalidError();
@@ -430,6 +446,9 @@ async function viewResultOf(
   } catch (error) {
     if (error instanceof JobInvalidError) {
       return viewFailed(jobSha256, 'job_invalid');
+    }
+    if (error instanceof OtherVersionError) {
+      return viewFailed(jobSha256, 'version_unsupported');
     }
     if (error instanceof BacktestError && ERRORS.has(error.code)) {
       return viewFailed(jobSha256, error.code as ResearchViewJobError);
@@ -456,20 +475,21 @@ async function backtestResultOf(
       json,
       researchBacktestJobSchema,
       RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES,
+      options.version,
     );
-    if (job.version !== options.version) {
-      return backtestFailed(jobSha256, 'version_unsupported');
-    }
     return await runBacktestJob(job, jobSha256, new CacheReader(options.cache), results);
   } catch (error) {
     if (error instanceof JobInvalidError) {
       return backtestFailed(jobSha256, 'job_invalid');
     }
+    if (error instanceof OtherVersionError) {
+      return backtestFailed(jobSha256, 'version_unsupported');
+    }
     return backtestFailed(jobSha256, 'internal');
   }
 }
 
-/** El resultado de los bytes de un encargo, de la clase que dicen: un encargo ilegible es de la vista. */
+/** El resultado de los bytes de un encargo, de su clase (`kindOfFile`). */
 async function resultOf(
   kind: JobKind,
   bytes: Uint8Array | null,
