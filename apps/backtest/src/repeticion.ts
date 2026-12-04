@@ -23,56 +23,102 @@ import type { ObjectReader } from './parts.js';
 import type { ResultPartWriter, ResultStore } from './result.js';
 import type { SeriesDataset } from './series.js';
 
+/** Una parte abierta: su archivo, cuando se abre, sus escrituras en cadena y el primer error. */
+interface OpenPart {
+  file: FileHandle | null;
+  chain: Promise<void>;
+  error: Error | null;
+}
+
+const asError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error('La parte no se pudo escribir.');
+
+/** La promesa, marcada como atendida: quien la espera recibe su error, y nadie más lo ve. */
+function handled<T>(promise: Promise<T>): Promise<T> {
+  promise.catch(() => undefined);
+  return promise;
+}
+
 /**
  * Las partes de los resultados en una carpeta: cada una se escribe en un archivo propio y, al
  * cerrarla, pasa a su nombre, el SHA-256 de su gzip. Dos backtests que dan una parte igual dejan el
  * mismo archivo. Una parte abandonada, de un backtest que falla, no deja nada.
+ *
+ * `PartSequence` no espera cada escritura, así que van en cadena, para que un miembro del gzip no
+ * adelante al anterior, y no fallan: el primer error, también el de abrir el archivo, sale al
+ * cerrar la parte. Así ningún error queda sin atender mientras el backtest sigue.
  */
 export class FolderResultStore implements ResultStore {
   private next = 0;
-  private readonly open = new Map<string, Promise<FileHandle>>();
+  private readonly parts = new Map<string, OpenPart>();
 
   constructor(private readonly folder: string) {}
 
   openPart(): ResultPartWriter {
     const partial = join(this.folder, `parte-${String(process.pid)}-${String(this.next)}.parcial`);
     this.next += 1;
-    // Las escrituras van en cadena: un miembro del gzip no puede adelantar al anterior.
-    let chain: Promise<FileHandle> = open(partial, 'ax');
-    this.open.set(partial, chain);
-    const handle = () => chain;
+    const part: OpenPart = { chain: Promise.resolve(), error: null, file: null };
+    part.chain = open(partial, 'ax').then(
+      (file) => {
+        part.file = file;
+      },
+      (error: unknown) => {
+        part.error = asError(error);
+      },
+    );
+    this.parts.set(partial, part);
     return {
-      abort: async () => {
-        this.open.delete(partial);
-        await handle()
-          .then((file) => file.close())
-          .catch(() => undefined);
-        await rm(partial, { force: true });
-      },
-      close: async (objectSha256) => {
-        const file = await handle();
-        await file.close();
-        this.open.delete(partial);
-        await rename(partial, join(this.folder, `${objectSha256}.ndjson.gz`));
-      },
-      write: async (chunk) => {
-        chain = chain.then(async (file) => {
-          await file.appendFile(chunk);
-          return file;
+      abort: () => handled(this.drop(partial, part)),
+      close: (objectSha256) =>
+        handled(
+          (async () => {
+            await part.chain;
+            if (part.error !== null) {
+              await this.drop(partial, part);
+              throw part.error;
+            }
+            this.parts.delete(partial);
+            const file = part.file;
+            part.file = null;
+            try {
+              await file?.close();
+              await rename(partial, join(this.folder, `${objectSha256}.ndjson.gz`));
+            } catch (error) {
+              await rm(partial, { force: true });
+              throw error;
+            }
+          })(),
+        ),
+      write: (chunk) => {
+        part.chain = part.chain.then(async () => {
+          if (part.error !== null || part.file === null) {
+            return;
+          }
+          try {
+            await part.file.appendFile(chunk);
+          } catch (error) {
+            part.error = asError(error);
+          }
         });
-        this.open.set(partial, chain);
-        await chain;
+        return part.chain;
       },
     };
   }
 
+  /** Cierra la parte, si se abrió, y borra su archivo. */
+  private async drop(partial: string, part: OpenPart): Promise<void> {
+    this.parts.delete(partial);
+    await part.chain;
+    const file = part.file;
+    part.file = null;
+    await file?.close().catch(() => undefined);
+    await rm(partial, { force: true });
+  }
+
   /** Cierra y borra las partes que quedaron abiertas, de un encargo que se cortó con un error. */
   async discard(): Promise<void> {
-    const open = [...this.open];
-    this.open.clear();
-    for (const [partial, file] of open) {
-      await file.then((item) => item.close()).catch(() => undefined);
-      await rm(partial, { force: true });
+    for (const [partial, part] of [...this.parts]) {
+      await this.drop(partial, part);
     }
   }
 }

@@ -3,8 +3,8 @@
  * motor»), que corre `buoh-backtest` cuando el motor deja un encargo en su carpeta: el de la vista
  * (precisión del PR 5a de ADR-0023 §14; contratos de dominio, «El encargo de la vista») y el de la
  * repetición (precisión del PR 5b de ADR-0024 §12; contratos de dominio, «El encargo de la
- * repetición»), que es el que tiene la clave `backtests`. Lee de la carpeta de los encargos y de la
- * caché del motor, y solo escribe en la de los resultados: no tiene red ni credenciales.
+ * repetición»), cuyo JCS empieza por su clave `backtests`. Lee de la carpeta de los encargos y de
+ * la caché del motor, y solo escribe en la de los resultados: no tiene red ni credenciales.
  *
  * - `runJobs` toma los encargos de `encargos/` de uno en uno, por su nombre, y mueve cada uno a
  *   `en-curso/` antes de empezar, así que uno terminado nunca vuelve a arrancar la unidad. Escribe en
@@ -18,7 +18,16 @@
  * - `finishJobs` corre al terminar la unidad (`ExecStopPost=`): a cada encargo de `en-curso/` sin
  *   resultado le deja uno fallido con el código que corresponde a lo que dice systemd.
  */
-import { lstat, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+  type FileHandle,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -141,7 +150,7 @@ async function writeAtomic(folder: string, name: string, bytes: Uint8Array): Pro
 /** Los códigos que comparten los dos encargos: los de un encargo que falla entero. */
 type SharedJobError = ResearchViewJobError & ResearchBacktestJobError;
 
-/** De qué encargo son estos bytes: el de la repetición es un objeto con la clave `backtests`. */
+/** De qué encargo es un archivo: la vista o la repetición. */
 type JobKind = 'view' | 'backtest';
 
 function viewFailed(jobSha256: string, code: ResearchViewJobError): ResearchViewJobResult {
@@ -187,8 +196,31 @@ function jsonOf(bytes: Uint8Array): { readonly text: string; readonly value: unk
   }
 }
 
-function kindOf(value: unknown): JobKind {
-  return isRecord(value) && 'backtests' in value ? 'backtest' : 'view';
+/** El principio del JCS de un encargo de la repetición: `backtests` es su primera clave. */
+const BACKTEST_JOB_PREFIX = Buffer.from('{"backtests":', 'utf8');
+
+/**
+ * De qué encargo es un archivo, por sus primeros bytes, sin leerlo entero: así también uno que no
+ * se puede leer, que pasa de su tope o que no es JSON recibe el resultado de su clase. Uno que no
+ * empieza así, o que no se puede abrir, es de la vista. Nunca falla.
+ */
+async function kindOfFile(path: string): Promise<JobKind> {
+  let file: FileHandle | null = null;
+  try {
+    if (!(await lstat(path)).isFile()) {
+      return 'view';
+    }
+    file = await open(path, 'r');
+    const prefix = Buffer.alloc(BACKTEST_JOB_PREFIX.byteLength);
+    const { bytesRead } = await file.read(prefix, 0, prefix.byteLength, 0);
+    return bytesRead === prefix.byteLength && prefix.equals(BACKTEST_JOB_PREFIX)
+      ? 'backtest'
+      : 'view';
+  } catch {
+    return 'view';
+  } finally {
+    await file?.close().catch(() => undefined);
+  }
 }
 
 /**
@@ -439,16 +471,19 @@ async function backtestResultOf(
 
 /** El resultado de los bytes de un encargo, de la clase que dicen: un encargo ilegible es de la vista. */
 async function resultOf(
+  kind: JobKind,
   bytes: Uint8Array | null,
   jobSha256: string,
   options: JobOptions,
   results: string,
 ): Promise<JobResult> {
   if (bytes === null) {
-    return viewFailed(jobSha256, 'job_invalid');
+    return kind === 'backtest'
+      ? backtestFailed(jobSha256, 'job_invalid')
+      : viewFailed(jobSha256, 'job_invalid');
   }
   const json = jsonOf(bytes);
-  return kindOf(json?.value) === 'backtest'
+  return kind === 'backtest'
     ? backtestResultOf(bytes, json, jobSha256, options, results)
     : viewResultOf(bytes, json, jobSha256, options, results);
 }
@@ -509,8 +544,9 @@ export async function runJobs(options: JobOptions): Promise<number> {
       throw error;
     }
     const jobSha256 = name.slice(0, 64);
+    const kind = await kindOfFile(join(running, name));
     const bytes = await readJob(join(running, name));
-    await writeResult(results, await resultOf(bytes, jobSha256, options, results));
+    await writeResult(results, await resultOf(kind, bytes, jobSha256, options, results));
     await rm(join(running, name), { force: true });
     count += 1;
   }
@@ -560,8 +596,7 @@ async function failRunning(folder: string, code: SharedJobError): Promise<number
         throw error;
       }
       // El resultado es de la clase del encargo, para que el motor lo lea con su contrato.
-      const bytes = await readJob(join(running, name));
-      const kind = bytes === null ? 'view' : kindOf(jsonOf(bytes)?.value);
+      const kind = await kindOfFile(join(running, name));
       await writeResult(
         results,
         kind === 'backtest' ? backtestFailed(match[1], code) : viewFailed(match[1], code),

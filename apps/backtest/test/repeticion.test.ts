@@ -253,6 +253,18 @@ describe('un encargo de la repetición que falla entero', { timeout: 60_000 }, (
     expect((await resultOf(malformed)).error_code).toBe('job_invalid');
   });
 
+  it('uno ilegible, o que pasa de 16 MiB, también recibe el resultado de la repetición', async () => {
+    const garbage = Buffer.from('{"backtests":x');
+    const unreadable = sha256Hex(garbage);
+    await writeFile(join(folder, JOB_FOLDERS.jobs, `${unreadable}.json`), garbage);
+    const big = Buffer.concat([Buffer.from('{"backtests":'), Buffer.alloc(16 * 1024 * 1024)]);
+    const large = sha256Hex(big);
+    await writeFile(join(folder, JOB_FOLDERS.jobs, `${large}.json`), big);
+    expect(await run()).toBe(2);
+    expect((await resultOf(unreadable)).error_code).toBe('job_invalid');
+    expect((await resultOf(large)).error_code).toBe('job_invalid');
+  });
+
   it('uno que quedó en curso recibe el código de systemd, o interrupted al arrancar', async () => {
     const world = scenario();
     const bytes = canonicalJson(jobOf(world));
@@ -288,6 +300,19 @@ describe('las partes en la carpeta de los resultados', () => {
     expect(await readFile(join(results, `${'a'.repeat(64)}.ndjson.gz`))).toEqual(
       Buffer.concat(chunks),
     );
+  });
+
+  it('un error al abrir o escribir sale al cerrar la parte, sin quedar sin atender', async () => {
+    const store = new FolderResultStore(join(folder, 'no-existe'));
+    const part = store.openPart();
+    await part.write(Buffer.from('a'));
+    await expect(Promise.resolve(part.close('b'.repeat(64)))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    const other = store.openPart();
+    void other.write(Buffer.from('a'));
+    await other.abort();
+    await store.discard();
   });
 
   it('al cortarse un encargo, las abiertas se borran', async () => {
