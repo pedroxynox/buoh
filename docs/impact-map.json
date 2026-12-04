@@ -76,9 +76,15 @@
       "requires_any": ["docs/arquitectura/adr/0023-motor-de-investigacion.md"]
     },
     {
+      "id": "vps-investigacion",
+      "description": "El VPS del motor de investigación, su script, sus unidades y sus pruebas deben seguir su ADR.",
+      "includes": ["infra/vps-investigacion/**", "scripts/vps-investigacion.test.mjs"],
+      "requires_any": ["docs/arquitectura/adr/0023-motor-de-investigacion.md"]
+    },
+    {
       "id": "infrastructure",
       "description": "Persistencia y despliegue requieren revisar arquitectura u operación.",
-      "includes": ["infra/**"],
+      "includes": ["infra/*"],
       "requires_any": [
         "docs/arquitectura/adr/0004-pipeline-y-reproduccion-de-datos-fase-1.md",
         "docs/operacion/runbook-ingesta-de-datos.md"

@@ -1,0 +1,14 @@
+// buoh-actualizador solo puede arrancar buoh-motor-compilar@<commit>.service, la unidad que compila
+// apps/backtest de una versión con otro usuario (precisión del PR 5d1 de ADR-0023 §14). Nada más:
+// ni pararla, ni otra unidad, ni otra orden.
+polkit.addRule(function (action, subject) {
+  if (
+    action.id === 'org.freedesktop.systemd1.manage-units' &&
+    subject.user === 'buoh-actualizador' &&
+    action.lookup('verb') === 'start' &&
+    /^buoh-motor-compilar@[0-9a-f]{40}\.service$/.test(action.lookup('unit'))
+  ) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

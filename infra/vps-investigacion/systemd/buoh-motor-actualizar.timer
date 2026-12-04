@@ -1,0 +1,11 @@
+# Cada 15 minutos (ADR-0023 §9).
+[Unit]
+Description=buoh: actualizador del motor, cada 15 minutos
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

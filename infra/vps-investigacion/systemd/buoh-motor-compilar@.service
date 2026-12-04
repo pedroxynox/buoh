@@ -1,0 +1,52 @@
+# Compila apps/backtest de la versión %i y pasa sus pruebas, sin red (ADR-0024 §9; precisión del PR
+# 5d1 de ADR-0023 §14). TypeScript, Vitest y las demás dependencias corren con buoh-compilador, que
+# solo puede escribir las carpetas dist/ de los paquetes de esa versión: las demás son del
+# actualizador y no tienen permiso de escritura para su grupo, y las otras versiones quedan de solo
+# lectura. Así una dependencia comprometida no cambia el código que corre buoh-motor con sus
+# credenciales. La arranca buoh-motor-probar con systemctl, que permite la regla de polkit
+# 50-buoh-motor.rules; el nombre de la instancia es el commit.
+[Unit]
+Description=buoh: compilar y probar apps/backtest de %i
+
+[Service]
+Type=oneshot
+User=buoh-compilador
+Group=buoh-compilador
+WorkingDirectory=/var/lib/buoh-actualizador/versiones/%i
+# pnpm no reinstala antes de correr un script (verify-deps-before-run), y Vitest no guarda su caché
+# en node_modules/, que no puede escribir.
+ExecStart=/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=@buoh/backtest... run build
+ExecStart=/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=@buoh/backtest run test --no-fs-module-cache
+CacheDirectory=buoh-compilador
+Environment=HOME=/var/cache/buoh-compilador
+TimeoutStartSec=50min
+Nice=10
+MemoryMax=1G
+ReadWritePaths=/var/lib/buoh-actualizador/versiones/%i
+UMask=0002
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Vitest se comunica con sus procesos por AF_UNIX.
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+InaccessiblePaths=/var/lib/buoh-motor /etc/buoh-motor

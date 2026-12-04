@@ -1,0 +1,44 @@
+# El actualizador del motor, sin red (ADR-0023 §9, pasos 4 y 5; precisiones de los PR 5c y 5d1 de
+# su §14): compila apps/backtest y pasa sus pruebas en buoh-motor-compilar@, con otro usuario, pasa
+# las de research/python y, si pasan, deja lista la versión. No quita una versión que el motor deja
+# en su archivo de las versiones en uso.
+[Unit]
+Description=buoh: actualizador del motor, probar
+
+[Service]
+Type=oneshot
+User=buoh-actualizador
+Group=buoh-actualizador
+SupplementaryGroups=buoh-compilador
+ExecStart=/usr/local/lib/buoh-motor/actualizador.sh probar --raiz /var/lib/buoh-actualizador --en-uso /var/lib/buoh-motor/estado/versiones-en-uso.json
+Environment=HOME=/var/lib/buoh-actualizador/hogar
+TimeoutStartSec=3h
+Nice=10
+MemoryMax=1G
+ReadWritePaths=/var/lib/buoh-actualizador
+UMask=0022
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Solo AF_UNIX: systemctl habla con systemd por el bus del sistema, y pytest no abre conexiones.
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
