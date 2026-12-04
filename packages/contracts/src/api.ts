@@ -80,7 +80,7 @@ import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-de
  *
  * El de la repetición de una finalista (ADR-0024 §10; PR 5a de su §12):
  * - `backtest_rejected`: el backtest no es de una finalista de la búsqueda, con su serie y sus
- *   ventanas, ya está registrado con otro resultado, o su `BacktestSpec` o su resultado no están en
+ *   ventanas, ya está registrado de otra forma, o su `BacktestSpec` o su resultado no están en
  *   `permanente/` como dice, con su motivo (`RESEARCH_BACKTEST_REJECTIONS`).
  */
 export const API_ERROR_CODES = [

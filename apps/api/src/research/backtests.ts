@@ -125,7 +125,9 @@ function windowOf(spec: BacktestSpec, search: ResearchSearch): 'train' | 'valida
 /**
  * La variante de los supuestos de ejecución (ADR-0024 §6): `null` con los de la búsqueda; una de las
  * cuatro, con `cost_scale` de 1,5 o de 2 y su latencia, o con una latencia de 0 o de 2000 ms y
- * `cost_scale` de 1; y `undefined` con otros.
+ * `cost_scale` de 1; y `undefined` con otros. Con una búsqueda de 0 o de 2000 ms, esa variante es el
+ * mismo `BacktestSpec` que la validación sin variante, y es `null`: se registra una vez, con su
+ * paridad, y vale para las dos (precisión del PR 5a de ADR-0024 §12).
  */
 function variantOf(
   spec: BacktestSpec,

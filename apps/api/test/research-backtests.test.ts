@@ -199,6 +199,37 @@ describe('la repetición de una finalista en permanente/ (ADR-0024 §10)', () =>
     }
   });
 
+  it('con una búsqueda de 0 o de 2000 ms, esa variante es la validación sin variante, con su paridad', async () => {
+    for (const latency of [0, 2000]) {
+      const search = {
+        ...SEARCH,
+        spec: { ...SEARCH.spec, execution: { ...SEARCH.spec.execution, latency_ms: latency } },
+      };
+      const spec = validation({ execution: { latency_ms: latency, cost_scale: '1' } });
+      const compared = stored(spec);
+      await expect(
+        checkResearchBacktest(compared.body, search, SUMMARY, compared.objects),
+        String(latency),
+      ).resolves.toMatchObject({ window: 'validation', variant: null });
+      const notCompared = stored(spec, { parity: 'not_compared' });
+      expect(
+        await rejection(
+          checkResearchBacktest(notCompared.body, search, SUMMARY, notCompared.objects),
+        ),
+        String(latency),
+      ).toBe('parity_invalid');
+      // La otra variante de latencia sigue siendo una variante.
+      const other = stored(
+        validation({ execution: { latency_ms: latency === 0 ? 2000 : 0, cost_scale: '1' } }),
+        { parity: 'not_compared' },
+      );
+      await expect(
+        checkResearchBacktest(other.body, search, SUMMARY, other.objects),
+        String(latency),
+      ).resolves.toMatchObject({ variant: latency === 0 ? 'latency_2000' : 'latency_0' });
+    }
+  });
+
   it('su BacktestSpec está en permanente/, con el SHA-256 de su JCS como nombre y su contrato', async () => {
     const missing = stored();
     missing.bytes.delete(`permanente/${missing.body.backtest_id.slice(7)}`);
