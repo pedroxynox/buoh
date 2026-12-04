@@ -105,7 +105,9 @@ try {
     'resolved',
     'con el aislamiento de buoh-backtest no resuelve nombres',
   );
-  assert.ok(!['connected', 'timeout'].includes(isolated.tcp), 'ni abre conexiones');
+  // Sin ninguna familia de sockets, abrir uno falla antes de tocar la red: así la sonda no da por
+  // buena una unidad que solo tuviera PrivateNetwork=.
+  assert.equal(isolated.tcp, 'EAFNOSUPPORT', 'ni abre conexiones, sin familias de sockets');
   process.stdout.write(`buoh-backtest sin red: ${JSON.stringify(isolated)}\n`);
 } finally {
   rmSync(UNIT_PATH, { force: true });
