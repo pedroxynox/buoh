@@ -163,6 +163,36 @@ def test_los_datasets_fuera_hasta_que_se_comprueban_bien() -> None:
     ]
 
 
+def _update(
+    result: str, commit: str | None, code: str | None, at: str = "2026-11-30T00:00:00.000Z"
+) -> dict[str, Any]:
+    return {"checked_at_utc": at, "code": code, "commit": commit, "result": result}
+
+
+def test_el_estado_lleva_la_ultima_comprobacion_del_actualizador() -> None:
+    # PR 5c de ADR-0023 §14: la deja el actualizador, con otro usuario; solo va si cumple sus
+    # reglas y no es posterior a la hora del estado.
+    updates: list[dict[str, Any] | None] = [
+        _update("installed", "a" * 40, None),
+        _update("rejected", None, "not_merged_by_owner", "2026-11-30T02:00:00.000Z"),
+        _update("failed", None, "not_merged_by_owner"),
+        {"checked_at_utc": "no es una hora", "code": None, "commit": None, "result": "unchanged"},
+        None,
+    ]
+    bucket = Bucket()
+    reporter = stt.StatusReporter(bucket, Probe(), "1.0.0", last_update=lambda: updates.pop(0))
+    reporter.start(NOW)
+    written = []
+    for step in range(5):
+        assert reporter.write(NOW + step * HOUR)
+        written.append(bucket.last())
+    assert written[0]["last_update"] == _update("installed", "a" * 40, None)
+    # Una hora posterior a la del estado no va, ni mueve la suya.
+    assert written[1]["last_update"] is None
+    assert written[1]["written_at_utc"] == "2026-11-30T01:53:20.000Z"
+    assert [item["last_update"] for item in written[2:]] == [None, None, None]
+
+
 def _status(**changes: Any) -> dict[str, Any]:
     reporter, _bucket = _reporter()
     reporter.error("internal", NOW)
@@ -194,6 +224,26 @@ def _status(**changes: Any) -> dict[str, Any]:
             "errors",
         ),
         ({"last_checkpoint_utc": "2026-11-30T00:53:20.001Z"}, "last_checkpoint_utc"),
+        (
+            {"last_update": _update("installed", None, None)},
+            "last_update.commit",
+        ),
+        (
+            {"last_update": _update("unchanged", "a" * 40, None)},
+            "last_update.commit",
+        ),
+        (
+            {"last_update": _update("rejected", None, "tests_failed")},
+            "last_update.code",
+        ),
+        (
+            {"last_update": _update("failed", None, None)},
+            "last_update.code",
+        ),
+        (
+            {"last_update": _update("unchanged", None, None, "2026-11-30T00:53:20.001Z")},
+            "last_update",
+        ),
     ],
 )
 def test_las_reglas_entre_campos_del_estado(change: dict[str, Any], error: str) -> None:

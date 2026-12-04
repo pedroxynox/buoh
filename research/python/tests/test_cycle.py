@@ -240,7 +240,14 @@ class Harness:
         self.load_failure: Exception | None = None
         self.fetch: Callable[[tuple[DatasetRef, ...]], Any] = _verified
 
-    def engine(self, agenda: Agenda, state: str = "estado") -> cy.Engine:
+    def engine(
+        self,
+        agenda: Agenda,
+        state: str = "estado",
+        *,
+        commit: str | None = None,
+        current_version: Callable[[], str | None] | None = None,
+    ) -> cy.Engine:
         def view_loader(
             spec: Any,
             registration: Any,
@@ -271,6 +278,8 @@ class Harness:
                 environment=ENVIRONMENT,
                 responsible=RESPONSIBLE,
                 view_loader=view_loader,
+                commit=commit,
+                current_version=current_version,
             ),
         )
 
@@ -690,3 +699,95 @@ def test_un_4xx_de_r2_al_buscar_el_registro_deja_el_estado_y_sale(harness: Harne
     (status,) = harness.statuses()
     assert [item["code"] for item in status["errors"]] == ["storage_rejected"]
     assert _journals(harness.bucket) == 0
+
+
+C1: Final = "1" * 40
+C2: Final = "2" * 40
+
+
+def test_cada_busqueda_guarda_su_commit_y_solo_la_sigue_su_version(harness: Harness) -> None:
+    # PR 5c de ADR-0023 §14: cada búsqueda corre entera con una sola versión (ADR-0023 §9).
+    engine = harness.engine(_agenda("primera"), commit=C1)
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    assert engine.journal.searches[first].engine_commit == C1
+    # Otra versión con la misma versión del motor y los mismos datos compone la misma búsqueda: ni
+    # la sigue ni la vuelve a correr desde la agenda.
+    other = harness.engine(_agenda("primera"), commit=C2)
+    other.run(rounds=1)
+    assert harness.api.searched == []
+    assert harness.api.registered == [first]
+    assert other.journal.searches[first].status == "running"
+    # La suya la sigue y la termina, con su commit.
+    again = harness.engine(_agenda("primera"), commit=C1)
+    again.run(rounds=1)
+    assert first in harness.api.summaries
+    assert again.journal.searches[first].engine_commit == C1
+
+
+def test_con_otra_version_lista_sale_entre_busquedas(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"), commit=C1)
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    # Con una versión nueva lista, primero termina la búsqueda en curso de la suya, y sale antes de
+    # empezar otra, con el estado escrito.
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    restarted = harness.engine(_agenda("primera"), commit=C1, current_version=lambda: C2)
+    assert restarted.version_changed() is False
+    statuses = len(harness.statuses())
+    restarted.run()
+    assert harness.api.registered == [first, first]
+    assert first in harness.api.summaries
+    assert restarted.version_changed() is True
+    assert len(harness.statuses()) > statuses
+    # Con su versión como la más nueva, o sin versión instalada, no sale.
+    assert not harness.engine(
+        _agenda("primera"), commit=C1, current_version=lambda: C1
+    ).version_changed()
+    assert not harness.engine(_agenda("primera"), current_version=lambda: C2).version_changed()
+
+
+def test_mientras_espera_datos_mira_cada_15_minutos_si_hay_otra_version(
+    harness: Harness,
+) -> None:
+    harness.api.coverage = _coverage(ds.START + 3 * DAY)
+    versions = iter([C1] * 3)
+    engine = harness.engine(
+        _agenda("primera"), commit=C1, current_version=lambda: next(versions, C2)
+    )
+    engine.run()
+    assert harness.api.registered == []
+    assert harness.clock.sleeps
+    assert all(seconds <= cy.VERSION_SLICE_MS / 1000 for seconds in harness.clock.sleeps)
+    assert sum(harness.clock.sleeps) < cy.POLL_MS / 1000
+
+
+def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
+    harness: Harness,
+) -> None:
+    engine = harness.engine(_agenda("primera"), commit=C1)
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    started = engine.journal.searches[first].started_ms
+    # La búsqueda en curso no se puede seguir: su serie no se arma. Con C2 lista, C1 no empieza
+    # otra con datos nuevos, y espera.
+    harness.load_failure = SeriesError("internal")
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    stuck = harness.engine(_agenda("primera"), commit=C1, current_version=lambda: C2)
+    stuck.run(rounds=2)
+    assert set(harness.api.registered) == {first}
+    assert stuck.journal.searches[first].status == "running"
+    assert not stuck.version_changed()
+    # Pasado su tope de 48 horas, ya no la retiene.
+    harness.clock.now = started + se.MAX_SEARCH_MS + 1
+    assert stuck.version_changed()
+    stuck.run()
+    assert set(harness.api.registered) == {first}

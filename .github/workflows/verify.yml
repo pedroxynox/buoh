@@ -83,6 +83,31 @@ jobs:
         if: always()
         run: docker compose -f infra/compose.yaml down --volumes
 
+  # `apps/backtest` como lo arma el actualizador del VPS (ADR-0024 §9; PR 5c de ADR-0023 §14): lo que
+  # usa y las devDependencies de la raíz, sin ejecutar el código de instalación de ninguna, y sus
+  # pruebas.
+  backtest-vps:
+    name: backtest:vps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter=@buoh/backtest...
+
+      - run: pnpm --filter=@buoh/backtest... run build
+
+      - run: pnpm --filter=@buoh/backtest run test
+
   # El motor de investigación (ADR-0023 §2 y §13): Python, uv y cada paquete, fijados con su hash.
   research-python:
     name: research:python

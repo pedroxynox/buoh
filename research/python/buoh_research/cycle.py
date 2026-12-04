@@ -47,6 +47,14 @@ la entrada siguiente, como con un dataset fuera.
 Un fallo que no es de esos, como un error del propio motor, cuenta como `internal`, deja el estado
 escrito y sale: systemd reinicia `buoh-motor` (ADR-0023 §8), y la búsqueda sigue desde su punto de
 control.
+
+En el VPS, el ciclo corre con una versión instalada por el actualizador (`buoh_research.updater`),
+la de su commit (`commit`), que guarda en el registro con cada búsqueda que empieza, y solo sigue
+las búsquedas en curso de ese commit: cada búsqueda corre entera con una sola versión (ADR-0023 §9).
+Con otra versión lista (`current_version`), no empieza búsquedas nuevas: sigue las suyas en curso y,
+cuando ninguna queda dentro de su tope de 48 horas, sale de `run`, con el estado escrito, para que
+la orden que arranca el servicio (`buoh_research.start`) arranque la nueva. Así ninguna versión
+espera más de 48 horas (ADR-0023 §9).
 """
 
 import functools
@@ -82,6 +90,8 @@ from buoh_research.view import instant_ms
 POLL_MS: Final = 3_600_000
 #: Lo que duerme como mucho de una vez, para escribir el estado entre medias.
 SLEEP_SLICE_MS: Final = 3_600_000
+#: Lo que duerme como mucho de una vez con un actualizador, que revisa `main` cada 15 minutos.
+VERSION_SLICE_MS: Final = 900_000
 REPORT_PREFIX: Final = "permanente/"
 REPORT_MAX_BYTES: Final = 1024 * 1024
 
@@ -125,7 +135,9 @@ type ViewLoader = Callable[
 class CycleContext:
     """Lo que necesita el ciclo: la API, `buoh-captura` y su caché, `buoh-investigacion`, el reloj,
     cómo dormir, la carpeta de estado, el disco y la memoria, el entorno del resumen, la cuenta de
-    la credencial y cómo armar las series de una búsqueda con sus datasets verificados."""
+    la credencial y cómo armar las series de una búsqueda con sus datasets verificados. En el VPS,
+    también el commit de su versión, la versión lista más nueva y la última comprobación del
+    actualizador (`buoh_research.start`)."""
 
     api: CycleApi
     capture: ObjectReader
@@ -140,6 +152,14 @@ class CycleContext:
     view_loader: ViewLoader
     processes: int = 1
     work_dir: Path | None = None
+    commit: str | None = None
+    current_version: Callable[[], str | None] | None = None
+    last_update: Callable[[], Mapping[str, Any] | None] | None = None
+
+
+class VersionChangedError(Exception):
+    """Hay otra versión lista y ninguna búsqueda en curso de la que corre sigue dentro de su tope:
+    el ciclo sale."""
 
 
 class DatasetsExcludedError(Exception):
@@ -156,7 +176,9 @@ class Engine:
     def __init__(self, agenda: Agenda, context: CycleContext) -> None:
         self.agenda: Final = agenda
         self.context: Final = context
-        self.reporter: Final = StatusReporter(context.bucket, context.probe, gr.ENGINE_VERSION)
+        self.reporter: Final = StatusReporter(
+            context.bucket, context.probe, gr.ENGINE_VERSION, last_update=context.last_update
+        )
         self.retrying: Final = Retrying(sleep=self._sleep, on_error=self._error)
         self.checkpoints: Final = CheckpointStore(context.state_dir, context.bucket, self._error)
         self.journals: Final = JournalStore(context.state_dir, context.bucket, self._error)
@@ -254,6 +276,7 @@ class Engine:
                 for item in spec["series"]
                 if item["role"] != "market"
             ),
+            engine_commit=self.context.commit,
         )
         self._created = True
         self.journals.save(self.journal, now, upload=True)
@@ -349,6 +372,7 @@ class Engine:
                 for item in summary["series"]
                 if item["role"] != "market"
             ),
+            engine_commit=self.context.commit,
         )
         self.journals.save(self.journal, now, upload=True)
 
@@ -395,20 +419,53 @@ class Engine:
         search_id = search_id_of(spec)
         if self.journal.done(search_id) or search_id in self._attempted:
             return False
+        running = self.journal.searches.get(search_id)
+        if running is not None and running.engine_commit != self.context.commit:
+            # En curso con otro commit: la sigue esa versión, que no mezcla con esta.
+            return False
         return self._run_spec(spec, search_id)
 
-    def resume(self) -> bool:
-        """Sigue las búsquedas en curso del registro, de la versión del motor, de la más vieja a la
-        más nueva. Dice si terminó alguna."""
-        ran = False
-        running = sorted(
+    def _own_running(self) -> list[SearchEntry]:
+        """Las búsquedas en curso del registro de esta versión del motor y de su commit, de la más
+        vieja a la más nueva."""
+        return sorted(
             (
                 entry
                 for entry in self.journal.searches.values()
-                if not entry.done and entry.engine_version == gr.ENGINE_VERSION
+                if not entry.done
+                and entry.engine_version == gr.ENGINE_VERSION
+                and entry.engine_commit == self.context.commit
             ),
             key=lambda entry: (entry.started_ms, entry.search_id),
         )
+
+    def _newer_ready(self) -> bool:
+        """Si el actualizador dejó lista otra versión."""
+        if self.context.commit is None or self.context.current_version is None:
+            return False
+        current = self.context.current_version()
+        return current is not None and current != self.context.commit
+
+    def _holding(self) -> bool:
+        """Si una búsqueda en curso de esta versión sigue dentro de su tope de 48 horas: hasta
+        entonces, la versión no cambia (ADR-0023 §9). Pasado el tope, se resume con su punto de
+        control al seguirla, o queda sin resumen."""
+        now = self.context.clock.now_ms()
+        return any(now <= entry.started_ms + se.MAX_SEARCH_MS for entry in self._own_running())
+
+    def version_changed(self) -> bool:
+        """Si hay otra versión lista y ninguna búsqueda en curso de la que corre la retiene."""
+        return self._newer_ready() and not self._holding()
+
+    def _check_version(self) -> None:
+        if self.version_changed():
+            raise VersionChangedError
+
+    def resume(self) -> bool:
+        """Sigue las búsquedas en curso del registro, de la versión del motor y de su commit, de la
+        más vieja a la más nueva. Dice si terminó alguna."""
+        ran = False
+        running = self._own_running()
         for entry in running:
             try:
                 search = retry(
@@ -435,32 +492,42 @@ class Engine:
         self.tick(self.context.clock.now_ms())
         coverage = retry(self.context.api.datasets, self.retrying)
         for entry in self.agenda.entries:
+            # Con otra versión lista, esta no empieza búsquedas: solo sigue las suyas.
+            if self._newer_ready():
+                self._check_version()
+                break
             ran = self.run_entry(entry, coverage) or ran
             self.tick(self.context.clock.now_ms())
         return ran
 
     def wait(self, duration_ms: int) -> None:
-        """Espera `duration_ms`, con el estado escrito entre medias."""
+        """Espera `duration_ms`, con el estado escrito entre medias. Con un actualizador, mira cada
+        15 minutos si hay otra versión lista (`VersionChangedError`)."""
+        slice_ms = SLEEP_SLICE_MS if self.context.current_version is None else VERSION_SLICE_MS
         now = self.context.clock.now_ms()
         end = now + duration_ms
         while now < end:
             self.tick(now)
-            self.context.sleep(min(end - now, SLEEP_SLICE_MS) / 1000)
+            self._check_version()
+            self.context.sleep(min(end - now, slice_ms) / 1000)
             now = self.context.clock.now_ms()
 
     def run(self, rounds: int | None = None) -> None:
         """Las vueltas, sin parar, o `rounds`. Un fallo que no se arregla solo sale de aquí, con
-        el estado escrito."""
+        el estado escrito, y también, sin fallo, una versión nueva lista entre búsquedas."""
         done = 0
         while rounds is None or done < rounds:
             try:
                 ran = self.run_round()
+                done += 1
+                if not ran and (rounds is None or done < rounds):
+                    self.wait(POLL_MS)
+            except VersionChangedError:
+                self._status(self.context.clock.now_ms())
+                return
             except Exception as error:
                 now = self.context.clock.now_ms()
                 if error_code(error) is None:
                     self.reporter.error("internal", now)
                 self._status(now)
                 raise
-            done += 1
-            if not ran and (rounds is None or done < rounds):
-                self.wait(POLL_MS)

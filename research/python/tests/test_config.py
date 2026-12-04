@@ -18,9 +18,11 @@ CONFIG: Final = {
     "account_id": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
     "api_origin": "https://buoh-api.onrender.com",
     "cache_dir": "/var/cache/buoh-motor",
+    "jobs_dir": "/var/lib/buoh-encargos",
     "processes": 4,
     "r2_endpoint": "https://cuenta.r2.cloudflarestorage.com",
     "state_dir": "/var/lib/buoh-motor",
+    "versions_dir": "/opt/buoh-motor",
     "work_dir": "/var/tmp/buoh-motor",
 }
 
@@ -56,6 +58,8 @@ def test_lee_la_configuracion(tmp_path: Path) -> None:
     assert loaded.r2_endpoint == CONFIG["r2_endpoint"]
     assert loaded.processes == 4
     assert loaded.state_dir == Path("/var/lib/buoh-motor")
+    assert loaded.jobs_dir == Path("/var/lib/buoh-encargos")
+    assert loaded.versions_dir == Path("/opt/buoh-motor")
     assert "cuenta" not in repr(loaded)
 
 
@@ -89,6 +93,8 @@ def test_la_configuracion_no_admite_otras_claves_ni_credenciales(
         ("processes", "4"),
         ("cache_dir", "relativa"),
         ("state_dir", "/var/../etc"),
+        ("jobs_dir", "encargos"),
+        ("versions_dir", "/opt/../etc"),
         ("account_id", "01934f3a-7b2c-4d4e-8f60-0a1b2c3d4e5f"),
     ],
 )

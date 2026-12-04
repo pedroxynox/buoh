@@ -67,7 +67,7 @@ def _journal() -> jn.Journal:
     )
     running = "sha256:" + "3" * 64
     journal.searches[running] = jn.SearchEntry(
-        running, "1.0.0", "frxXAUUSD", "ticks", NOW - 10, NOW, "running"
+        running, "1.0.0", "frxXAUUSD", "ticks", NOW - 10, NOW, "running", engine_commit="c" * 40
     )
     pattern = Pattern("autocorrelation", "R_100", None, 1, NOW - 9 * DAY, NOW - 2 * DAY, -51, 900)
     journal.studies[(LAST_MONDAY, "R_100")] = jn.StudyEntry(
@@ -88,7 +88,9 @@ def test_el_registro_sale_igual_de_su_jcs() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        lambda text: text.replace(b'"format_version":1', b'"format_version":2'),
+        # La versión 1 no llevaba el commit de cada búsqueda.
+        lambda text: text.replace(b'"format_version":2', b'"format_version":1'),
+        lambda text: text.replace(b'"engine_commit":null', b'"engine_commit":"abc"', 1),
         lambda text: text.replace(b'"status":"completed"', b'"status":"running"'),
         lambda text: text.replace(b'"summary_sha256":"2222', b'"summary_sha256":"zzzz'),
         lambda text: text + b"\n",

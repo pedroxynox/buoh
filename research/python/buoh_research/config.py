@@ -3,9 +3,10 @@
 
 La configuración es un archivo JSON con una lista cerrada de claves, ninguna secreta salvo el
 endpoint de R2, que no abre nada pero nombra la cuenta de Cloudflare: la cuenta de la credencial del
-motor, el origen de la API, el endpoint de R2, las carpetas de la caché, del estado y del trabajo, y
-los procesos. Cualquier otra clave es un error, así que la configuración no puede llevar ninguna
-credencial.
+motor, el origen de la API, el endpoint de R2, las carpetas de la caché, del estado, del trabajo, de
+los encargos de la vista, que comparte con `buoh-backtest` (ADR-0024 §9), y del actualizador, con
+las versiones instaladas (`buoh_research.updater`), y los procesos. Cualquier otra clave es un
+error, así que la configuración no puede llevar ninguna credencial.
 
 Las credenciales llegan en una carpeta, la de `LoadCredentialEncrypted` de systemd (ADR-0023 §8),
 con tres archivos y ninguno más:
@@ -35,7 +36,17 @@ from buoh_research.api_client import ApiClient, Transport, UrllibTransport, chec
 
 #: Las claves de la configuración, todas obligatorias.
 CONFIG_KEYS: Final = frozenset(
-    {"account_id", "api_origin", "cache_dir", "processes", "r2_endpoint", "state_dir", "work_dir"}
+    {
+        "account_id",
+        "api_origin",
+        "cache_dir",
+        "jobs_dir",
+        "processes",
+        "r2_endpoint",
+        "state_dir",
+        "versions_dir",
+        "work_dir",
+    }
 )
 #: La cuenta de la credencial del motor, el responsable de sus candidatas (ADR-0023 §6), como la
 #: escribe `StrategyDefinition`: un UUID v7.
@@ -71,6 +82,8 @@ class EngineConfig:
     state_dir: Path
     work_dir: Path
     processes: int
+    jobs_dir: Path
+    versions_dir: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +186,8 @@ def load_config(path: Path) -> EngineConfig:
         state_dir=_directory(document["state_dir"], "state_dir"),
         work_dir=_directory(document["work_dir"], "work_dir"),
         processes=processes,
+        jobs_dir=_directory(document["jobs_dir"], "jobs_dir"),
+        versions_dir=_directory(document["versions_dir"], "versions_dir"),
     )
 
 
