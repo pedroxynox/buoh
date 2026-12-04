@@ -170,6 +170,33 @@ def test_lo_que_no_encontro_son_los_mercados_sin_finalistas() -> None:
     assert report["proposals"] == report["not_live_findings"] == []
 
 
+def test_las_versiones_con_una_diferencia_de_paridad_son_las_del_registro() -> None:
+    old = _entry(
+        5,
+        engine_version="0.9.0",
+        started_ms=MONDAY - 30 * DAY,
+        last_ms=MONDAY - 29 * DAY,
+        finished_ms=MONDAY - 29 * DAY,
+        parity_mismatch=True,
+    )
+    journal = _journal(_entry(1), _entry(2, parity_mismatch=True), old)
+    report = rp.weekly_report(journal, MONDAY, engine_version="1.1.0")
+    _valid(report)
+    # La de hace un mes no corrió en la semana, y su versión sigue con las congelaciones detenidas.
+    assert report["parity_mismatch_versions"] == ["0.9.0", "1.0.0"]
+    assert report["engine_versions"] == ["0.9.0", "1.0.0", "1.1.0"]
+    assert [item["search_id"] for item in report["searches"]] == [
+        _entry(1).search_id,
+        _entry(2).search_id,
+    ]
+    assert (
+        rp.weekly_report(_journal(_entry(1)), MONDAY, engine_version="1.0.0")[
+            "parity_mismatch_versions"
+        ]
+        == []
+    )
+
+
 def _report() -> dict[str, Any]:
     gold = _entry(
         2, symbol="frxXAUUSD", controls=(("shuffled", "approved"), ("r_100", "not_approved"))

@@ -16,6 +16,7 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import checkpoint as ck
+from buoh_research import replay as rp
 from buoh_research import search as se
 from buoh_research import service as sv
 from buoh_research.api_client import ApiRejectedError, ApiUnavailableError
@@ -24,6 +25,7 @@ from buoh_research.retry import Retrying
 from buoh_research.storage import ListedObject, ObjectReadError
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
+from tests import test_replay as tr
 
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
@@ -609,3 +611,181 @@ def test_el_entorno_del_resumen_es_el_del_motor(tmp_path: Path) -> None:
     assert [item["name"] for item in environment["packages"]] == sorted(sv.ENVIRONMENT_PACKAGES)
     assert environment["python_version"].startswith("3.14.")
     assert sv.engine_environment(tmp_path / "no-existe")["cpu_model"] == "desconocida"
+
+
+# -- La repetición de las finalistas (PR 5d de ADR-0024 §12)
+
+
+class ReplayApi(Api):
+    """La API, con los datasets del registro de la búsqueda y la ruta de los backtests. Anota cada
+    llamada, en orden."""
+
+    def __init__(self, checkpoint_dir: Callable[[], Path]) -> None:
+        super().__init__()
+        self.backtests = tr.Api()
+        self.events: list[str] = []
+        self.checkpoint_dir = checkpoint_dir
+        self.backtest_failures: dict[int, Exception] = {}
+        self.require_plan = True
+
+    def register_search(self, spec: Any) -> tuple[dict[str, Any], bool]:
+        registration, new = super().register_search(spec)
+        sequences = {"R_100", "lotes_cotizaciones", "lotes_horarios"}
+        datasets = [
+            entry for entry in tr._registration()["datasets"] if entry["sequence"] in sequences
+        ]
+        dataset_set = tr._registration()["dataset_set"]
+        return {**registration, "datasets": datasets, "dataset_set": dataset_set}, new
+
+    def register_summary(self, search_id: str, summary: Any) -> tuple[dict[str, Any], bool]:
+        # El plan de la repetición ya está guardado: con el resumen registrado, al volver no
+        # quedarían ni los datos ni el resultado de la búsqueda.
+        if self.require_plan:
+            assert (self.checkpoint_dir() / "repeticion.json").is_file()
+        self.events.append("summary")
+        return super().register_summary(search_id, summary)
+
+    def register_backtest(self, body: Any) -> tuple[dict[str, Any], bool]:
+        failure = self.backtest_failures.pop(len(self.backtests.calls), None)
+        if failure is not None:
+            raise failure
+        self.events.append("backtest")
+        return self.backtests.register_backtest(body)
+
+
+class ReplayHarness(Harness):
+    def __init__(self, tmp_path: Path, spec: dict[str, Any]) -> None:
+        super().__init__(tmp_path)
+        self.replay_api = ReplayApi(lambda: _checkpoint_dir(self, spec))
+        self.api = self.replay_api
+        self.backtest = tr.FakeBacktest(tmp_path / "encargos", tr.Clock())
+
+    def context(self, clock: Clock, processes: int = 1) -> sv.ServiceContext:
+        context = super().context(clock, processes)
+        replayer = rp.Replayer(
+            folder=self.backtest.folder,
+            version=tr.VERSION,
+            clock=self.backtest.clock,
+            sleep=self.backtest.sleep,
+            api=self.replay_api,
+            bucket=self.bucket,
+            retrying=context.retrying,
+            environment=tr.ENVIRONMENT,
+        )
+        return dataclasses.replace(context, replayer=replayer)
+
+
+def _counting_loader(
+    market: se.SeriesData, calls: list[int]
+) -> Callable[[Any], dict[str, se.SeriesData]]:
+    def load(_registration: Any) -> dict[str, se.SeriesData]:
+        calls.append(1)
+        return {"market": market}
+
+    return load
+
+
+def test_repite_las_finalistas_despues_del_resumen_y_borra_sus_puntos_de_control(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    assert reference.finalists
+    harness = ReplayHarness(tmp_path, spec)
+    outcome = harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    calls = harness.replay_api.backtests.calls
+    assert harness.replay_api.events == ["summary"] + ["backtest"] * len(calls)
+    assert len(calls) == 6 * len(reference.finalists)
+    assert {call["search_id"] for call in calls} == {reference.search_id}
+    # La plantilla de `buoh-backtest` no da las decisiones de Python.
+    assert {call["parity"] for call in calls[:2]} == {"mismatch"}
+    assert outcome.parity_mismatch
+    assert not _checkpoint_dir(harness, spec).exists()
+    assert list((harness.backtest.folder / "resultados").iterdir()) == []
+
+    # Las identidades son las de las finalistas de su resumen, con las decisiones de Python.
+    decisions = se.finalist_decisions(spec, {"market": market}, reference, responsible=RESPONSIBLE)
+    plan = rp.replay_plan(spec, {"market": market}, reference, responsible=RESPONSIBLE)
+    assert [item.strategy_version_id for item in plan.finalists] == [
+        item["strategy_version_id"] for item in outcome.summary["finalists"]
+    ]
+    assert [(item.train, item.validation) for item in plan.finalists] == [
+        (decisions[2 * index].logical_sha256, decisions[2 * index + 1].logical_sha256)
+        for index in range(len(plan.finalists))
+    ]
+    registration, _new = harness.replay_api.register_search(spec)
+    expected = rp.finalist_backtests(spec, registration, plan)
+    assert [call["backtest_id"] for call in calls] == [item.backtest_id for item in expected]
+
+
+def test_si_se_corta_al_repetir_sigue_sin_volver_a_buscar(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = ReplayHarness(tmp_path, spec)
+    harness.replay_api.backtest_failures[3] = CrashError()
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    assert (_checkpoint_dir(harness, spec) / "repeticion.json").is_file()
+    outcome = sv.run_registered_search(
+        spec, _no_loader, harness.context(Clock(START_MS + 3_600_000, MINUTE))
+    )
+    assert outcome.registration is not None
+    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    # El resultado del encargo que quedó se usa: `buoh-backtest` no lo corre otra vez.
+    assert len(harness.backtest.jobs) == -(-6 * len(reference.finalists) // rp.MAX_BACKTESTS)
+    assert not _checkpoint_dir(harness, spec).exists()
+
+
+def test_sin_el_plan_lo_arma_con_su_punto_de_control_y_sus_datos(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = ReplayHarness(tmp_path, spec)
+    harness.replay_api.backtest_failures[0] = CrashError()
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    (_checkpoint_dir(harness, spec) / "repeticion.json").unlink()
+    harness.replay_api.require_plan = False
+    loads: list[int] = []
+    sv.run_registered_search(
+        spec, _counting_loader(market, loads), harness.context(Clock(START_MS + 3_600_000, MINUTE))
+    )
+    assert loads == [1]
+    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    assert harness.codes == []
+
+
+def test_despues_del_tope_sigue_con_su_plan_o_lo_arma_con_sus_datos_despues_del_resumen(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    for keep_plan in (True, False):
+        harness = ReplayHarness(tmp_path / str(keep_plan), spec)
+        harness.replay_api.require_plan = False
+        # Se corta al escribir el primer manifiesto, con todas las series medidas y el plan
+        # guardado.
+        harness.bucket.crash_on.add(f"temporal/{_reference_lists(reference)[0]}")
+        with pytest.raises(CrashError):
+            harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+        plan = _checkpoint_dir(harness, spec) / "repeticion.json"
+        assert plan.is_file()
+        if not keep_plan:
+            plan.unlink()
+        loads: list[int] = []
+        clock = Clock(START_MS + se.MAX_SEARCH_MS + 1, MINUTE)
+        outcome = sv.run_registered_search(
+            spec, _counting_loader(market, loads), harness.context(clock)
+        )
+        assert outcome.summary["outcome"] == "completed"
+        assert loads == ([] if keep_plan else [1])
+        assert harness.replay_api.events[0] == "summary"
+        assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+        assert not _checkpoint_dir(harness, spec).exists()
+
+
+def test_otro_resumen_ya_registrado_no_repite_nada(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    harness = ReplayHarness(tmp_path, spec)
+    harness.replay_api.summaries[reference.search_id] = {"otro": "resumen"}
+    outcome = harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    assert outcome.registration is None and not outcome.parity_mismatch
+    assert harness.replay_api.backtests.calls == []
+    assert harness.backtest.jobs == []
+    assert not _checkpoint_dir(harness, spec).exists()

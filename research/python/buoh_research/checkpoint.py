@@ -53,6 +53,8 @@ PREFIX: Final = "estado/"
 _DIRECTORY: Final = "puntos-de-control"
 _DOCUMENT: Final = "punto.json"
 _SUMMARY: Final = "resumen.json"
+#: Lo que repite el motor de la búsqueda y lo que ya hizo (`buoh_research.replay`).
+_REPLAY: Final = "repeticion.json"
 _STAGES: Final = ("random", "evolutionary", "optuna")
 _ROLES: Final = ("market", "shuffled", "r_100")
 
@@ -461,7 +463,12 @@ class CheckpointStore:
                 raise CheckpointError("El punto de control pasa de su tope.")
             _write_atomic(directory / _DOCUMENT, document)
             # Los trozos que ya no nombra, como el último a medias del punto anterior.
-            kept = {_DOCUMENT, _SUMMARY, *(chunk.sha256 for items in chunks for chunk in items)}
+            kept = {
+                _DOCUMENT,
+                _SUMMARY,
+                _REPLAY,
+                *(chunk.sha256 for items in chunks for chunk in items),
+            }
             for path in directory.iterdir():
                 if path.name not in kept:
                     path.unlink()
@@ -609,6 +616,31 @@ class CheckpointStore:
         """El resumen guardado de la búsqueda, o `None`."""
         try:
             data = (self.directory(search_id) / _SUMMARY).read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            self._on_error("checkpoint_failed")
+            return None
+        try:
+            document = json.loads(data)
+        except ValueError:
+            document = None
+        if not isinstance(document, dict) or canonical_json(document) != data:
+            self._on_error("checkpoint_failed")
+            return None
+        return document
+
+    def save_replay(self, search_id: str, plan: bytes) -> None:
+        """Guarda en el disco el plan de la repetición de la búsqueda, con lo hecho
+        (`buoh_research.replay.ReplayPlan`): antes del resumen y después de cada encargo."""
+        directory = self.directory(search_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        _write_atomic(directory / _REPLAY, plan)
+
+    def load_replay(self, search_id: str) -> Mapping[str, Any] | None:
+        """El plan guardado de la repetición de la búsqueda, o `None`."""
+        try:
+            data = (self.directory(search_id) / _REPLAY).read_bytes()
         except FileNotFoundError:
             return None
         except OSError:

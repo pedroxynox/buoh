@@ -1,0 +1,630 @@
+"""La repetición de las finalistas, del lado del motor (PR 5d de ADR-0024 §12; ADR-0024 §6, §9 y
+§10): los `BacktestSpec` de cada finalista y de sus variantes, los encargos de como mucho 50, la
+paridad, la subida a `permanente/` y el registro, los fallos de systemd con el resultado que escribe
+el motor, y lo que deja `buoh-backtest` tratado como dato no confiable. Aquí `buoh-backtest` es
+falso: corre cada encargo al dormir el motor y deja un `BacktestResult` por backtest, con el de los
+contratos como plantilla."""
+
+import copy
+import gzip
+import hashlib
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+
+from buoh_research import decisions as dec
+from buoh_research import replay as rp
+from buoh_research import view_jobs as vj
+from buoh_research.api_client import ApiRejectedError, ApiUnavailableError
+from buoh_research.contracts import canonical_json, load_validator, strategy_version_id
+from buoh_research.retry import Retrying
+from tests.vectors import REPO_ROOT
+
+FIXTURES: Final = REPO_ROOT / "packages" / "contracts" / "test" / "fixtures"
+with (FIXTURES / "backtest-contracts.json").open("rb") as _file:
+    _BACKTEST: Final[dict[str, Any]] = json.load(_file)
+TEMPLATE: Final[dict[str, Any]] = _BACKTEST["result"]
+with (REPO_ROOT / "test-vectors" / "strategy-definition" / "v1" / "valid.json").open("rb") as _f:
+    _VALID: Final[dict[str, Any]] = json.load(_f)[0]["definition"]
+VERSION: Final = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+SEARCH_ID: Final = "sha256:" + "9" * 64
+ENVIRONMENT: Final = {
+    "cpu_model": "AMD EPYC Processor",
+    "node_version": "v24.22.0",
+    "packages": [{"name": "@buoh/backtest", "version": "0.0.0"}],
+    "runner": "vps",
+}
+#: El hash lógico de las decisiones de la plantilla, el que da Python cuando coinciden.
+TEMPLATE_SHA: Final = dec.result_decisions_logical_sha256(TEMPLATE)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _definitions() -> list[dict[str, Any]]:
+    """Definiciones distintas, de la de los vectores con otro número de candidata."""
+    definitions = []
+    for number in range(12):
+        definition = copy.deepcopy(_VALID)
+        definition["origin"]["candidate_number"] = number
+        definitions.append(definition)
+    return definitions
+
+
+DEFINITIONS: Final = _definitions()
+
+
+def _search_spec(latency: int = 1000, symbol: str = "R_100") -> dict[str, Any]:
+    sequences = ["R_100", "lotes_cotizaciones", "lotes_horarios"]
+    roles = [("market", symbol), ("shuffled", symbol)]
+    if symbol == "frxXAUUSD":
+        sequences = ["frxXAUUSD", "lotes_cotizaciones", "lotes_horarios"]
+        roles.append(("r_100", "R_100"))
+    return {
+        "execution": {"latency_ms": latency, "cost_scale": "1"},
+        "period": {"from_utc": "2026-11-01T00:00:00.000Z", "to_utc": "2026-11-30T00:00:00.000Z"},
+        "windows": {
+            "train": {"from_utc": "2026-11-02T00:00:00.000Z", "to_utc": "2026-11-20T00:00:00.000Z"},
+            "validation": {
+                "from_utc": "2026-11-20T00:00:00.000Z",
+                "to_utc": "2026-11-30T00:00:00.000Z",
+            },
+        },
+        "series": [
+            {
+                "role": role,
+                "symbol": name,
+                "sequences": sorted(
+                    ["R_100", "lotes_cotizaciones", "lotes_horarios"]
+                    if role == "r_100"
+                    else sequences
+                ),
+            }
+            for role, name in roles
+        ],
+    }
+
+
+def _manifest(sequence: str, log: int, segment: int) -> dict[str, Any]:
+    name = f"{sequence}-{log}-{segment}"
+    return {
+        "dataset_id": "sha256:" + _sha(name.encode()),
+        "sequence": sequence,
+        "log_number": log,
+        "first_segment": segment,
+        "last_segment": segment,
+        "manifest_key": f"datasets/manifests/{_sha(name.encode())}.json",
+        "manifest_document_sha256": _sha(b"doc-" + name.encode()),
+        "manifest_object_bytes_sha256": _sha(b"doc-" + name.encode()),
+    }
+
+
+def _registration(symbol: str = "R_100") -> dict[str, Any]:
+    datasets = [
+        _manifest("R_100", 1, 0),
+        _manifest("R_100", 1, 1),
+        _manifest("lotes_cotizaciones", 1, 0),
+        _manifest("lotes_horarios", 1, 0),
+    ]
+    if symbol == "frxXAUUSD":
+        datasets.insert(0, _manifest("frxXAUUSD", 1, 0))
+    series: dict[str, list[str]] = {}
+    for item in datasets:
+        series.setdefault(item["sequence"], []).append(item["dataset_id"])
+    return {
+        "search_id": SEARCH_ID,
+        "datasets": datasets,
+        "dataset_set": {
+            "series": [
+                {"sequence": name, "dataset_ids": ids} for name, ids in sorted(series.items())
+            ]
+        },
+    }
+
+
+def _plan(*hashes: tuple[str | None, str | None]) -> rp.ReplayPlan:
+    return rp.ReplayPlan(
+        SEARCH_ID,
+        tuple(
+            rp.FinalistPlan(
+                index, strategy_version_id(DEFINITIONS[index]), DEFINITIONS[index], train, valid
+            )
+            for index, (train, valid) in enumerate(hashes)
+        ),
+    )
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_796_000_000_000
+
+    def now_ms(self) -> int:
+        return self.now
+
+
+class FakeBacktest:
+    """`buoh-backtest`, que corre los encargos de `encargos/` cuando el motor duerme."""
+
+    def __init__(self, folder: Path, clock: Clock) -> None:
+        self.folder, self.clock = folder, clock
+        self.jobs: list[dict[str, Any]] = []
+        # El código con el que falla cada encargo, en orden, antes de correr ninguno.
+        self.failures: list[str] = []
+        self.enabled = True
+        # Lo que cambia en el resultado de un backtest, por su estrategia.
+        self.results: dict[str, Callable[[dict[str, Any]], None]] = {}
+        # Las partes que no deja, por su clase.
+        self.skip_parts: set[str] = set()
+        for name in (vj.JOBS, vj.RUNNING, vj.RESULTS):
+            (folder / name).mkdir(parents=True, exist_ok=True)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock.now += int(seconds * 1000)
+        if not self.enabled:
+            return
+        for path in sorted((self.folder / vj.JOBS).iterdir()):
+            running = self.folder / vj.RUNNING / path.name
+            path.replace(running)
+            data = running.read_bytes()
+            assert _sha(data) == path.name.removesuffix(".json")
+            assert canonical_json(json.loads(data)) == data
+            job = json.loads(data)
+            self.jobs.append(job)
+            result = self._job(job, path.name.removesuffix(".json"))
+            (self.folder / vj.RESULTS / path.name).write_bytes(canonical_json(result))
+            running.unlink()
+
+    def _write(self, name: str, data: bytes) -> None:
+        (self.folder / vj.RESULTS / name).write_bytes(data)
+
+    def _job(self, job: dict[str, Any], sha256: str) -> dict[str, Any]:
+        base = {"schema_version": "1.0.0", "job_sha256": sha256}
+        if self.failures:
+            code = self.failures.pop(0)
+            return {**base, "status": "failed", "error_code": code, "backtests": []}
+        assert load_validator("research-backtest-job").errors(job) == []
+        series: list[dict[str, Any]] = []
+        for item in job["datasets"]:
+            if not series or series[-1]["sequence"] != item["sequence"]:
+                series.append({"sequence": item["sequence"], "dataset_ids": []})
+            series[-1]["dataset_ids"].append(item["dataset_id"])
+        out = []
+        for item in job["backtests"]:
+            assert strategy_version_id(item["definition"]) == item["spec"]["strategy_version_id"]
+            spec = {**item["spec"], "series": series}
+            backtest_id = "sha256:" + _sha(canonical_json(spec))
+            result = copy.deepcopy(TEMPLATE)
+            result["backtest_id"] = backtest_id
+            edit = self.results.get(item["spec"]["strategy_version_id"])
+            if edit is not None:
+                edit(result)
+            for part in result["parts"]:
+                data = gzip.compress(f"{backtest_id}-{part['part_class']}".encode(), mtime=0)
+                part.update(object_sha256=_sha(data), object_bytes=len(data))
+                if part["part_class"] not in self.skip_parts:
+                    self._write(f"{part['object_sha256']}.ndjson.gz", data)
+            raw = canonical_json(result)
+            self._write(f"{_sha(raw)}.resultado.json", raw)
+            out.append(
+                {"backtest_id": backtest_id, "result_sha256": _sha(raw), "result_bytes": len(raw)}
+            )
+        return {**base, "status": "completed", "error_code": None, "backtests": out}
+
+
+class Bucket:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def put_if_absent(self, key: str, data: bytes) -> bool:
+        if key in self.objects:
+            assert self.objects[key] == data
+            return False
+        self.objects[key] = data
+        return True
+
+
+class Api:
+    """La ruta de los backtests: registra cada uno una vez, como la API."""
+
+    def __init__(self) -> None:
+        self.registered: dict[str, dict[str, Any]] = {}
+        self.calls: list[dict[str, Any]] = []
+        self.failures: list[Exception] = []
+
+    def register_backtest(self, body: Any) -> tuple[dict[str, Any], bool]:
+        self.calls.append(dict(body))
+        if self.failures:
+            raise self.failures.pop(0)
+        assert load_validator("research-backtest").errors(body) == []
+        existing = self.registered.get(body["backtest_id"])
+        if existing is not None and existing != body:
+            raise ApiRejectedError(422, "backtest_rejected", reason="already_registered")
+        self.registered[body["backtest_id"]] = dict(body)
+        return dict(body), existing is None
+
+
+class Harness:
+    def __init__(self, root: Path) -> None:
+        self.folder = root / "encargos"
+        self.clock = Clock()
+        self.backtest = FakeBacktest(self.folder, self.clock)
+        self.bucket = Bucket()
+        self.api = Api()
+        self.codes: list[str] = []
+        self.sleeps: list[float] = []
+        self.prepared: list[list[str]] = []
+        self.saved: list[bytes] = []
+
+    def replayer(self) -> rp.Replayer:
+        def sleep(seconds: float) -> None:
+            self.sleeps.append(seconds)
+            self.backtest.sleep(seconds)
+
+        return rp.Replayer(
+            folder=self.folder,
+            version=VERSION,
+            clock=self.clock,
+            sleep=sleep,
+            api=self.api,
+            bucket=self.bucket,
+            retrying=Retrying(sleep=self.sleeps.append, on_error=self.codes.append),
+            environment=ENVIRONMENT,
+            prepare=lambda refs: self.prepared.append([ref.dataset_id for ref in refs]),
+        )
+
+    def replay(
+        self, plan: rp.ReplayPlan, spec: dict[str, Any] | None = None, symbol: str = "R_100"
+    ) -> rp.ReplayPlan:
+        return self.replayer().replay(
+            spec or _search_spec(symbol=symbol),
+            _registration(symbol),
+            plan,
+            lambda done: self.saved.append(done.document()),
+        )
+
+    def files(self) -> list[str]:
+        return sorted(
+            str(path.relative_to(self.folder)) for path in self.folder.rglob("*") if path.is_file()
+        )
+
+
+@pytest.fixture
+def harness(tmp_path: Path) -> Harness:
+    return Harness(tmp_path)
+
+
+# -- Los BacktestSpec
+
+
+def test_cada_finalista_tiene_su_entrenamiento_su_validacion_y_cuatro_variantes() -> None:
+    spec, registration = _search_spec(), _registration()
+    backtests = rp.finalist_backtests(spec, registration, _plan(("a" * 64, "b" * 64)))
+    validator = load_validator("backtest-spec")
+    assert [(item.window, item.variant) for item in backtests] == [
+        ("train", None),
+        ("validation", None),
+        ("validation", "cost_scale_1.5"),
+        ("validation", "cost_scale_2"),
+        ("validation", "latency_0"),
+        ("validation", "latency_2000"),
+    ]
+    assert [
+        (item.spec["execution"]["latency_ms"], item.spec["execution"]["cost_scale"])
+        for item in backtests
+    ] == [(1000, "1"), (1000, "1"), (1000, "1.5"), (1000, "2"), (0, "1"), (2000, "1")]
+    assert [item.python_sha256 for item in backtests] == ["a" * 64, "b" * 64, *[None] * 4]
+    for item in backtests:
+        assert validator.errors(item.spec) == []
+        assert item.backtest_id == "sha256:" + _sha(canonical_json(item.spec))
+        assert item.spec["indicators_from_utc"] == spec["period"]["from_utc"]
+        window = spec["windows"][item.window]
+        assert (item.spec["window_from_utc"], item.spec["window_to_utc"]) == (
+            window["from_utc"],
+            window["to_utc"],
+        )
+        assert item.spec["strategy_version_id"] == strategy_version_id(item.definition)
+        assert item.spec["series"] == registration["dataset_set"]["series"]
+    assert len({item.backtest_id for item in backtests}) == 6
+
+
+@pytest.mark.parametrize("latency", [0, 2000])
+def test_con_una_latencia_de_0_o_2000_esa_variante_es_la_validacion(latency: int) -> None:
+    backtests = rp.finalist_backtests(
+        _search_spec(latency), _registration(), _plan(("a" * 64, "b" * 64))
+    )
+    other = 2000 if latency == 0 else 0
+    assert [(item.window, item.variant) for item in backtests] == [
+        ("train", None),
+        ("validation", None),
+        ("validation", "cost_scale_1.5"),
+        ("validation", "cost_scale_2"),
+        ("validation", f"latency_{other}"),
+    ]
+    assert backtests[1].spec["execution"] == {"cost_scale": "1", "latency_ms": latency}
+
+
+def test_la_serie_del_oro_no_lleva_r_100() -> None:
+    registration = _registration("frxXAUUSD")
+    (backtest, *_rest) = rp.finalist_backtests(
+        _search_spec(symbol="frxXAUUSD"), registration, _plan((None, None))
+    )
+    assert [item["sequence"] for item in backtest.spec["series"]] == [
+        "frxXAUUSD",
+        "lotes_cotizaciones",
+        "lotes_horarios",
+    ]
+    datasets = rp.job_datasets(_search_spec(symbol="frxXAUUSD"), registration)
+    assert {ref.sequence for ref in datasets} == {
+        "frxXAUUSD",
+        "lotes_cotizaciones",
+        "lotes_horarios",
+    }
+
+
+def test_el_plan_se_guarda_y_se_lee_igual() -> None:
+    plan = _plan(("a" * 64, None), (None, "b" * 64))
+    plan.done["sha256:" + "1" * 64] = "match"
+    document = json.loads(plan.document())
+    again = rp.ReplayPlan.of(document)
+    assert again == plan
+    assert again.document() == plan.document()
+    for broken in (
+        {**document, "format_version": 2},
+        {**document, "done": {"sha256:" + "1" * 64: "maybe"}},
+        {
+            **document,
+            "finalists": [
+                {**document["finalists"][0], "strategy_version_id": "sha256:" + "0" * 64}
+            ],
+        },
+        {key: value for key, value in document.items() if key != "done"},
+    ):
+        with pytest.raises(ValueError):
+            rp.ReplayPlan.of(broken)
+
+
+def test_el_entorno_de_un_resultado_del_motor_es_el_de_apps_backtest(tmp_path: Path) -> None:
+    cpu = tmp_path / "cpuinfo"
+    cpu.write_text("processor\t: 0\nmodel name\t: AMD EPYC\u00ae Processor\n", encoding="utf-8")
+    environment = rp.backtest_environment(cpu_info=cpu)
+    assert environment["runner"] == "vps"
+    assert environment["cpu_model"] == "AMD EPYC? Processor"
+    root = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))
+    assert environment["node_version"] == "v" + root["devEngines"]["runtime"]["version"]
+    assert [item["name"] for item in environment["packages"]] == [
+        "@buoh/backtest",
+        "@buoh/contracts",
+        "@buoh/domain",
+        "@buoh/strategy-sdk",
+    ]
+    assert rp.backtest_environment(cpu_info=tmp_path / "no")["cpu_model"] == "unknown"
+
+
+# -- La repetición
+
+
+def _uploaded(harness: Harness, backtest: rp.Backtest, result_sha256: str) -> dict[str, Any]:
+    """El `BacktestSpec`, el resultado y sus partes en `permanente/`, como los lee la API."""
+    objects = harness.bucket.objects
+    spec = objects["permanente/" + backtest.backtest_id.removeprefix("sha256:")]
+    assert spec == canonical_json(backtest.spec)
+    raw = objects["permanente/" + result_sha256]
+    assert _sha(raw) == result_sha256
+    result: dict[str, Any] = json.loads(raw)
+    for part in result["parts"]:
+        data = objects["permanente/" + part["object_sha256"]]
+        assert (len(data), _sha(data)) == (part["object_bytes"], part["object_sha256"])
+    return result
+
+
+def test_repite_sube_y_registra_cada_backtest_con_su_paridad(harness: Harness) -> None:
+    differs = "c" * 64
+    plan = _plan((TEMPLATE_SHA, TEMPLATE_SHA), (TEMPLATE_SHA, differs), (None, TEMPLATE_SHA))
+    done = harness.replay(plan)
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    assert len(harness.backtest.jobs) == 1
+    assert harness.prepared == [[item["dataset_id"] for item in _registration()["datasets"]]]
+    calls = harness.api.calls
+    assert [call["backtest_id"] for call in calls] == [item.backtest_id for item in backtests]
+    assert [call["parity"] for call in calls] == [
+        *["match", "match", *["not_compared"] * 4],
+        *["match", "mismatch", *["not_compared"] * 4],
+        # Python pasó de sus límites y apps/backtest no: no dan lo mismo.
+        *["mismatch", "match", *["not_compared"] * 4],
+    ]
+    for call, backtest in zip(calls, backtests, strict=True):
+        assert call["search_id"] == SEARCH_ID
+        result = _uploaded(harness, backtest, call["result_sha256"])
+        assert result["backtest_id"] == backtest.backtest_id
+    assert done.mismatch
+    assert done.done == {call["backtest_id"]: call["parity"] for call in calls}
+    assert rp.ReplayPlan.of(json.loads(harness.saved[-1])) == done
+    # El motor borra el encargo y sus resultados locales.
+    assert harness.files() == []
+
+
+def test_un_resultado_fallido_de_apps_backtest_va_sin_comparar(harness: Harness) -> None:
+    def failed(result: dict[str, Any]) -> None:
+        result.update(_BACKTEST["failed"], backtest_id=result["backtest_id"])
+        result["error_code"] = "result_too_large"
+
+    harness.backtest.results[strategy_version_id(DEFINITIONS[0])] = failed
+    done = harness.replay(_plan((TEMPLATE_SHA, None)))
+    assert [call["parity"] for call in harness.api.calls] == ["not_compared"] * 6
+    assert not done.mismatch
+
+
+def test_mas_de_50_backtests_van_en_varios_encargos(harness: Harness) -> None:
+    plan = _plan(*[(TEMPLATE_SHA, TEMPLATE_SHA)] * 9)
+    harness.replay(plan)
+    assert [len(job["backtests"]) for job in harness.backtest.jobs] == [50, 4]
+    assert len(harness.api.registered) == 54
+    assert len(harness.saved) == 2
+    assert harness.prepared == [[item["dataset_id"] for item in _registration()["datasets"]]]
+
+
+def test_lo_ya_hecho_no_se_repite(harness: Harness) -> None:
+    plan = _plan(*[(TEMPLATE_SHA, TEMPLATE_SHA)] * 9)
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    for item in backtests[:50]:
+        plan.done[item.backtest_id] = "not_compared"
+    harness.replay(plan)
+    assert [len(job["backtests"]) for job in harness.backtest.jobs] == [4]
+    harness.backtest.jobs.clear()
+    harness.prepared.clear()
+    harness.replay(plan)
+    assert harness.backtest.jobs == [] and harness.prepared == []
+
+
+def test_un_resultado_que_quedo_de_un_motor_cortado_se_usa(harness: Harness) -> None:
+    plan = _plan((TEMPLATE_SHA, TEMPLATE_SHA))
+    calls = 0
+
+    def crash(body: Any) -> tuple[dict[str, Any], bool]:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise KeyboardInterrupt
+        return harness.api.__class__.register_backtest(harness.api, body)
+
+    harness.api.register_backtest = crash  # type: ignore[method-assign]
+    with pytest.raises(KeyboardInterrupt):
+        harness.replay(plan)
+    assert len(harness.api.registered) == 2
+    # Los archivos del encargo siguen: al volver, el motor usa el resultado sin otro encargo.
+    harness.api.register_backtest = harness.api.__class__.register_backtest.__get__(harness.api)  # type: ignore[method-assign]
+    harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert len(harness.backtest.jobs) == 1
+    assert len(harness.api.registered) == 6
+    assert harness.files() == []
+
+
+def test_un_encargo_interrumpido_se_repite_una_vez(harness: Harness) -> None:
+    harness.backtest.failures = ["interrupted"]
+    harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    first, second = harness.backtest.jobs
+    assert first == second
+    assert [call["parity"] for call in harness.api.calls][:2] == ["match", "match"]
+    assert len(harness.api.registered) == 6
+
+
+@pytest.mark.parametrize(
+    ("failures", "code"),
+    [
+        (["interrupted", "interrupted"], "interrupted"),
+        (["out_of_memory"], "out_of_memory"),
+        (["timeout"], "timeout"),
+    ],
+)
+def test_un_fallo_de_systemd_deja_un_resultado_fallido_del_motor(
+    harness: Harness, failures: list[str], code: str
+) -> None:
+    harness.backtest.failures = list(failures)
+    plan = _plan((TEMPLATE_SHA, TEMPLATE_SHA))
+    done = harness.replay(plan)
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    assert [call["parity"] for call in harness.api.calls] == ["not_compared"] * 6
+    for call, backtest in zip(harness.api.calls, backtests, strict=True):
+        result = _uploaded(harness, backtest, call["result_sha256"])
+        assert result == {
+            "assumptions": None,
+            "backtest_id": backtest.backtest_id,
+            "environment": ENVIRONMENT,
+            "error_code": code,
+            "metrics": None,
+            "parts": [],
+            "schema_version": "1.0.0",
+            "status": "failed",
+        }
+        assert load_validator("backtest-result").errors(result) == []
+    assert not done.mismatch
+    assert harness.files() == []
+
+
+def test_sin_resultado_en_su_plazo_el_motor_da_timeout(harness: Harness) -> None:
+    harness.backtest.enabled = False
+    harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert harness.clock.now - 1_796_000_000_000 >= vj.JOB_DEADLINE_MS
+    assert {call["parity"] for call in harness.api.calls} == {"not_compared"}
+    results = [
+        json.loads(harness.bucket.objects["permanente/" + call["result_sha256"]])
+        for call in harness.api.calls
+    ]
+    assert {item["error_code"] for item in results} == {"timeout"}
+    assert harness.files() == []
+
+
+@pytest.mark.parametrize("code", ["job_invalid", "internal", "version_unsupported"])
+def test_un_error_del_motor_no_deja_resultados(harness: Harness, code: str) -> None:
+    harness.backtest.failures = [code]
+    done = harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert harness.api.calls == []
+    assert set(done.done.values()) == {"not_replayed"}
+    assert harness.codes == ["internal"]
+    assert not any(key.startswith("permanente/") for key in harness.bucket.objects)
+    assert harness.files() == []
+
+
+def test_una_parte_que_falta_deja_sin_repeticion_lo_que_queda(harness: Harness) -> None:
+    harness.backtest.skip_parts = {"positions"}
+    done = harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert harness.api.calls == []
+    assert set(done.done.values()) == {"not_replayed"}
+    assert harness.codes == ["internal"]
+    assert harness.files() == []
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda result: result.update(backtest_id="sha256:" + "0" * 64),
+        lambda result: result["environment"].update(runner="api"),
+        lambda result: result.update(status="failed"),
+        lambda result: result.update(metrics="ninguna"),
+    ],
+)
+def test_un_resultado_que_no_cumple_su_contrato_no_se_registra(
+    harness: Harness, edit: Callable[[dict[str, Any]], None]
+) -> None:
+    harness.backtest.results[strategy_version_id(DEFINITIONS[0])] = edit
+    done = harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert harness.api.calls == []
+    assert set(done.done.values()) == {"not_replayed"}
+
+
+def test_un_resultado_del_encargo_de_otros_backtests_no_se_usa(harness: Harness) -> None:
+    original = harness.backtest._job
+
+    def reordered(job: dict[str, Any], sha256: str) -> dict[str, Any]:
+        result = original(job, sha256)
+        result["backtests"].reverse()
+        return result
+
+    harness.backtest._job = reordered  # type: ignore[method-assign]
+    done = harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert harness.api.calls == []
+    assert set(done.done.values()) == {"not_replayed"}
+
+
+def test_un_rechazo_422_sigue_con_el_siguiente_y_otro_fallo_sale(harness: Harness) -> None:
+    harness.api.failures = [ApiRejectedError(422, "backtest_rejected", reason="already_registered")]
+    done = harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert len(harness.api.calls) == 6 and len(harness.api.registered) == 5
+    assert len(done.done) == 6
+    assert harness.codes == ["api_rejected"]
+
+    other = Harness(harness.folder.parent / "otro")
+    other.api.failures = [ApiRejectedError(404, "not_found")]
+    with pytest.raises(ApiRejectedError):
+        other.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+
+
+def test_un_fallo_pasajero_de_la_api_se_espera(harness: Harness) -> None:
+    harness.api.failures = [ApiUnavailableError("network")]
+    harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
+    assert len(harness.api.registered) == 6
+    assert harness.codes == ["api_unavailable"]

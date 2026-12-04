@@ -59,7 +59,7 @@ espera más de 48 horas (ADR-0023 §9).
 
 import functools
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -70,8 +70,15 @@ from buoh_research.agenda import Agenda, AgendaEntry, compose_spec, search_id_of
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.checkpoint import CheckpointStore
 from buoh_research.contracts import canonical_json, load_validator
-from buoh_research.datasets import ObjectCache, VerifiedDataset, dataset_refs, fetch_datasets
+from buoh_research.datasets import (
+    DatasetRef,
+    ObjectCache,
+    VerifiedDataset,
+    dataset_refs,
+    fetch_datasets,
+)
 from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
+from buoh_research.replay import Replayer, backtest_environment
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
 from buoh_research.series import SeriesError, SeriesExclusionError
@@ -106,6 +113,8 @@ class CycleApi(Protocol):
     def register_summary(
         self, search_id: str, summary: Mapping[str, Any]
     ) -> tuple[Mapping[str, Any], bool]: ...
+
+    def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
 
 
 class CycleBucket(Protocol):
@@ -153,6 +162,9 @@ class CycleContext:
     processes: int = 1
     work_dir: Path | None = None
     commit: str | None = None
+    #: La carpeta de los encargos que comparte con `buoh-backtest`: con el commit, el ciclo repite
+    #: las finalistas de cada búsqueda (`buoh_research.replay`).
+    jobs_dir: Path | None = None
     current_version: Callable[[], str | None] | None = None
     last_update: Callable[[], Mapping[str, Any] | None] | None = None
 
@@ -373,8 +385,38 @@ class Engine:
                 if item["role"] != "market"
             ),
             engine_commit=self.context.commit,
+            parity_mismatch=outcome.parity_mismatch,
         )
         self.journals.save(self.journal, now, upload=True)
+
+    def _prepare(self, refs: Sequence[DatasetRef]) -> None:
+        """Antes de repetir las finalistas, los objetos de sus datasets en la caché, comprobados:
+        `buoh-backtest` los lee de ahí."""
+        verified, excluded = retry(
+            lambda: fetch_datasets(self.context.capture, self.context.objects, tuple(refs)),
+            self.retrying,
+        )
+        self.reporter.exclusions([item.ref.dataset_id for item in verified], excluded)
+        if excluded:
+            for _item in excluded:
+                self._error("dataset_excluded")
+            raise DatasetsExcludedError
+
+    def _replayer(self) -> Replayer | None:
+        if self.context.commit is None or self.context.jobs_dir is None:
+            return None
+        return Replayer(
+            folder=self.context.jobs_dir,
+            version=self.context.commit,
+            clock=self.context.clock,
+            sleep=self.context.sleep,
+            api=self.context.api,
+            bucket=self.context.bucket,
+            retrying=self.retrying,
+            environment=backtest_environment(),
+            prepare=self._prepare,
+            on_wait=self._waiting,
+        )
 
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
         """Corre la búsqueda de `spec`. Dice si terminó con su resumen."""
@@ -389,6 +431,7 @@ class Engine:
             processes=self.context.processes,
             work_dir=self.context.work_dir,
             observer=self,
+            replayer=self._replayer(),
         )
         self._spec, self._created = spec, False
         self._attempted.add(search_id)

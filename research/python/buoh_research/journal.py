@@ -45,8 +45,9 @@ type EntryStatus = Literal["running", "completed", "interrupted", "elsewhere"]
 type ControlResult = Literal["approved", "not_approved", "not_computed"]
 
 FORMAT: Final = "buoh-research-journal"
-#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14).
-FORMAT_VERSION: Final = 2
+#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14), y la 3, si alguna
+#: repetición de sus finalistas no dio las decisiones de Python (PR 5d de ADR-0024 §12).
+FORMAT_VERSION: Final = 3
 PREFIX: Final = "estado/"
 DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
 #: Los objetos más nuevos de `estado/` en los que busca el registro un VPS reconstruido.
@@ -101,6 +102,9 @@ class SearchEntry:
     #: El commit de la versión instalada que la corre, que es el de sus encargos de la vista;
     #: `None` fuera de una versión instalada, como en las pruebas.
     engine_commit: str | None = None
+    #: Si alguna repetición de sus finalistas en `apps/backtest` no dio las decisiones de Python:
+    #: detiene las congelaciones de su versión del motor (ADR-0024 §9).
+    parity_mismatch: bool = False
 
     @property
     def done(self) -> bool:
@@ -168,6 +172,7 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
         "finalists": entry.finalists,
         "finished_ms": entry.finished_ms,
         "last_ms": entry.last_ms,
+        "parity_mismatch": entry.parity_mismatch,
         "search_id": entry.search_id,
         "started_ms": entry.started_ms,
         "status": entry.status,
@@ -219,6 +224,12 @@ def _text(value: Any, pattern: re.Pattern[str]) -> str:
     return value
 
 
+def _flag(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise JournalError("Un valor del registro no es válido.")
+    return value
+
+
 def _choice[T: str](value: Any, options: tuple[T, ...]) -> T:
     for option in options:
         if value == option:
@@ -238,6 +249,7 @@ def _parse_search(value: Any) -> SearchEntry:
             "finalists",
             "finished_ms",
             "last_ms",
+            "parity_mismatch",
             "search_id",
             "started_ms",
             "status",
@@ -273,6 +285,7 @@ def _parse_search(value: Any) -> SearchEntry:
         finalists=_int(item["finalists"], 0, 1000),
         controls=tuple(parsed_controls),
         engine_commit=None if commit is None else _text(commit, _COMMIT),
+        parity_mismatch=_flag(item["parity_mismatch"]),
     )
     if (status == "running") != (entry.finished_ms is None) or (
         status in {"completed", "interrupted"}

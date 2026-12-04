@@ -314,6 +314,25 @@ class ApiClient:
             raise ApiUnavailableError("response_invalid")
         return document, status == 201
 
+    def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
+        """`POST /api/v1/investigacion/backtests`: el registro de la repetición de una finalista
+        (`ResearchBacktest`; PR 5d de ADR-0024 §12) y si es nuevo (201) o ya estaba (200)."""
+        if _validator("research-backtest").errors(body):
+            raise ValueError("El registro de un backtest no cumple su contrato.")
+        status, document = self._call(
+            "POST",
+            f"{API_PREFIX}backtests",
+            body,
+            frozenset({200, 201}),
+            "research-backtest-registration",
+        )
+        if any(
+            document[name] != body[name]
+            for name in ("search_id", "backtest_id", "result_sha256", "parity")
+        ):
+            raise ApiUnavailableError("response_invalid")
+        return document, status == 201
+
 
 def _check_search_id(search_id: str) -> str:
     if not isinstance(search_id, str) or _SEARCH_ID.match(search_id) is None:

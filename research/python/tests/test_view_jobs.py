@@ -457,7 +457,7 @@ def test_con_su_resultado_ya_escrito_no_borra_nada(harness: Harness) -> None:
     part = harness.folder / vj.RESULTS / f"{'7' * 64}.ndjson.gz"
     result.write_bytes(b"{}")
     part.write_bytes(b"x")
-    harness.jobs()._leave(name, b"{}")
+    vj.leave_job(harness.folder, name, b"{}")
     assert result.exists() and part.exists()
     assert list((harness.folder / vj.JOBS).iterdir()) == []
 

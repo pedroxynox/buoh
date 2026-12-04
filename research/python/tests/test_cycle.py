@@ -32,6 +32,7 @@ from buoh_research.storage import (
 )
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
+from tests import test_replay as tr
 
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
@@ -183,6 +184,7 @@ class Api:
         self.summaries: dict[str, dict[str, Any]] = {}
         # Las entradas cuyo registro rechaza, por su presupuesto al azar.
         self.rejected_budgets: set[int] = set()
+        self.backtests: list[dict[str, Any]] = []
 
     def datasets(self) -> dict[str, Any]:
         return self.coverage
@@ -194,7 +196,8 @@ class Api:
         self.registered.append(search_id)
         self.specs[search_id] = copy.deepcopy(spec)
         new = search_id not in self.registered[:-1]
-        return {"datasets": [DATASET], "search_id": search_id}, new
+        dataset_set = {"series": [{"sequence": "R_100", "dataset_ids": [DATASET["dataset_id"]]}]}
+        return {"dataset_set": dataset_set, "datasets": [DATASET], "search_id": search_id}, new
 
     def search(self, search_id: str) -> dict[str, Any]:
         self.searched.append(search_id)
@@ -209,6 +212,12 @@ class Api:
         self.summaries[search_id] = dict(summary)
         summary_id = "sha256:" + hashlib.sha256(canonical_json(summary)).hexdigest()
         return {"search_id": search_id, "summary_id": summary_id}, existing is None
+
+    def register_backtest(self, body: Any) -> tuple[dict[str, Any], bool]:
+        new = body not in self.backtests
+        if new:
+            self.backtests.append(dict(body))
+        return dict(body), new
 
 
 class Probe:
@@ -247,6 +256,8 @@ class Harness:
         *,
         commit: str | None = None,
         current_version: Callable[[], str | None] | None = None,
+        jobs_dir: Path | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> cy.Engine:
         def view_loader(
             spec: Any,
@@ -272,7 +283,7 @@ class Harness:
                 objects=ObjectCache(self.tmp_path / "cache"),
                 bucket=self.bucket,
                 clock=self.clock,
-                sleep=self.clock.sleep,
+                sleep=sleep or self.clock.sleep,
                 state_dir=self.tmp_path / state,
                 probe=self.probe,
                 environment=ENVIRONMENT,
@@ -280,6 +291,7 @@ class Harness:
                 view_loader=view_loader,
                 commit=commit,
                 current_version=current_version,
+                jobs_dir=jobs_dir,
             ),
         )
 
@@ -791,3 +803,34 @@ def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
     assert stuck.version_changed()
     stuck.run()
     assert set(harness.api.registered) == {first}
+
+
+def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: Harness) -> None:
+    """El ciclo arma la repetición (PR 5d de ADR-0024 §12): comprueba otra vez los datasets antes
+    del encargo, registra cada backtest y guarda en el registro si alguno no dio las decisiones de
+    Python."""
+    commit = "c" * 40
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    fetched: list[int] = []
+
+    def fetch(refs: tuple[DatasetRef, ...]) -> Any:
+        fetched.append(len(refs))
+        return _verified(refs)
+
+    harness.fetch = fetch
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit=commit, jobs_dir=backtest.folder, sleep=sleep)
+    assert engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.status == "completed" and entry.finalists > 0
+    assert len(harness.api.backtests) == 6 * entry.finalists
+    assert {body["search_id"] for body in harness.api.backtests} == {entry.search_id}
+    assert entry.parity_mismatch
+    assert fetched == [1, 1]
+    assert all(job["version"] == commit for job in backtest.jobs)
+    report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version="1.0.0")
+    assert report["parity_mismatch_versions"] == ["1.0.0"]
