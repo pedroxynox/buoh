@@ -346,6 +346,21 @@ export {
   type ResearchViewJobResult,
 } from './research-view.js';
 export {
+  RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES,
+  RESEARCH_BACKTEST_JOB_ERRORS,
+  RESEARCH_BACKTEST_JOB_MAX_BACKTESTS,
+  RESEARCH_BACKTEST_JOB_MAX_DATASETS,
+  RESEARCH_BACKTEST_JOB_RESULT_MAX_BYTES,
+  RESEARCH_BACKTEST_JOB_SCHEMA_VERSION,
+  researchBacktestJobResultSchema,
+  researchBacktestJobSchema,
+  researchBacktestJobSeries,
+  researchBacktestJobSpecs,
+  type ResearchBacktestJob,
+  type ResearchBacktestJobError,
+  type ResearchBacktestJobResult,
+} from './research-backtest-job.js';
+export {
   tradingDateSchema,
   tradingIntervalSchema,
   tradingSessionSchema,

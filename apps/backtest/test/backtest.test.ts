@@ -1,15 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import {
   backtestDecisionSchema,
   backtestPositionSchema,
   backtestResultSchema,
-  BACKTEST_VERSIONS,
   canonicalJson,
   deriveBacktestResultLogicalSha256,
-  deriveStrategyVersionId,
   sha256Hex,
   type BacktestResult,
   type BacktestSpec,
@@ -23,25 +19,10 @@ import {
   readDatasetManifest,
   runBacktests,
   type BacktestEnvironment,
-  type SeriesDataset,
 } from '../src/index.js';
-import {
-  A,
-  at,
-  liveProfile,
-  Log,
-  MemoryReader,
-  publishHistory,
-  publishLive,
-  T0,
-} from './support/datasets.js';
-import {
-  offerFrame,
-  publishRecords,
-  quoteFrame,
-  rejectionFrame,
-  sessionFrame,
-} from './support/records.js';
+import { A, at, Log, MemoryReader, publishHistory, publishLive, T0 } from './support/datasets.js';
+import { offerFrame, publishRecords, quoteFrame, sessionFrame } from './support/records.js';
+import { DAY, definitionWith, must, PROFILE, scenario, specOf, ticks } from './support/scenario.js';
 
 // El backtest de punta a punta (ADR-0024 §1, §4, §7, §10 y §11): datasets sintéticos publicados
 // como en producción, una serie de R_100 con sus horarios y sus cotizaciones, y los resultados con
@@ -55,110 +36,6 @@ const ENVIRONMENT: BacktestEnvironment = {
   packages: [{ name: '@buoh/backtest', version: '0.0.0' }],
   runner: 'vps',
 };
-const PROFILE = liveProfile('synthetic-backtest-3.0.0', 'R_100');
-const DAY = '2026-01-01';
-
-const vectorRoot = resolve(import.meta.dirname, '../../../test-vectors/strategy-evaluator/v1');
-/** El valor, que la prueba sabe que existe. */
-function must<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) {
-    throw new TypeError('Falta un valor.');
-  }
-  return value;
-}
-
-const baseDefinition = must(
-  (
-    JSON.parse(readFileSync(resolve(vectorRoot, 'evaluator.json'), 'utf8')) as {
-      definition: StrategyDefinition;
-    }[]
-  )[0]?.definition,
-);
-
-function definitionWith(overrides: Partial<StrategyDefinition['market']> = {}): StrategyDefinition {
-  return {
-    ...baseDefinition,
-    market: {
-      ...baseDefinition.market,
-      quality_profile_id: 'synthetic-backtest-3.0.0',
-      quality_profile_sha256: PROFILE.quality_profile_sha256,
-      ...overrides,
-    },
-  };
-}
-
-/** Ticks de R_100 cada segundo, de `from` a `to`, que suben dos y bajan uno. */
-function ticks(log: Log, conn: string, from: number, to: number): Log {
-  for (let second = from; second <= to; second += 1) {
-    const step = second % 3 === 2 ? -1 : 1;
-    log.tick(conn, second, (1000 + second / 3 + step / 10).toFixed(3));
-  }
-  return log;
-}
-
-interface Scenario {
-  readonly reader: MemoryReader;
-  readonly datasets: SeriesDataset[];
-  readonly series: BacktestSpec['series'];
-}
-
-/** Una serie de R_100 de 10 minutos en dos datasets del log 1, con sus horarios y cotizaciones. */
-function scenario(options: { readonly mutate?: (log: Log) => void } = {}): Scenario {
-  const reader = new MemoryReader();
-  const log = new Log('019b76da-a800-7000-8000-0', 'R_100');
-  log.opened(A, null, at(0, 500));
-  ticks(log, A, 1, 300);
-  const first = log.events.length;
-  ticks(log, A, 301, 600);
-  options.mutate?.(log);
-  const live = [
-    publishLive(reader, [log.events.slice(0, first)], { log_number: 1, first_segment: 0 }, PROFILE),
-    publishLive(reader, [log.events.slice(first)], { log_number: 1, first_segment: 1 }, PROFILE),
-  ];
-  const schedules = publishRecords(reader, {
-    segments: [[sessionFrame(DAY, 'R_100', T0 - 3600), offerFrame('R_100', T0 - 3600)]],
-    sequence: 'lotes_horarios',
-    symbols: ['R_100'],
-  });
-  const quotes = publishRecords(reader, {
-    segments: [
-      [
-        quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' }),
-        rejectionFrame({ multiplier: 400, receivedSecond: T0 - 1700, symbol: 'R_100' }),
-      ],
-    ],
-    sequence: 'lotes_cotizaciones',
-  });
-  const datasets = [...live, quotes, schedules];
-  return {
-    datasets,
-    reader,
-    series: [
-      { dataset_ids: live.map((item) => item.dataset_id), sequence: 'R_100' },
-      { dataset_ids: [quotes.dataset_id], sequence: 'lotes_cotizaciones' },
-      { dataset_ids: [schedules.dataset_id], sequence: 'lotes_horarios' },
-    ],
-  };
-}
-
-function specOf(
-  definition: StrategyDefinition,
-  series: BacktestSpec['series'],
-  overrides: Partial<BacktestSpec> = {},
-): BacktestSpec {
-  return {
-    execution: { cost_scale: '1', latency_ms: 1000 },
-    indicators_from_utc: at(0),
-    schema_version: '1.0.0',
-    series,
-    strategy_version_id: deriveStrategyVersionId(definition),
-    versions: { ...BACKTEST_VERSIONS },
-    window_from_utc: at(60),
-    window_to_utc: at(500),
-    ...overrides,
-  };
-}
-
 /** Las filas de las partes de una clase, verificadas por sus hashes. */
 function rowsOf(
   store: MemoryResultStore,

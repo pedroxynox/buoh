@@ -166,8 +166,8 @@ usuarios() {
   usuario buoh-backtest /nonexistent
   usuario buoh-actualizador "$ACTUALIZADOR/hogar"
   usuario buoh-compilador /var/cache/buoh-compilador
-  # La caché y los encargos de la vista, entre el motor y buoh-backtest (ADR-0024 §9), y el grupo
-  # de las carpetas dist/, que el actualizador da a las de cada versión.
+  # La caché y los encargos de la vista y de la repetición, entre el motor y buoh-backtest
+  # (ADR-0024 §9), y el grupo de las carpetas dist/, que el actualizador da a las de cada versión.
   usermod -a -G buoh-vista buoh-motor
   usermod -a -G buoh-vista buoh-backtest
   usermod -a -G buoh-compilador buoh-actualizador

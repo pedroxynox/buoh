@@ -10,7 +10,8 @@ After=network-online.target
 Type=simple
 User=buoh-motor
 Group=buoh-motor
-# La caché y los encargos de la vista, que comparte con buoh-backtest (ADR-0024 §9).
+# La caché y los encargos de la vista y de la repetición, que comparte con buoh-backtest
+# (ADR-0024 §9).
 SupplementaryGroups=buoh-vista
 WorkingDirectory=/var/lib/buoh-actualizador/actual/research/python
 ExecStart=/var/lib/buoh-actualizador/actual/research/python/.venv/bin/python -m buoh_research.start --config /etc/buoh-motor/motor.json

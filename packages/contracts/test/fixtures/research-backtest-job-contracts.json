@@ -1,0 +1,380 @@
+{
+  "job": {
+    "schema_version": "1.0.0",
+    "version": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "datasets": [
+      {
+        "dataset_id": "sha256:12b685d298c6866de7687cfad5fc3cd40889b4b7e52f7c9a07ea2a07218d15c8",
+        "sequence": "R_100",
+        "log_number": 1,
+        "first_segment": 0,
+        "last_segment": 1,
+        "manifest_key": "datasets/manifests/1/8174099687a26621f4e2cdd7cc03b3dacedb3fb962255b1aafd033cabe831530.json",
+        "manifest_document_sha256": "c63ebdcbe00c06b7d93143056be2bb37d7edc77c5076c1dd3b1c9931f36ddb8a",
+        "manifest_object_bytes_sha256": "c63ebdcbe00c06b7d93143056be2bb37d7edc77c5076c1dd3b1c9931f36ddb8a"
+      },
+      {
+        "dataset_id": "sha256:13cdb0d1394715f7924fc99309a5687f5aaff8ebf64c0bc811e8111cdd0f770b",
+        "sequence": "R_100",
+        "log_number": 1,
+        "first_segment": 2,
+        "last_segment": 3,
+        "manifest_key": "datasets/manifests/2/b10253764c8b233fb37542e23401c7b450e5a6f9751f3b5a014f6f67e8bc999d.json",
+        "manifest_document_sha256": "7897a2d21d9787e908f88cbda8d72101023da9866859ec8827d80467188c143e",
+        "manifest_object_bytes_sha256": "7897a2d21d9787e908f88cbda8d72101023da9866859ec8827d80467188c143e"
+      },
+      {
+        "dataset_id": "sha256:5b9cf0f79fd047a3d455aafa65bd06c43a3982ed7ca4e680f472a91fe21c6867",
+        "sequence": "lotes_cotizaciones",
+        "log_number": 1,
+        "first_segment": 0,
+        "last_segment": 0,
+        "manifest_key": "datasets/manifests/3/f576104eebeab09651d83acffc77c8b8c6eaa4b767aeab24d7da80f83f51d865.json",
+        "manifest_document_sha256": "cc5ba48bd090a7f8d0af494d4779dc019ec8b3b23024c83671833b5e67113f3a",
+        "manifest_object_bytes_sha256": "cc5ba48bd090a7f8d0af494d4779dc019ec8b3b23024c83671833b5e67113f3a"
+      },
+      {
+        "dataset_id": "sha256:0ad5d585bfe62be017f2c1870c165a970632e967e29f63fab0879bfb59b1a23c",
+        "sequence": "lotes_horarios",
+        "log_number": 1,
+        "first_segment": 0,
+        "last_segment": 0,
+        "manifest_key": "datasets/manifests/4/a4b3504c2769fce9547f6dda310dd8b094d630a044d65f5324d4b37310aab714.json",
+        "manifest_document_sha256": "48eea1ea1f7e2e9b2cf82b90b1943aad1c87c11fe3146a03bc13e7cfb1e9ecc0",
+        "manifest_object_bytes_sha256": "48eea1ea1f7e2e9b2cf82b90b1943aad1c87c11fe3146a03bc13e7cfb1e9ecc0"
+      }
+    ],
+    "backtests": [
+      {
+        "spec": {
+          "schema_version": "1.0.0",
+          "strategy_version_id": "sha256:7a512b7c4559a44ed79fbc826ca73a8e5e572cb024b2a5441ab0b253f2f6bd38",
+          "indicators_from_utc": "2026-01-01T00:00:00.000Z",
+          "window_from_utc": "2026-01-01T01:00:00.000Z",
+          "window_to_utc": "2026-01-01T12:00:00.000Z",
+          "execution": {
+            "latency_ms": 1000,
+            "cost_scale": "1"
+          },
+          "versions": {
+            "backtest": "backtest-1.0.0",
+            "data_view": "data-view-1.0.0",
+            "strategy_evaluator": "strategy-evaluator-1.0.0",
+            "strategy_host": "strategy-host-1.0.0"
+          }
+        },
+        "definition": {
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "data_policy": {
+            "max_data_age_ms": 5000
+          },
+          "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+          "entry": {
+            "groups": [
+              [
+                {
+                  "left": 0,
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            ],
+            "hours_utc": null,
+            "weekdays_utc": null
+          },
+          "execution_mode": "disabled",
+          "exit": {
+            "conditions": [
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          },
+          "indicator_library_version": "1.0.0",
+          "indicators": [
+            {
+              "indicator": "return",
+              "n": 1
+            }
+          ],
+          "market": {
+            "data": "ticks",
+            "quality_profile_id": "deriv_options-publication-v1-R_100",
+            "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "source": "deriv_options",
+            "symbol": "R_100",
+            "timeframe": "tick"
+          },
+          "origin": {
+            "candidate_number": 0,
+            "kind": "research_engine",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+          },
+          "position": {
+            "currency": "USD",
+            "initial_capital": "1000",
+            "max_drawdown_percent": "50",
+            "stake": "10"
+          },
+          "promoted_from": null,
+          "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+          "semantic_version": "1.0.0",
+          "side": "up",
+          "signals": {
+            "max_entries_per_day": 500,
+            "min_seconds_between_entries": 0,
+            "signal_expiry_ms": 5000
+          },
+          "strategy_id": "vector-evaluador",
+          "strategy_schema_version": "1.0.0"
+        }
+      },
+      {
+        "spec": {
+          "schema_version": "1.0.0",
+          "strategy_version_id": "sha256:7a512b7c4559a44ed79fbc826ca73a8e5e572cb024b2a5441ab0b253f2f6bd38",
+          "indicators_from_utc": "2026-01-01T00:00:00.000Z",
+          "window_from_utc": "2026-01-01T12:00:00.000Z",
+          "window_to_utc": "2026-01-01T18:00:00.000Z",
+          "execution": {
+            "latency_ms": 1000,
+            "cost_scale": "1"
+          },
+          "versions": {
+            "backtest": "backtest-1.0.0",
+            "data_view": "data-view-1.0.0",
+            "strategy_evaluator": "strategy-evaluator-1.0.0",
+            "strategy_host": "strategy-host-1.0.0"
+          }
+        },
+        "definition": {
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "data_policy": {
+            "max_data_age_ms": 5000
+          },
+          "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+          "entry": {
+            "groups": [
+              [
+                {
+                  "left": 0,
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            ],
+            "hours_utc": null,
+            "weekdays_utc": null
+          },
+          "execution_mode": "disabled",
+          "exit": {
+            "conditions": [
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          },
+          "indicator_library_version": "1.0.0",
+          "indicators": [
+            {
+              "indicator": "return",
+              "n": 1
+            }
+          ],
+          "market": {
+            "data": "ticks",
+            "quality_profile_id": "deriv_options-publication-v1-R_100",
+            "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "source": "deriv_options",
+            "symbol": "R_100",
+            "timeframe": "tick"
+          },
+          "origin": {
+            "candidate_number": 0,
+            "kind": "research_engine",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+          },
+          "position": {
+            "currency": "USD",
+            "initial_capital": "1000",
+            "max_drawdown_percent": "50",
+            "stake": "10"
+          },
+          "promoted_from": null,
+          "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+          "semantic_version": "1.0.0",
+          "side": "up",
+          "signals": {
+            "max_entries_per_day": 500,
+            "min_seconds_between_entries": 0,
+            "signal_expiry_ms": 5000
+          },
+          "strategy_id": "vector-evaluador",
+          "strategy_schema_version": "1.0.0"
+        }
+      },
+      {
+        "spec": {
+          "schema_version": "1.0.0",
+          "strategy_version_id": "sha256:7a512b7c4559a44ed79fbc826ca73a8e5e572cb024b2a5441ab0b253f2f6bd38",
+          "indicators_from_utc": "2026-01-01T00:00:00.000Z",
+          "window_from_utc": "2026-01-01T12:00:00.000Z",
+          "window_to_utc": "2026-01-01T18:00:00.000Z",
+          "execution": {
+            "latency_ms": 1000,
+            "cost_scale": "1.5"
+          },
+          "versions": {
+            "backtest": "backtest-1.0.0",
+            "data_view": "data-view-1.0.0",
+            "strategy_evaluator": "strategy-evaluator-1.0.0",
+            "strategy_host": "strategy-host-1.0.0"
+          }
+        },
+        "definition": {
+          "contract": {
+            "contract_type": "MULTUP",
+            "max_duration_ms": 60000,
+            "multiplier": 100,
+            "stop_loss": null,
+            "take_profit": null
+          },
+          "data_policy": {
+            "max_data_age_ms": 5000
+          },
+          "description": "Vector sintético del evaluador: entra si el precio sube y sale si baja.",
+          "entry": {
+            "groups": [
+              [
+                {
+                  "left": 0,
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            ],
+            "hours_utc": null,
+            "weekdays_utc": null
+          },
+          "execution_mode": "disabled",
+          "exit": {
+            "conditions": [
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          },
+          "indicator_library_version": "1.0.0",
+          "indicators": [
+            {
+              "indicator": "return",
+              "n": 1
+            }
+          ],
+          "market": {
+            "data": "ticks",
+            "quality_profile_id": "deriv_options-publication-v1-R_100",
+            "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "source": "deriv_options",
+            "symbol": "R_100",
+            "timeframe": "tick"
+          },
+          "origin": {
+            "candidate_number": 0,
+            "kind": "research_engine",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+          },
+          "position": {
+            "currency": "USD",
+            "initial_capital": "1000",
+            "max_drawdown_percent": "50",
+            "stake": "10"
+          },
+          "promoted_from": null,
+          "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+          "semantic_version": "1.0.0",
+          "side": "up",
+          "signals": {
+            "max_entries_per_day": 500,
+            "min_seconds_between_entries": 0,
+            "signal_expiry_ms": 5000
+          },
+          "strategy_id": "vector-evaluador",
+          "strategy_schema_version": "1.0.0"
+        }
+      }
+    ]
+  },
+  "job_sha256": "1a5f831ce4c2a2c109cdd51a94de3b769c6211a5abed2c01a77312d5cc642b86",
+  "backtest_ids": [
+    "sha256:4af782f521fc7d87efe09dcc437505649e220c74b8ef5928fc0852b0f841867e",
+    "sha256:5e968e2ffcbea15b25882ffbb814ed20e29e1f5d0dfe19b9c8a233257a38d1c6",
+    "sha256:83d19cf6bedaaa6d57cc07fce0c1ac07c1a062002c00b89d3762caa20e2a1698"
+  ],
+  "result": {
+    "schema_version": "1.0.0",
+    "job_sha256": "1a5f831ce4c2a2c109cdd51a94de3b769c6211a5abed2c01a77312d5cc642b86",
+    "status": "completed",
+    "error_code": null,
+    "backtests": [
+      {
+        "backtest_id": "sha256:4af782f521fc7d87efe09dcc437505649e220c74b8ef5928fc0852b0f841867e",
+        "result_sha256": "101c4ec4001888280236ceb4bc5172c6b37de43741a8470e946211ec92cc6153",
+        "result_bytes": 2048
+      },
+      {
+        "backtest_id": "sha256:5e968e2ffcbea15b25882ffbb814ed20e29e1f5d0dfe19b9c8a233257a38d1c6",
+        "result_sha256": "44d5f3a28275b5aed1781edc6652a78e9aa5a36c8174a0b003f86472ee3b8ecf",
+        "result_bytes": 2049
+      },
+      {
+        "backtest_id": "sha256:83d19cf6bedaaa6d57cc07fce0c1ac07c1a062002c00b89d3762caa20e2a1698",
+        "result_sha256": "b30b8364414c181b896de41e1b7fbb04ba639f69b115ac5e6b0bb8c22885e02b",
+        "result_bytes": 2050
+      }
+    ]
+  },
+  "failed": {
+    "schema_version": "1.0.0",
+    "job_sha256": "1a5f831ce4c2a2c109cdd51a94de3b769c6211a5abed2c01a77312d5cc642b86",
+    "status": "failed",
+    "error_code": "interrupted",
+    "backtests": []
+  }
+}
