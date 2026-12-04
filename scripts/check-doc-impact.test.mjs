@@ -100,6 +100,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'strategy-sdk',
       'backtest',
       'research-python',
+      'vps-investigacion',
       'infrastructure',
       'render',
       'render-datos',
@@ -140,6 +141,12 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'docs/arquitectura/adr/0023-motor-de-investigacion.md',
     ],
     ['infra/compose.yaml', 'docs/arquitectura/adr/0004-pipeline-y-reproduccion-de-datos-fase-1.md'],
+    ['infra/vps-investigacion/preparar.sh', 'docs/arquitectura/adr/0023-motor-de-investigacion.md'],
+    [
+      'infra/vps-investigacion/systemd/buoh-motor.service',
+      'docs/arquitectura/adr/0023-motor-de-investigacion.md',
+    ],
+    ['scripts/vps-investigacion.test.mjs', 'docs/arquitectura/adr/0023-motor-de-investigacion.md'],
     ['render.yaml', 'docs/operacion/despliegue-en-render.md'],
     ['render.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],
     ['scripts/render-blueprint.test.mjs', 'docs/operacion/despliegue-en-render.md'],
@@ -182,6 +189,8 @@ test('fija las reglas productivas y sus rutas críticas', () => {
   for (const [changed, documentation] of [
     ['apps/api/src/app.ts', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['infra/compose.yaml', 'docs/operacion/despliegue-en-render.md'],
+    // El VPS no se cubre con las fuentes de la infraestructura local.
+    ['infra/vps-investigacion/preparar.sh', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['render.yaml', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['render.yaml', 'docs/arquitectura/adr/0018-sistema-de-datos-en-produccion.md'],
     ['render-datos.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],

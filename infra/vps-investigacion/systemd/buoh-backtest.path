@@ -1,0 +1,12 @@
+# Arranca buoh-backtest cuando el motor deja un encargo y cuando queda uno en curso de un corte sin
+# ExecStopPost=, como uno de luz (ADR-0024 §9; precisión del PR 5a de ADR-0023 §14).
+[Unit]
+Description=buoh: encargos de apps/backtest pendientes
+
+[Path]
+DirectoryNotEmpty=/var/lib/buoh-motor/encargos/encargos
+DirectoryNotEmpty=/var/lib/buoh-motor/encargos/en-curso
+Unit=buoh-backtest.service
+
+[Install]
+WantedBy=paths.target

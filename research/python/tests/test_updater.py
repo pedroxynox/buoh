@@ -9,7 +9,9 @@ anteriores."""
 import fcntl
 import io
 import json
+import os
 import shutil
+import stat
 import tarfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -177,8 +179,13 @@ class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[tuple[tuple[str, ...], Path]] = []
         self.failing: set[str] = set()
-        # Las rutas del árbol que deja `git archive`.
-        self.members = ["research/python/agenda.json"]
+        # Las rutas del árbol que deja `git archive`: dos paquetes y una carpeta que no lo es.
+        self.members = [
+            "research/python/agenda.json",
+            "apps/backtest/package.json",
+            "packages/contracts/package.json",
+            "packages/sin-paquete/README.md",
+        ]
 
     def run(
         self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: float
@@ -277,11 +284,21 @@ def test_instala_una_fusion_del_propietario_con_ci_en_verde(harness: Harness) ->
     assert "--frozen-lockfile" in install
     assert "--ignore-scripts" in install
     assert f"--filter={up.BACKTEST_FILTER}" in install
-    assert ("pnpm", f"--filter={up.BACKTEST_FILTER}", "run", "build") in commands
-    tests = [call for call in commands if "pytest" in call or call[-2:] == ("run", "test")]
-    assert tests[0][1:] == ("-m", "pytest", "-q")
-    assert tests[0][0].endswith("research/python/.venv-pruebas/bin/python")
-    assert tests[1] == ("pnpm", f"--filter={up.BACKTEST_PACKAGE}", "run", "test")
+    # El actualizador no compila ni ejecuta nada de `apps/backtest`: lo hace la unidad de
+    # `COMPILE_UNIT`, con otro usuario, que solo puede escribir las carpetas `dist/`.
+    assert not any(call[:1] == ("pnpm",) and call != install for call in commands)
+    version = harness.updater.version_dir(merged)
+    group = (harness.root / up.VERSIONS).stat().st_gid
+    for package in ("apps/backtest", "packages/contracts"):
+        dist = (version / package / "dist").lstat()
+        assert stat.S_ISDIR(dist.st_mode)
+        assert stat.S_IMODE(dist.st_mode) == 0o775
+        assert dist.st_gid == group
+    assert not (version / "packages" / "sin-paquete" / "dist").exists()
+    tests = [call for call in commands if "pytest" in call or call[:1] == ("systemctl",)]
+    assert tests[0] == ("systemctl", "start", f"buoh-motor-compilar@{merged}.service")
+    assert tests[1][1:] == ("-m", "pytest", "-q")
+    assert tests[1][0].endswith("research/python/.venv-pruebas/bin/python")
     # Sin otro commit en `main`, no arma nada y no pregunta más que por `main`.
     harness.runner.calls.clear()
     harness.github.requests.clear()
@@ -477,7 +494,7 @@ def test_una_version_que_no_se_arma_no_se_vuelve_a_armar_hasta_otro_commit(
     assert harness.current() == docs
 
 
-@pytest.mark.parametrize("failing", ["-m pytest", "run test"])
+@pytest.mark.parametrize("failing", ["-m pytest", "systemctl start"])
 def test_una_prueba_que_falla_no_cambia_la_version(harness: Harness, failing: str) -> None:
     merged = harness.github.merge(1)
     harness.runner.failing = {failing}
@@ -666,6 +683,29 @@ def test_un_arbol_con_una_ruta_fuera_de_su_carpeta_no_se_arma(harness: Harness) 
     assert harness.last()["code"] == "build_failed"  # type: ignore[index]
     assert not (harness.root / up.VERSIONS / "fuera.txt").exists()
     assert not (harness.root / "fuera.txt").exists()
+
+
+def test_las_carpetas_dist_llevan_el_grupo_de_versiones(harness: Harness) -> None:
+    # En el VPS, `versiones/` es del grupo del usuario que compila, que no es el del actualizador.
+    others = [group for group in os.getgroups() if group != os.getegid()]
+    if not others:
+        pytest.skip("sin otro grupo para el proceso")
+    os.chown(harness.root / up.VERSIONS, -1, others[0])
+    merged = harness.github.merge(1)
+    harness.cycle()
+    assert harness.current() == merged
+    dist = harness.updater.version_dir(merged) / "apps" / "backtest" / "dist"
+    assert dist.stat().st_gid == others[0]
+
+
+def test_un_arbol_que_ya_trae_dist_no_se_arma(harness: Harness) -> None:
+    # La carpeta `dist/` es la que puede escribir el usuario que compila: tiene que ser nueva, con
+    # su grupo y sus permisos, no una del árbol.
+    merged = harness.github.merge(1)
+    harness.runner.members.append("apps/backtest/dist/index.js")
+    harness.cycle()
+    assert harness.last()["code"] == "build_failed"  # type: ignore[index]
+    assert not harness.updater.version_dir(merged).exists()
 
 
 class _Response:

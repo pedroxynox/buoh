@@ -108,6 +108,29 @@ jobs:
 
       - run: pnpm --filter=@buoh/backtest run test
 
+  # El VPS del motor (ADR-0023 §13; ADR-0024 §9; PR 5d1 de ADR-0023 §14): shellcheck sobre los
+  # scripts, systemd-analyze verify sobre las unidades, y que Node, con el aislamiento de
+  # buoh-backtest, ni resuelve nombres ni abre conexiones.
+  infra-vps:
+    name: infra:vps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Versión tomada de .node-version (Node.js 24.22.0).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - run: shellcheck infra/vps-investigacion/*.sh
+
+      - run: infra/vps-investigacion/comprobar-unidades.sh
+
+      - run: sudo "$(command -v node)" infra/vps-investigacion/comprobar-sin-red.mjs
+
   # El motor de investigación (ADR-0023 §2 y §13): Python, uv y cada paquete, fijados con su hash.
   research-python:
     name: research:python

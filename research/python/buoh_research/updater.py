@@ -11,12 +11,14 @@ ninguna credencial de buoh, y tiene tres órdenes
   `research:python`. Con alguna sin terminar, espera a la vuelta siguiente. Si los commits nuevos
   cambian lo que corre en el VPS (`BUILD_PATHS`), arma esa versión aparte: su árbol, con `git`,
   que comprueba cada objeto por su hash; el entorno del motor, con
-  `uv sync --locked --no-build --no-dev`, y otro con su grupo de pruebas; y `apps/backtest`, con
-  `pnpm install --frozen-lockfile --ignore-scripts`, que no ejecuta el código de instalación de
-  ninguna dependencia, y su compilación;
-- `probar`, sin red (su unidad lleva `PrivateNetwork=yes`): pasa las pruebas de `research/python`,
-  también los vectores compartidos, y las de `apps/backtest`, en la CPU del VPS. Si pasan, la
-  versión queda lista y `actual` apunta a ella; si no, se borra y el motor sigue con la suya;
+  `uv sync --locked --no-build --no-dev`, y otro con su grupo de pruebas; y lo que usa
+  `apps/backtest`, con `pnpm install --frozen-lockfile --ignore-scripts`, que no ejecuta el código
+  de instalación de ninguna dependencia, y las carpetas `dist/` donde se compila;
+- `probar`, sin red (su unidad lleva `PrivateNetwork=yes`): compila `apps/backtest` y pasa sus
+  pruebas en otra unidad, con un usuario que solo puede escribir esas carpetas (`COMPILE_UNIT`), y
+  pasa las pruebas de `research/python`, también los vectores compartidos, en la CPU del VPS. Si
+  pasan, la versión queda lista y `actual` apunta a ella; si no, se borra y el motor sigue con la
+  suya;
 - `instalar --commit <commit>`, la orden del script del VPS (ADR-0023 §8), con la que el
   propietario instala la primera versión o destraba el actualizador desde un commit que revisó con
   el agente: arma ese commit sin preguntar a GitHub, y después va `probar`.
@@ -94,7 +96,12 @@ BUILD_PATHS: Final = (
 )
 #: `apps/backtest` y los paquetes que usa, para pnpm.
 BACKTEST_FILTER: Final = "@buoh/backtest..."
-BACKTEST_PACKAGE: Final = "@buoh/backtest"
+#: La unidad que compila `apps/backtest` de una versión y pasa sus pruebas, sin red y con un
+#: usuario que solo puede escribir las carpetas `dist/` de sus paquetes (precisión del PR 5d1 de
+#: ADR-0023 §14). La arranca `probar` con `systemctl`, que permite una regla de polkit.
+COMPILE_UNIT: Final = "buoh-motor-compilar@{commit}.service"
+#: Las carpetas de los paquetes del espacio de trabajo (`pnpm-workspace.yaml`).
+_PACKAGE_ROOTS: Final = ("apps", "packages")
 
 VERSIONS: Final = "versiones"
 CURRENT: Final = "actual"
@@ -843,30 +850,52 @@ class Updater:
                 env=self._env(),
                 timeout_s=BUILD_TIMEOUT_S,
             )
-            and self.runner.run(
-                ("pnpm", f"--filter={BACKTEST_FILTER}", "run", "build"),
-                cwd=directory,
-                env=self._env(),
-                timeout_s=BUILD_TIMEOUT_S,
-            )
+            and self._compile_dirs(directory)
         )
         if not ok:
             shutil.rmtree(directory, ignore_errors=True)
         return ok
 
+    def _compile_dirs(self, directory: Path) -> bool:
+        """La carpeta `dist/` de cada paquete del espacio de trabajo, del grupo de `versiones/` y
+        con permiso de escritura para él: es lo único de la versión que puede escribir el usuario
+        de `COMPILE_UNIT`, que ejecuta TypeScript, Vitest y el resto de las dependencias de
+        `apps/backtest`. Así una comprometida no puede cambiar el código que corre `buoh-motor`
+        con sus credenciales (precisión del PR 5c de ADR-0023 §14). Dice si las dejó."""
+        try:
+            group = (self.root / VERSIONS).stat().st_gid
+            for base in _PACKAGE_ROOTS:
+                parent = directory / base
+                if parent.is_symlink() or not parent.is_dir():
+                    continue
+                for package in sorted(parent.iterdir()):
+                    if package.is_symlink() or not (package / "package.json").is_file():
+                        continue
+                    dist = package / "dist"
+                    # Una carpeta nueva: el árbol de un commit no trae `dist/` (`.gitignore`).
+                    dist.mkdir()
+                    os.chown(dist, -1, group, follow_symlinks=False)
+                    # Sin el bit setgid, que su unidad no deja poner (`RestrictSUIDSGID=`): lo
+                    # que escribe el usuario que compila ya lleva su grupo.
+                    dist.chmod(0o775)
+        except OSError:
+            return False
+        return True
+
     def test(self, commit: str) -> bool:
-        """Las pruebas de la versión: las de `research/python`, con los vectores compartidos, en
-        el entorno de sus pruebas, y las de `apps/backtest`."""
+        """Las pruebas de la versión: la compilación y las pruebas de `apps/backtest`, en su
+        unidad (`COMPILE_UNIT`), y las de `research/python`, con los vectores compartidos, en el
+        entorno de sus pruebas."""
         directory = self.version_dir(commit)
         return self.runner.run(
+            ("systemctl", "start", COMPILE_UNIT.format(commit=commit)),
+            cwd=directory,
+            env=self._env(),
+            timeout_s=TEST_TIMEOUT_S,
+        ) and self.runner.run(
             (str(directory / TEST_ENVIRONMENT / "bin" / "python"), "-m", "pytest", "-q"),
             cwd=directory / "research" / "python",
             env=self._env(PYTHONDONTWRITEBYTECODE="1"),
-            timeout_s=TEST_TIMEOUT_S,
-        ) and self.runner.run(
-            ("pnpm", f"--filter={BACKTEST_PACKAGE}", "run", "test"),
-            cwd=directory,
-            env=self._env(),
             timeout_s=TEST_TIMEOUT_S,
         )
 

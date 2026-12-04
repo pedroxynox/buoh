@@ -1,0 +1,47 @@
+# apps/backtest en el VPS (ADR-0024 §9; precisiones de los PR 5a y 5d1 de ADR-0023 §14): corre los
+# encargos que deja el motor, con la versión de cada uno, sin ninguna credencial de buoh y sin red.
+# La arranca buoh-backtest.path.
+[Unit]
+Description=buoh: encargos de apps/backtest
+
+[Service]
+Type=exec
+User=buoh-backtest
+Group=buoh-backtest
+SupplementaryGroups=buoh-vista
+ExecStart=/usr/local/lib/buoh-motor/backtest.sh correr
+# Da su código a un encargo sin resultado, por el SERVICE_RESULT de systemd.
+ExecStopPost=/usr/local/lib/buoh-motor/backtest.sh terminar
+RuntimeMaxSec=12h
+Nice=10
+MemoryMax=512M
+# Solo escribe en la carpeta de los encargos; la caché, de solo lectura.
+ReadWritePaths=/var/lib/buoh-motor/encargos
+ReadOnlyPaths=/var/lib/buoh-motor/cache
+InaccessiblePaths=/var/lib/buoh-motor/estado /var/lib/buoh-motor/trabajo /etc/buoh-motor
+UMask=0027
+PrivateNetwork=yes
+# Ninguna familia de sockets: ni resuelve nombres ni abre conexiones.
+RestrictAddressFamilies=none
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
