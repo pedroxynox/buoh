@@ -71,7 +71,7 @@ Las rutas que cambian algo (`POST` y `DELETE`) exigen el `Origin` de `BUOH_API_O
 - Escribe en stdout una línea con lo que es el enlace y su vencimiento, y en la siguiente su dirección, `<BUOH_API_ORIGIN>/enlace/#<token>`. Nadie más ve ese token: la base solo guarda su HMAC.
 - El enlace vale 15 minutos y un solo uso. Uno nuevo de la cuenta anula el anterior.
 - En `production`, `alta` no crea ningún enlace si ya hay una cuenta dada de alta.
-- `motor crear` escribe en la línea siguiente el token del motor, `buoh_motor_` y 43 caracteres, que no vence y solo sale esa vez: la base guarda su HMAC.
+- `motor crear` escribe, con la descripción, el identificador de la cuenta, que `infra/vps-investigacion/preparar.sh` pide, y en la línea siguiente el token del motor, `buoh_motor_` y 43 caracteres, que no vence y solo sale esa vez: la base guarda su HMAC.
 
 | Salida | Significado |
 |---:|---|

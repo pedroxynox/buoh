@@ -71,12 +71,14 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 export interface ResearchCommandService {
   /**
    * `cuenta motor crear <usuario>`: crea la credencial del motor de la cuenta, anula la anterior si
-   * la tiene, y deja su entrada `research_credential_created`. Devuelve el token, que no se guarda, y
-   * si anuló otra. Lanza `AccountCommandError` si la cuenta no existe o no está dada de alta.
+   * la tiene, y deja su entrada `research_credential_created`. Devuelve el token, que no se guarda,
+   * si anuló otra y el identificador de la cuenta, que el VPS lleva en su configuración (PR 5d2 de
+   * ADR-0023 §14). Lanza `AccountCommandError` si la cuenta no existe o no está dada de alta.
    */
   createCredential(input: { readonly username: string }): Promise<{
     readonly token: string;
     readonly replaced: boolean;
+    readonly accountId: string;
   }>;
   /**
    * `cuenta motor revocar <usuario>`: anula la credencial vigente de la cuenta y deja su entrada
@@ -306,7 +308,7 @@ export function createResearchCommandService(
             nowUtc,
           ),
         );
-        return { token, replaced: previous !== null };
+        return { token, replaced: previous !== null, accountId: account.accountId };
       });
     },
 

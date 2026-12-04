@@ -114,6 +114,7 @@ El propietario entra con su nombre de usuario, su contraseña de buoh y un códi
   - Terminar el alta no abre una sesión: la web lleva después al inicio de sesión (PR 4b y PR 5).
   - Hasta el PR 4b, las rutas de los enlaces no tienen el límite por dirección de §1. No es un riesgo en producción, porque no se despliegan hasta el PR 6.
 - (Precisión de ADR-0023 §5.) La orden suma `motor crear <usuario>`, que crea la credencial del motor de investigación, anula la anterior y escribe el token una sola vez en stdout, y `motor revocar <usuario>`, que la anula. Sus entradas son `research_credential_created` y `research_credential_revoked`, del operador (§5).
+- (Precisión del PR 5d2 de ADR-0023 §14.) `motor crear` escribe también el identificador de la cuenta, que no es secreto y que `infra/vps-investigacion/preparar.sh` pide para la configuración del motor.
 
 ### 4. Espacios personales
 

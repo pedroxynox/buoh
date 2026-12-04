@@ -141,7 +141,7 @@ class _Search:
     evaluated: int
 
 
-def _update_errors(update: Mapping[str, Any]) -> list[str]:
+def update_errors(update: Mapping[str, Any]) -> list[str]:
     """Las reglas de `last_update`: solo una versión instalada lleva su commit, y un rechazo o un
     fallo, su código de su clase."""
     errors: list[str] = []
@@ -163,7 +163,7 @@ def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
         errors.append("disk")
     update = status["last_update"]
     if update is not None:
-        errors.extend(_update_errors(update))
+        errors.extend(update_errors(update))
     excluded = [item["dataset_id"] for item in status["excluded_datasets"]]
     if any(earlier >= later for earlier, later in itertools.pairwise(excluded)):
         errors.append("excluded_datasets")
@@ -291,7 +291,7 @@ class StatusReporter:
             return None
         document = dict(update)
         try:
-            if instant_ms(document["checked_at_utc"]) > now_ms or _update_errors(document):
+            if instant_ms(document["checked_at_utc"]) > now_ms or update_errors(document):
                 return None
         except KeyError, TypeError, ValueError:
             return None
