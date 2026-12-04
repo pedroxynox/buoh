@@ -1,28 +1,30 @@
-"""El diagnóstico del VPS (PR 5d2 de ADR-0023 §14; ADR-0023 §8): lo que lleva, que de systemd
-solo toma valores de su lista, que solo usa el token `motor-investigacion` y que nunca escribe un
-mensaje, una credencial ni una dirección."""
+"""El diagnóstico del VPS (PR 5d2 de ADR-0023 §14; ADR-0023 §8 y §13): lo que lleva, que de
+systemd solo toma valores de su lista, sus dos sondas, que solo usa los tokens `motor-lectura` y
+`motor-investigacion` y que nunca escribe un mensaje, una credencial ni una dirección."""
 
 import hashlib
 import json
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
+import botocore.exceptions
 import pytest
 
 from buoh_research import diagnostic as dg
 from buoh_research import start
 from buoh_research.config import (
+    CAPTURE_CREDENTIAL,
     RESEARCH_CREDENTIAL,
     ConfigError,
     EngineConfig,
     R2Key,
-    load_research_key,
+    load_diagnostic_keys,
 )
 from buoh_research.contracts import SCHEMA_DIRECTORY, canonical_json, load_validator
 from buoh_research.service import utc_text
-from buoh_research.storage import StorageRejectedError
 from buoh_research.updater import in_use_document
 
 NOW: Final = 1_796_000_000_000
@@ -30,6 +32,9 @@ A: Final = "a" * 40
 B: Final = "b" * 40
 SECRET: Final = "S" * 40
 KEY_ID: Final = "K" * 32
+CAPTURE_SECRET: Final = "C" * 40
+CAPTURE_KEY_ID: Final = "L" * 32
+PERMANENT: Final = "permanente/" + "a" * 64
 ENDPOINT: Final = "https://cuenta.r2.cloudflarestorage.com"
 
 
@@ -61,16 +66,59 @@ class Systemctl:
         return self.output
 
 
-class Bucket:
-    def __init__(self, failure: Exception | None = None) -> None:
-        self.objects: dict[str, bytes] = {}
-        self.failure = failure
+def _client_error(status: int, code: str) -> botocore.exceptions.ClientError:
+    return botocore.exceptions.ClientError(
+        {"Error": {"Code": code, "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        "Operation",
+    )
 
-    def put_if_absent(self, key: str, data: bytes) -> bool:
-        if self.failure is not None:
-            raise self.failure
-        self.objects[key] = data
-        return True
+
+class FakeS3:
+    """Un cliente de S3 falso: por defecto, R2 con `motor-lectura` de solo lectura y la regla de
+    bloqueo de `permanente/`."""
+
+    def __init__(
+        self,
+        *,
+        delete: Exception | None = None,
+        listing: Any = None,
+        permanent: Exception | None = None,
+        state: Exception | None = None,
+    ) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.delete = delete
+        self.listing = {"Contents": [{"Key": PERMANENT}]} if listing is None else listing
+        self.permanent = permanent
+        self.state = state
+        self.objects: dict[str, bytes] = {}
+        self.meta = SimpleNamespace(events=SimpleNamespace(register=lambda *_a, **_k: None))
+
+    def delete_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("delete", kwargs))
+        if self.delete is not None:
+            raise self.delete
+        return {}
+
+    def list_objects_v2(self, **kwargs: Any) -> Any:
+        self.calls.append(("list", kwargs))
+        if isinstance(self.listing, Exception):
+            raise self.listing
+        return self.listing
+
+    def put_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("put", kwargs))
+        failure = self.permanent if kwargs["Key"].startswith("permanente/") else self.state
+        if failure is not None:
+            raise failure
+        self.objects[kwargs["Key"]] = kwargs["Body"]
+        return {}
+
+
+def _clients(**research: Any) -> dg.DiagnosticClients:
+    return dg.DiagnosticClients(
+        capture=FakeS3(delete=_client_error(403, "AccessDenied")),
+        research=FakeS3(permanent=_client_error(409, "ObjectLockedByBucketPolicy"), **research),
+    )
 
 
 def _config(tmp_path: Path) -> EngineConfig:
@@ -127,7 +175,12 @@ def _document(tmp_path: Path, output: str | None = None, **kwargs: Any) -> dict[
     config = _config(tmp_path)
     _versions(config, kwargs.pop("update", UPDATE))
     return dg.document(
-        config, NOW, systemctl=Systemctl(output or _output()), proc=_proc(tmp_path), **kwargs
+        config,
+        NOW,
+        clients=kwargs.pop("clients", None) or _clients(),
+        systemctl=Systemctl(output or _output()),
+        proc=_proc(tmp_path),
+        **kwargs,
     )
 
 
@@ -149,7 +202,9 @@ def test_el_diagnostico_lleva_las_versiones_las_unidades_el_disco_la_memoria_y_l
     systemctl = Systemctl(_output(**{"buoh-motor-probar.service": {"Result": "exit-code"}}))
     config = _config(tmp_path)
     _versions(config, UPDATE)
-    document = dg.document(config, NOW, systemctl=systemctl, proc=_proc(tmp_path))
+    document = dg.document(
+        config, NOW, clients=_clients(), systemctl=systemctl, proc=_proc(tmp_path)
+    )
     data = dg.encode(document)
     assert load_validator("research-engine-diagnostic").errors(json.loads(data)) == []
     # Solo pide las propiedades de su lista, de las unidades del motor.
@@ -182,6 +237,7 @@ def test_el_diagnostico_lleva_las_versiones_las_unidades_el_disco_la_memoria_y_l
     assert service["unit"] == "buoh-motor.service"
     assert (service["restarts"], service["exit_status"], service["memory_bytes"]) == (2, 0, 1048576)
     assert document["units"][4]["result"] == "exit-code"
+    assert document["probes"] == {"capture_delete": "denied", "permanent_rewrite": "locked"}
 
 
 def test_de_systemd_solo_toma_los_valores_de_su_lista(tmp_path: Path) -> None:
@@ -240,7 +296,9 @@ def test_una_salida_de_systemd_que_no_entiende_no_da_diagnostico(
 
 def test_sin_versiones_ni_actualizacion(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    document = dg.document(config, NOW, systemctl=Systemctl(_output()), proc=tmp_path / "no")
+    document = dg.document(
+        config, NOW, clients=_clients(), systemctl=Systemctl(_output()), proc=tmp_path / "no"
+    )
     assert document["versions"] == {"current": None, "in_use": [], "installed": []}
     assert document["last_update"] is None
     assert document["memory"] == {"available_bytes": 0, "total_bytes": 0}
@@ -296,11 +354,20 @@ def test_las_reglas_entre_campos(tmp_path: Path) -> None:
     broken("last_update.code", lambda value: value["last_update"].update(code="checks_not_passed"))
 
 
-def _credentials(tmp_path: Path, *extra: str) -> Path:
+def _credentials(tmp_path: Path, *extra: str, same: bool = False) -> Path:
     directory = tmp_path / "credenciales"
     directory.mkdir()
     (directory / RESEARCH_CREDENTIAL).write_text(
         json.dumps({"access_key_id": KEY_ID, "secret_access_key": SECRET}), encoding="ascii"
+    )
+    (directory / CAPTURE_CREDENTIAL).write_text(
+        json.dumps(
+            {
+                "access_key_id": KEY_ID if same else CAPTURE_KEY_ID,
+                "secret_access_key": CAPTURE_SECRET,
+            }
+        ),
+        encoding="ascii",
     )
     for name in extra:
         (directory / name).write_text("x", encoding="ascii")
@@ -328,13 +395,13 @@ def _config_file(tmp_path: Path, config: EngineConfig) -> Path:
     return path
 
 
-def _main(tmp_path: Path, directory: Path, bucket: Bucket, keys: list[R2Key]) -> int:
+def _main(tmp_path: Path, directory: Path, clients: dg.DiagnosticClients, keys: list[R2Key]) -> int:
     config = _config(tmp_path)
     _versions(config, UPDATE)
 
-    def make_bucket(_config: EngineConfig, key: R2Key) -> Bucket:
-        keys.append(key)
-        return bucket
+    def make_clients(_config: EngineConfig, capture: R2Key, research: R2Key) -> Any:
+        keys.extend([capture, research])
+        return clients
 
     return dg.main(
         ["--config", str(_config_file(tmp_path, config))],
@@ -342,55 +409,136 @@ def _main(tmp_path: Path, directory: Path, bucket: Bucket, keys: list[R2Key]) ->
         clock=lambda: NOW,
         systemctl=Systemctl(_output()),
         proc=_proc(tmp_path),
-        make_bucket=make_bucket,
+        make_clients=make_clients,
     )
 
 
-def test_la_orden_deja_el_diagnostico_en_estado_con_solo_el_token_de_investigacion(
+def test_la_orden_deja_el_diagnostico_en_estado_con_los_dos_tokens_de_r2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bucket = Bucket()
+    clients = _clients()
     keys: list[R2Key] = []
-    code = _main(tmp_path, _credentials(tmp_path), bucket, keys)
+    code = _main(tmp_path, _credentials(tmp_path), clients, keys)
     assert code == 0
-    [(key, data)] = bucket.objects.items()
+    [(key, data)] = clients.research.objects.items()
     assert key == "estado/" + hashlib.sha256(data).hexdigest()
     assert load_validator("research-engine-diagnostic").errors(json.loads(data)) == []
-    assert keys == [R2Key(KEY_ID, SECRET)]
+    # Cada token, a su cliente, y el informe solo con `motor-investigacion`, sin reescribir nada.
+    assert keys == [R2Key(CAPTURE_KEY_ID, CAPTURE_SECRET), R2Key(KEY_ID, SECRET)]
+    [put] = [call for call in clients.research.calls if call[1].get("Key") == key]
+    assert put[1]["Bucket"] == "buoh-investigacion"
+    assert put[1]["IfNoneMatch"] == "*"
+    assert [name for name, _ in clients.capture.calls] == ["delete"]
     captured = capsys.readouterr()
     assert captured.out == f"buoh-motor-diagnostico: {key}\n"
     for text in (captured.out, captured.err, data.decode("utf-8")):
-        assert SECRET not in text
-        assert KEY_ID not in text
-        assert "cuenta.r2" not in text
+        for value in (SECRET, KEY_ID, CAPTURE_SECRET, CAPTURE_KEY_ID, "cuenta.r2"):
+            assert value not in text
 
 
-@pytest.mark.parametrize("extra", ["api-motor", "r2-motor-lectura"])
+@pytest.mark.parametrize("extra", ["api-motor", "otra"])
 def test_no_admite_otra_credencial(
     tmp_path: Path, extra: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bucket = Bucket()
-    code = _main(tmp_path, _credentials(tmp_path, extra), bucket, [])
+    clients = _clients()
+    code = _main(tmp_path, _credentials(tmp_path, extra), clients, [])
     assert code == 1
-    assert bucket.objects == {}
+    assert clients.research.calls == []
     assert f"sobran: {extra}" in capsys.readouterr().err
 
 
-def test_sin_la_carpeta_de_systemd_no_arranca() -> None:
+def test_cada_bucket_con_su_token(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="su propio token"):
+        load_diagnostic_keys(_credentials(tmp_path, same=True))
     with pytest.raises(ConfigError):
-        load_research_key(Path("/no/existe"))
+        load_diagnostic_keys(Path("/no/existe"))
 
 
 def test_un_fallo_de_r2_sale_con_1_y_solo_su_codigo(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Como un token con un filtro de direcciones que no es la del VPS (ADR-0023 §7).
-    bucket = Bucket(StorageRejectedError("PutObject"))
-    code = _main(tmp_path, _credentials(tmp_path), bucket, [])
+    clients = _clients(state=_client_error(403, "AccessDenied"))
+    code = _main(tmp_path, _credentials(tmp_path), clients, [])
     assert code == 1
     captured = capsys.readouterr()
     assert captured.err == "buoh-motor-diagnostico: StorageRejectedError (storage_rejected)\n"
     assert captured.out == ""
+
+
+def test_un_fallo_de_systemd_da_su_texto_fijo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _config(tmp_path)
+    code = dg.main(
+        ["--config", str(_config_file(tmp_path, config))],
+        environ={"CREDENTIALS_DIRECTORY": str(_credentials(tmp_path))},
+        clock=lambda: NOW,
+        systemctl=Systemctl("Id=ssh.service\nMainPID=123\n"),
+        proc=_proc(tmp_path),
+        make_clients=lambda *_args: _clients(),
+    )
+    assert code == 1
+    assert capsys.readouterr().err == (
+        "buoh-motor-diagnostico: systemctl dio una propiedad que no pidió.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("delete", "expected"),
+    [
+        (_client_error(403, "AccessDenied"), "denied"),
+        (None, "accepted"),
+        (_client_error(401, "Unauthorized"), "failed"),
+        (_client_error(500, "InternalError"), "failed"),
+        (botocore.exceptions.EndpointConnectionError(endpoint_url="https://x"), "failed"),
+    ],
+)
+def test_la_sonda_de_motor_lectura_borra_una_clave_que_no_existe(
+    delete: Exception | None, expected: str
+) -> None:
+    client = FakeS3(delete=delete)
+    assert dg.probe_capture_delete(client) == expected
+    assert client.calls == [("delete", {"Bucket": "buoh-captura", "Key": dg.PROBE_MISSING_KEY})]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"permanent": _client_error(409, "ObjectLockedByBucketPolicy")}, "locked"),
+        ({"permanent": _client_error(412, "PreconditionFailed")}, "not_locked"),
+        ({"permanent": _client_error(409, "BucketNotEmpty")}, "failed"),
+        ({"permanent": _client_error(403, "AccessDenied")}, "failed"),
+        ({}, "accepted"),
+        ({"listing": {"Contents": []}}, "no_object"),
+        ({"listing": {}}, "no_object"),
+        ({"listing": {"Contents": [{"Key": "estado/x"}]}}, "failed"),
+        ({"listing": _client_error(403, "AccessDenied")}, "failed"),
+    ],
+)
+def test_la_sonda_de_motor_investigacion_no_cambia_nada_de_permanente(
+    kwargs: dict[str, Any], expected: str
+) -> None:
+    client = FakeS3(**kwargs)
+    assert dg.probe_permanent_rewrite(client) == expected
+    assert client.calls[0] == (
+        "list",
+        {"Bucket": "buoh-investigacion", "Prefix": "permanente/", "MaxKeys": 1},
+    )
+    puts = [call[1] for call in client.calls if call[0] == "put"]
+    if expected in {"locked", "not_locked", "accepted"} or "permanent" in kwargs:
+        # Siempre condicional y vacía: con la regla, R2 la rechaza antes de mirar la condición.
+        assert puts == [
+            {
+                "Bucket": "buoh-investigacion",
+                "Key": PERMANENT,
+                "Body": b"",
+                "ContentLength": 0,
+                "IfNoneMatch": "*",
+            }
+        ]
+    else:
+        assert puts == []
 
 
 def test_systemctl_corre_con_un_entorno_limpio_y_un_plazo(monkeypatch: pytest.MonkeyPatch) -> None:

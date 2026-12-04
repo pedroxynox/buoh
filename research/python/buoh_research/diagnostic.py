@@ -5,17 +5,24 @@ versión actual del actualizador cuando lo arranca el propietario, a petición d
 `estado/` de `buoh-investigacion`, con su SHA-256 por nombre (ADR-0023 §7), un informe con campos de
 una lista cerrada: la versión del motor; las versiones instaladas, la actual y las en uso; el estado
 de cada unidad del motor (`UNITS`), con su `result` de systemd y, de un servicio, sus reinicios, su
-última salida y su memoria; el disco de la carpeta del motor; la memoria del VPS; y la última
-comprobación del actualizador.
+última salida y su memoria; el disco de la carpeta del motor; la memoria del VPS; la última
+comprobación del actualizador; y las dos sondas de ADR-0023 §13 que se hacen desde el VPS:
+
+- con `motor-lectura`, borrar en `buoh-captura` una clave que no existe tiene que dar 403
+  (`denied`): con un token que escribe, daría 204 (`accepted`), y tampoco borraría nada;
+- con `motor-investigacion`, escribir con `If-None-Match: *` sobre un objeto de `permanente/` tiene
+  que dar el 409 de su regla de bloqueo (`locked`): sin la regla, R2 da 412 (`not_locked`), y en los
+  dos casos el objeto no cambia. Sin ningún objeto en `permanente/`, `no_object`.
 
 Nunca lleva una variable del entorno, una línea de comandos, una credencial, una dirección ni un
 mensaje. De systemd toma solo propiedades de una lista (`systemctl show --property=…`), y un valor
 que no está en la lista de su contrato va como `other`. Lo que escribe el actualizador, con otro
 usuario, lo toma solo si cumple sus reglas, como el estado (`buoh_research.status`).
 
-Usa solo el token `motor-investigacion`: su unidad no tiene las otras dos credenciales
-(`config.load_research_key`). Termina con 0 si dejó el informe, y con 1 si no, sin el mensaje de su
-error: solo su clase y su código.
+Usa solo los tokens `motor-lectura`, para su sonda, y `motor-investigacion`, para la suya y el
+informe: su unidad no tiene la credencial del motor, así que no llama a la API
+(`config.load_diagnostic_keys`). Termina con 0 si dejó el informe, y con 1 si no, sin el mensaje de
+su error: solo su clase y su código, o el texto fijo de un `DiagnosticError`.
 """
 
 import argparse
@@ -26,18 +33,22 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
+
+import botocore.exceptions
 
 from buoh_research import grammar as gr
 from buoh_research import storage
 from buoh_research.config import (
+    CAPTURE_BUCKET,
     RESEARCH_BUCKET,
     ConfigError,
     EngineConfig,
     R2Key,
     load_config,
-    load_research_key,
+    load_diagnostic_keys,
 )
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.retry import error_code
@@ -108,6 +119,9 @@ _UNIX_SECONDS: Final = re.compile(r"@([0-9]{1,12})\Z", re.ASCII)
 _DIGITS: Final = re.compile(r"[0-9]{1,20}\Z", re.ASCII)
 #: `MemoryCurrent` sin medida: `[not set]`, o el máximo de 64 bits en un systemd anterior.
 _UNSET_MEMORY: Final = 2**63
+#: La clave que la sonda de `motor-lectura` intenta borrar: no existe en `buoh-captura`.
+PROBE_MISSING_KEY: Final = "diagnostico/no-existe"
+PERMANENT_PREFIX: Final = "permanente/"
 
 
 class DiagnosticError(Exception):
@@ -239,14 +253,73 @@ def _update(versions_dir: Path, now_ms: int) -> dict[str, Any] | None:
     return update
 
 
+def _error_status(error: botocore.exceptions.ClientError) -> tuple[int | None, str | None]:
+    status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    code = error.response.get("Error", {}).get("Code")
+    return (
+        status if isinstance(status, int) else None,
+        code if isinstance(code, str) else None,
+    )
+
+
+def probe_capture_delete(client: Any) -> str:
+    """Borrar con `motor-lectura` una clave que no existe en `buoh-captura`: `denied` con el 403
+    de un token de solo lectura (ADR-0023 §13)."""
+    try:
+        client.delete_object(Bucket=CAPTURE_BUCKET, Key=PROBE_MISSING_KEY)
+    except botocore.exceptions.ClientError as error:
+        return "denied" if _error_status(error)[0] == 403 else "failed"
+    except botocore.exceptions.BotoCoreError, OSError:
+        return "failed"
+    return "accepted"
+
+
+def probe_permanent_rewrite(client: Any) -> str:
+    """Escribir con `motor-investigacion`, con `If-None-Match: *`, sobre el primer objeto de
+    `permanente/`: `locked` con el 409 de su regla de bloqueo (ADR-0023 §13). Nunca lo cambia: con
+    la regla, R2 la comprueba antes que la condición, y sin ella, la condición da 412."""
+    try:
+        page = client.list_objects_v2(Bucket=RESEARCH_BUCKET, Prefix=PERMANENT_PREFIX, MaxKeys=1)
+    except botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError, OSError:
+        return "failed"
+    contents = page.get("Contents") if isinstance(page, dict) else None
+    if not contents:
+        return "no_object"
+    key = contents[0].get("Key") if isinstance(contents[0], dict) else None
+    if not isinstance(key, str) or not key.startswith(PERMANENT_PREFIX):
+        return "failed"
+    try:
+        client.put_object(
+            Bucket=RESEARCH_BUCKET, Key=key, Body=b"", ContentLength=0, IfNoneMatch="*"
+        )
+    except botocore.exceptions.ClientError as error:
+        status, code = _error_status(error)
+        if status == 409 and code == "ObjectLockedByBucketPolicy":
+            return "locked"
+        return "not_locked" if status == 412 else "failed"
+    except botocore.exceptions.BotoCoreError, OSError:
+        return "failed"
+    return "accepted"
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticClients:
+    """Los clientes de S3 del diagnóstico, cada uno con su token: `capture` con `motor-lectura`,
+    solo para su sonda, y `research` con `motor-investigacion`, para la suya y el informe."""
+
+    capture: Any
+    research: Any
+
+
 def document(
     config: EngineConfig,
     now_ms: int,
     *,
+    clients: DiagnosticClients,
     systemctl: Systemctl = run_systemctl,
     proc: Path = Path("/proc"),
 ) -> dict[str, Any]:
-    """El diagnóstico de `now_ms`."""
+    """El diagnóstico de `now_ms`, con sus sondas."""
     versions = installed_versions(config.versions_dir)
     current, installed = (None, ()) if versions is None else versions
     in_use = in_use_versions(config.state_dir / IN_USE_FILE) or frozenset()
@@ -260,6 +333,10 @@ def document(
         "engine_version": gr.ENGINE_VERSION,
         "last_update": _update(config.versions_dir, now_ms),
         "memory": {"available_bytes": available, "total_bytes": memory},
+        "probes": {
+            "capture_delete": probe_capture_delete(clients.capture),
+            "permanent_rewrite": probe_permanent_rewrite(clients.research),
+        },
         "schema_version": "1.0.0",
         "units": units(output, now_ms),
         "versions": {
@@ -318,20 +395,23 @@ def encode(diagnostic: Mapping[str, Any]) -> bytes:
     return data
 
 
-class DiagnosticBucket(Protocol):
-    def put_if_absent(self, key: str, data: bytes) -> bool: ...
+def diagnostic_clients(config: EngineConfig, capture: R2Key, research: R2Key) -> DiagnosticClients:
+    """Un cliente de S3 por token, con el endpoint de la configuración."""
+    return DiagnosticClients(
+        capture=storage.s3_client(
+            config.r2_endpoint, capture.access_key_id, capture.secret_access_key
+        ),
+        research=storage.s3_client(
+            config.r2_endpoint, research.access_key_id, research.secret_access_key
+        ),
+    )
 
 
-def research_bucket(config: EngineConfig, key: R2Key) -> DiagnosticBucket:
-    """`buoh-investigacion` con el token `motor-investigacion`."""
-    client = storage.s3_client(config.r2_endpoint, key.access_key_id, key.secret_access_key)
-    return storage.ResearchBucket(client, RESEARCH_BUCKET)
-
-
-def write(bucket: DiagnosticBucket, data: bytes) -> str:
-    """Deja el diagnóstico en `estado/`, con su SHA-256 por nombre, y da su clave."""
+def write(research_client: Any, data: bytes) -> str:
+    """Deja el diagnóstico en `estado/` de `buoh-investigacion`, con su SHA-256 por nombre, y da su
+    clave."""
     key = PREFIX + hashlib.sha256(data).hexdigest()
-    bucket.put_if_absent(key, data)
+    storage.ResearchBucket(research_client, RESEARCH_BUCKET).put_if_absent(key, data)
     return key
 
 
@@ -347,7 +427,7 @@ def main(
     clock: Callable[[], int] | None = None,
     systemctl: Systemctl = run_systemctl,
     proc: Path = Path("/proc"),
-    make_bucket: Callable[[EngineConfig, R2Key], DiagnosticBucket] = research_bucket,
+    make_clients: Callable[[EngineConfig, R2Key, R2Key], DiagnosticClients] = diagnostic_clients,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m buoh_research.diagnostic")
     parser.add_argument("--config", type=Path, required=True)
@@ -357,12 +437,13 @@ def main(
         directory = environ.get("CREDENTIALS_DIRECTORY")
         if not directory or not directory.startswith("/"):
             raise ConfigError("Las credenciales llegan en CREDENTIALS_DIRECTORY, de systemd.")
-        key = load_research_key(Path(directory))
+        clients = make_clients(config, *load_diagnostic_keys(Path(directory)))
         now_ms = SystemClock().now_ms() if clock is None else clock()
-        data = encode(document(config, now_ms, systemctl=systemctl, proc=proc))
-        written = write(make_bucket(config, key), data)
-    except ConfigError as error:
-        # Sus mensajes no llevan valores de la configuración ni de las credenciales.
+        data = encode(document(config, now_ms, clients=clients, systemctl=systemctl, proc=proc))
+        written = write(clients.research, data)
+    except (ConfigError, DiagnosticError) as error:
+        # Sus mensajes son textos fijos, sin valores de la configuración, de las credenciales ni
+        # de lo que respondió systemd.
         print(f"buoh-motor-diagnostico: {error}", file=sys.stderr)
         return 1
     except Exception as error:

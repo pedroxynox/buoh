@@ -281,6 +281,34 @@
               "type": "null"
             }
           ]
+        },
+        "probes": {
+          "type": "object",
+          "properties": {
+            "capture_delete": {
+              "type": "string",
+              "enum": [
+                "accepted",
+                "denied",
+                "failed"
+              ]
+            },
+            "permanent_rewrite": {
+              "type": "string",
+              "enum": [
+                "accepted",
+                "failed",
+                "locked",
+                "no_object",
+                "not_locked"
+              ]
+            }
+          },
+          "required": [
+            "capture_delete",
+            "permanent_rewrite"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -291,7 +319,8 @@
         "units",
         "disk",
         "memory",
-        "last_update"
+        "last_update",
+        "probes"
       ],
       "additionalProperties": false,
       "title": "ResearchEngineDiagnostic"

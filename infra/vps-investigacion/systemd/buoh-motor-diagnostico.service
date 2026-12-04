@@ -1,7 +1,8 @@
 # El diagnóstico del VPS (ADR-0023 §8; PR 5d2 de su §14). Lo arranca el propietario cuando el
 # agente se lo pide, con `sudo systemctl start buoh-motor-diagnostico`, y deja en estado/ de
-# buoh-investigacion un ResearchEngineDiagnostic. Corre desde la versión actual del actualizador,
-# con el usuario del motor y solo el token motor-investigacion. Lo instala preparar.sh.
+# buoh-investigacion un ResearchEngineDiagnostic, con las sondas de los tokens de ADR-0023 §13. Corre
+# desde la versión actual del actualizador, con el usuario del motor y sus dos tokens de R2, sin la
+# credencial del motor. Lo instala preparar.sh.
 [Unit]
 Description=buoh: diagnóstico del motor de investigación
 Wants=network-online.target
@@ -16,7 +17,8 @@ ExecStart=/var/lib/buoh-actualizador/actual/research/python/.venv/bin/python -m 
 TimeoutStartSec=5min
 Nice=10
 MemoryMax=512M
-# Solo escribe en estado/ de buoh-investigacion: no lee la captura ni llama a la API (config.py).
+# Los dos tokens de R2, para sus sondas y el informe; sin api-motor, no llama a la API (config.py).
+LoadCredentialEncrypted=r2-motor-lectura:/etc/buoh-motor/credenciales/r2-motor-lectura.cred
 LoadCredentialEncrypted=r2-motor-investigacion:/etc/buoh-motor/credenciales/r2-motor-investigacion.cred
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=AWS_CONFIG_FILE=/dev/null

@@ -619,6 +619,10 @@
       "commit": null,
       "result": "failed",
       "code": "tests_failed"
+    },
+    "probes": {
+      "capture_delete": "denied",
+      "permanent_rewrite": "locked"
     }
   }
 }

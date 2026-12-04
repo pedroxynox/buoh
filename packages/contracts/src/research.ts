@@ -161,6 +161,15 @@ export const SYSTEMD_RESULTS = [
   'unit-start-limit-hit',
   'watchdog',
 ] as const;
+/** Lo que dan las sondas del diagnóstico (ADR-0023 §13): `denied` y `locked` son lo esperado. */
+export const RESEARCH_CAPTURE_DELETE_PROBES = ['accepted', 'denied', 'failed'] as const;
+export const RESEARCH_PERMANENT_REWRITE_PROBES = [
+  'accepted',
+  'failed',
+  'locked',
+  'no_object',
+  'not_locked',
+] as const;
 /** Como mucho estas versiones en el diagnóstico: el actualizador guarda pocas (ADR-0023 §9). */
 const DIAGNOSTIC_MAX_VERSIONS = 16;
 
@@ -1103,8 +1112,8 @@ const commitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 /**
  * `ResearchEngineDiagnostic` 1.0.0 (ADR-0023 §8; PR 5d2 de su §14): el informe que deja en `estado/`
  * `buoh-motor-diagnostico` cuando lo arranca el propietario. Lleva las versiones, el estado de cada
- * unidad, el disco, la memoria y la última actualización; sus errores son el `result` de systemd de
- * cada unidad y el código del actualizador. Solo valores de listas cerradas, números, fechas UTC y
+ * unidad, el disco, la memoria, la última actualización y dos sondas de los tokens; sus errores son
+ * el `result` de systemd de cada unidad y el código del actualizador. Solo valores de listas cerradas, números, fechas UTC y
  * commits: nunca un mensaje, una variable del entorno, una línea de comandos, una dirección ni una
  * credencial.
  */
@@ -1142,6 +1151,15 @@ export const researchEngineDiagnosticStructuralSchema = z
     /** La memoria del VPS, de `/proc/meminfo`. */
     memory: z.strictObject({ available_bytes: countSchema, total_bytes: countSchema }),
     last_update: researchUpdateSchema.nullable(),
+    /**
+     * Las sondas de ADR-0023 §13 desde el VPS: borrar con `motor-lectura` una clave que no existe en
+     * `buoh-captura` (`denied`, su 403) y escribir con `motor-investigacion` y `If-None-Match: *`
+     * sobre un objeto de `permanente/` (`locked`, el 409 de su regla de bloqueo).
+     */
+    probes: z.strictObject({
+      capture_delete: z.enum(RESEARCH_CAPTURE_DELETE_PROBES),
+      permanent_rewrite: z.enum(RESEARCH_PERMANENT_REWRITE_PROBES),
+    }),
   })
   .meta({ id: 'ResearchEngineDiagnostic', title: 'ResearchEngineDiagnostic' });
 

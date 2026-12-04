@@ -709,6 +709,25 @@ describe('ResearchEngineDiagnostic', () => {
     }
   });
 
+  it('da cada sonda de ADR-0023 §13 con un código de su lista', () => {
+    const probes = (changes: Json) =>
+      diagnostic({ probes: { ...(fixtures.diagnostic['probes'] as Json), ...changes } });
+    expect(
+      researchEngineDiagnosticSchema.safeParse(
+        probes({ capture_delete: 'accepted', permanent_rewrite: 'no_object' }),
+      ).success,
+    ).toBe(true);
+    expect(rejected(researchEngineDiagnosticSchema, probes({ capture_delete: '403' }))).toEqual([
+      'probes.capture_delete',
+    ]);
+    expect(
+      rejected(researchEngineDiagnosticSchema, probes({ permanent_rewrite: 'denied' })),
+    ).toEqual(['probes.permanent_rewrite']);
+    expect(rejected(researchEngineDiagnosticSchema, diagnostic({ probes: undefined }))).toEqual([
+      'probes',
+    ]);
+  });
+
   it('no cuenta nada posterior a su hora, y cada actualización con lo que le toca', () => {
     expect(
       rejected(

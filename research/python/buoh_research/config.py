@@ -224,15 +224,22 @@ def _check_credential_names(directory: Path, expected: frozenset[str]) -> None:
         )
 
 
-def load_research_key(directory: Path) -> R2Key:
-    """Solo el token `motor-investigacion`, la credencial de `buoh-motor-diagnostico` (PR 5d2 de
-    ADR-0023 §14). Otro archivo en la carpeta es un error, así que el diagnóstico no puede leer la
-    captura ni llamar a la API."""
-    _check_credential_names(directory, frozenset({RESEARCH_CREDENTIAL}))
-    return _r2_key(
+def load_diagnostic_keys(directory: Path) -> tuple[R2Key, R2Key]:
+    """Los tokens `motor-lectura` y `motor-investigacion`, las credenciales de
+    `buoh-motor-diagnostico` (PR 5d2 de ADR-0023 §14), y ninguna más: sin la credencial del motor,
+    el diagnóstico no puede llamar a la API."""
+    _check_credential_names(directory, frozenset({CAPTURE_CREDENTIAL, RESEARCH_CREDENTIAL}))
+    capture = _r2_key(
+        _read(directory / CAPTURE_CREDENTIAL, CREDENTIAL_MAX_BYTES, CAPTURE_CREDENTIAL),
+        CAPTURE_CREDENTIAL,
+    )
+    research = _r2_key(
         _read(directory / RESEARCH_CREDENTIAL, CREDENTIAL_MAX_BYTES, RESEARCH_CREDENTIAL),
         RESEARCH_CREDENTIAL,
     )
+    if capture.access_key_id == research.access_key_id:
+        raise ConfigError("Cada bucket tiene su propio token de R2.")
+    return capture, research
 
 
 def load_credentials(directory: Path) -> EngineCredentials:

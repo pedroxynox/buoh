@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 // El VPS del motor de investigación (ADR-0023 §8 y §13; ADR-0024 §9; PR 5d1 y 5d2 de ADR-0023
 // §14): que cada unidad de systemd lleva sus directivas de aislamiento, su usuario y sus límites,
-// que solo buoh-motor tiene sus tres credenciales y buoh-motor-diagnostico la de buoh-investigacion,
-// y que las unidades, el script y las reglas nombran lo mismo que
+// que solo buoh-motor tiene sus tres credenciales y buoh-motor-diagnostico sus dos tokens de R2, y
+// que las unidades, el script y las reglas nombran lo mismo que
 // el código del motor y de apps/backtest. `systemd-analyze verify`, `shellcheck` y la prueba sin
 // red corren en CI, en el trabajo infra:vps.
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,7 +146,7 @@ test('cada servicio lleva el aislamiento de buoh-motor, su usuario y sus límite
   }
 });
 
-test('solo buoh-motor tiene credenciales, las tres de su configuración, y el diagnóstico la de investigación', () => {
+test('solo buoh-motor tiene credenciales, las tres de su configuración, y el diagnóstico sus dos tokens de R2', () => {
   const config = read('research/python/buoh_research/config.py');
   const names = ['API_CREDENTIAL', 'CAPTURE_CREDENTIAL', 'RESEARCH_CREDENTIAL'].map(
     (constant) => new RegExp(`^${constant}: Final = "([a-z0-9-]+)"$`, 'mu').exec(config)?.[1],
@@ -154,9 +154,9 @@ test('solo buoh-motor tiene credenciales, las tres de su configuración, y el di
   const path = (name) => `${name}:/etc/buoh-motor/credenciales/${name}.cred`;
   const motor = parseUnit('buoh-motor.service').get('Service');
   assert.deepEqual(motor.get('LoadCredentialEncrypted'), names.map(path));
-  // El diagnóstico solo escribe en estado/ de buoh-investigacion (load_research_key).
+  // El diagnóstico, sin la credencial del motor: no llama a la API (load_diagnostic_keys).
   const diagnostic = parseUnit('buoh-motor-diagnostico.service').get('Service');
-  assert.deepEqual(diagnostic.get('LoadCredentialEncrypted'), [path(names[2])]);
+  assert.deepEqual(diagnostic.get('LoadCredentialEncrypted'), names.slice(1).map(path));
   for (const name of SERVICES.filter(
     (item) => item !== 'buoh-motor.service' && item !== 'buoh-motor-diagnostico.service',
   )) {
