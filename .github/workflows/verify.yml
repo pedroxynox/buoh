@@ -83,8 +83,9 @@ jobs:
         if: always()
         run: docker compose -f infra/compose.yaml down --volumes
 
-  # `apps/backtest` como lo arma el actualizador del VPS (ADR-0024 §9; PR 5c de ADR-0023 §14): solo
-  # lo que usa, sin ejecutar el código de instalación de ninguna dependencia, y sus pruebas.
+  # `apps/backtest` como lo arma el actualizador del VPS (ADR-0024 §9; PR 5c de ADR-0023 §14): lo que
+  # usa y las devDependencies de la raíz, sin ejecutar el código de instalación de ninguna, y sus
+  # pruebas.
   backtest-vps:
     name: backtest:vps
     runs-on: ubuntu-24.04

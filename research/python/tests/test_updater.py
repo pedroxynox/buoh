@@ -9,6 +9,7 @@ anteriores."""
 import fcntl
 import io
 import json
+import shutil
 import tarfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -658,3 +659,82 @@ def test_un_arbol_con_una_ruta_fuera_de_su_carpeta_no_se_arma(harness: Harness) 
     assert harness.last()["code"] == "build_failed"  # type: ignore[index]
     assert not (harness.root / up.VERSIONS / "fuera.txt").exists()
     assert not (harness.root / "fuera.txt").exists()
+
+
+class _Response:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = body
+
+    def read(self, amount: int) -> bytes:
+        return self._body[:amount]
+
+    def release_conn(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class _Pool:
+    """El grupo de conexiones de urllib3, sin red: responde con el repositorio falso."""
+
+    def __init__(self, github: FakeGitHub) -> None:
+        self.github = github
+        self.paths: list[str] = []
+
+    def urlopen(self, method: str, path: str, **options: Any) -> _Response:
+        assert method == "GET"
+        assert options["redirect"] is False
+        assert options["assert_same_host"] is True
+        self.paths.append(path)
+        return _Response(*self.github.get(path))
+
+
+def test_el_cliente_real_de_github_pide_cada_ruta_del_actualizador(tmp_path: Path) -> None:
+    # Las rutas pasan por las guardas de `UrllibGitHub`, también la de la comparación, con sus
+    # tres puntos.
+    harness = Harness(tmp_path)
+    client = up.UrllibGitHub()
+    pool = _Pool(harness.github)
+    setattr(client, "_pool", pool)  # noqa: B010
+    harness.updater = up.Updater(
+        harness.root,
+        github=up.GitHub(client),
+        runner=harness.runner,
+        clock=Clock(),
+        environment={"PATH": "/usr/bin"},
+    )
+    harness.install()
+    merged = harness.github.merge(1)
+    harness.cycle()
+    assert harness.current() == merged
+    routes = {path.removeprefix(f"/repos/{up.REPOSITORY}").split("/")[1] for path in pool.paths}
+    assert routes == {"branches", "compare", "commits", "pulls"}
+
+
+def test_revisar_despues_de_volver_a_una_anterior_no_rearma_la_de_main(harness: Harness) -> None:
+    first = harness.github.merge(1)
+    harness.cycle()
+    second = harness.github.merge(2)
+    harness.cycle()
+    assert harness.updater.install(first)
+    harness.runner.calls.clear()
+    # `main` sigue en la segunda, ya lista: vuelve a ser la actual, sin rearmarla.
+    harness.cycle()
+    assert harness.runner.calls == []
+    assert harness.current() == second
+    assert harness.last()["commit"] == second  # type: ignore[index]
+
+
+def test_una_version_lista_sin_carpeta_se_vuelve_a_armar(harness: Harness) -> None:
+    first = harness.github.merge(1)
+    harness.cycle()
+    second = harness.github.merge(2)
+    harness.cycle()
+    shutil.rmtree(harness.updater.version_dir(first))
+    assert harness.updater.install(first)
+    harness.updater.run_tests(None)
+    assert harness.current() == first
+    assert harness.updater.version_dir(first).is_dir()
+    assert harness.updater.version_dir(second).is_dir()

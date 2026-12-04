@@ -21,9 +21,10 @@ nueva del actualizador (`<versions_dir>/actual`, `buoh_research.updater`). La or
    (`buoh_research.series.SeriesLoader`), con la carpeta de los encargos de la vista y el commit de
    su versión, que es el de cada encargo (precisión del PR 5b de ADR-0023 §14), y lo corre.
 
-El ciclo sale sin fallo cuando hay otra versión lista y ninguna búsqueda en curso de la suya: la
-orden termina con 0 y systemd la vuelve a arrancar, desde la nueva. Un fallo termina con 1, sin el
-mensaje de su error, que puede llevar un servidor o un endpoint: solo su clase y su código.
+El ciclo sale sin fallo cuando hay otra versión lista y ninguna búsqueda en curso de la suya sigue
+dentro de su tope de 48 horas: la orden termina con 0 y systemd la vuelve a arrancar, desde la
+nueva. Un fallo termina con 1, sin el mensaje de su error, que puede llevar un servidor o un
+endpoint: solo su clase y su código.
 """
 
 import argparse

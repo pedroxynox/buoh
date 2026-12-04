@@ -158,7 +158,8 @@ class CycleContext:
 
 
 class VersionChangedError(Exception):
-    """Hay otra versión lista y ninguna búsqueda en curso de la que corre: el ciclo sale."""
+    """Hay otra versión lista y ninguna búsqueda en curso de la que corre sigue dentro de su tope:
+    el ciclo sale."""
 
 
 class DatasetsExcludedError(Exception):

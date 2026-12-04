@@ -184,7 +184,13 @@ class UrllibGitHub:
         )
 
     def get(self, path: str) -> tuple[int, bytes]:
-        if not path.startswith(f"/repos/{REPOSITORY}/") or "#" in path or ".." in path:
+        route = path.split("?", 1)[0]
+        if (
+            not path.startswith(f"/repos/{REPOSITORY}/")
+            or "#" in path
+            or "%" in path
+            or any(segment in {".", ".."} for segment in route.split("/"))
+        ):
             raise ValueError("Solo las rutas del repositorio.")
         try:
             response = self._pool.urlopen(
@@ -802,9 +808,9 @@ class Updater:
         """Arma la versión de `commit` en su carpeta, aparte de las listas. Dice si la armó; si
         no, borra lo armado. Nunca rearma una lista."""
         published = installed_versions(self.root)
-        if published is not None and commit in published[1]:
-            raise UpdaterError("Esa versión ya está lista.")
         directory = self.version_dir(commit)
+        if published is not None and commit in published[1] and directory.exists():
+            raise UpdaterError("Esa versión ya está lista.")
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
         python = directory / "research" / "python"
@@ -889,6 +895,18 @@ class Updater:
                 entry.unlink(missing_ok=True)
         return state
 
+    def _reinstate(self, state: UpdaterState, commit: str) -> bool:
+        """Si `commit` ya está armada y probada, vuelve a ser la actual, sin rearmarla: rearmarla
+        dejaría sin carpeta al motor que corre desde ella. Dice si lo hizo."""
+        if commit not in state.installed or not self.version_dir(commit).is_dir():
+            return False
+        installed = (*(item for item in state.installed if item != commit), commit)
+        state = replace(state, current=commit, installed=installed, pending=False, failed=None)
+        self._publish(commit, installed)
+        self.save(state)
+        self.report("installed", commit=commit)
+        return True
+
     # -- Las órdenes
 
     def check(self) -> None:
@@ -942,6 +960,10 @@ class Updater:
         if state.failed is not None and state.failed.commit == state.checked:
             self.report("failed", code=state.failed.code)
             return
+        if self._reinstate(state, state.checked):
+            # `main` está en una versión ya lista, como después de volver con `instalar` a una
+            # anterior: vuelve a ser la actual.
+            return
         if self.build(state.checked):
             self.save(replace(state, built=state.checked, failed=None))
         else:
@@ -991,14 +1013,7 @@ class Updater:
                 installed=() if published is None else published[1],
             )
         state = replace(loaded, checked=commit, blocked=None, failed=None, built=None, pending=True)
-        if commit in state.installed and self.version_dir(commit).is_dir():
-            # Ya está armada y probada: vuelve a ser la actual, sin borrarla para rearmarla, que
-            # dejaría sin carpeta al motor que corre desde ella.
-            installed = (*(item for item in state.installed if item != commit), commit)
-            state = replace(state, current=commit, installed=installed, pending=False)
-            self._publish(commit, installed)
-            self.save(state)
-            self.report("installed", commit=commit)
+        if self._reinstate(state, commit):
             return True
         if self.build(commit):
             self.save(replace(state, built=commit))
