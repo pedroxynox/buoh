@@ -205,6 +205,43 @@ def test_cada_rama_del_json_schema_valida_como_el_entero() -> None:
             dec._check_row(row)
 
 
+def _row(case: str, decision: str) -> dict[str, Any]:
+    found = next(case_ for case_ in CASES if case_["name"] == case)
+    return next(row for row in found["expected"]["decisions"] if row["decision"] == decision)
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (
+            _row("omisiones_agrupadas", "omitir")
+            | {"last_instant_utc": "2026-01-05T00:00:02.499Z"},
+            "omisión",
+        ),
+        (
+            _row("omisiones_agrupadas", "omitir")
+            | {"count": 1, "last_instant_utc": "2026-01-05T00:00:02.501Z"},
+            "omisión",
+        ),
+        (
+            _row("omisiones_agrupadas", "entrar") | {"purchase_utc": "2026-01-05T00:00:01.999Z"},
+            "entrada",
+        ),
+        (
+            _row("omisiones_agrupadas", "entrar")
+            | {"signal_expires_utc": "2026-01-05T00:00:03.000Z"},
+            "entrada",
+        ),
+    ],
+    ids=["termina_antes", "una_sola_con_otro_fin", "compra_antes_del_dato", "vence_al_comprar"],
+)
+def test_las_reglas_entre_campos_de_backtest_decision(row: dict[str, Any], message: str) -> None:
+    # La forma es válida: solo las rechazan las reglas de `backtestDecisionSchema`.
+    assert load_validator("backtest-decision").is_valid(row)
+    with pytest.raises(ValueError, match=message):
+        dec._check_row(row)
+
+
 def test_sin_decisiones_no_hay_partes() -> None:
     assert dec.decision_parts("10", []) == ()
     assert dec.decisions_logical_sha256(()) == hashlib.sha256(b"[]").hexdigest()
@@ -472,6 +509,26 @@ def test_las_mismas_decisiones_con_la_referencia_y_con_los_grupos_en_archivos(
         spec, {"market": patterned}, result, responsible=RESPONSIBLE
     )
     assert by_reference == tuple(dataclasses.replace(item, compiled=False) for item in expected)
+
+
+def test_una_finalista_con_demasiadas_filas_no_tiene_hash(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: dict[str, Any],
+    patterned: se.SeriesData,
+    result: se.SearchResult,
+) -> None:
+    expected = se.finalist_decisions(spec, {"market": patterned}, result, responsible=RESPONSIBLE)
+    assert any(item.parts for item in expected)
+    # Sin filas posibles, cada finalista con alguna decisión pasa del límite, con el bucle
+    # compilado y con la referencia.
+    monkeypatch.setattr(dec, "MAX_ROWS", 0)
+    for compiled in (True, False):
+        if not compiled:
+            monkeypatch.setattr(loop, "run_candidate", lambda *_args: None)
+        found = se.finalist_decisions(spec, {"market": patterned}, result, responsible=RESPONSIBLE)
+        assert [item.parts is None for item in found] == [bool(item.parts) for item in expected]
+        assert all(item.logical_sha256 is None for item in found if item.parts is None)
+        assert all(item.compiled == compiled for item in found)
 
 
 def test_el_resultado_de_una_busqueda_cortada_y_lo_que_se_rechaza(

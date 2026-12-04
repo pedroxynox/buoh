@@ -1576,7 +1576,9 @@ def finalist_decisions(
     sin variantes, con `cost_scale` 1 y la latencia de `spec`, y con el mismo evaluador, el bucle
     compilado o la referencia (`_settlements`). Vale también para el resultado de una búsqueda
     cortada (`result_from_record`). `work_dir` y `work_bytes` son los de `run_search`; la carpeta de
-    los grupos se vacía al empezar y se borra al terminar. No corre a la vez que una búsqueda."""
+    los grupos se vacía al empezar y se borra al terminar. `data` son los datos de `run_search`,
+    con los de R_100 en una búsqueda del oro, aunque solo usa los del mercado. No corre a la vez que
+    una búsqueda."""
     _check_spec(spec, data)
     if _STATE.context is not None:
         raise RuntimeError("Hay una búsqueda en curso.")
