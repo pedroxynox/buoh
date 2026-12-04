@@ -37,10 +37,16 @@ vuelve a intentar en la vuelta siguiente. Así:
   búsqueda que ya pasó su tope de 48 horas no necesita sus datos: se resume con su último punto de
   control.
 
+Las series de cada búsqueda las arma `view_loader` desde la caché (`buoh_research.series.
+SeriesLoader`, PR 5b), con la vista que escribe `apps/backtest` en el VPS. Un dataset de los lotes
+que no se puede leer cuenta como uno que queda fuera. Una serie que no se puede armar, como la de
+un encargo de la vista que falló o una que la réplica rechazaría, tampoco corre: cuenta como
+`out_of_memory` si `buoh-backtest` se quedó sin memoria y, si no, como `internal`, y el ciclo pasa a
+la entrada siguiente, como con un dataset fuera.
+
 Un fallo que no es de esos, como un error del propio motor, cuenta como `internal`, deja el estado
 escrito y sale: systemd reinicia `buoh-motor` (ADR-0023 §8), y la búsqueda sigue desde su punto de
-control. Las series de cada búsqueda desde la caché, con la vista que escribe `apps/backtest` en el
-VPS (`buoh_research.view_jobs`, PR 5a), llegan con el PR 5b: aquí llegan como `view_loader`.
+control.
 """
 
 import functools
@@ -60,6 +66,7 @@ from buoh_research.datasets import ObjectCache, VerifiedDataset, dataset_refs, f
 from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
+from buoh_research.series import SeriesError, SeriesExclusionError
 from buoh_research.service import Clock, ServiceContext, run_registered_search
 from buoh_research.status import Probe, StatusReporter
 from buoh_research.storage import (
@@ -101,8 +108,16 @@ class CycleBucket(Protocol):
     def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
 
 
+#: Las series de una búsqueda: con su especificación, su registro, sus datasets verificados y qué
+#: hacer mientras espera la vista (`buoh_research.series.SeriesLoader`).
 type ViewLoader = Callable[
-    [Mapping[str, Any], tuple[VerifiedDataset, ...]], Mapping[str, se.SeriesData]
+    [
+        Mapping[str, Any],
+        Mapping[str, Any],
+        tuple[VerifiedDataset, ...],
+        Callable[[], None],
+    ],
+    Mapping[str, se.SeriesData],
 ]
 
 
@@ -129,6 +144,10 @@ class CycleContext:
 
 class DatasetsExcludedError(Exception):
     """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre."""
+
+
+class SeriesUnavailableError(Exception):
+    """La serie de la búsqueda no se pudo armar (`SeriesError`): la búsqueda no corre."""
 
 
 class Engine:
@@ -174,6 +193,10 @@ class Engine:
     def _sleep(self, seconds: float) -> None:
         self.tick(self.context.clock.now_ms())
         self.context.sleep(seconds)
+
+    def _waiting(self) -> None:
+        """Mientras espera la vista de una búsqueda, el estado de cada hora sigue saliendo."""
+        self.tick(self.context.clock.now_ms())
 
     def tick(self, now_ms: int) -> None:
         """Escribe el informe de cada semana que terminó y, si pasó una hora, el estado."""
@@ -271,7 +294,16 @@ class Engine:
             for _item in excluded:
                 self._error("dataset_excluded")
             raise DatasetsExcludedError
-        data = self.context.view_loader(registration, verified)
+        try:
+            data = self.context.view_loader(spec, registration, verified, self._waiting)
+        except SeriesExclusionError as error:
+            self.reporter.datasets({item.dataset_id: item.code for item in error.exclusions})
+            for _item in error.exclusions:
+                self._error("dataset_excluded")
+            raise DatasetsExcludedError from None
+        except SeriesError as error:
+            self._error("out_of_memory" if error.code == "out_of_memory" else "internal")
+            raise SeriesUnavailableError from None
         now = self.context.clock.now_ms()
         self._study(spec, data, now)
         self.journals.save(self.journal, now, upload=True)
@@ -338,7 +370,7 @@ class Engine:
         self._attempted.add(search_id)
         try:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
-        except DatasetsExcludedError:
+        except DatasetsExcludedError, SeriesUnavailableError:
             # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
             # siguiente si la agenda da la misma especificación.
             if self._created:

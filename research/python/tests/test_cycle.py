@@ -23,6 +23,7 @@ from buoh_research.agenda import Agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import DatasetExclusion, DatasetRef, ObjectCache, VerifiedDataset
+from buoh_research.series import SeriesError, SeriesExclusionError
 from buoh_research.storage import (
     ListedObject,
     ObjectReadError,
@@ -235,15 +236,25 @@ class Harness:
         self.probe = Probe()
         self.market = market
         self.loads = 0
+        # Lo que da `view_loader` en lugar de las series, como un encargo que falló.
+        self.load_failure: Exception | None = None
         self.fetch: Callable[[tuple[DatasetRef, ...]], Any] = _verified
 
     def engine(self, agenda: Agenda, state: str = "estado") -> cy.Engine:
         def view_loader(
-            registration: Any, verified: tuple[VerifiedDataset, ...]
+            spec: Any,
+            registration: Any,
+            verified: tuple[VerifiedDataset, ...],
+            on_wait: Callable[[], None],
         ) -> dict[str, se.SeriesData]:
             assert [item.ref.dataset_id for item in verified] == [DATASET["dataset_id"]]
-            assert registration["search_id"].startswith("sha256:")
+            assert registration["search_id"] == "sha256:" + (
+                hashlib.sha256(canonical_json(spec)).hexdigest()
+            )
             self.loads += 1
+            if self.load_failure is not None:
+                on_wait()
+                raise self.load_failure
             return {"market": self.market}
 
         return cy.Engine(
@@ -381,6 +392,63 @@ def test_una_busqueda_con_un_dataset_fuera_de_su_conjunto_no_corre_y_vuelve_en_l
     assert harness.statuses()[-1]["excluded_datasets"] == []
 
 
+def test_un_dataset_de_los_lotes_que_no_se_lee_queda_fuera_como_uno_que_no_pasa_su_hash(
+    harness: Harness,
+) -> None:
+    harness.load_failure = SeriesExclusionError(
+        (DatasetExclusion(str(DATASET["dataset_id"]), "record_invalid"),)
+    )
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=1)
+    assert len(harness.api.registered) == 1
+    assert harness.api.summaries == {}
+    assert engine.journal.searches == {}
+    _later(engine, harness.clock)
+    last = harness.statuses()[-1]
+    _check_status(last)
+    assert last["excluded_datasets"] == [
+        {"code": "record_invalid", "dataset_id": DATASET["dataset_id"]}
+    ]
+    assert [item["code"] for item in last["errors"]] == ["dataset_excluded"]
+    harness.load_failure = None
+    engine.run(rounds=1)
+    assert len(harness.api.summaries) == 1
+    _later(engine, harness.clock)
+    assert harness.statuses()[-1]["excluded_datasets"] == []
+
+
+@pytest.mark.parametrize(
+    ("code", "counted"),
+    [
+        ("out_of_memory", "out_of_memory"),
+        ("timeout", "internal"),
+        ("series_not_contiguous", "internal"),
+    ],
+)
+def test_una_serie_que_no_se_arma_no_corre_y_el_ciclo_sigue(
+    harness: Harness, code: str, counted: str
+) -> None:
+    harness.load_failure = SeriesError(code)
+    agenda = _agenda("primera", "segunda")
+    engine = harness.engine(agenda)
+    engine.run(rounds=1)
+    # Ninguna corre, el ciclo no sale y las dos vuelven en la vuelta siguiente.
+    assert len(harness.api.registered) == 2
+    assert harness.loads == 2
+    assert harness.api.summaries == {}
+    assert engine.journal.searches == {}
+    _later(engine, harness.clock)
+    last = harness.statuses()[-1]
+    _check_status(last)
+    assert last["excluded_datasets"] == []
+    assert last["errors"] == [
+        {"code": counted, "count": 2, "last_at_utc": last["errors"][0]["last_at_utc"]}
+    ]
+    harness.load_failure = None
+    engine.run(rounds=1)
+    assert len(harness.api.summaries) == 2
+
+
 def test_un_registro_rechazado_pasa_a_la_entrada_siguiente_y_cuenta_su_codigo(
     harness: Harness,
 ) -> None:
@@ -442,7 +510,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
 def test_un_fallo_del_motor_deja_el_estado_escrito_y_sale(harness: Harness) -> None:
     engine = harness.engine(_agenda("primera"))
 
-    def broken(_registration: Any, _verified: Any) -> Any:
+    def broken(*_args: Any) -> Any:
         raise RuntimeError("fallo del motor")
 
     engine = cy.Engine(engine.agenda, dataclasses.replace(engine.context, view_loader=broken))
@@ -545,7 +613,7 @@ def test_un_reinicio_con_datos_de_otro_dia_sigue_la_busqueda_cortada(
 def test_un_corte_antes_de_leer_los_datos_tambien_se_sigue(harness: Harness) -> None:
     engine = harness.engine(_agenda("primera"))
 
-    def broken(_registration: Any, _verified: Any) -> Any:
+    def broken(*_args: Any) -> Any:
         raise CrashError
 
     engine = cy.Engine(engine.agenda, dataclasses.replace(engine.context, view_loader=broken))
