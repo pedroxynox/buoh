@@ -588,7 +588,14 @@ def test_un_estado_que_no_es_el_suyo_es_un_error(harness: Harness) -> None:
 
 def test_el_cliente_de_github_solo_pide_las_rutas_del_repositorio() -> None:
     client = up.UrllibGitHub()
-    for path in ("/repos/otro/repo/branches/main", "/user", "/repos/pedroxynox/buoh/../x"):
+    for path in (
+        "/repos/otro/repo/branches/main",
+        "/user",
+        "/repos/pedroxynox/buoh/../x",
+        "/repos/pedroxynox/buoh/%2e%2e/x",
+        "/repos/pedroxynox/buoh/./branches/main",
+        "/repos/pedroxynox/buoh/branches/main#x",
+    ):
         with pytest.raises(ValueError, match="repositorio"):
             client.get(path)
 
@@ -725,6 +732,16 @@ def test_revisar_despues_de_volver_a_una_anterior_no_rearma_la_de_main(harness: 
     assert harness.runner.calls == []
     assert harness.current() == second
     assert harness.last()["commit"] == second  # type: ignore[index]
+    # La vuelta siguiente no vuelve a publicarla ni arma nada.
+    harness.cycle()
+    assert harness.runner.calls == []
+    assert harness.last()["result"] == "unchanged"  # type: ignore[index]
+    # `instalar` de la actual, con `main` más adelante solo con documentos, tampoco arma `main`.
+    harness.github.merge(3, files=("docs/x.md",))
+    assert harness.updater.install(second)
+    harness.cycle()
+    assert harness.runner.calls == []
+    assert harness.current() == second
 
 
 def test_una_version_lista_sin_carpeta_se_vuelve_a_armar(harness: Harness) -> None:

@@ -806,7 +806,7 @@ class Updater:
 
     def build(self, commit: str) -> bool:
         """Arma la versión de `commit` en su carpeta, aparte de las listas. Dice si la armó; si
-        no, borra lo armado. Nunca rearma una lista."""
+        no, borra lo armado. No rearma una lista que tiene su carpeta; sin ella, sí."""
         published = installed_versions(self.root)
         directory = self.version_dir(commit)
         if published is not None and commit in published[1] and directory.exists():
@@ -997,7 +997,8 @@ class Updater:
 
     def install(self, commit: str) -> bool:
         """`instalar`: arma `commit` sin preguntar a GitHub, lo toma como el último comprobado y
-        quita la detención. Dice si lo armó; después va `probar`."""
+        quita la detención. Una versión ya lista vuelve a ser la actual, sin rearmarla. Dice si la
+        armó o la volvió a hacer la actual; si la armó, después va `probar`."""
         if not is_commit(commit):
             raise UpdaterError("El commit son 40 cifras hexadecimales.")
         try:
