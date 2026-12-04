@@ -51,9 +51,10 @@ control.
 En el VPS, el ciclo corre con una versión instalada por el actualizador (`buoh_research.updater`),
 la de su commit (`commit`), que guarda en el registro con cada búsqueda que empieza, y solo sigue
 las búsquedas en curso de ese commit: cada búsqueda corre entera con una sola versión (ADR-0023 §9).
-Entre búsquedas, si el actualizador dejó otra versión lista (`current_version`) y no queda ninguna
-búsqueda en curso de la suya, sale de `run`, con el estado escrito, para que la orden que arranca
-el servicio (`buoh_research.start`) arranque la nueva.
+Con otra versión lista (`current_version`), no empieza búsquedas nuevas: sigue las suyas en curso y,
+cuando ninguna queda dentro de su tope de 48 horas, sale de `run`, con el estado escrito, para que
+la orden que arranca el servicio (`buoh_research.start`) arranque la nueva. Así ninguna versión
+espera más de 48 horas (ADR-0023 §9).
 """
 
 import functools
@@ -437,12 +438,23 @@ class Engine:
             key=lambda entry: (entry.started_ms, entry.search_id),
         )
 
-    def version_changed(self) -> bool:
-        """Si hay otra versión lista y ninguna búsqueda en curso de la que corre."""
+    def _newer_ready(self) -> bool:
+        """Si el actualizador dejó lista otra versión."""
         if self.context.commit is None or self.context.current_version is None:
             return False
         current = self.context.current_version()
-        return current is not None and current != self.context.commit and not self._own_running()
+        return current is not None and current != self.context.commit
+
+    def _holding(self) -> bool:
+        """Si una búsqueda en curso de esta versión sigue dentro de su tope de 48 horas: hasta
+        entonces, la versión no cambia (ADR-0023 §9). Pasado el tope, se resume con su punto de
+        control al seguirla, o queda sin resumen."""
+        now = self.context.clock.now_ms()
+        return any(now <= entry.started_ms + se.MAX_SEARCH_MS for entry in self._own_running())
+
+    def version_changed(self) -> bool:
+        """Si hay otra versión lista y ninguna búsqueda en curso de la que corre la retiene."""
+        return self._newer_ready() and not self._holding()
 
     def _check_version(self) -> None:
         if self.version_changed():
@@ -479,8 +491,10 @@ class Engine:
         self.tick(self.context.clock.now_ms())
         coverage = retry(self.context.api.datasets, self.retrying)
         for entry in self.agenda.entries:
-            # Entre búsquedas, la versión puede cambiar.
-            self._check_version()
+            # Con otra versión lista, esta no empieza búsquedas: solo sigue las suyas.
+            if self._newer_ready():
+                self._check_version()
+                break
             ran = self.run_entry(entry, coverage) or ran
             self.tick(self.context.clock.now_ms())
         return ran

@@ -7,11 +7,12 @@ nueva del actualizador (`<versions_dir>/actual`, `buoh_research.updater`). La or
    su commit es el nombre de su carpeta, en `<versions_dir>/versiones/`, y está entre las listas.
    Fuera de una versión instalada no arranca;
 2. elige la versión: la de la búsqueda en curso más vieja del registro del disco cuya versión sigue
-   instalada y, si no hay ninguna, la actual. Cada búsqueda corre entera con una sola versión,
-   también tras un reinicio (ADR-0023 §9). Si la elegida no es la suya, se reemplaza por la de esa
-   versión (`execv`), que ya no vuelve a elegir (`--elegida`). Una búsqueda en curso de una versión
-   que ya no está, como en un VPS reconstruido, no se sigue: sale del registro a los 8 días, y
-   queda registrada en la API sin resumen;
+   instalada y que no pasó su tope de 48 horas y, si no hay ninguna, la actual. Cada búsqueda corre
+   entera con una sola versión, también tras un reinicio (ADR-0023 §9). Si la elegida no es la
+   suya, se reemplaza por la de esa versión (`execv`), que ya no vuelve a elegir (`--elegida`). Una
+   búsqueda en curso de una versión que ya no está, como en un VPS reconstruido, o que no es la
+   actual y pasó su tope con el motor parado, no se sigue: sale del registro a los 8 días, y queda
+   registrada en la API sin resumen;
 3. deja en `<state_dir>/versiones-en-uso.json` su versión y las de las búsquedas en curso, que el
    actualizador no quita (`--en-uso`);
 4. lee las tres credenciales de la carpeta de `LoadCredentialEncrypted`, que systemd da en
@@ -48,6 +49,7 @@ from buoh_research.cycle import CycleContext, Engine
 from buoh_research.datasets import ObjectCache
 from buoh_research.journal import Journal, JournalError, parse_journal
 from buoh_research.retry import error_code
+from buoh_research.search import MAX_SEARCH_MS
 from buoh_research.series import SeriesLoader
 from buoh_research.service import SystemClock, engine_environment
 from buoh_research.status import SystemProbe
@@ -109,11 +111,14 @@ def _running(journal: Journal | None) -> list[tuple[int, str, str]]:
     )
 
 
-def choose_version(current: str, installed: Sequence[str], journal: Journal | None) -> str:
+def choose_version(
+    current: str, installed: Sequence[str], journal: Journal | None, now_ms: int
+) -> str:
     """La versión con la que arranca el motor: la de la búsqueda en curso más vieja que sigue
-    instalada o, si no hay ninguna, la actual."""
-    for _started, _search, commit in _running(journal):
-        if commit in installed:
+    instalada y dentro de su tope de 48 horas o, si no hay ninguna, la actual. Pasado el tope, la
+    búsqueda ya no retiene su versión (`buoh_research.cycle`)."""
+    for started, _search, commit in _running(journal):
+        if commit in installed and now_ms <= started + MAX_SEARCH_MS:
             return commit
     return current
 
@@ -193,7 +198,7 @@ def main(
         journal = local_journal(config.state_dir)
         versions = installed_versions(config.versions_dir)
         if not args.elegida and versions is not None:
-            chosen = choose_version(versions[0], versions[1], journal)
+            chosen = choose_version(versions[0], versions[1], journal, SystemClock().now_ms())
             if chosen != commit:
                 directory = config.versions_dir / VERSIONS / chosen
                 python = str(directory / RUN_ENVIRONMENT / "bin" / "python")

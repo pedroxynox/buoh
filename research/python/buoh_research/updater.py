@@ -800,7 +800,10 @@ class Updater:
 
     def build(self, commit: str) -> bool:
         """Arma la versión de `commit` en su carpeta, aparte de las listas. Dice si la armó; si
-        no, borra lo armado."""
+        no, borra lo armado. Nunca rearma una lista."""
+        published = installed_versions(self.root)
+        if published is not None and commit in published[1]:
+            raise UpdaterError("Esa versión ya está lista.")
         directory = self.version_dir(commit)
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
@@ -904,6 +907,15 @@ class Updater:
             head = self.github.head()
             if head != state.checked:
                 verdict = verify(self.github, state.checked, head, frozenset(state.verified))
+                if (
+                    isinstance(verdict, Rejected)
+                    and verdict.code == "checks_not_passed"
+                    and self.github.head() != head
+                ):
+                    # Otra fusión entre medias: CI cancela la ejecución pendiente de `main`, y la
+                    # vuelta siguiente comprueba la nueva.
+                    self.report("unchanged")
+                    return
                 if isinstance(verdict, Rejected):
                     self.save(replace(state, blocked=Mark(head, verdict.code)))
                     self.report("rejected", code=verdict.code)
@@ -966,8 +978,28 @@ class Updater:
         quita la detención. Dice si lo armó; después va `probar`."""
         if not is_commit(commit):
             raise UpdaterError("El commit son 40 cifras hexadecimales.")
-        state = self.load() or UpdaterState(checked=commit)
-        state = replace(state, checked=commit, blocked=None, failed=None, built=None, pending=True)
+        try:
+            loaded = self.load()
+        except UpdaterError:
+            # Un estado ilegible no impide destrabar: empieza otro, con las versiones listas.
+            loaded = None
+        if loaded is None:
+            published = installed_versions(self.root)
+            loaded = UpdaterState(
+                checked=commit,
+                current=None if published is None else published[0],
+                installed=() if published is None else published[1],
+            )
+        state = replace(loaded, checked=commit, blocked=None, failed=None, built=None, pending=True)
+        if commit in state.installed and self.version_dir(commit).is_dir():
+            # Ya está armada y probada: vuelve a ser la actual, sin borrarla para rearmarla, que
+            # dejaría sin carpeta al motor que corre desde ella.
+            installed = (*(item for item in state.installed if item != commit), commit)
+            state = replace(state, current=commit, installed=installed, pending=False)
+            self._publish(commit, installed)
+            self.save(state)
+            self.report("installed", commit=commit)
+            return True
         if self.build(commit):
             self.save(replace(state, built=commit))
             return True
@@ -1013,6 +1045,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     with _locked(root) as acquired:
         if not acquired:
+            # `revisar` y `probar` vuelven en la vuelta siguiente; `instalar` lo dice.
+            if args.order == "instalar":
+                print("buoh-motor-actualizar: otra orden está corriendo.", file=sys.stderr)
+                return 1
             return 0
         try:
             if args.order == "revisar":

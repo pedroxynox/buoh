@@ -171,7 +171,7 @@ def _update(
 
 def test_el_estado_lleva_la_ultima_comprobacion_del_actualizador() -> None:
     # PR 5c de ADR-0023 §14: la deja el actualizador, con otro usuario; solo va si cumple sus
-    # reglas, y la hora del estado no es anterior a la suya.
+    # reglas y no es posterior a la hora del estado.
     updates: list[dict[str, Any] | None] = [
         _update("installed", "a" * 40, None),
         _update("rejected", None, "not_merged_by_owner", "2026-11-30T02:00:00.000Z"),
@@ -187,8 +187,9 @@ def test_el_estado_lleva_la_ultima_comprobacion_del_actualizador() -> None:
         assert reporter.write(NOW + step * HOUR)
         written.append(bucket.last())
     assert written[0]["last_update"] == _update("installed", "a" * 40, None)
-    assert written[1]["last_update"]["code"] == "not_merged_by_owner"
-    assert written[1]["written_at_utc"] == "2026-11-30T02:00:00.000Z"
+    # Una hora posterior a la del estado no va, ni mueve la suya.
+    assert written[1]["last_update"] is None
+    assert written[1]["written_at_utc"] == "2026-11-30T01:53:20.000Z"
     assert [item["last_update"] for item in written[2:]] == [None, None, None]
 
 

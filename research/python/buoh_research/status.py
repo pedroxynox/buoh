@@ -12,7 +12,7 @@ Nunca lleva un mensaje, una variable del entorno, una línea de comandos, una di
 credencial: solo códigos de listas cerradas, números, fechas UTC y hashes (ADR-0023 §5). La última
 comprobación del actualizador (`last_update`) la deja el actualizador del VPS en su carpeta
 (`buoh_research.updater.last_update`), con otro usuario: el estado la toma tal cual solo si cumple
-sus reglas, y si no, o fuera del VPS, va `null`.
+sus reglas y no es posterior a su hora, y si no, o fuera del VPS, va `null`.
 
 El motor no usa hilos, porque crea sus procesos con `fork` (`buoh_research.search`): el estado se
 escribe cuando el ciclo tiene el control, después de cada lote, antes de cada espera y entre las
@@ -282,27 +282,24 @@ class StatusReporter:
         base = self._samples[0][1] if self._samples else 0
         return max(0, self._measured_total + self._current - base)
 
-    def _update(self) -> dict[str, Any] | None:
-        """La última comprobación del actualizador, si cumple las reglas del estado."""
+    def _update(self, now_ms: int) -> dict[str, Any] | None:
+        """La última comprobación del actualizador, si cumple las reglas del estado y no es
+        posterior a `now_ms`: la escribe otro usuario, y una hora adelantada no mueve la del
+        estado."""
         update = None if self._last_update is None else self._last_update()
         if update is None:
             return None
         document = dict(update)
         try:
-            instant_ms(document["checked_at_utc"])
-            if _update_errors(document):
+            if instant_ms(document["checked_at_utc"]) > now_ms or _update_errors(document):
                 return None
         except KeyError, TypeError, ValueError:
             return None
         return document
 
     def document(self, now_ms: int) -> dict[str, Any]:
-        update = self._update()
-        written = max(
-            now_ms,
-            self._latest_ms,
-            0 if update is None else instant_ms(update["checked_at_utc"]),
-        )
+        written = max(now_ms, self._latest_ms)
+        update = self._update(written)
         anon, maximum, oom_kills = self._probe.memory()
         if self._oom_kills is not None and oom_kills > self._oom_kills:
             count, _last = self._errors.get("out_of_memory", (0, 0))

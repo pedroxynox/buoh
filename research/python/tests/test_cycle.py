@@ -765,3 +765,29 @@ def test_mientras_espera_datos_mira_cada_15_minutos_si_hay_otra_version(
     assert harness.clock.sleeps
     assert all(seconds <= cy.VERSION_SLICE_MS / 1000 for seconds in harness.clock.sleeps)
     assert sum(harness.clock.sleeps) < cy.POLL_MS / 1000
+
+
+def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
+    harness: Harness,
+) -> None:
+    engine = harness.engine(_agenda("primera"), commit=C1)
+    _crash(engine, 3)
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    (first,) = harness.api.registered
+    started = engine.journal.searches[first].started_ms
+    # La búsqueda en curso no se puede seguir: su serie no se arma. Con C2 lista, C1 no empieza
+    # otra con datos nuevos, y espera.
+    harness.load_failure = SeriesError("internal")
+    harness.api.coverage = _coverage(ds.START + 9 * DAY + 5 * HOUR)
+    harness.clock.now += DAY
+    stuck = harness.engine(_agenda("primera"), commit=C1, current_version=lambda: C2)
+    stuck.run(rounds=2)
+    assert set(harness.api.registered) == {first}
+    assert stuck.journal.searches[first].status == "running"
+    assert not stuck.version_changed()
+    # Pasado su tope de 48 horas, ya no la retiene.
+    harness.clock.now = started + se.MAX_SEARCH_MS + 1
+    assert stuck.version_changed()
+    stuck.run()
+    assert set(harness.api.registered) == {first}

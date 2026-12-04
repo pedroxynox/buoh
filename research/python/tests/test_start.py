@@ -235,3 +235,21 @@ def test_un_fallo_no_muestra_su_mensaje(layout: Layout, capsys: pytest.CaptureFi
     error = capsys.readouterr().err
     assert "RuntimeError" in error
     assert "cuenta" not in error
+
+
+def test_una_busqueda_que_paso_su_tope_no_retiene_su_version(layout: Layout) -> None:
+    # Ninguna versión espera más de 48 horas (ADR-0023 §9).
+    journal = jn.Journal(1_795_996_800_000, 1_795_996_800_000)
+    search = "sha256:" + "9" * 64
+    journal.searches[search] = jn.SearchEntry(
+        search,
+        "1.0.0",
+        "R_100",
+        "ticks",
+        NOW - 48 * 3_600_000 - 1,
+        NOW,
+        "running",
+        engine_commit=C0,
+    )
+    assert st.choose_version(C1, (C0, C1), journal, NOW) == C1
+    assert st.choose_version(C1, (C0, C1), journal, NOW - 1) == C0

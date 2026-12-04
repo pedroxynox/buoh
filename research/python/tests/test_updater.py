@@ -6,10 +6,11 @@ comprobado ni con una prueba que falla; arma una versión nueva con un cambio de
 de `apps/backtest`, y no con uno de la documentación; y guarda la actual, las en uso y las dos
 anteriores."""
 
+import fcntl
 import io
 import json
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -42,6 +43,7 @@ class FakeGitHub:
         self.head = BASE
         self.failing: set[str] = set()
         self.requests: list[str] = []
+        self.after_checks: Callable[[], None] | None = None
         self._numbers = 100
 
     # -- Lo que hace el repositorio
@@ -162,6 +164,8 @@ class FakeGitHub:
         if "/check-runs" in route:
             commit = route.split("/")[2]
             runs = self.runs.get(commit, [])
+            if self.after_checks is not None:
+                self.after_checks()
             return {"total_count": len(runs), "check_runs": runs}
         raise AssertionError(route)
 
@@ -172,6 +176,8 @@ class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[tuple[tuple[str, ...], Path]] = []
         self.failing: set[str] = set()
+        # Las rutas del árbol que deja `git archive`.
+        self.members = ["research/python/agenda.json"]
 
     def run(
         self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: float
@@ -185,9 +191,10 @@ class FakeRunner:
             buffer = io.BytesIO()
             with tarfile.open(fileobj=buffer, mode="w") as tar:
                 data = b"{}"
-                info = tarfile.TarInfo("research/python/agenda.json")
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
+                for name in self.members:
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
             Path(output.removeprefix("--output=")).write_bytes(buffer.getvalue())
         if call[:2] == ("uv", "sync"):
             assert env["UV_PROJECT_ENVIRONMENT"].endswith(
@@ -583,3 +590,71 @@ def test_el_cliente_de_github_solo_pide_las_rutas_del_repositorio() -> None:
     for path in ("/repos/otro/repo/branches/main", "/user", "/repos/pedroxynox/buoh/../x"):
         with pytest.raises(ValueError, match="repositorio"):
             client.get(path)
+
+
+def test_instalar_una_version_lista_no_la_rearma(harness: Harness) -> None:
+    # Volver a una versión anterior, o repetir el script, no borra la carpeta desde la que corre
+    # el motor (ADR-0023 §8).
+    first = harness.github.merge(1)
+    harness.cycle()
+    second = harness.github.merge(2)
+    harness.cycle()
+    assert harness.current() == second
+    harness.runner.calls.clear()
+    assert harness.updater.install(first)
+    assert harness.runner.calls == []
+    assert harness.current() == first
+    assert harness.updater.version_dir(first).is_dir()
+    assert harness.updater.version_dir(second).is_dir()
+    assert harness.last()["commit"] == first  # type: ignore[index]
+    # Y sigue desde ella: la cadena de la fusión siguiente pasa por la segunda.
+    third = harness.github.merge(3)
+    harness.cycle()
+    assert harness.current() == third
+    with pytest.raises(up.UpdaterError):
+        harness.updater.build(second)
+
+
+def test_instalar_con_un_estado_ilegible_empieza_otro_con_las_versiones_listas(
+    harness: Harness,
+) -> None:
+    merged = harness.github.merge(1)
+    harness.cycle()
+    (harness.root / "actualizador.json").write_bytes(b"{")
+    with pytest.raises(up.UpdaterError):
+        harness.updater.check()
+    assert harness.updater.install(BASE)
+    assert harness.state().installed == (merged, BASE)
+    assert harness.current() == BASE
+
+
+def test_instalar_con_otra_orden_corriendo_sale_con_1(harness: Harness) -> None:
+    with (harness.root / ".bloqueo").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        assert up.main(["instalar", "--raiz", str(harness.root), "--commit", BASE]) == 1
+        assert up.main(["revisar", "--raiz", str(harness.root)]) == 0
+
+
+def test_una_cancelacion_por_otra_fusion_entre_medias_no_lo_detiene(harness: Harness) -> None:
+    merged = harness.github.merge(1)
+    harness.github.runs[merged][0]["conclusion"] = "cancelled"
+
+    def merge_again() -> None:
+        harness.github.after_checks = None
+        harness.github.merge(2)
+
+    harness.github.after_checks = merge_again
+    harness.cycle()
+    assert harness.state().blocked is None
+    assert harness.last()["result"] == "unchanged"  # type: ignore[index]
+    harness.cycle()
+    assert harness.current() == harness.github.head
+
+
+def test_un_arbol_con_una_ruta_fuera_de_su_carpeta_no_se_arma(harness: Harness) -> None:
+    harness.github.merge(1)
+    harness.runner.members.append("../fuera.txt")
+    harness.cycle()
+    assert harness.last()["code"] == "build_failed"  # type: ignore[index]
+    assert not (harness.root / up.VERSIONS / "fuera.txt").exists()
+    assert not (harness.root / "fuera.txt").exists()
