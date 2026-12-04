@@ -194,6 +194,9 @@ def test_las_listas_son_las_del_contrato() -> None:
     assert set(unit["load_state"]["enum"]) == dg.LOAD_STATES | {dg.OTHER}
     assert set(unit["active_state"]["enum"]) == dg.ACTIVE_STATES | {dg.OTHER}
     assert set(unit["result"]["enum"]) == dg.RESULTS | {dg.OTHER}
+    probes = root["properties"]["probes"]["properties"]
+    assert set(probes["capture_delete"]["enum"]) == dg.CAPTURE_DELETE_RESULTS
+    assert set(probes["permanent_rewrite"]["enum"]) == dg.PERMANENT_REWRITE_RESULTS
 
 
 def test_el_diagnostico_lleva_las_versiones_las_unidades_el_disco_la_memoria_y_la_actualizacion(
@@ -484,6 +487,20 @@ def test_un_fallo_de_systemd_da_su_texto_fijo(
     )
 
 
+def test_cada_token_va_solo_a_su_cliente(tmp_path: Path) -> None:
+    made: list[tuple[str, str, str]] = []
+
+    def s3_client(endpoint: str, key_id: str, secret: str) -> Any:
+        made.append((endpoint, key_id, secret))
+        return (key_id, secret)
+
+    capture, research = load_diagnostic_keys(_credentials(tmp_path))
+    clients = dg.diagnostic_clients(_config(tmp_path), capture, research, s3_client=s3_client)
+    assert clients.capture == (CAPTURE_KEY_ID, CAPTURE_SECRET)
+    assert clients.research == (KEY_ID, SECRET)
+    assert made == [(ENDPOINT, CAPTURE_KEY_ID, CAPTURE_SECRET), (ENDPOINT, KEY_ID, SECRET)]
+
+
 @pytest.mark.parametrize(
     ("delete", "expected"),
     [
@@ -499,6 +516,7 @@ def test_la_sonda_de_motor_lectura_borra_una_clave_que_no_existe(
 ) -> None:
     client = FakeS3(delete=delete)
     assert dg.probe_capture_delete(client) == expected
+    assert expected in dg.CAPTURE_DELETE_RESULTS
     assert client.calls == [("delete", {"Bucket": "buoh-captura", "Key": dg.PROBE_MISSING_KEY})]
 
 
@@ -521,6 +539,7 @@ def test_la_sonda_de_motor_investigacion_no_cambia_nada_de_permanente(
 ) -> None:
     client = FakeS3(**kwargs)
     assert dg.probe_permanent_rewrite(client) == expected
+    assert expected in dg.PERMANENT_REWRITE_RESULTS
     assert client.calls[0] == (
         "list",
         {"Bucket": "buoh-investigacion", "Prefix": "permanente/", "MaxKeys": 1},

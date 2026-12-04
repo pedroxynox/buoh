@@ -119,6 +119,11 @@ _UNIX_SECONDS: Final = re.compile(r"@([0-9]{1,12})\Z", re.ASCII)
 _DIGITS: Final = re.compile(r"[0-9]{1,20}\Z", re.ASCII)
 #: `MemoryCurrent` sin medida: `[not set]`, o el máximo de 64 bits en un systemd anterior.
 _UNSET_MEMORY: Final = 2**63
+#: Lo que dan las sondas, las listas de su contrato.
+CAPTURE_DELETE_RESULTS: Final = frozenset({"accepted", "denied", "failed"})
+PERMANENT_REWRITE_RESULTS: Final = frozenset(
+    {"accepted", "failed", "locked", "no_object", "not_locked"}
+)
 #: La clave que la sonda de `motor-lectura` intenta borrar: no existe en `buoh-captura`.
 PROBE_MISSING_KEY: Final = "diagnostico/no-existe"
 PERMANENT_PREFIX: Final = "permanente/"
@@ -395,15 +400,18 @@ def encode(diagnostic: Mapping[str, Any]) -> bytes:
     return data
 
 
-def diagnostic_clients(config: EngineConfig, capture: R2Key, research: R2Key) -> DiagnosticClients:
-    """Un cliente de S3 por token, con el endpoint de la configuración."""
+def diagnostic_clients(
+    config: EngineConfig,
+    capture: R2Key,
+    research: R2Key,
+    *,
+    s3_client: Callable[[str, str, str], Any] = storage.s3_client,
+) -> DiagnosticClients:
+    """Un cliente de S3 por token, con el endpoint de la configuración: cada token, solo a su
+    cliente."""
     return DiagnosticClients(
-        capture=storage.s3_client(
-            config.r2_endpoint, capture.access_key_id, capture.secret_access_key
-        ),
-        research=storage.s3_client(
-            config.r2_endpoint, research.access_key_id, research.secret_access_key
-        ),
+        capture=s3_client(config.r2_endpoint, capture.access_key_id, capture.secret_access_key),
+        research=s3_client(config.r2_endpoint, research.access_key_id, research.secret_access_key),
     )
 
 

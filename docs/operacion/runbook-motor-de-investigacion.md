@@ -117,7 +117,7 @@ Repetirlo no rompe nada, y no vuelve a pedir la configuración ni las credencial
 
 ## 9. Comprobar (lo hace el agente)
 
-1. Le pides al VPS un diagnóstico (abajo) y el agente lo lee: `buoh-motor.service` en `active`, la versión actual es el commit instalado, `buoh-motor-actualizar.timer` y `buoh-backtest.path`, en `active`, y la sonda de `motor-lectura`, en `denied`. La de `motor-investigacion` da `no_object` mientras `permanente/` está vacío; con el primer informe semanal, tiene que dar `locked`.
+1. Le pides al VPS un diagnóstico (abajo) y el agente lo lee: `buoh-motor.service` en `active`, la versión actual es el commit instalado, `buoh-motor-actualizar.timer` y `buoh-backtest.path`, en `active`, y la sonda de `motor-lectura`, en `denied`. La de `motor-investigacion` da `no_object` mientras `permanente/` está vacío; con el primer informe semanal, tiene que dar `locked`. Con otro valor, como `accepted` (`motor-lectura` puede escribir) o `not_locked` (falta la regla de `permanente/`), el agente te dice qué revisar en Cloudflare antes de seguir.
 2. El agente lee el estado del motor (`ResearchEngineStatus`, en `estado/`), que se escribe cada hora: su búsqueda en curso y ningún error que se repita.
 3. En la sección **Auditoría** de la web ves «Búsqueda del motor registrada» y ninguna fila de peticiones del motor rechazadas.
 
@@ -129,7 +129,7 @@ Cuando el agente te lo pida, en el VPS:
 sudo systemctl start buoh-motor-diagnostico
 ```
 
-Deja en `estado/` un informe (`ResearchEngineDiagnostic`, [contratos de dominio](../arquitectura/contratos-de-dominio.md), «Investigación»): las versiones, el estado de cada unidad del motor, el disco, la memoria, la última actualización y dos sondas de ADR-0023 §13, que comprueban que `motor-lectura` no puede borrar en `buoh-captura` y que `motor-investigacion` no puede reescribir `permanente/`, sin cambiar nada. Nunca lleva variables del entorno, líneas de comandos, credenciales, direcciones ni mensajes. Corre con el usuario del motor y sus dos tokens de R2, sin la credencial del motor. Si falla, `journalctl -u buoh-motor-diagnostico -n 20` muestra su código o su motivo, que le pasas al agente.
+Deja en `estado/` un informe (`ResearchEngineDiagnostic`, [contratos de dominio](../arquitectura/contratos-de-dominio.md), «Investigación»): las versiones, el estado de cada unidad del motor, el disco, la memoria, la última actualización y dos sondas de ADR-0023 §13, que comprueban que `motor-lectura` no puede borrar en `buoh-captura` y que `motor-investigacion` no puede reescribir `permanente/`, sin cambiar ningún objeto que existe. Nunca lleva variables del entorno, líneas de comandos, credenciales, direcciones ni mensajes. Corre con el usuario del motor y sus dos tokens de R2, sin la credencial del motor. Si falla, `journalctl -u buoh-motor-diagnostico -n 20` muestra su código o su motivo, que le pasas al agente.
 
 **El agente** lo lee con su token, desde `research/python`, con su entorno instalado (`uv sync --locked`), sin mostrar los secretos:
 
@@ -186,7 +186,7 @@ La búsqueda en curso sigue desde su último punto de control (ADR-0023 §6). Re
 El VPS no tiene estado propio: lo que importa está en `buoh-investigacion` y en la API (ADR-0023 §8).
 
 1. Compra el nuevo (paso 2; la llave del paso 1 sirve).
-2. En el VPS anterior, para el motor (abajo, «Parar y volver a arrancar»): si sigue pidiendo, la Auditoría lo mostraría como una petición desde otra dirección, la señal de una credencial filtrada.
+2. En el VPS anterior, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer`, que no vuelve a arrancar con el reinicio de las 04:00 UTC; si no responde, apágalo en el panel de OVHcloud. Si siguiera pidiendo, la Auditoría lo mostraría como una petición desde otra dirección, la señal de una credencial filtrada.
 3. En Render, cambia `BUOH_API_MOTOR_IPS` por las direcciones nuevas y guarda con **Save and deploy**.
 4. Crea otra credencial del motor (paso 7), que anula la anterior.
 5. Prepara el nuevo (paso 8), con dos tokens nuevos del VPS, con el filtro de las direcciones nuevas si vale, y con el commit que te diga el agente: el de la búsqueda en curso, para que siga desde su punto de control de `estado/`. Una búsqueda de una versión que no está instalada no se sigue (precisión del PR 5c de ADR-0023 §14).
@@ -205,12 +205,12 @@ Se rota si una pudo filtrarse o si el agente lo pide. Ninguna pasa por el chat.
 
 ## Tras una sospecha sobre el token `motor-investigacion`
 
-Quien tenga ese token puede dejar en `estado/` un punto de control con mediciones inventadas o un registro del ciclo falso, y escribir objetos nuevos en `temporal/` y `permanente/`, aunque no puede reescribir ni borrar lo que ya está (precisiones de los PR 4d3a y 4d3b de ADR-0023 §14). El motor busca el punto de control y el registro en `estado/` cuando no tiene su copia en el disco, que solo escribe él: sobre todo un VPS reconstruido, que toma de ahí los de las búsquedas en curso. Un registro falso puede hacer que el motor salte búsquedas o que su informe semanal, que va a `permanente/` y no vence, lleve semanas, patrones o controles que no son suyos. Por eso:
+Quien tenga ese token puede dejar en `estado/` un punto de control con mediciones inventadas o un registro del ciclo falso, y escribir objetos nuevos en `temporal/` y `permanente/`, aunque no puede reescribir ni borrar lo que ya está (precisiones de los PR 4d3a y 4d3b de ADR-0023 §14). El motor busca el punto de control en `estado/` cuando no tiene su copia en el disco, que solo escribe él: al empezar cada búsqueda y al seguirla en un VPS reconstruido, que toma de ahí también el registro. Un registro falso puede hacer que el motor salte búsquedas, que no escriba los informes semanales de unas semanas o que los escriba, en `permanente/`, que no vence, con patrones o controles que no son suyos. Por eso:
 
-1. Rota enseguida las tres del VPS (arriba) y borra los dos tokens viejos en cuanto termine `preparar.sh`, sin esperar al estado nuevo. Dile al agente desde cuándo pudo estar filtrado.
-2. Si sospechas del propio VPS, no rotes en él: apágalo en el panel de OVHcloud, anula la credencial del motor (`motor revocar`, arriba) y borra sus dos tokens. El VPS nuevo se prepara pasado el plazo del punto 3.
+1. **Si sospechas del propio VPS**, no rotes en él: apágalo en el panel de OVHcloud, anula la credencial del motor (`motor revocar`, arriba) y borra sus dos tokens. El VPS nuevo se prepara pasado el plazo del punto 3.
+2. **Si no**, rota enseguida las tres del VPS (arriba) y borra los dos tokens viejos en cuanto termine `preparar.sh`, sin esperar al estado nuevo.
 3. No reconstruyas el VPS hasta 9 días después de borrar los tokens viejos: la regla de ciclo de vida borra cada objeto de `estado/` a los 8 días, y Cloudflare dice que suele tardar menos de un día más ([Cloudflare: object lifecycles](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)). Así ya no queda nada de lo que se pudo escribir con el token viejo.
-4. El agente registra la sospecha en un PR, con sus fechas y las búsquedas de esas fechas, que tú ves en la **Auditoría**. Nada de lo que se escribió entonces en `buoh-investigacion`, tampoco los informes semanales, es evidencia: una finalista solo se congela después de repetirla `apps/backtest`, con la paridad en `match` en el entrenamiento y la validación (ADR-0023 §3 y §6; ADR-0024 §10), y una medición inventada no la pasa.
+4. Dile al agente desde cuándo pudo estar filtrado. El agente lo registra en un PR, con las búsquedas que empezaron o siguieron desde esa fecha hasta 9 días después del borrado, que tú ves en la **Auditoría**. Nada de lo que se escribió en `buoh-investigacion` en esas fechas, tampoco los informes semanales, es evidencia: una finalista solo se congela después de repetirla `apps/backtest`, con la paridad en `match` en el entrenamiento y la validación (ADR-0023 §3 y §6; ADR-0024 §10), y una medición inventada no la pasa.
 
 ## Borrar
 

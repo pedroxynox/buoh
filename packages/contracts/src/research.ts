@@ -1113,9 +1113,9 @@ const commitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
  * `ResearchEngineDiagnostic` 1.0.0 (ADR-0023 §8; PR 5d2 de su §14): el informe que deja en `estado/`
  * `buoh-motor-diagnostico` cuando lo arranca el propietario. Lleva las versiones, el estado de cada
  * unidad, el disco, la memoria, la última actualización y dos sondas de los tokens; sus errores son
- * el `result` de systemd de cada unidad y el código del actualizador. Solo valores de listas cerradas, números, fechas UTC y
- * commits: nunca un mensaje, una variable del entorno, una línea de comandos, una dirección ni una
- * credencial.
+ * el `result` de systemd de cada unidad y el código del actualizador. Solo valores de listas
+ * cerradas, números, fechas UTC y commits: nunca un mensaje, una variable del entorno, una línea de
+ * comandos, una dirección ni una credencial.
  */
 export const researchEngineDiagnosticStructuralSchema = z
   .strictObject({
