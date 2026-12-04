@@ -49,6 +49,7 @@ import numpy as np
 import optuna
 
 from buoh_research import compiled_loop as loop
+from buoh_research import decisions as dec
 from buoh_research import evaluator as ev
 from buoh_research import grammar as gr
 from buoh_research import host as hs
@@ -565,6 +566,38 @@ def _settlements(
                 assert decision.result_cents is not None
                 out.append((decision.instant_ms, decision.result_cents))
     return out
+
+
+def _decision_parts(
+    role: str,
+    window: WindowName,
+    definition: Mapping[str, Any],
+    execution: ev.EvaluatorExecution,
+) -> tuple[tuple[dec.DecisionPart, ...] | None, bool]:
+    """Las partes de las decisiones de una candidata en una ventana, o `None` si pasan de los
+    límites del resultado, y si las dio el bucle compilado. Deciden como en `_settlements`: el
+    bucle compilado, si cubre la candidata, y si no, la referencia."""
+    group = _group(role, window, definition)
+    rows = None
+    if group.compiled is not None:
+        indicators = [_indicator(group, item) for item in definition["indicators"]]
+        rules = compute_rules(definition, indicators, group.points.instant_ms)
+        rows = loop.run_candidate(group.compiled, definition, rules)
+    try:
+        if rows is not None:
+            return (
+                dec.compiled_parts(
+                    rows, definition, lambda: _group_events(role, window, definition)
+                ),
+                True,
+            )
+        steps = ev.evaluate_stream(
+            definition, execution, lambda: _group_events(role, window, definition)
+        )
+        decisions = (decision for step in steps for decision in step.decisions)
+        return dec.decision_parts(definition["position"]["stake"], decisions), False
+    except dec.ResultTooLargeError:
+        return None, rows is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1300,6 +1333,33 @@ class SearchProgress:
         )
 
 
+def _new_context(
+    spec: Mapping[str, Any],
+    grammar: gr.Grammar,
+    *,
+    responsible: str,
+    series: Mapping[str, _Series],
+    groups_dir: Path | None,
+    work_bytes: int,
+) -> _Context:
+    """El contexto de una búsqueda: sus ventanas, sus supuestos y sus series."""
+    windows = spec["windows"]
+    return _Context(
+        grammar=grammar,
+        search_id="sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest(),
+        responsible=responsible,
+        period_from_ms=instant_ms(spec["period"]["from_utc"]),
+        windows={
+            name: (instant_ms(windows[name]["from_utc"]), instant_ms(windows[name]["to_utc"]))
+            for name in ("train", "validation")
+        },
+        execution=ev.EvaluatorExecution(latency_ms=spec["execution"]["latency_ms"], cost_scale="1"),
+        series=series,
+        work_dir=groups_dir,
+        work_bytes=work_bytes,
+    )
+
+
 def run_search(
     spec: Mapping[str, Any],
     data: Mapping[str, SeriesData],
@@ -1364,19 +1424,12 @@ def run_search(
         groups_dir = work_dir / digest
         shutil.rmtree(groups_dir, ignore_errors=True)
         groups_dir.mkdir(parents=True)
-    windows = spec["windows"]
-    _STATE.context = _Context(
-        grammar=grammar,
-        search_id=search_id,
+    _STATE.context = _new_context(
+        spec,
+        grammar,
         responsible=responsible,
-        period_from_ms=instant_ms(spec["period"]["from_utc"]),
-        windows={
-            name: (instant_ms(windows[name]["from_utc"]), instant_ms(windows[name]["to_utc"]))
-            for name in ("train", "validation")
-        },
-        execution=ev.EvaluatorExecution(latency_ms=spec["execution"]["latency_ms"], cost_scale="1"),
         series=series,
-        work_dir=groups_dir,
+        groups_dir=groups_dir,
         work_bytes=work_bytes,
     )
     _GROUPS.clear()
@@ -1483,6 +1536,114 @@ def result_from_record(
     return SearchResult(
         search_id, tuple(results), _finalist_versions(spec, grammar, results[0], responsible), pbo
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Las decisiones de cada finalista (PR 5c de ADR-0024 §12)
+
+
+@dataclass(frozen=True, slots=True)
+class FinalistDecisions:
+    """Las decisiones de una finalista del mercado en una ventana, como `BacktestDecision`, para
+    la paridad con su repetición en `apps/backtest` (ADR-0024 §9)."""
+
+    candidate_number: int
+    strategy_version_id: str
+    window: WindowName
+    # Las partes de sus decisiones, o `None` si el resultado pasa de sus límites: entonces
+    # `apps/backtest` falla con `result_too_large`, y la paridad es `not_compared`.
+    parts: tuple[dec.DecisionPart, ...] | None
+    # Si las dio el bucle compilado, como la medición de la búsqueda; si no, la referencia.
+    compiled: bool
+
+    @property
+    def logical_sha256(self) -> str | None:
+        """El hash lógico de sus decisiones (`decisions.decisions_logical_sha256`)."""
+        return None if self.parts is None else dec.decisions_logical_sha256(self.parts)
+
+
+def finalist_decisions(
+    spec: Mapping[str, Any],
+    data: Mapping[str, SeriesData],
+    result: SearchResult,
+    *,
+    responsible: str,
+    work_dir: Path | None = None,
+    work_bytes: int = WORK_BYTES,
+) -> tuple[FinalistDecisions, ...]:
+    """Las decisiones de cada finalista del mercado de `result`, en su orden, en el entrenamiento
+    y en la validación, con los datos, la ventana y los supuestos con que la midió la búsqueda:
+    sin variantes, con `cost_scale` 1 y la latencia de `spec`, y con el mismo evaluador, el bucle
+    compilado o la referencia (`_settlements`). Vale también para el resultado de una búsqueda
+    cortada (`result_from_record`). `work_dir` y `work_bytes` son los de `run_search`; la carpeta de
+    los grupos se vacía al empezar y se borra al terminar. `data` son los datos de `run_search`,
+    con los de R_100 en una búsqueda del oro, aunque solo usa los del mercado. No corre a la vez que
+    una búsqueda."""
+    _check_spec(spec, data)
+    if _STATE.context is not None:
+        raise RuntimeError("Hay una búsqueda en curso.")
+    if not isinstance(work_bytes, int) or work_bytes < 0:
+        raise ValueError("work_bytes es un entero no negativo.")
+    grammar = gr.Grammar(spec)
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    if result.search_id != "sha256:" + digest:
+        raise ValueError("El resultado no es de esta búsqueda.")
+    if not result.series or result.series[0].role != "market":
+        raise ValueError("El resultado no tiene la serie del mercado.")
+    if result.finalists != _finalist_versions(spec, grammar, result.series[0], responsible):
+        raise ValueError("Las finalistas del resultado no son las de su serie del mercado.")
+    market = data["market"]
+    series = {
+        "market": _Series(
+            role=_market_role(spec, grammar),
+            history_profile=market.history_profile,
+            source=market.items
+            if not isinstance(market.items, tuple)
+            else ItemsSource(market.items),
+        )
+    }
+    groups_dir = None
+    if work_dir is not None:
+        groups_dir = work_dir / digest
+        shutil.rmtree(groups_dir, ignore_errors=True)
+        groups_dir.mkdir(parents=True)
+    context = _new_context(
+        spec,
+        grammar,
+        responsible=responsible,
+        series=series,
+        groups_dir=groups_dir,
+        work_bytes=work_bytes,
+    )
+    _STATE.context = context
+    _GROUPS.clear()
+    _RECENT.clear()
+    out: list[FinalistDecisions] = []
+    try:
+        for number, version in result.finalists:
+            definition = grammar.definition(
+                gr.from_genome(result.series[0].rows[number].genome),
+                series["market"].role,
+                search_id=result.search_id,
+                candidate_number=number,
+                responsible=responsible,
+            )
+            window: WindowName
+            for window in ("train", "validation"):
+                parts, compiled = _decision_parts("market", window, definition, context.execution)
+                out.append(FinalistDecisions(number, version, window, parts, compiled))
+                if groups_dir is not None:
+                    name = _store_name(("market", window, _group_key(definition)))
+                    _RECENT.pop(name, None)
+                    _RECENT[name] = None
+            _evict(context)
+    finally:
+        _STATE.context = None
+        _GROUPS.clear()
+        _RECENT.clear()
+        if groups_dir is not None:
+            shutil.rmtree(groups_dir, ignore_errors=True)
+    return tuple(out)
 
 
 # ---------------------------------------------------------------------------------------------
