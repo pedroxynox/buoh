@@ -14,8 +14,8 @@ manifiesto de `BacktestResult`, sin `object_sha256` ni `object_bytes`, que son d
 (`decisions_logical_sha256`). De un `BacktestResult` de `apps/backtest` sale con
 `result_decisions_logical_sha256`. Python no escribe el gzip: la paridad no depende del compresor.
 
-Python no escribe las posiciones ni las métricas: solo las cuenta para el límite de 1 000 000 de
-filas del resultado, que también cuenta una posición por cada `liquidar`.
+Python no escribe las posiciones ni las métricas. De las posiciones solo cuenta una por cada
+`liquidar`, para el límite de 1 000 000 de filas del resultado, que también las cuenta.
 """
 
 import datetime
@@ -166,7 +166,7 @@ def _place(place: ev.EvaluatorPlace) -> dict[str, Any]:
 def _validators() -> Mapping[str, ContractValidator]:
     """El validador de cada decisión: cada rama del `oneOf` del JSON Schema de `BacktestDecision`
     fija su `decision` con `const`, así que una fila solo puede casar con la suya, y validarla con
-    ella da lo mismo que con el `oneOf` entero, unas seis veces más rápido."""
+    ella da lo mismo que con el `oneOf` entero, y más rápido."""
     with (SCHEMA_DIRECTORY / "backtest-decision.schema.json").open("rb") as file:
         schema = json.load(file)
     branches = schema["$defs"]["BacktestDecision"]["oneOf"]
