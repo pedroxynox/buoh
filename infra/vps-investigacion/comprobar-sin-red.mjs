@@ -1,16 +1,20 @@
 // Comprueba que Node, con el aislamiento de buoh-backtest.service, arranca pero no resuelve nombres
 // ni abre conexiones (ADR-0024 §9, «Red»; PR 5d1 de ADR-0023 §14). Corre la sonda en una unidad
-// transitoria de systemd con las directivas de [Service] de esa unidad, salvo las que nombran sus
-// usuarios, sus carpetas y su orden, que solo existen en el VPS. Antes, la misma sonda sin
-// aislamiento tiene que resolver y conectar, para no dar por buena una sonda que no funciona. Lo
-// corre CI con sudo, en el trabajo infra:vps: `sudo node infra/vps-investigacion/comprobar-sin-red.mjs`.
+// de systemd con las directivas de [Service] de esa unidad, salvo las que nombran sus usuarios, sus
+// carpetas y su orden, que solo existen en el VPS. Es un archivo de unidad, en /run, y no una
+// unidad transitoria, para que systemd lea las directivas como en el VPS: `systemd-run` no admite,
+// por ejemplo, `RestrictAddressFamilies=none`. Antes, la misma sonda sin aislamiento tiene que
+// resolver y conectar, para no dar por buena una sonda que no funciona. Lo corre CI con sudo, en
+// el trabajo infra:vps: `sudo node infra/vps-investigacion/comprobar-sin-red.mjs`.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const unit = join(dirname(fileURLToPath(import.meta.url)), 'systemd', 'buoh-backtest.service');
+const source = join(dirname(fileURLToPath(import.meta.url)), 'systemd', 'buoh-backtest.service');
+const UNIT = 'buoh-backtest-sonda.service';
+const UNIT_PATH = `/run/systemd/system/${UNIT}`;
 // Las directivas que dependen del VPS: su usuario, sus carpetas y sus órdenes.
 const SKIPPED = new Set([
   'Type',
@@ -40,6 +44,7 @@ result.tcp = await new Promise((done) => {
 process.stdout.write(JSON.stringify(result));
 `;
 
+/** Las directivas de [Service] de `text` que no dependen del VPS, como líneas de la unidad. */
 function properties(text) {
   const found = [];
   let section = '';
@@ -52,8 +57,7 @@ function properties(text) {
       section = line;
       continue;
     }
-    const at = line.indexOf('=');
-    const key = line.slice(0, at);
+    const key = line.slice(0, line.indexOf('='));
     if (section === '[Service]' && !SKIPPED.has(key)) {
       found.push(line);
     }
@@ -61,37 +65,54 @@ function properties(text) {
   return found;
 }
 
-/** La sonda con `command`, que termina con el Node que la corre. */
-function probe(command) {
-  const [file, ...args] = command;
-  const output = execFileSync(file, [...args, '--input-type=module', '-e', PROBE], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  return JSON.parse(output);
+const directory = mkdtempSync('/run/buoh-sonda-');
+try {
+  chmodSync(directory, 0o755);
+  const probe = join(directory, 'sonda.mjs');
+  const output = join(directory, 'salida.json');
+  writeFileSync(probe, PROBE, { mode: 0o644 });
+
+  const open = JSON.parse(execFileSync(process.execPath, [probe], { encoding: 'utf8' }));
+  assert.deepEqual(
+    open,
+    { dns: 'resolved', tcp: 'connected' },
+    'sin aislamiento, la sonda resuelve y conecta',
+  );
+
+  writeFileSync(
+    UNIT_PATH,
+    [
+      '[Service]',
+      'Type=oneshot',
+      'User=nobody',
+      `ExecStart=${process.execPath} ${probe}`,
+      `StandardOutput=file:${output}`,
+      ...properties(readFileSync(source, 'utf8')),
+      '',
+    ].join('\n'),
+  );
+  execFileSync('systemctl', ['daemon-reload']);
+  try {
+    execFileSync('systemctl', ['start', UNIT]);
+  } catch (error) {
+    // El registro de la sonda, para saber qué directiva no dejó arrancar a Node.
+    execFileSync('journalctl', ['--no-pager', '-u', UNIT], { stdio: 'inherit' });
+    throw error;
+  }
+  const isolated = JSON.parse(readFileSync(output, 'utf8'));
+  assert.notEqual(
+    isolated.dns,
+    'resolved',
+    'con el aislamiento de buoh-backtest no resuelve nombres',
+  );
+  assert.ok(!['connected', 'timeout'].includes(isolated.tcp), 'ni abre conexiones');
+  process.stdout.write(`buoh-backtest sin red: ${JSON.stringify(isolated)}\n`);
+} finally {
+  rmSync(UNIT_PATH, { force: true });
+  rmSync(directory, { recursive: true, force: true });
+  try {
+    execFileSync('systemctl', ['daemon-reload']);
+  } catch {
+    // Sin systemd no hay nada que recargar.
+  }
 }
-
-const open = probe([process.execPath]);
-assert.deepEqual(
-  open,
-  { dns: 'resolved', tcp: 'connected' },
-  'sin aislamiento, la sonda resuelve y conecta',
-);
-
-const isolated = probe([
-  'systemd-run',
-  '--wait',
-  '--pipe',
-  '--quiet',
-  '--collect',
-  '--property=User=nobody',
-  ...properties(readFileSync(unit, 'utf8')).map((line) => `--property=${line}`),
-  process.execPath,
-]);
-assert.notEqual(
-  isolated.dns,
-  'resolved',
-  'con el aislamiento de buoh-backtest no resuelve nombres',
-);
-assert.ok(!['connected', 'timeout'].includes(isolated.tcp), 'ni abre conexiones');
-process.stdout.write(`buoh-backtest sin red: ${JSON.stringify(isolated)}\n`);
