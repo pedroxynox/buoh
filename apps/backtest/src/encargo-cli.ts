@@ -1,5 +1,6 @@
 /**
- * La orden de `buoh-backtest` en el VPS (ADR-0024 §9; precisión del PR 5a de ADR-0023 §14):
+ * La orden de `buoh-backtest` en el VPS (ADR-0024 §9; precisión del PR 5a de ADR-0023 §14 y del
+ * PR 5b de ADR-0024 §12), que corre los encargos de la vista y de la repetición:
  *
  *   node dist/encargo-cli.js correr --carpeta <carpeta de los encargos> --cache <caché del motor> --version <commit>
  *   node dist/encargo-cli.js terminar --carpeta <carpeta de los encargos>
@@ -9,7 +10,7 @@
  * no es válida, y con 1 si no pudo escribir un resultado. No escribe nada más que una línea con
  * cuántos encargos trató.
  */
-import { finishViewJobs, runViewJobs } from './encargo.js';
+import { finishJobs, runJobs } from './encargo.js';
 
 const USAGE =
   'uso: encargo-cli.js correr --carpeta <carpeta> --cache <caché> --version <commit>\n' +
@@ -44,7 +45,7 @@ async function main(args: readonly string[]): Promise<number> {
       process.stderr.write(USAGE);
       return 2;
     }
-    const count = await runViewJobs({
+    const count = await runJobs({
       cache: values.get('cache') ?? '',
       folder: values.get('carpeta') ?? '',
       version,
@@ -58,7 +59,7 @@ async function main(args: readonly string[]): Promise<number> {
       process.stderr.write(USAGE);
       return 2;
     }
-    const count = await finishViewJobs(values.get('carpeta') ?? '', process.env['SERVICE_RESULT']);
+    const count = await finishJobs(values.get('carpeta') ?? '', process.env['SERVICE_RESULT']);
     process.stdout.write(`${JSON.stringify({ sin_resultado: count })}\n`);
     return 0;
   }

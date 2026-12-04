@@ -1,0 +1,319 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+import {
+  canonicalJson,
+  deriveBacktestId,
+  deriveStrategyVersionId,
+  researchBacktestJobResultSchema,
+  sha256Hex,
+  type BacktestSpec,
+  type JsonValue,
+  type ResearchBacktestJob,
+  type ResearchBacktestJobResult,
+  type StrategyDefinition,
+} from '@buoh/contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { backtestEnvironment } from '../src/ejecutar.js';
+import { finishJobs, JOB_FOLDERS, runJobs } from '../src/encargo.js';
+import { MemoryResultStore, runBacktests, type SeriesDataset } from '../src/index.js';
+import { FolderResultStore } from '../src/repeticion.js';
+import { at } from './support/datasets.js';
+import { definitionWith, scenario, type Scenario } from './support/scenario.js';
+
+// El encargo de la repetición (ADR-0024 §9; precisión del PR 5b de su §12; contratos de dominio,
+// «El encargo de la repetición»). Lo que deja en `resultados/` es lo mismo que da `runBacktests` con
+// los mismos datasets, leídos de la caché del motor en lugar de la memoria.
+
+const VERSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+
+let root: string;
+let folder: string;
+let cache: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'buoh-repeticion-'));
+  folder = join(root, 'encargos');
+  cache = join(root, 'cache');
+  for (const name of Object.values(JOB_FOLDERS)) {
+    await mkdir(join(folder, name), { recursive: true });
+  }
+});
+
+afterEach(async () => {
+  await rm(root, { force: true, recursive: true });
+});
+
+/** Copia los objetos del escenario a la caché del motor, como los deja `ObjectCache`. */
+async function toCache(reader: Scenario['reader']): Promise<void> {
+  for (const [key, bytes] of reader.objects) {
+    const path = join(cache, 'objetos', ...key.split('/'));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes);
+  }
+}
+
+function jobDataset(dataset: SeriesDataset): ResearchBacktestJob['datasets'][number] {
+  return {
+    dataset_id: dataset.dataset_id,
+    first_segment: dataset.first_segment,
+    last_segment: dataset.last_segment,
+    log_number: dataset.log_number,
+    manifest_document_sha256: dataset.manifest.manifest_document_sha256,
+    manifest_key: dataset.manifest.manifest_key,
+    manifest_object_bytes_sha256: dataset.manifest.manifest_object_bytes_sha256,
+    sequence: dataset.sequence,
+  };
+}
+
+type JobSpec = ResearchBacktestJob['backtests'][number]['spec'];
+
+function jobSpec(definition: StrategyDefinition, overrides: Partial<JobSpec> = {}): JobSpec {
+  return {
+    execution: { cost_scale: '1', latency_ms: 1000 },
+    indicators_from_utc: at(0),
+    schema_version: '1.0.0',
+    strategy_version_id: deriveStrategyVersionId(definition),
+    versions: {
+      backtest: 'backtest-1.0.0',
+      data_view: 'data-view-1.0.0',
+      strategy_evaluator: 'strategy-evaluator-1.0.0',
+      strategy_host: 'strategy-host-1.0.0',
+    },
+    window_from_utc: at(60),
+    window_to_utc: at(300),
+    ...overrides,
+  };
+}
+
+/** Un entrenamiento, una validación y su variante de costos, de la misma finalista. */
+function jobOf(world: Scenario, specs?: JobSpec[]): ResearchBacktestJob {
+  const definition = definitionWith();
+  return {
+    backtests: (
+      specs ?? [
+        jobSpec(definition),
+        jobSpec(definition, { window_from_utc: at(300), window_to_utc: at(560) }),
+        jobSpec(definition, {
+          execution: { cost_scale: '1.5', latency_ms: 1000 },
+          window_from_utc: at(300),
+          window_to_utc: at(560),
+        }),
+      ]
+    ).map((spec) => ({ definition, spec })),
+    datasets: world.datasets.map(jobDataset),
+    schema_version: '1.0.0',
+    version: VERSION,
+  };
+}
+
+async function leave(job: unknown): Promise<string> {
+  const bytes = canonicalJson(job as JsonValue);
+  const sha256 = sha256Hex(bytes);
+  await writeFile(join(folder, JOB_FOLDERS.jobs, `${sha256}.json`), bytes);
+  return sha256;
+}
+
+async function resultOf(sha256: string): Promise<ResearchBacktestJobResult> {
+  const text = await readFile(join(folder, JOB_FOLDERS.results, `${sha256}.json`), 'utf8');
+  const value = JSON.parse(text) as JsonValue;
+  expect(canonicalJson(value)).toBe(text);
+  return researchBacktestJobResultSchema.parse(value);
+}
+
+const run = () => runJobs({ cache, folder, version: VERSION });
+
+/** El oráculo: `runBacktests` con los objetos en memoria y el mismo entorno. */
+async function expected(world: Scenario, job: ResearchBacktestJob) {
+  const store = new MemoryResultStore();
+  const series: BacktestSpec['series'] = world.series;
+  const outputs = await runBacktests({
+    backtests: job.backtests.map(({ definition, spec }) => ({
+      definition,
+      spec: { ...spec, series },
+    })),
+    datasets: world.datasets,
+    environment: backtestEnvironment('vps'),
+    reader: world.reader,
+    store,
+  });
+  return { outputs, store };
+}
+
+// Publican y leen datasets enteros, como las pruebas del backtest.
+describe('un encargo de la repetición', { timeout: 60_000 }, () => {
+  it('deja el resultado de cada backtest y sus partes, como runBacktests en memoria', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = jobOf(world);
+    const oracle = await expected(world, job);
+    const sha256 = await leave(job);
+    expect(await run()).toBe(1);
+
+    const result = await resultOf(sha256);
+    expect(result.status).toBe('completed');
+    expect(result.backtests.map((item) => item.backtest_id)).toEqual(
+      job.backtests.map(({ spec }) => deriveBacktestId({ ...spec, series: world.series })),
+    );
+    const parts = new Set<string>();
+    result.backtests.forEach((item, index) => {
+      const output = oracle.outputs[index];
+      expect(output?.result.status).toBe('completed');
+      expect(item.result_sha256).toBe(sha256Hex(output?.manifest_bytes ?? new Uint8Array()));
+      expect(item.result_bytes).toBe(output?.manifest_bytes.byteLength);
+      for (const part of output?.result.parts ?? []) {
+        parts.add(part.object_sha256);
+      }
+    });
+    expect(parts.size).toBeGreaterThan(0);
+    for (const [index, item] of result.backtests.entries()) {
+      const bytes = await readFile(
+        join(folder, JOB_FOLDERS.results, `${item.result_sha256}.resultado.json`),
+      );
+      expect(Buffer.from(bytes)).toEqual(Buffer.from(oracle.outputs[index]?.manifest_bytes ?? []));
+    }
+    for (const name of parts) {
+      const bytes = await readFile(join(folder, JOB_FOLDERS.results, `${name}.ndjson.gz`));
+      expect(Buffer.from(bytes)).toEqual(Buffer.from(oracle.store.objects.get(name) ?? []));
+    }
+    // Nada más: ni partes a medias, ni el encargo en curso.
+    expect((await readdir(join(folder, JOB_FOLDERS.results))).sort()).toEqual(
+      [
+        `${sha256}.json`,
+        ...result.backtests.map((item) => `${item.result_sha256}.resultado.json`),
+        ...[...parts].map((name) => `${name}.ndjson.gz`),
+      ].sort(),
+    );
+    expect(await readdir(join(folder, JOB_FOLDERS.running))).toEqual([]);
+  });
+
+  it('el fallo de un backtest o de los datos queda en su BacktestResult, no en el encargo', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const definition = definitionWith();
+    const job = jobOf(world, [
+      jobSpec(definition),
+      jobSpec(definition, { window_to_utc: at(900) }),
+    ]);
+    const sha256 = await leave(job);
+    await run();
+    const result = await resultOf(sha256);
+    expect(result.status).toBe('completed');
+    const codes = [];
+    for (const item of result.backtests) {
+      const text = await readFile(
+        join(folder, JOB_FOLDERS.results, `${item.result_sha256}.resultado.json`),
+        'utf8',
+      );
+      codes.push((JSON.parse(text) as { error_code: string | null }).error_code);
+    }
+    expect(codes).toEqual([null, 'window_outside_series']);
+
+    // Sin un objeto de la serie en la caché, el backtest falla con su código, y el encargo termina.
+    const key = world.datasets[1]?.manifest.manifest_key ?? '';
+    await rm(join(cache, 'objetos', ...key.split('/')));
+    const other = await leave({ ...job, backtests: job.backtests.slice(0, 1) });
+    await run();
+    const missing = await resultOf(other);
+    expect(missing.status).toBe('completed');
+    const [item] = missing.backtests;
+    const text = await readFile(
+      join(folder, JOB_FOLDERS.results, `${item?.result_sha256 ?? ''}.resultado.json`),
+      'utf8',
+    );
+    expect(JSON.parse(text)).toMatchObject({ error_code: 'part_integrity_failed', parts: [] });
+  });
+});
+
+describe('un encargo de la repetición que falla entero', { timeout: 60_000 }, () => {
+  it('deja su código con el contrato de la repetición, sin backtests', async () => {
+    const world = scenario();
+    const job = jobOf(world);
+    const other = await leave({ ...job, version: 'b'.repeat(40) });
+    const mismatch = await leave({
+      ...job,
+      backtests: [
+        { ...job.backtests[0], definition: definitionWith({ quality_profile_id: 'otro-perfil' }) },
+      ],
+    });
+    const malformed = await leave({ backtests: 'x', version: VERSION });
+    expect(await run()).toBe(3);
+    expect(await resultOf(other)).toEqual({
+      backtests: [],
+      error_code: 'version_unsupported',
+      job_sha256: other,
+      schema_version: '1.0.0',
+      status: 'failed',
+    });
+    expect((await resultOf(mismatch)).error_code).toBe('job_invalid');
+    expect((await resultOf(malformed)).error_code).toBe('job_invalid');
+  });
+
+  it('uno que quedó en curso recibe el código de systemd, o interrupted al arrancar', async () => {
+    const world = scenario();
+    const bytes = canonicalJson(jobOf(world));
+    const sha256 = sha256Hex(bytes);
+    await writeFile(join(folder, JOB_FOLDERS.running, `${sha256}.json`), bytes);
+    expect(await finishJobs(folder, 'oom-kill')).toBe(1);
+    expect((await resultOf(sha256)).error_code).toBe('out_of_memory');
+
+    await rm(join(folder, JOB_FOLDERS.results, `${sha256}.json`));
+    await writeFile(join(folder, JOB_FOLDERS.running, `${sha256}.json`), bytes);
+    expect(await run()).toBe(1);
+    expect((await resultOf(sha256)).error_code).toBe('interrupted');
+  });
+});
+
+describe('las partes en la carpeta de los resultados', () => {
+  it('se escriben en su orden, pasan a su nombre al cerrarlas y no dejan nada al abandonarlas', async () => {
+    const results = join(folder, JOB_FOLDERS.results);
+    const store = new FolderResultStore(results);
+    const kept = store.openPart();
+    const dropped = store.openPart();
+    const chunks = Array.from({ length: 50 }, (_, index) =>
+      Buffer.from(`miembro ${String(index)};`),
+    );
+    // Sin esperar a cada una, como `PartSequence`: no pueden adelantarse.
+    const writes = chunks.map((chunk) => Promise.resolve(kept.write(chunk)));
+    void dropped.write(Buffer.from('nada'));
+    await Promise.all(writes);
+    await kept.close('a'.repeat(64));
+    await dropped.abort();
+    await store.discard();
+    expect(await readdir(results)).toEqual([`${'a'.repeat(64)}.ndjson.gz`]);
+    expect(await readFile(join(results, `${'a'.repeat(64)}.ndjson.gz`))).toEqual(
+      Buffer.concat(chunks),
+    );
+  });
+
+  it('al cortarse un encargo, las abiertas se borran', async () => {
+    const results = join(folder, JOB_FOLDERS.results);
+    const store = new FolderResultStore(results);
+    await store.openPart().write(Buffer.from('a medias'));
+    await store.discard();
+    expect(await readdir(results)).toEqual([]);
+  });
+});
+
+describe('la orden de buoh-backtest', () => {
+  it('corre un encargo de la repetición desde la caché', { timeout: 60_000 }, async () => {
+    const cli = resolve(import.meta.dirname, '..', 'dist/encargo-cli.js');
+    expect(existsSync(cli), 'ejecuta antes pnpm run build').toBe(true);
+    const world = scenario();
+    await toCache(world.reader);
+    const sha256 = await leave(jobOf(world));
+    const ran = spawnSync(
+      process.execPath,
+      [cli, 'correr', '--carpeta', folder, '--cache', cache, '--version', VERSION],
+      { encoding: 'utf8', env: {}, timeout: 60_000 },
+    );
+    expect([ran.status, ran.stdout]).toEqual([0, '{"encargos":1}\n']);
+    const result = await resultOf(sha256);
+    expect(result.status).toBe('completed');
+    expect(result.backtests).toHaveLength(3);
+  });
+});

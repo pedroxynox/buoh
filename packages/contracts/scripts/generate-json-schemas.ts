@@ -44,6 +44,10 @@ import {
   researchWeeklyReportStructuralSchema,
 } from '../src/research.js';
 import {
+  researchBacktestJobResultStructuralSchema,
+  researchBacktestJobStructuralSchema,
+} from '../src/research-backtest-job.js';
+import {
   researchViewJobResultStructuralSchema,
   researchViewJobStructuralSchema,
 } from '../src/research-view.js';
@@ -77,6 +81,8 @@ const schemas = [
   ['market-tick.schema.json', marketTickStructuralSchema],
   ['operational-condition-event.schema.json', operationalConditionEventStructuralSchema],
   ['published-manifest-record.schema.json', publishedManifestRecordStructuralSchema],
+  ['research-backtest-job-result.schema.json', researchBacktestJobResultStructuralSchema],
+  ['research-backtest-job.schema.json', researchBacktestJobStructuralSchema],
   ['research-backtest-registration.schema.json', researchBacktestRegistrationSchema],
   ['research-backtest.schema.json', researchBacktestSchema],
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],

@@ -18,10 +18,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CACHE_STATES,
   CacheReader,
-  finishViewJobs,
-  runViewJobs,
+  finishJobs,
+  runJobs,
   serviceResultCode,
-  VIEW_JOB_FOLDERS,
+  JOB_FOLDERS,
 } from '../src/encargo.js';
 import {
   logStartInstant,
@@ -49,7 +49,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'buoh-encargo-'));
   folder = join(root, 'encargos-vista');
   cache = join(root, 'cache');
-  for (const name of Object.values(VIEW_JOB_FOLDERS)) {
+  for (const name of Object.values(JOB_FOLDERS)) {
     await mkdir(join(folder, name), { recursive: true });
   }
   await mkdir(join(cache, CACHE_STATES), { recursive: true });
@@ -124,18 +124,18 @@ function jobDataset(dataset: SeriesDataset): ResearchViewJob['datasets'][number]
 async function leave(job: ResearchViewJob | Record<string, unknown>): Promise<string> {
   const bytes = canonicalJson(job as unknown as JsonValue);
   const sha256 = sha256Hex(bytes);
-  await writeFile(join(folder, VIEW_JOB_FOLDERS.jobs, `${sha256}.json`), bytes);
+  await writeFile(join(folder, JOB_FOLDERS.jobs, `${sha256}.json`), bytes);
   return sha256;
 }
 
 async function resultOf(sha256: string): Promise<ResearchViewJobResult> {
-  const text = await readFile(join(folder, VIEW_JOB_FOLDERS.results, `${sha256}.json`), 'utf8');
+  const text = await readFile(join(folder, JOB_FOLDERS.results, `${sha256}.json`), 'utf8');
   const value = JSON.parse(text) as JsonValue;
   expect(canonicalJson(value)).toBe(text);
   return researchViewJobResultSchema.parse(value);
 }
 
-const run = () => runViewJobs({ cache, folder, version: VERSION });
+const run = () => runJobs({ cache, folder, version: VERSION });
 
 function job(changes: Partial<ResearchViewJob>): ResearchViewJob {
   return {
@@ -191,7 +191,7 @@ async function expected(published: Published) {
 }
 
 async function resultFile(name: string): Promise<Buffer> {
-  return readFile(join(folder, VIEW_JOB_FOLDERS.results, name));
+  return readFile(join(folder, JOB_FOLDERS.results, name));
 }
 
 describe('un encargo de la vista', () => {
@@ -223,8 +223,8 @@ describe('un encargo de la vista', () => {
     expect(result.end_parts).toEqual(oracle.end.map(refOf));
     expect(oracle.end.length).toBeGreaterThan(0);
     // El encargo sale de `encargos/` y de `en-curso/`.
-    expect(await readdir(join(folder, VIEW_JOB_FOLDERS.jobs))).toEqual([]);
-    expect(await readdir(join(folder, VIEW_JOB_FOLDERS.running))).toEqual([]);
+    expect(await readdir(join(folder, JOB_FOLDERS.jobs))).toEqual([]);
+    expect(await readdir(join(folder, JOB_FOLDERS.running))).toEqual([]);
   });
 
   it('sigue un log desde el estado que guardó la caché', async () => {
@@ -274,10 +274,10 @@ describe('un encargo de la vista', () => {
       await leave(job({ datasets: [jobDataset(published.log[0])] })),
       await leave(job({ datasets: [jobDataset(published.next)] })),
     ].sort();
-    await writeFile(join(folder, VIEW_JOB_FOLDERS.jobs, 'otro.json.parcial'), 'x');
-    await mkdir(join(folder, VIEW_JOB_FOLDERS.jobs, 'carpeta'));
+    await writeFile(join(folder, JOB_FOLDERS.jobs, 'otro.json.parcial'), 'x');
+    await mkdir(join(folder, JOB_FOLDERS.jobs, 'carpeta'));
     expect(await run()).toBe(2);
-    expect(await readdir(join(folder, VIEW_JOB_FOLDERS.jobs))).toEqual([]);
+    expect(await readdir(join(folder, JOB_FOLDERS.jobs))).toEqual([]);
     for (const name of names) {
       expect((await resultOf(name)).status).toBe('completed');
     }
@@ -334,10 +334,10 @@ describe('un encargo que falla', () => {
       JSON.stringify(job({ datasets: [jobDataset(published.log[0])] }), null, 1),
     );
     const name = sha256Hex(bytes);
-    await writeFile(join(folder, VIEW_JOB_FOLDERS.jobs, `${name}.json`), bytes);
+    await writeFile(join(folder, JOB_FOLDERS.jobs, `${name}.json`), bytes);
     const other = '0'.repeat(64);
     await writeFile(
-      join(folder, VIEW_JOB_FOLDERS.jobs, `${other}.json`),
+      join(folder, JOB_FOLDERS.jobs, `${other}.json`),
       canonicalJson(job({ datasets: [jobDataset(published.log[0])] })),
     );
     await run();
@@ -418,15 +418,15 @@ describe('un encargo que falla', () => {
 
 describe('al terminar la unidad', () => {
   it('deja un resultado fallido a cada encargo en curso que no tiene el suyo', async () => {
-    const running = join(folder, VIEW_JOB_FOLDERS.running);
+    const running = join(folder, JOB_FOLDERS.running);
     const [left, done] = ['1', '2'].map((digit) => digit.repeat(64));
     await writeFile(join(running, `${String(left)}.json`), '{}');
     await writeFile(join(running, `${String(done)}.json`), '{}');
     await writeFile(join(running, 'basura'), '');
     const previous = canonicalJson(fixedFailure(String(done)));
-    await writeFile(join(folder, VIEW_JOB_FOLDERS.results, `${String(done)}.json`), previous);
+    await writeFile(join(folder, JOB_FOLDERS.results, `${String(done)}.json`), previous);
 
-    expect(await finishViewJobs(folder, 'oom-kill')).toBe(1);
+    expect(await finishJobs(folder, 'oom-kill')).toBe(1);
     expect((await resultOf(String(left))).error_code).toBe('out_of_memory');
     // El que ya tenía su resultado lo conserva.
     expect(await resultFile(`${String(done)}.json`)).toEqual(Buffer.from(previous));
@@ -436,12 +436,12 @@ describe('al terminar la unidad', () => {
   it('al arrancar, lo que quedó en curso de una unidad cortada sin ExecStopPost es una interrupción', async () => {
     const published = await publish();
     const left = '4'.repeat(64);
-    await writeFile(join(folder, VIEW_JOB_FOLDERS.running, `${left}.json`), '{}');
+    await writeFile(join(folder, JOB_FOLDERS.running, `${left}.json`), '{}');
     const sha256 = await leave(job({ datasets: [jobDataset(published.log[0])] }));
     await run();
     expect((await resultOf(left)).error_code).toBe('interrupted');
     expect((await resultOf(sha256)).status).toBe('completed');
-    expect(await readdir(join(folder, VIEW_JOB_FOLDERS.running))).toEqual([]);
+    expect(await readdir(join(folder, JOB_FOLDERS.running))).toEqual([]);
   });
 
   it('el código sigue a lo que dice systemd', () => {
@@ -508,7 +508,7 @@ describe('la orden de buoh-backtest', () => {
       expect((await resultOf(sha256)).status).toBe('completed');
 
       const left = '3'.repeat(64);
-      await writeFile(join(folder, VIEW_JOB_FOLDERS.running, `${left}.json`), '{}');
+      await writeFile(join(folder, JOB_FOLDERS.running, `${left}.json`), '{}');
       const ended = cli(['terminar', '--carpeta', folder], { SERVICE_RESULT: 'timeout' });
       expect([ended.status, ended.stdout]).toEqual([0, '{"sin_resultado":1}\n']);
       expect((await resultOf(left)).error_code).toBe('timeout');
