@@ -24,9 +24,9 @@ pueden congelar van a `permanente/` (ADR-0023 §6).
 
 El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
 real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
-`buoh_research.cycle` (PR 4d3b), que sigue la búsqueda con un `SearchObserver`. La lectura de las
-series de cada búsqueda desde la caché, que necesita la vista que escribe `apps/backtest`, es del
-PR 5b: aquí llega como `load_series`.
+`buoh_research.cycle` (PR 4d3b), que sigue la búsqueda con un `SearchObserver`. Las series de cada
+búsqueda llegan como `load_series`: el ciclo las arma desde la caché con
+`buoh_research.series.SeriesLoader` (PR 5b).
 """
 
 import datetime
