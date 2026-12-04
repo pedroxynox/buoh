@@ -18,6 +18,8 @@ Environment=HOME=/var/lib/buoh-actualizador/hogar
 TimeoutStartSec=3h
 Nice=10
 MemoryMax=1G
+# Si uv o pnpm pasan de MemoryMax, solo muere él, y el actualizador guarda build_failed.
+OOMPolicy=continue
 ReadWritePaths=/var/lib/buoh-actualizador
 UMask=0022
 NoNewPrivileges=yes

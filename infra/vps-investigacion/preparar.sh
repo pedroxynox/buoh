@@ -81,10 +81,13 @@ comprobar() {
   [ "$(id -u)" -eq 0 ] || fallo "ejecútalo con sudo."
   # shellcheck source=/dev/null
   . /etc/os-release
-  [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 26.04 ] || fallo "es para Ubuntu 26.04 LTS."
+  if [ "${ID:-}" != ubuntu ] || [ "${VERSION_ID:-}" != 26.04 ]; then
+    fallo "es para Ubuntu 26.04 LTS."
+  fi
   [ "$(uname -m)" = x86_64 ] || fallo "los hashes de uv y pnpm son los de x86_64."
-  [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] ||
+  if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
     fallo "ejecútalo con sudo desde tu usuario, no como root."
+  fi
   local casa
   casa=$(getent passwd "$SUDO_USER" | cut -d: -f6)
   # Sin una llave, cerrar SSH a solo llaves dejaría fuera al propietario.

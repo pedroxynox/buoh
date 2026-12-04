@@ -104,7 +104,8 @@ const EXPECTED = {
     MemoryMax: '1G',
     UMask: '0022',
     PrivateNetwork: 'yes',
-    RestrictAddressFamilies: 'AF_UNIX',
+    // Las guardas de pytest esperan su propio error al abrir un socket (tests/test_guards.py).
+    RestrictAddressFamilies: 'AF_INET AF_INET6 AF_UNIX',
   },
   'buoh-motor-compilar@.service': {
     User: 'buoh-compilador',
@@ -180,6 +181,11 @@ test('el actualizador revisa con red cada 15 minutos y prueba sin red, sin quita
     one(parseUnit('buoh-motor-actualizar.timer').get('Timer'), 'OnUnitInactiveSec'),
     '15min',
   );
+  // Si uv, pnpm o pytest pasan de MemoryMax, solo muere ese proceso y el actualizador guarda su
+  // fallo; con la política de systemd, pararía la unidad sin guardarlo.
+  for (const name of ['buoh-motor-actualizar.service', 'buoh-motor-probar.service']) {
+    assert.equal(one(parseUnit(name).get('Service'), 'OOMPolicy'), 'continue', name);
+  }
   const start = read('research/python/buoh_research/start.py');
   const inUse = /^IN_USE_FILE: Final = "([a-z.-]+)"$/mu.exec(start)?.[1];
   assert.equal(
@@ -236,6 +242,9 @@ test('el script instala uv y pnpm en sus versiones fijadas y escribe la configur
   const manifest = JSON.parse(read('package.json'));
   assert.equal(`pnpm@${constant('PNPM_VERSION')}`, manifest.packageManager);
   assert.match(constant('PNPM_SHA256'), /^[0-9a-f]{64}$/u);
+  // El origen de la API, el de buoh-api en su Blueprint.
+  const origin = /- key: BUOH_API_ORIGIN\n\s+value: (\S+)\n/u.exec(read('render-datos.yaml'))?.[1];
+  assert.equal(constant('API_ORIGIN'), origin);
   // Las claves de la configuración, las de config.py y ninguna más.
   const config = read('research/python/buoh_research/config.py');
   const block = /^CONFIG_KEYS: Final = frozenset\(\n {4}\{\n([^}]+)\}/mu.exec(config)?.[1] ?? '';
