@@ -9,6 +9,7 @@ anteriores."""
 import fcntl
 import io
 import json
+import os
 import shutil
 import stat
 import tarfile
@@ -682,6 +683,19 @@ def test_un_arbol_con_una_ruta_fuera_de_su_carpeta_no_se_arma(harness: Harness) 
     assert harness.last()["code"] == "build_failed"  # type: ignore[index]
     assert not (harness.root / up.VERSIONS / "fuera.txt").exists()
     assert not (harness.root / "fuera.txt").exists()
+
+
+def test_las_carpetas_dist_llevan_el_grupo_de_versiones(harness: Harness) -> None:
+    # En el VPS, `versiones/` es del grupo del usuario que compila, que no es el del actualizador.
+    others = [group for group in os.getgroups() if group != os.getegid()]
+    if not others:
+        pytest.skip("sin otro grupo para el proceso")
+    os.chown(harness.root / up.VERSIONS, -1, others[0])
+    merged = harness.github.merge(1)
+    harness.cycle()
+    assert harness.current() == merged
+    dist = harness.updater.version_dir(merged) / "apps" / "backtest" / "dist"
+    assert dist.stat().st_gid == others[0]
 
 
 def test_un_arbol_que_ya_trae_dist_no_se_arma(harness: Harness) -> None:
