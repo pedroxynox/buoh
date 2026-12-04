@@ -10,8 +10,9 @@ estado anterior, por su código. Un proceso que el kernel mató por memoria (`oo
 
 Nunca lleva un mensaje, una variable del entorno, una línea de comandos, una dirección ni una
 credencial: solo códigos de listas cerradas, números, fechas UTC y hashes (ADR-0023 §5). La última
-actualización (`last_update`) la escribe el actualizador del VPS, que llega con el PR 5c: hasta
-entonces va `null`.
+comprobación del actualizador (`last_update`) la deja el actualizador del VPS en su carpeta
+(`buoh_research.updater.last_update`), con otro usuario: el estado la toma tal cual solo si cumple
+sus reglas, y si no, o fuera del VPS, va `null`.
 
 El motor no usa hilos, porque crea sus procesos con `fork` (`buoh_research.search`): el estado se
 escribe cuando el ciclo tiene el control, después de cada lote, antes de cada espera y entre las
@@ -23,7 +24,7 @@ import hashlib
 import itertools
 import shutil
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -38,6 +39,15 @@ PREFIX: Final = "estado/"
 HOUR_MS: Final = 3_600_000
 DOCUMENT_MAX_BYTES: Final = 1024 * 1024
 MAX_EXCLUDED: Final = 1000
+#: Los códigos del actualizador de cada resultado: ninguno, o uno de su clase (ADR-0023 §9).
+UPDATE_CODES: Final[Mapping[str, frozenset[str] | None]] = {
+    "installed": None,
+    "unchanged": None,
+    "rejected": frozenset(
+        {"checks_not_passed", "not_first_parent_descendant", "not_merged_by_owner"}
+    ),
+    "failed": frozenset({"build_failed", "github_unavailable", "tests_failed"}),
+}
 
 
 class Probe(Protocol):
@@ -131,14 +141,29 @@ class _Search:
     evaluated: int
 
 
+def _update_errors(update: Mapping[str, Any]) -> list[str]:
+    """Las reglas de `last_update`: solo una versión instalada lleva su commit, y un rechazo o un
+    fallo, su código de su clase."""
+    errors: list[str] = []
+    codes = UPDATE_CODES.get(update["result"], frozenset())
+    if (update["result"] == "installed") != (update["commit"] is not None):
+        errors.append("last_update.commit")
+    if (update["code"] is None) != (codes is None) or (
+        codes is not None and update["code"] not in codes
+    ):
+        errors.append("last_update.code")
+    return errors
+
+
 def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
     """Las reglas entre campos de `researchEngineStatusSchema` que el motor puede romper, sobre un
     estado que ya cumple su JSON Schema: las rutas de lo que no cumple."""
     errors: list[str] = []
     if status["disk"]["used_bytes"] > status["disk"]["total_bytes"]:
         errors.append("disk")
-    if status["last_update"] is not None:
-        errors.append("last_update")
+    update = status["last_update"]
+    if update is not None:
+        errors.extend(_update_errors(update))
     excluded = [item["dataset_id"] for item in status["excluded_datasets"]]
     if any(earlier >= later for earlier, later in itertools.pairwise(excluded)):
         errors.append("excluded_datasets")
@@ -149,6 +174,7 @@ def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
     times = [
         ("search", None if status["search"] is None else status["search"]["started_at_utc"]),
         ("last_checkpoint_utc", status["last_checkpoint_utc"]),
+        ("last_update", None if update is None else update["checked_at_utc"]),
         *(("errors", item["last_at_utc"]) for item in status["errors"]),
     ]
     for name, value in times:
@@ -160,10 +186,18 @@ def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
 class StatusReporter:
     """Lo que el motor sabe para su estado, y su escritura en `estado/`."""
 
-    def __init__(self, bucket: StatusBucket, probe: Probe, engine_version: str) -> None:
+    def __init__(
+        self,
+        bucket: StatusBucket,
+        probe: Probe,
+        engine_version: str,
+        *,
+        last_update: Callable[[], Mapping[str, Any] | None] | None = None,
+    ) -> None:
         self._bucket: Final = bucket
         self._probe: Final = probe
         self._engine_version: Final = engine_version
+        self._last_update: Final = last_update
         self._errors: dict[str, tuple[int, int]] = {}
         self._excluded: dict[str, str] = {}
         self._search: _Search | None = None
@@ -248,8 +282,27 @@ class StatusReporter:
         base = self._samples[0][1] if self._samples else 0
         return max(0, self._measured_total + self._current - base)
 
+    def _update(self) -> dict[str, Any] | None:
+        """La última comprobación del actualizador, si cumple las reglas del estado."""
+        update = None if self._last_update is None else self._last_update()
+        if update is None:
+            return None
+        document = dict(update)
+        try:
+            instant_ms(document["checked_at_utc"])
+            if _update_errors(document):
+                return None
+        except KeyError, TypeError, ValueError:
+            return None
+        return document
+
     def document(self, now_ms: int) -> dict[str, Any]:
-        written = max(now_ms, self._latest_ms)
+        update = self._update()
+        written = max(
+            now_ms,
+            self._latest_ms,
+            0 if update is None else instant_ms(update["checked_at_utc"]),
+        )
         anon, maximum, oom_kills = self._probe.memory()
         if self._oom_kills is not None and oom_kills > self._oom_kills:
             count, _last = self._errors.get("out_of_memory", (0, 0))
@@ -274,7 +327,7 @@ class StatusReporter:
             "last_checkpoint_utc": None
             if self._checkpoint_ms is None
             else utc_text(min(self._checkpoint_ms, written)),
-            "last_update": None,
+            "last_update": update,
             "memory": {"anon_bytes": anon, "max_bytes": maximum},
             "schema_version": "1.0.0",
             "search": None

@@ -1,9 +1,10 @@
 """El registro del ciclo del motor (ADR-0023 §1, §8 y §10; PR 4d3b de su §14).
 
 El registro guarda lo que el ciclo necesita recordar entre búsquedas: cada búsqueda que corrió, con
-su versión, su mercado, sus horas, su resultado, el SHA-256 de su resumen, sus candidatas evaluadas,
-sus finalistas y sus controles; los patrones del último estudio de cada mercado en cada semana; y
-hasta qué semana están escritos los informes. Con él, la agenda no vuelve a correr una búsqueda ya
+su versión y el commit de la versión instalada que la corrió (ADR-0023 §9), su mercado, sus horas,
+su resultado, el SHA-256 de su resumen, sus candidatas evaluadas, sus finalistas y sus controles;
+los patrones del último estudio de cada mercado en cada semana; y hasta qué semana están escritos
+los informes. Con él, la agenda no vuelve a correr una búsqueda ya
 resumida, el informe semanal cuenta las búsquedas de su semana y los últimos 20 controles de la
 versión del motor (ADR-0025 §4), y un VPS reconstruido sigue donde estaba.
 
@@ -44,7 +45,8 @@ type EntryStatus = Literal["running", "completed", "interrupted", "elsewhere"]
 type ControlResult = Literal["approved", "not_approved", "not_computed"]
 
 FORMAT: Final = "buoh-research-journal"
-FORMAT_VERSION: Final = 1
+#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14).
+FORMAT_VERSION: Final = 2
 PREFIX: Final = "estado/"
 DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
 #: Los objetos más nuevos de `estado/` en los que busca el registro un VPS reconstruido.
@@ -62,6 +64,7 @@ _STATUSES: Final[tuple[EntryStatus, ...]] = ("running", "completed", "interrupte
 _RESULTS: Final[tuple[ControlResult, ...]] = ("approved", "not_approved", "not_computed")
 _SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
 _SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+_COMMIT: Final = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
 _SEMVER: Final = re.compile(
     r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\Z", re.ASCII
 )
@@ -95,6 +98,9 @@ class SearchEntry:
     candidates_evaluated: int = 0
     finalists: int = 0
     controls: tuple[tuple[str, ControlResult], ...] = ()
+    #: El commit de la versión instalada que la corre, que es el de sus encargos de la vista;
+    #: `None` fuera de una versión instalada, como en las pruebas.
+    engine_commit: str | None = None
 
     @property
     def done(self) -> bool:
@@ -157,6 +163,7 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
         "candidates_evaluated": entry.candidates_evaluated,
         "controls": [[role, result] for role, result in entry.controls],
         "data": entry.data,
+        "engine_commit": entry.engine_commit,
         "engine_version": entry.engine_version,
         "finalists": entry.finalists,
         "finished_ms": entry.finished_ms,
@@ -226,6 +233,7 @@ def _parse_search(value: Any) -> SearchEntry:
             "candidates_evaluated",
             "controls",
             "data",
+            "engine_commit",
             "engine_version",
             "finalists",
             "finished_ms",
@@ -250,6 +258,7 @@ def _parse_search(value: Any) -> SearchEntry:
     status = _choice(item["status"], _STATUSES)
     finished = item["finished_ms"]
     summary = item["summary_sha256"]
+    commit = item["engine_commit"]
     entry = SearchEntry(
         search_id=_text(item["search_id"], _SEARCH_ID),
         engine_version=_text(item["engine_version"], _SEMVER),
@@ -263,6 +272,7 @@ def _parse_search(value: Any) -> SearchEntry:
         candidates_evaluated=_int(item["candidates_evaluated"]),
         finalists=_int(item["finalists"], 0, 1000),
         controls=tuple(parsed_controls),
+        engine_commit=None if commit is None else _text(commit, _COMMIT),
     )
     if (status == "running") != (entry.finished_ms is None) or (
         status in {"completed", "interrupted"}
