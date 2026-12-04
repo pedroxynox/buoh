@@ -138,6 +138,15 @@ def _object_key(entry: Mapping[str, Any]) -> str:
     return key
 
 
+def is_object_key(entry: Mapping[str, Any]) -> bool:
+    """Si la URI del objeto es la de su SHA-256."""
+    try:
+        _object_key(entry)
+    except BatchDatasetError:
+        return False
+    return True
+
+
 def _physical(objects: ObjectCache, entry: Mapping[str, Any]) -> bytes:
     """Los bytes del objeto de la caché, con su tamaño y su SHA-256."""
     size = entry["size_bytes"]
@@ -205,9 +214,9 @@ def _record(line: bytes, validator: ContractValidator) -> dict[str, Any]:
 
 def role_parts(
     objects: ObjectCache, manifest: Mapping[str, Any], role: BatchRole
-) -> Iterator[tuple[str, tuple[dict[str, Any], ...]]]:
+) -> Iterator[tuple[str, str, tuple[dict[str, Any], ...]]]:
     """Las partes de un rol del dataset, en el orden de sus artefactos, cada una verificada entera
-    antes de salir: el SHA-256 de su objeto y sus registros."""
+    antes de salir: los SHA-256 de su objeto y de su contenido lógico, y sus registros."""
     if not is_batch(manifest):
         raise ValueError("El motor lee de la captura solo su vista.")
     entries = {entry["artifact_id"]: entry for entry in manifest["storage_objects"]}
@@ -227,7 +236,8 @@ def role_parts(
             or digest != entry["logical_content_sha256"]
         ):
             raise BatchDatasetError("record_invalid")
-        yield entry["object_bytes_sha256"], tuple(_record(line, validator) for line in lines)
+        records = tuple(_record(line, validator) for line in lines)
+        yield entry["object_bytes_sha256"], digest, records
 
 
 def role_records(
@@ -236,7 +246,7 @@ def role_records(
     """Los registros de un rol, de parte en parte, si tiene alguno."""
     if not has_records(manifest, role):
         return
-    for _sha, records in role_parts(objects, manifest, role):
+    for _object, _logical_sha, records in role_parts(objects, manifest, role):
         yield from records
 
 

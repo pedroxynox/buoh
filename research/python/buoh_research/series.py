@@ -237,6 +237,8 @@ class SeriesLoader:
                 spec, role, symbol, layouts[role], batches=batches, lives=lives
             )
             self._check_history_join(layouts[role], batches, lives)
+        # Lo que cuesta, después de lo que no: comprobar cada registro de los lotes con su contrato.
+        self._fill(layouts.values(), batches)
 
         jobs = ViewJobs(
             folder=self.jobs_folder,
@@ -271,8 +273,8 @@ class SeriesLoader:
     # -- Los datasets
 
     def _batches(self, layouts: Iterable[tuple[SeriesSequence, ...]]) -> dict[str, _Batch]:
-        """Cada dataset de los lotes de las series, una vez, con sus partes en la caché. Los que no
-        se pueden leer quedan fuera, todos juntos."""
+        """Cada dataset de los lotes de las series, una vez, sin sus partes de muchas filas. Los que
+        no se pueden leer quedan fuera, todos juntos."""
         batches: dict[str, _Batch] = {}
         excluded: dict[str, DatasetExclusion] = {}
         for sequence in itertools.chain.from_iterable(layouts):
@@ -316,10 +318,54 @@ class SeriesLoader:
             profile=profile,
             symbols=tuple(core["symbols"]),
             last_event_ms=_manifest_time(core, "event_time_to_utc"),
-            parts=self._parts(sequence, ref, manifest, profile),
+            parts=(),
             between=tuple(between),
             records=tuple(records),
         )
+
+    def _fill(
+        self, layouts: Iterable[tuple[SeriesSequence, ...]], batches: Mapping[str, _Batch]
+    ) -> None:
+        """Las partes de muchas filas de cada dataset de los lotes, en la caché. Los que no se
+        pueden leer quedan fuera, todos juntos."""
+        done: set[str] = set()
+        excluded: dict[str, DatasetExclusion] = {}
+        for sequence in itertools.chain.from_iterable(layouts):
+            if sequence.data == "live_ticks":
+                continue
+            for ref in sequence.datasets():
+                if ref.dataset_id in done or ref.dataset_id in excluded:
+                    continue
+                batch = batches[ref.dataset_id]
+                try:
+                    manifest = bt.read_manifest(self.objects, ref)
+                    batch.parts = self._parts(sequence, ref, manifest, batch.profile)
+                except bt.BatchDatasetError as error:
+                    excluded[ref.dataset_id] = DatasetExclusion(ref.dataset_id, error.code)
+                done.add(ref.dataset_id)
+        if excluded:
+            raise SeriesExclusionError(tuple(excluded.values()))
+
+    def _cached(self, manifest: Mapping[str, Any], role: bt.BatchRole) -> tuple[str, ...] | None:
+        """Las partes del rol, si todas están ya en la caché y son las de su artefacto en el
+        manifiesto: el mismo objeto, su hash lógico y su número de registros. Si no, `None`."""
+        entries = {item["artifact_id"]: item for item in manifest["storage_objects"]}
+        parts: list[str] = []
+        for artifact in manifest["manifest_core"]["logical_artifacts"]:
+            if artifact["role"] != role:
+                continue
+            entry = entries.get(artifact["artifact_id"])
+            if entry is None or entry["role"] != role or not bt.is_object_key(entry):
+                return None
+            logical = artifact["logical_content_sha256"]
+            stored = self.series.batch_part_meta(entry["object_bytes_sha256"])
+            if entry["logical_content_sha256"] != logical or stored != (
+                logical,
+                artifact["record_count"],
+            ):
+                return None
+            parts.append(entry["object_bytes_sha256"])
+        return tuple(parts)
 
     def _parts(
         self,
@@ -329,7 +375,8 @@ class SeriesLoader:
         profile: ev.EvaluatorProfile,
     ) -> tuple[str, ...]:
         """Las partes del rol de muchas filas del dataset, en la caché: los ticks de la historia,
-        las velas o las cotizaciones. Una que ya está no se vuelve a leer."""
+        las velas o las cotizaciones. Las que ya están, y son las de su manifiesto, no se vuelven
+        a leer."""
         role: bt.BatchRole
         if sequence.data == "history_ticks":
             role = "normalized_ticks"
@@ -341,21 +388,16 @@ class SeriesLoader:
             return ()
         if not bt.has_records(manifest, role):
             return ()
-        entries = {item["artifact_id"]: item for item in manifest["storage_objects"]}
-        wanted = [
-            entries.get(artifact["artifact_id"], {}).get("object_bytes_sha256")
-            for artifact in manifest["manifest_core"]["logical_artifacts"]
-            if artifact["role"] == role
-        ]
-        if all(isinstance(sha, str) and self.series.has_batch_part(sha) for sha in wanted):
-            return tuple(sha for sha in wanted if isinstance(sha, str))
+        cached = self._cached(manifest, role)
+        if cached is not None:
+            return cached
         parts: list[str] = []
-        for object_sha256, records in bt.role_parts(self.objects, manifest, role):
-            if not self.series.has_batch_part(object_sha256):
+        for object_sha256, logical_sha256, records in bt.role_parts(self.objects, manifest, role):
+            if self.series.batch_part_meta(object_sha256) != (logical_sha256, len(records)):
                 inputs: list[BatchInput] = [
                     self._input(role, record, ref, profile) for record in records
                 ]
-                self.series.add_batch_part(object_sha256, inputs)
+                self.series.add_batch_part(object_sha256, inputs, logical_sha256=logical_sha256)
             parts.append(object_sha256)
         return tuple(parts)
 
@@ -383,8 +425,9 @@ class SeriesLoader:
                     continue
                 try:
                     manifest = bt.read_manifest(self.objects, ref)
-                except bt.BatchDatasetError:
-                    raise SeriesError("part_integrity_failed") from None
+                except bt.BatchDatasetError as error:
+                    exclusion = DatasetExclusion(ref.dataset_id, error.code)
+                    raise SeriesExclusionError((exclusion,)) from None
                 core = manifest["manifest_core"]
                 lives[ref.dataset_id] = _Live(
                     profile=bt.profile_of(manifest),
@@ -472,8 +515,9 @@ class SeriesLoader:
         try:
             manifest = bt.read_manifest(self.objects, last_ref)
             profile = bt.read_document(self.objects, manifest, "quality_profile")
-        except bt.BatchDatasetError:
-            raise SeriesError("part_integrity_failed") from None
+        except bt.BatchDatasetError as error:
+            exclusion = DatasetExclusion(last_ref.dataset_id, error.code)
+            raise SeriesExclusionError((exclusion,)) from None
         values: Mapping[str, object] = profile if isinstance(profile, dict) else {}
         end = values.get("end_epoch")
         gap = values.get("maximum_tick_gap_ms")

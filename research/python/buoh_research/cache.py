@@ -135,15 +135,26 @@ class SeriesCache:
             raise ValueError("El SHA-256 de la parte son 64 cifras hexadecimales.")
         return self.root / BATCH_FORMAT / f"{object_sha256}.npz"
 
-    def has_batch_part(self, object_sha256: str) -> bool:
-        return self._batch_path(object_sha256).is_file()
+    def batch_part_meta(self, object_sha256: str) -> tuple[str, int] | None:
+        """El SHA-256 del contenido lógico y el número de registros de una parte de los lotes en la
+        caché, o `None` si no está."""
+        try:
+            with np.load(self._batch_path(object_sha256), allow_pickle=False) as stored:
+                return stored["logical"].item().decode("ascii"), len(stored["symbol"])
+        except OSError, KeyError, ValueError, AttributeError, UnicodeDecodeError:
+            return None
 
-    def add_batch_part(self, object_sha256: str, inputs: Sequence[BatchInput]) -> None:
+    def add_batch_part(
+        self, object_sha256: str, inputs: Sequence[BatchInput], *, logical_sha256: str
+    ) -> None:
         """Guarda los arrays de una parte de los lotes ya comprobada, con las entradas de sus
-        registros, todas de una clase: ticks de la historia, velas o cotizaciones. Su lugar y su
-        perfil los pone cada dataset al leerla."""
+        registros, todas de una clase: ticks de la historia, velas o cotizaciones, y el SHA-256 de
+        su contenido lógico. Su lugar y su perfil los pone cada dataset al leerla."""
+        if _SHA256.fullmatch(logical_sha256) is None:
+            raise ValueError("El SHA-256 lógico de la parte son 64 cifras hexadecimales.")
         path = self._batch_path(object_sha256)
         arrays = _batch_columns(inputs)
+        arrays["logical"] = np.array(logical_sha256.encode("ascii"), dtype=np.bytes_)
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f"{path.name}.{os.getpid()}.parcial")
         with partial.open("wb") as file:

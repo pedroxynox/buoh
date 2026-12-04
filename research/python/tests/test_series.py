@@ -193,6 +193,22 @@ def quote(
     }
 
 
+def callput_quote(received: float, payout: str, symbol: str = "R_100") -> dict[str, Any]:
+    return {
+        "schema_version": "1.0.0",
+        **_provenance(received),
+        "symbol": symbol,
+        "currency": "USD",
+        "stake_decimal": "10",
+        "quoted_at_utc": _at(received),
+        "ask_price_decimal": "10.00",
+        "contract_category": "callput",
+        "contract_type": "CALL",
+        "duration": {"duration": 15, "duration_unit": "m"},
+        "payout_decimal": payout,
+    }
+
+
 def candle(minute: int, close: str, symbol: str = "R_100") -> dict[str, Any]:
     opening = T0 + minute * 60 * SECOND
     return {
@@ -501,12 +517,13 @@ def test_une_la_historia_la_vista_los_horarios_y_las_cotizaciones_como_apps_back
     harness: Harness,
 ) -> None:
     ticks = [tick(0, "100.10"), tick(1, "100.20"), tick(4, "100.40"), tick(5, "100.50")]
-    hole = gap(1, 3.5)
+    # Un tramo que termina justo en un tick llega después de él.
+    hole, edge = gap(1, 3.5), gap(4, 5)
     history = harness.publisher.dataset(
         HISTORY,
         1,
         0,
-        roles={"normalized_ticks": [ticks[:2], ticks[2:]], "quality_incidents": [[hole]]},
+        roles={"normalized_ticks": [ticks[:2], ticks[2:]], "quality_incidents": [[edge, hole]]},
         profile=_history_profile(6),
         event_from=0,
         event_to=5,
@@ -527,13 +544,14 @@ def test_une_la_historia_la_vista_los_horarios_y_las_cotizaciones_como_apps_back
         },
     )
     early, same, late = quote(2, "0.30"), quote(7, "0.31"), quote(9, "0.32")
+    callput = callput_quote(8, "19.50")
     refused_early, refused_same = rejection(1.5), rejection(7)
     quotes = harness.publisher.dataset(
         QUOTES,
         1,
         0,
         roles={
-            "contract_quotes": [[early, same], [late]],
+            "contract_quotes": [[early, same], [callput, late]],
             "quality_incidents": [[refused_same, refused_early]],
         },
     )
@@ -567,6 +585,7 @@ def test_une_la_historia_la_vista_los_horarios_y_las_cotizaciones_como_apps_back
         hs.UnrecordedInput("R_100", T0 + 1000, T0 + 3500),
         history_tick(ticks[2]),
         history_tick(ticks[3]),
+        hs.UnrecordedInput("R_100", T0 + 4000, T0 + 5000),
         *live_inputs,
     ]
     expected_records: list[hs.HostInput] = [
@@ -597,6 +616,14 @@ def test_une_la_historia_la_vista_los_horarios_y_las_cotizaciones_como_apps_back
         quoted(early),
         quoted(same),
         hs.RejectionInput("R_100", T0 + 7000, "MULTUP", "100"),
+        hs.QuoteInput(
+            "R_100",
+            instant_ms(callput["received_at_utc"]),
+            _place(quotes, callput),
+            hs.CallPutQuoted("CALL", 15, "m"),
+            "10",
+            "19.50",
+        ),
         quoted(late),
     ]
     expected = list(hs.merge_host_inputs([expected_data, expected_records, expected_quotes]))
@@ -678,18 +705,66 @@ def test_un_dataset_de_los_lotes_que_no_se_lee_queda_fuera_con_su_codigo(harness
     manifest = json.loads(harness.objects.get(history.manifest_key, 1 << 24))
     (ticks,) = (item for item in manifest["storage_objects"] if item["role"] == "normalized_ticks")
     harness.objects.path(ticks["uri"].split("/", 3)[3]).unlink()
+    # Primero lo que se lee antes de comprobar la serie: los horarios.
     with pytest.raises(sr.SeriesExclusionError) as raised:
         harness.load(_spec(TICK_SEQUENCES), live, quotes, history, schedules)
+    assert raised.value.exclusions == (DatasetExclusion(schedules.dataset_id, "record_invalid"),)
+    # Después, las partes de muchas filas, todas juntas.
+    good, _quotes = _records(harness)
+    with pytest.raises(sr.SeriesExclusionError) as raised:
+        harness.load(_spec(TICK_SEQUENCES), live, quotes, history, good)
     assert sorted(raised.value.exclusions, key=lambda item: item.dataset_id) == sorted(
         [
             DatasetExclusion(quotes.dataset_id, "record_invalid"),
             DatasetExclusion(history.dataset_id, "object_missing"),
-            DatasetExclusion(schedules.dataset_id, "record_invalid"),
         ],
         key=lambda item: item.dataset_id,
     )
     # No pidió la vista.
     assert harness.backtest.jobs == 0
+
+
+def test_una_parte_ya_en_la_cache_vale_solo_para_el_manifiesto_que_la_describe(
+    harness: Harness,
+) -> None:
+    schedules, quotes = _records(harness)
+    live = _live(harness)
+    spec = _spec(["R_100", QUOTES, SCHEDULES])
+    harness.load(spec, live, quotes, schedules)
+    # Otro manifiesto que apunta al mismo objeto con otro número de registros.
+    manifest = json.loads(harness.objects.get(quotes.manifest_key, 1 << 24))
+    (entry,) = (item for item in manifest["storage_objects"] if item["role"] == "contract_quotes")
+
+    def same_object(other: dict[str, Any]) -> None:
+        for item in other["storage_objects"]:
+            if item["role"] == "contract_quotes":
+                item.update(
+                    {key: entry[key] for key in ("uri", "size_bytes", "object_bytes_sha256")}
+                )
+                item["logical_content_sha256"] = entry["logical_content_sha256"]
+        for artifact in other["manifest_core"]["logical_artifacts"]:
+            if artifact["role"] == "contract_quotes":
+                artifact.update(
+                    record_count=2, logical_content_sha256=entry["logical_content_sha256"]
+                )
+
+    other = harness.publisher.dataset(
+        QUOTES, 1, 0, roles={"contract_quotes": [[quote(5, "0.9")]]}, edit=same_object
+    )
+    with pytest.raises(sr.SeriesExclusionError) as raised:
+        harness.load(spec, live, other, schedules)
+    assert raised.value.exclusions == (DatasetExclusion(other.dataset_id, "record_invalid"),)
+
+
+def test_un_perfil_de_la_historia_que_no_se_lee_deja_fuera_su_dataset(harness: Harness) -> None:
+    schedules, quotes = _records(harness)
+    history, live = _history(harness), _live(harness)
+    manifest = json.loads(harness.objects.get(history.manifest_key, 1 << 24))
+    (entry,) = (item for item in manifest["storage_objects"] if item["role"] == "quality_profile")
+    harness.objects.path(entry["uri"].split("/", 3)[3]).unlink()
+    with pytest.raises(sr.SeriesExclusionError) as raised:
+        harness.load(_spec(TICK_SEQUENCES), live, quotes, history, schedules)
+    assert raised.value.exclusions == (DatasetExclusion(history.dataset_id, "object_missing"),)
 
 
 @pytest.mark.parametrize(
