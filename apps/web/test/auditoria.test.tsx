@@ -616,6 +616,19 @@ describe('las frases de las entradas del motor de investigación (ADR-0023 §5)'
         request_id: request,
       }),
     ).toBe('Resumen de una búsqueda terminada');
+    expect(
+      (['completed', 'failed'] as const).map((reason) =>
+        eventLabel({
+          ...engine,
+          action: 'research_backtest_registered',
+          reason,
+          request_id: request,
+        }),
+      ),
+    ).toEqual([
+      'Repetición de una finalista registrada',
+      'Repetición fallida de una finalista registrada',
+    ]);
     const rejected = {
       ...base,
       account_id: null,

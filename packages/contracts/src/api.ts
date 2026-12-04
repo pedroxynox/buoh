@@ -77,6 +77,11 @@ import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-de
  * El del resumen de una búsqueda (ADR-0023 §6; PR 3c de su §14):
  * - `summary_rejected`: el resumen no es el de su búsqueda, la búsqueda ya tiene otro, o sus listas
  *   no están en `buoh-investigacion` como dice, con su motivo (`RESEARCH_SUMMARY_REJECTIONS`).
+ *
+ * El de la repetición de una finalista (ADR-0024 §10; PR 5a de su §12):
+ * - `backtest_rejected`: el backtest no es de una finalista de la búsqueda, con su serie y sus
+ *   ventanas, ya está registrado de otra forma, o su `BacktestSpec` o su resultado no están en
+ *   `permanente/` como dice, con su motivo (`RESEARCH_BACKTEST_REJECTIONS`).
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -96,6 +101,7 @@ export const API_ERROR_CODES = [
   'search_rejected',
   'limit_reached',
   'summary_rejected',
+  'backtest_rejected',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -213,9 +219,58 @@ const summaryRejectedErrorSchema = z.strictObject({
 });
 
 /**
+ * Por qué la API no registra la repetición de una finalista (ADR-0024 §10; PR 5a de su §12):
+ * - `already_registered`: ese backtest ya está registrado, con otra búsqueda, otro resultado u otra
+ *   paridad; cada uno se registra una sola vez;
+ * - `execution_mismatch`: sus supuestos de ejecución no son los de la búsqueda ni los de una de sus
+ *   cuatro variantes, o una variante no es de la ventana de validación (ADR-0024 §6);
+ * - `not_a_finalist`: su versión de la estrategia no es una finalista del resumen de la búsqueda;
+ * - `parity_invalid`: la paridad no es `match` o `mismatch` en un backtest terminado sin variante,
+ *   o no es `not_compared` en una variante o en un backtest fallido;
+ * - `part_missing`: una parte del resultado no está en `permanente/`, o tiene otro tamaño que el de
+ *   su manifiesto;
+ * - `result_invalid`: el resultado pasa de 1 MiB, su SHA-256 no es su nombre, o no es un
+ *   `BacktestResult` válido en JCS;
+ * - `result_mismatch`: el resultado es de otro backtest, o no corrió en el VPS;
+ * - `result_missing`: el resultado no está en `permanente/`;
+ * - `search_not_summarized`: la búsqueda no tiene su resumen, que nombra sus finalistas;
+ * - `series_mismatch`: una secuencia de su serie no es del conjunto de datasets de la búsqueda, o
+ *   sus datasets no son de esa secuencia del conjunto, en su orden;
+ * - `spec_invalid`: el `BacktestSpec` pasa de 1 MiB, su SHA-256 no es su nombre, o no es un
+ *   `BacktestSpec` válido en JCS;
+ * - `spec_missing`: el `BacktestSpec` no está en `permanente/`;
+ * - `window_mismatch`: su ventana no está dentro de la de entrenamiento ni de la de validación de
+ *   la búsqueda, o sus indicadores empiezan antes que su serie.
+ */
+export const RESEARCH_BACKTEST_REJECTIONS = [
+  'already_registered',
+  'execution_mismatch',
+  'not_a_finalist',
+  'parity_invalid',
+  'part_missing',
+  'result_invalid',
+  'result_mismatch',
+  'result_missing',
+  'search_not_summarized',
+  'series_mismatch',
+  'spec_invalid',
+  'spec_missing',
+  'window_mismatch',
+] as const;
+
+export const researchBacktestRejectionSchema = z.enum(RESEARCH_BACKTEST_REJECTIONS);
+
+/** La API no registra la repetición de la finalista, con su motivo (ADR-0024 §10). */
+const backtestRejectedErrorSchema = z.strictObject({
+  code: z.literal('backtest_rejected'),
+  request_id: requestIdSchema,
+  reason: researchBacktestRejectionSchema,
+});
+
+/**
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
  * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
- * `password_rejected`, `search_rejected` y `summary_rejected`, su motivo.
+ * `password_rejected`, `search_rejected`, `summary_rejected` y `backtest_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -225,6 +280,7 @@ export const apiErrorSchema = z
       passwordRejectedErrorSchema,
       searchRejectedErrorSchema,
       summaryRejectedErrorSchema,
+      backtestRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });
@@ -1245,6 +1301,55 @@ export const researchSearchSummaryRegistrationSchema = z
   })
   .meta({ id: 'ResearchSearchSummaryRegistration', title: 'ResearchSearchSummaryRegistration' });
 
+/** Las cuatro variantes de la validación de una finalista (ADR-0024 §6). */
+export const RESEARCH_BACKTEST_VARIANTS = [
+  'cost_scale_1.5',
+  'cost_scale_2',
+  'latency_0',
+  'latency_2000',
+] as const;
+
+/**
+ * La paridad de una repetición con las decisiones de Python (ADR-0024 §9): `not_compared` en las
+ * variantes, que solo corren en TypeScript, y en un backtest fallido.
+ */
+export const RESEARCH_BACKTEST_PARITIES = ['match', 'mismatch', 'not_compared'] as const;
+
+/**
+ * `ResearchBacktest`, el cuerpo de `POST /api/v1/investigacion/backtests` (ADR-0024 §10; PR 5a de
+ * su §12): la búsqueda; el backtest, por su identidad (`deriveBacktestId`), cuyo `BacktestSpec` está
+ * en JCS en `permanente/` de `buoh-investigacion` con el SHA-256 de esa identidad como nombre; el
+ * SHA-256 de su `BacktestResult`, que es su nombre en `permanente/`; y su paridad. Así el cuerpo no
+ * crece con la serie, que puede tener 10 000 datasets.
+ */
+export const researchBacktestSchema = z
+  .strictObject({
+    search_id: researchIdSchema,
+    backtest_id: researchIdSchema,
+    result_sha256: sha256HexSchema,
+    parity: z.enum(RESEARCH_BACKTEST_PARITIES),
+  })
+  .meta({ id: 'ResearchBacktest', title: 'ResearchBacktest' });
+
+/**
+ * La respuesta de `POST /api/v1/investigacion/backtests`: lo registrado, con la ventana de la
+ * búsqueda en que está el backtest, su variante (`null` sin variante), su estado, el de su
+ * resultado, y la hora en que la API lo registró. 201 la primera vez; 200, con lo mismo, si ya
+ * estaba registrado igual.
+ */
+export const researchBacktestRegistrationSchema = z
+  .strictObject({
+    search_id: researchIdSchema,
+    backtest_id: researchIdSchema,
+    result_sha256: sha256HexSchema,
+    window: z.enum(['train', 'validation']),
+    variant: z.enum(RESEARCH_BACKTEST_VARIANTS).nullable(),
+    status: z.enum(['completed', 'failed']),
+    parity: z.enum(RESEARCH_BACKTEST_PARITIES),
+    registered_at_utc: utcTimestampMsSchema,
+  })
+  .meta({ id: 'ResearchBacktestRegistration', title: 'ResearchBacktestRegistration' });
+
 // --- F2.6: el registro de estrategias (ADR-0022 §9 y §10; PR 4 de su §13) ---
 
 /** Los estados del ciclo de vida de una versión (ADR-0022 §10). */
@@ -1418,6 +1523,10 @@ export type ResearchSearchRegistration = z.infer<typeof researchSearchRegistrati
 export type ResearchSearch = z.infer<typeof researchSearchSchema>;
 export type ResearchSearchParams = z.infer<typeof researchSearchParamsSchema>;
 export type ResearchSummaryRejection = z.infer<typeof researchSummaryRejectionSchema>;
+export type ResearchBacktestRejection = z.infer<typeof researchBacktestRejectionSchema>;
+export type ResearchBacktest = z.infer<typeof researchBacktestSchema>;
+export type ResearchBacktestRegistration = z.infer<typeof researchBacktestRegistrationSchema>;
+export type ResearchBacktestVariant = (typeof RESEARCH_BACKTEST_VARIANTS)[number];
 export type ResearchSearchSummaryRegistration = z.infer<
   typeof researchSearchSummaryRegistrationSchema
 >;

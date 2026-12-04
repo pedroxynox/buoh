@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ResearchBacktest",
+  "$defs": {
+    "ResearchBacktest": {
+      "type": "object",
+      "properties": {
+        "search_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "backtest_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "result_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "parity": {
+          "type": "string",
+          "enum": [
+            "match",
+            "mismatch",
+            "not_compared"
+          ]
+        }
+      },
+      "required": [
+        "search_id",
+        "backtest_id",
+        "result_sha256",
+        "parity"
+      ],
+      "additionalProperties": false,
+      "title": "ResearchBacktest"
+    }
+  }
+}

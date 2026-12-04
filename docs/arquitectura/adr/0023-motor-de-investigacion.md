@@ -121,7 +121,7 @@ Si el VPS se apaga, no se para nada más: la captura, la API y el motor `shadow`
   No lee sesiones, cuentas, la auditoría ni otros objetos de la cuenta, y no aprueba, promueve ni retira nada.
 
   (Precisión de [ADR-0024](0024-semantica-del-backtest.md) §10.) Con F2.7 se suma `POST /api/v1/investigacion/backtests`, que registra el backtest de una finalista, con su resultado en `permanente/` y su paridad, como mucho 500 al día, y su acción, `research_backtest_registered`, del motor, con los motivos `completed` o `failed`.
-- **Las tablas**, en el esquema `buoh_api`, append-only como las demás (ADR-0019 §7): las credenciales y sus revocaciones, los conjuntos de datasets, las búsquedas y sus resúmenes, y desde F2.8 las congelaciones.
+- **Las tablas**, en el esquema `buoh_api`, append-only como las demás (ADR-0019 §7): las credenciales y sus revocaciones, los conjuntos de datasets, las búsquedas y sus resúmenes, desde F2.7 las repeticiones de las finalistas (precisión del PR 5a de [ADR-0024](0024-semantica-del-backtest.md) §12) y desde F2.8 las congelaciones.
 - **La auditoría** (precisión de ADR-0019 §5). El autor nuevo es el motor de investigación (`research_engine`), y las acciones nuevas son estas:
 
 | Acción | Autor | Motivos | Objetos |

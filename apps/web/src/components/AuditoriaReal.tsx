@@ -33,7 +33,7 @@ const RESEARCH_REJECTION: Readonly<
   unknown_credential: 'Peticiones con una credencial del motor que no existe',
 };
 
-/** Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5). */
+/** Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10). */
 export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
     case 'account_enrolled':
@@ -59,6 +59,10 @@ export function eventLabel(event: AuditEvent): string {
             : 'Intentos rechazados por el límite';
       return `${base} (${String(event.failure_count)})`;
     }
+    case 'research_backtest_registered':
+      return event.reason === 'failed'
+        ? 'Repetición fallida de una finalista registrada'
+        : 'Repetición de una finalista registrada';
     case 'research_credential_created':
       return event.reason === 'replaced'
         ? 'Credencial del motor creada; la anterior quedó anulada'
