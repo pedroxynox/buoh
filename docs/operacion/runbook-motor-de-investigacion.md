@@ -2,7 +2,7 @@
 
 Los pasos de operación del VPS del motor de investigación ([ADR-0023](../arquitectura/adr/0023-motor-de-investigacion.md) §5, §7, §8 y §9; PR 5d2 de su §14): comprarlo, crear el bucket `buoh-investigacion` y sus cuatro tokens, la credencial del motor, la alerta de presupuesto, prepararlo, el diagnóstico, y cómo parar, reconstruir, rotar y borrar. Solo el propietario entra en el VPS; el agente no recibe ningún acceso a él, y lee lo que el motor deja en `buoh-investigacion` con su token de solo lectura. Ninguna credencial pasa por el chat ni por Git.
 
-Lo que corre en el VPS está en [`infra/vps-investigacion/`](../../infra/vps-investigacion/): el script `preparar.sh`, las unidades de systemd y la regla de polkit (precisión del PR 5d1 de ADR-0023 §14). Nada de eso corrió todavía en un VPS de verdad: la primera preparación se hace con el agente, paso a paso.
+Lo que corre en el VPS está en [`infra/vps-investigacion/`](../../infra/vps-investigacion/): el script `preparar.sh`, las unidades de systemd y la regla de polkit (precisión del PR 5d1 de ADR-0023 §14). La primera preparación en un VPS de verdad se hizo con el agente, paso a paso, el 2026-12-05 («La primera preparación», en el paso 9).
 
 ## Antes de empezar
 
@@ -27,8 +27,8 @@ Acepta el archivo que propone y escribe una **frase de paso**: sin ella, quien c
 En [ovhcloud.com](https://www.ovhcloud.com), con tu cuenta y su verificación en dos pasos:
 
 1. Elige el **VPS-2**, pagado **mes a mes** (sin compromiso), en el datacenter de **Beauharnois** (Canadá), no en una *Local Zone*. Si no hay existencias, en **Gravelines** (Francia). Si en una semana no hay en ninguno de los dos, díselo al agente (ADR-0023 §8).
-2. Sistema: **Ubuntu 26.04 LTS**. En la llave SSH, pega tu llave pública del paso 1.
-3. Cuando OVHcloud lo entregue, anota de su panel la **IPv4** y la **IPv6** del VPS. No son secretas, pero no van a Git: las pegas en Cloudflare y en Render.
+2. Sistema: **Ubuntu 26.04 LTS**. En la llave SSH, pega tu llave pública del paso 1. Si la compra no la pide, como el 2026-12-05, ponla después reinstalando el VPS desde su panel de OVHcloud, con Ubuntu 26.04 LTS y tu llave.
+3. Cuando OVHcloud lo entregue, anota de su panel la **IPv4** y la **IPv6** del VPS. No son secretas, pero no van a Git: las pegas en Render (paso 6).
 4. Entra una vez para comprobar la llave, desde PowerShell: `ssh ubuntu@<IPv4>`. Pide tu frase de paso. Sal con `exit`.
 
 ## 3. El bucket `buoh-investigacion` (unos 10 minutos)
@@ -53,9 +53,11 @@ Un token del VPS filtrado no puede reescribir ni borrar nada, pero sí llenar el
 
 ## 5. El token del agente y el filtro por direcciones (unos 15 minutos y una sesión nueva de Kiro)
 
-Cloudflare documenta que un token con un filtro por direcciones (**Client IP Address Filtering**, «Is in») solo vale desde ellas ([Cloudflare: restrict tokens](https://developers.cloudflare.com/fundamentals/api/how-to/restrict-tokens)), pero su documentación de R2 no dice si lo aplica a las peticiones S3 ([Cloudflare: R2 authentication](https://developers.cloudflare.com/r2/api/tokens/)). Se comprueba una vez con el token del agente, antes de crear los del VPS (ADR-0023 §7):
+Cloudflare documenta que un token con un filtro por direcciones (**Client IP Address Filtering**, «Is in») solo vale desde ellas ([Cloudflare: restrict tokens](https://developers.cloudflare.com/fundamentals/api/how-to/restrict-tokens)), pero su documentación de R2 no dice si lo aplica a las peticiones S3 ([Cloudflare: R2 authentication](https://developers.cloudflare.com/r2/api/tokens/)). Se comprueba una vez con el token del agente, antes de crear los del VPS (ADR-0023 §7).
 
-1. En **R2 Object Storage**, **Account Details**, **Manage** junto a **API Tokens**, **Create Account API token**: nombre `agente-investigacion`, permiso **Object Read only**, **Apply to specific buckets only** con `buoh-investigacion`, **TTL** *Forever* y, en **Client IP Address Filtering**, **Is in** con `192.0.2.1/32`, una dirección reservada para ejemplos que no usa nadie.
+El 2026-12-05 el propietario decidió no hacer esta comprobación ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Tokens del VPS sin filtro por direcciones»). Desde entonces, de este paso solo se hacen los puntos 1 a 3, y los tokens del VPS van sin el filtro. Lo que sigue, desde el punto 4, vale solo si un día se hace la comprobación: entonces, en el punto 1, el token lleva en **Client IP Address Filtering** **Is in** con `192.0.2.1/32`, una dirección reservada para ejemplos que no usa nadie.
+
+1. En **R2 Object Storage**, **Account Details**, **Manage** junto a **API Tokens**, **Create Account API token**: nombre `agente-investigacion`, permiso **Object Read only**, **Apply to specific buckets only** con `buoh-investigacion`, **TTL** *Forever*, sin nada en **Client IP Address Filtering**.
 2. En Kiro Web, **Settings → Sandbox → Secrets**, guarda dos secretos: `BUOH_AGENTE_INVESTIGACION_S3_ACCESS_KEY_ID` y `BUOH_AGENTE_INVESTIGACION_S3_SECRET_ACCESS_KEY`, con sus valores. El endpoint es el de `BUOH_AGENTE_S3_ENDPOINT`, de la misma cuenta.
 3. Abre una sesión nueva de Kiro, que es la que ve los secretos nuevos, y dile al agente que siga este paso.
 4. **El agente** lista `estado/` con ese token (abajo, «El diagnóstico», con `estado/` vacío). Si R2 lo rechaza (`storage_rejected`), el filtro vale para R2.
@@ -66,7 +68,7 @@ Si en el punto 4 R2 lo rechaza y en el 6 responde, los dos tokens del VPS llevan
 
 ## 6. La API: su token y las direcciones del VPS (unos 10 minutos)
 
-1. En Cloudflare, crea el token `api-investigacion`, como en el paso 5 pero **sin** filtro: permiso **Object Read only**, solo para `buoh-investigacion` y **TTL** *Forever*. La API corre en Render, con direcciones que cambian.
+1. En Cloudflare, crea el token `api-investigacion`, como en el paso 5: permiso **Object Read only**, solo para `buoh-investigacion` y **TTL** *Forever*. La API corre en Render, con direcciones que cambian.
 2. En Render, en `buoh-api`, **Environment**, añade tres variables y guarda con **Save and deploy**:
 
    | Variable | Valor |
@@ -104,7 +106,7 @@ El script instala lo que necesita y deja SSH solo con llave y el cortafuegos con
 1. el **identificador** de la cuenta, del paso 7;
 2. el **endpoint de R2**: el valor de `BUOH_API_S3_ENDPOINT`, en **Environment** de `buoh-api`;
 3. la **credencial del motor**, del paso 7;
-4. el **Access Key ID** y la **Secret Access Key** de `motor-lectura`, y después los de `motor-investigacion`. Créalos en Cloudflare justo antes de pegarlos, como en el paso 5, con **TTL** *Forever* y, si el paso 5 dijo que vale, el filtro **Is in** con `<IPv4>/32` y `<IPv6>/128`:
+4. el **Access Key ID** y la **Secret Access Key** de `motor-lectura`, y después los de `motor-investigacion`. Créalos en Cloudflare justo antes de pegarlos, como en el paso 5, con **TTL** *Forever* y sin el filtro por direcciones (paso 5):
 
    | Token | Permiso | Bucket |
    |---|---|---|
@@ -120,6 +122,14 @@ Repetirlo no rompe nada, y no vuelve a pedir la configuración ni las credencial
 1. Le pides al VPS un diagnóstico (abajo) y el agente lo lee: `buoh-motor.service` en `active`, la versión actual es el commit instalado, `buoh-motor-actualizar.timer` y `buoh-backtest.path`, en `active`, y la sonda de `motor-lectura`, en `denied`. La de `motor-investigacion` da `no_object` mientras `permanente/` está vacío; con el primer informe semanal, tiene que dar `locked`. Con otro valor, como `accepted` (`motor-lectura` puede escribir o, en la de `permanente/`, el objeto listado ya no estaba y la sonda dejó uno vacío) o `not_locked` (falta la regla de `permanente/`), el agente te dice qué revisar en Cloudflare antes de seguir.
 2. El agente lee el estado del motor (`ResearchEngineStatus`, en `estado/`), que se escribe cada hora: su búsqueda en curso y ningún error que se repita.
 3. En la sección **Auditoría** de la web ves «Búsqueda del motor registrada» y ninguna fila de peticiones del motor rechazadas.
+
+### La primera preparación
+
+El 2026-12-05 el propietario compró el VPS-2 en Gravelines, mes a mes, con Ubuntu 26.04 LTS, por R$ 54,30 al mes, que OVHcloud cobra en euros, así que cambia con el tipo de cambio. La compra no pidió la llave SSH, y la puso reinstalando el VPS desde el panel (paso 2). Hizo los pasos 1 a 8, del 5 solo los puntos 1 a 3, con `agente-investigacion` sin el filtro. Con `ddc1dcf` el motor no arrancaba; el PR #200 lo arregló (precisión de la primera preparación del VPS en ADR-0023 §14), y el propietario volvió a correr `preparar.sh` con `d0dd2c2`.
+
+El agente leyó el diagnóstico de las 06:23 UTC: cumple el punto 1. Los puntos 2 y 3 no se cumplen todavía. El motor no tiene ninguna búsqueda en curso, su estado de las 07:22 UTC lleva 8 `api_rejected`, y la Auditoría no tiene ninguna búsqueda registrada ni peticiones del motor rechazadas. Antes de componer una búsqueda, el motor pide a la API la lista de datasets (`GET /api/v1/investigacion/datasets`), y la reintenta mientras la API responde con un error suyo. La consulta de PostgreSQL de esa lista no cabe en los 10 s del pool de `buoh-api`: leída con `buoh_agente`, su parte que busca la última verificación de cada dataset pasó de los 30 s del rol y se canceló. Sin esa lista, el motor no busca.
+
+Con la lista, la API rechazaría además la búsqueda que compone el motor hasta que termine la verificación de la historia de R_100 ([evidencia de F2.5b](evidencia-mercados-f2-5b.md), «Pendiente»): en `buoh_datasets` está verificada hasta el 2026-05-25, y las búsquedas de la agenda piden 122 días seguidos hasta la captura en vivo. Las cifras están en la descripción del PR que registra esta preparación.
 
 ## El diagnóstico
 
@@ -189,14 +199,14 @@ El VPS no tiene estado propio: lo que importa está en `buoh-investigacion` y en
 2. En el VPS anterior, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer`, que no vuelve a arrancar con el reinicio de las 04:00 UTC; si no responde, apágalo en el panel de OVHcloud. Si siguiera pidiendo, la Auditoría lo mostraría como una petición desde otra dirección, la señal de una credencial filtrada.
 3. En Render, cambia `BUOH_API_MOTOR_IPS` por las direcciones nuevas y guarda con **Save and deploy**.
 4. Crea otra credencial del motor (paso 7), que anula la anterior.
-5. Prepara el nuevo (paso 8), con dos tokens nuevos del VPS, con el filtro de las direcciones nuevas si vale, y con el commit que te diga el agente: el de la búsqueda en curso, para que siga desde su punto de control de `estado/`, salvo tras una sospecha sobre el propio VPS, cuando ya no lo hay («Tras una sospecha sobre el token `motor-investigacion`», punto 1). Una búsqueda de una versión que no está instalada no se sigue (precisión del PR 5c de ADR-0023 §14).
+5. Prepara el nuevo (paso 8), con dos tokens nuevos del VPS, sin el filtro por direcciones (paso 5), y con el commit que te diga el agente: el de la búsqueda en curso, para que siga desde su punto de control de `estado/`, salvo tras una sospecha sobre el propio VPS, cuando ya no lo hay («Tras una sospecha sobre el token `motor-investigacion`», punto 1). Una búsqueda de una versión que no está instalada no se sigue (precisión del PR 5c de ADR-0023 §14).
 6. Borra en Cloudflare los dos tokens anteriores del VPS, y el VPS anterior en OVHcloud.
 
 ## Rotar credenciales
 
 Se rota si una pudo filtrarse o si el agente lo pide. Ninguna pasa por el chat.
 
-- **Las tres del VPS** (la credencial del motor y los tokens `motor-lectura` y `motor-investigacion`). `preparar.sh --credenciales` pide las tres juntas, así que se rotan juntas: crea dos tokens nuevos y otra credencial del motor (paso 7), y en el VPS, desde el commit instalado, que el agente te dice con el diagnóstico (`cd ~/buoh && git fetch && git checkout <commit>`: el actualizador no cambia ese clon, así que sin `git fetch` puede no tener el commit), `sudo infra/vps-investigacion/preparar.sh --credenciales`. Los dos tokens llevan el filtro de las direcciones del VPS si el paso 5 dijo que vale. El script repite las pruebas, unos 15 minutos, y vuelve a arrancar el motor. Cuando el agente vea un estado nuevo, borra los dos tokens viejos en Cloudflare.
+- **Las tres del VPS** (la credencial del motor y los tokens `motor-lectura` y `motor-investigacion`). `preparar.sh --credenciales` pide las tres juntas, así que se rotan juntas: crea dos tokens nuevos y otra credencial del motor (paso 7), y en el VPS, desde el commit instalado, que el agente te dice con el diagnóstico (`cd ~/buoh && git fetch && git checkout <commit>`: el actualizador no cambia ese clon, así que sin `git fetch` puede no tener el commit), `sudo infra/vps-investigacion/preparar.sh --credenciales`. Los dos tokens van sin el filtro por direcciones (paso 5). El script repite las pruebas, unos 15 minutos, y vuelve a arrancar el motor. Cuando el agente vea un estado nuevo, borra los dos tokens viejos en Cloudflare.
 - **`api-investigacion`**: como el token `api` en el [runbook de la API](runbook-api.md), «Rotar credenciales», con sus dos variables `BUOH_API_INVESTIGACION_S3_*`.
 - **`agente-investigacion`**: como el token `agente` en el [runbook de ingesta](runbook-ingesta-de-datos.md), «Rotar credenciales», con sus dos secretos de Kiro y una sesión nueva.
 - **`BUOH_API_TOKEN_KEY`**, en `buoh-api`: cambiarla anula también la credencial del motor (ADR-0023 §5). Después, rota las tres del VPS.
