@@ -35,7 +35,6 @@ búsqueda llegan como `load_series`: el ciclo las arma desde la caché con
 `buoh_research.series.SeriesLoader` (PR 5b).
 """
 
-import dataclasses
 import datetime
 import functools
 import importlib.metadata
@@ -155,8 +154,8 @@ class SearchObserver(Protocol):
         """La búsqueda escribe sus listas y registra su resumen."""
         ...
 
-    def replaying(self) -> None:
-        """El resumen está registrado, y la búsqueda repite sus finalistas."""
+    def replaying(self, outcome: SearchOutcome) -> None:
+        """El resumen de `outcome` está registrado, y la búsqueda repite sus finalistas."""
         ...
 
 
@@ -182,12 +181,10 @@ class ServiceContext:
 @dataclass(frozen=True, slots=True)
 class SearchOutcome:
     """Lo que dejó una búsqueda: su resumen y la respuesta de la API, o `None` si la API ya tenía
-    otro resumen de esa búsqueda (`already_summarized`), y si alguna repetición de sus finalistas
-    no dio las decisiones de Python (`mismatch`)."""
+    otro resumen de esa búsqueda (`already_summarized`)."""
 
     summary: Mapping[str, Any]
     registration: Mapping[str, Any] | None
-    parity_mismatch: bool = False
 
 
 class _DeadlineReachedError(Exception):
@@ -397,9 +394,13 @@ def _replay(
         context.checkpoints.discard(search_id)
         return outcome
     if context.observer is not None:
-        context.observer.replaying()
+        context.observer.replaying(outcome)
     if plan is None:
         plan = _saved_plan(search_id, context)
+        if plan is not None and [item.strategy_version_id for item in plan.finalists] != finalists:
+            # Guardado antes de un resumen que, tras un corte, salió de un punto de control más
+            # viejo: se rehace como si faltara.
+            plan = None
     try:
         if plan is None:
             if result is None:
@@ -422,7 +423,7 @@ def _replay(
         # no se repitió queda sin repetición, así que esas finalistas no se pueden congelar.
         pass
     context.checkpoints.discard(search_id)
-    return dataclasses.replace(outcome, parity_mismatch=plan is not None and plan.mismatch)
+    return outcome
 
 
 def run_registered_search(

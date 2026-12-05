@@ -60,7 +60,7 @@ espera más de 48 horas (ADR-0023 §9).
 import functools
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -82,7 +82,7 @@ from buoh_research.replay import DataUnavailableError, Replayer, backtest_enviro
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
 from buoh_research.series import SeriesError, SeriesExclusionError
-from buoh_research.service import Clock, ServiceContext, run_registered_search
+from buoh_research.service import Clock, SearchOutcome, ServiceContext, run_registered_search
 from buoh_research.status import Probe, StatusReporter
 from buoh_research.storage import (
     ListedObject,
@@ -230,8 +230,13 @@ class Engine:
         self.context.sleep(seconds)
 
     def _waiting(self) -> None:
-        """Mientras espera la vista de una búsqueda, el estado de cada hora sigue saliendo."""
-        self.tick(self.context.clock.now_ms())
+        """Mientras espera un encargo de una búsqueda, el estado de cada hora sigue saliendo, y una
+        repetición que espera su encargo avanza."""
+        now = self.context.clock.now_ms()
+        entry = self.journal.searches.get(self._search_id or "")
+        if entry is not None and entry.replaying and entry.last_ms < now:
+            self.journal.update(entry.search_id, last_ms=now)
+        self.tick(now)
 
     def tick(self, now_ms: int) -> None:
         """Escribe el informe de cada semana que terminó y, si pasó una hora, el estado."""
@@ -315,8 +320,20 @@ class Engine:
     def summarizing(self) -> None:
         self.reporter.stage("summary")
 
-    def replaying(self) -> None:
+    def replaying(self, outcome: SearchOutcome) -> None:
+        """Con su resumen registrado, la búsqueda queda terminada en el registro, para el informe
+        semanal, y marcada para seguir su repetición si el motor se corta."""
         self.reporter.stage("summary")
+        spec, search_id = self._spec, self._search_id
+        if spec is None or search_id is None:
+            return
+        entry = self._finished_entry(spec, search_id, outcome, replaying=True)
+        previous = self.journal.searches.get(search_id)
+        if previous is not None and previous.replaying:
+            # Al seguirla, conserva la última vez que avanzó su repetición.
+            entry = replace(entry, last_ms=previous.last_ms)
+        self.journal.searches[search_id] = entry
+        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
 
     def _mismatch(self) -> None:
         """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
@@ -375,13 +392,26 @@ class Engine:
         week = week_start(now)
         self.journal.studies[(week, symbol)] = StudyEntry(week, symbol, now, result.patterns)
 
-    def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: Any) -> None:
+    def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: SearchOutcome) -> None:
+        self.journal.searches[search_id] = self._finished_entry(
+            spec, search_id, outcome, replaying=False
+        )
+        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+
+    def _finished_entry(
+        self,
+        spec: Mapping[str, Any],
+        search_id: str,
+        outcome: SearchOutcome,
+        *,
+        replaying: bool,
+    ) -> SearchEntry:
         summary = outcome.summary
         now = self.context.clock.now_ms()
         finished = instant_ms(summary["finished_at_utc"])
         elsewhere = outcome.registration is None
         market = spec["market"]
-        self.journal.searches[search_id] = SearchEntry(
+        return SearchEntry(
             search_id=search_id,
             engine_version=spec["versions"]["engine"],
             symbol=market["symbol"],
@@ -401,8 +431,8 @@ class Engine:
                 if item["role"] != "market"
             ),
             engine_commit=self.context.commit,
+            replaying=replaying,
         )
-        self.journals.save(self.journal, now, upload=True)
 
     def _prepare(self, refs: Sequence[DatasetRef]) -> None:
         """Antes de repetir las finalistas, los objetos de sus datasets en la caché, comprobados:
@@ -486,13 +516,13 @@ class Engine:
         return self._run_spec(spec, search_id)
 
     def _own_running(self) -> list[SearchEntry]:
-        """Las búsquedas en curso del registro de esta versión del motor y de su commit, de la más
-        vieja a la más nueva."""
+        """Las búsquedas en curso del registro, o que repiten sus finalistas, de esta versión del
+        motor y de su commit, de la más vieja a la más nueva."""
         return sorted(
             (
                 entry
                 for entry in self.journal.searches.values()
-                if not entry.done
+                if (not entry.done or entry.replaying)
                 and entry.engine_version == gr.ENGINE_VERSION
                 and entry.engine_commit == self.context.commit
             ),

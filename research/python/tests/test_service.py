@@ -697,7 +697,6 @@ def test_repite_las_finalistas_despues_del_resumen_y_borra_sus_puntos_de_control
     assert {call["search_id"] for call in calls} == {reference.search_id}
     # La plantilla de `buoh-backtest` no da las decisiones de Python.
     assert {call["parity"] for call in calls[:2]} == {"mismatch"}
-    assert outcome.parity_mismatch
     assert not _checkpoint_dir(harness, spec).exists()
     assert list((harness.backtest.folder / "resultados").iterdir()) == []
 
@@ -752,6 +751,28 @@ def test_sin_el_plan_lo_arma_con_su_punto_de_control_y_sus_datos(
     assert harness.codes == []
 
 
+def test_un_plan_guardado_con_otras_finalistas_que_su_resumen_se_rehace(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
+) -> None:
+    """Como el de un resumen que, tras un corte, salió de un punto de control más viejo."""
+    assert len(reference.finalists) > 1
+    harness = ReplayHarness(tmp_path, spec)
+    harness.replay_api.backtest_failures[0] = CrashError()
+    with pytest.raises(CrashError):
+        harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
+    saved = _checkpoint_dir(harness, spec) / "repeticion.json"
+    plan = rp.ReplayPlan.of(json.loads(saved.read_bytes()))
+    saved.write_bytes(dataclasses.replace(plan, finalists=plan.finalists[1:]).document())
+    harness.replay_api.require_plan = False
+    loads: list[int] = []
+    sv.run_registered_search(
+        spec, _counting_loader(market, loads), harness.context(Clock(START_MS + 3_600_000, MINUTE))
+    )
+    assert loads == [1]
+    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    assert harness.codes == []
+
+
 def test_despues_del_tope_sigue_con_su_plan_o_lo_arma_con_sus_datos_despues_del_resumen(
     tmp_path: Path, spec: dict[str, Any], market: se.SeriesData, reference: se.SearchResult
 ) -> None:
@@ -785,7 +806,7 @@ def test_otro_resumen_ya_registrado_no_repite_nada(
     harness = ReplayHarness(tmp_path, spec)
     harness.replay_api.summaries[reference.search_id] = {"otro": "resumen"}
     outcome = harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
-    assert outcome.registration is None and not outcome.parity_mismatch
+    assert outcome.registration is None
     assert harness.replay_api.backtests.calls == []
     assert harness.backtest.jobs == []
     assert not _checkpoint_dir(harness, spec).exists()
@@ -807,7 +828,8 @@ class Observer:
     def summarizing(self) -> None:
         self.calls.append("summarizing")
 
-    def replaying(self) -> None:
+    def replaying(self, outcome: sv.SearchOutcome) -> None:
+        assert outcome.registration is not None
         self.calls.append("replaying")
 
 

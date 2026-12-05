@@ -894,3 +894,83 @@ def test_una_diferencia_de_paridad_se_guarda_al_saberse(harness: Harness) -> Non
     assert set(engine.journal.parity_mismatches) == {"1.0.0"}
     saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
     assert set(saved.parity_mismatches) == {"1.0.0"}
+
+
+def test_el_informe_escrito_mientras_repite_cuenta_la_busqueda_terminada_con_su_resumen(
+    harness: Harness,
+) -> None:
+    """Con el resumen registrado, la búsqueda queda terminada en el registro antes de repetir: el
+    informe de la semana que termina mientras espera un encargo la lleva con su resumen y sus
+    finalistas, y un corte durante la repetición la sigue en la vuelta siguiente."""
+    # La búsqueda termina el domingo, y `buoh-backtest` no deja nada hasta el lunes a la 01:00.
+    monday = rp.week_start(NOW) + rp.WEEK_MS
+    harness.clock.now = monday - HOUR
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    backtest.enabled = False
+    seen: list[jn.SearchEntry] = []
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        seen.extend(engine.journal.searches.values())
+        backtest.enabled = harness.clock.now >= monday + HOUR
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert engine.run_round()
+    assert seen and all(item.replaying and item.status == "completed" for item in seen)
+    # Mientras espera su encargo, la repetición avanza: no se abandona a los 8 días.
+    assert seen[-1].last_ms > seen[0].last_ms
+    (entry,) = engine.journal.searches.values()
+    assert entry.finished_ms is not None and entry.finished_ms < monday
+    assert not entry.replaying and entry.finalists > 0
+    assert len(harness.api.backtests) == 6 * entry.finalists
+    (report,) = harness.bucket.documents("permanente/", "research-weekly-report")
+    assert report["week"]["from_utc"] == ds.iso(monday - rp.WEEK_MS)
+    (search,) = report["searches"]
+    assert search["status"] == "completed" and search["finalists"] == entry.finalists
+    assert search["summary_sha256"] == entry.summary_sha256
+
+
+def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandona(
+    harness: Harness,
+) -> None:
+    """Un corte durante la repetición deja la búsqueda terminada y marcada: la vuelta siguiente
+    sigue su repetición desde su resumen guardado. Si no avanza en 8 días, deja de seguirla, y la
+    búsqueda sigue en el registro con su resumen."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    original = harness.api.register_backtest
+    rejected = [True]
+
+    def register(body: Any) -> tuple[dict[str, Any], bool]:
+        if rejected[0]:
+            raise ApiRejectedError(403, "forbidden")
+        return original(body)
+
+    harness.api.register_backtest = register  # type: ignore[method-assign]
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert not engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.replaying and entry.status == "completed" and entry.summary_sha256 is not None
+    saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
+    assert saved.searches[entry.search_id] == entry
+    # La vuelta siguiente la sigue, sin volver a buscar, y termina la repetición.
+    loads = harness.loads
+    rejected[0] = False
+    assert engine.run_round()
+    assert harness.loads == loads
+    (done,) = engine.journal.searches.values()
+    assert not done.replaying and done.summary_sha256 == entry.summary_sha256
+    assert len(harness.api.backtests) == 6 * done.finalists
+
+    # Otra que sigue rechazada: a los 8 días sin avanzar, sigue en el registro sin repetir.
+    stuck = jn.Journal(rp.week_start(NOW), rp.week_start(NOW))
+    stuck.searches[entry.search_id] = entry
+    stuck.prune(entry.last_ms + jn.ABANDON_MS)
+    assert stuck.searches[entry.search_id].replaying
+    stuck.prune(entry.last_ms + jn.ABANDON_MS + 1)
+    assert stuck.searches[entry.search_id] == dataclasses.replace(entry, replaying=False)
