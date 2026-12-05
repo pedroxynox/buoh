@@ -247,9 +247,9 @@ function ChartReady({
       )}
       {chart.symbol === 'frxXAUUSD' ? (
         <p className="b-muted w-small">
-          El oro no cotiza los fines de semana ni en el cierre de cada día: entonces la ventana no
-          tiene ticks, y lo normal es que la captura lo marque como un hueco, porque Deriv cierra o
-          corta la conexión con el mercado cerrado.
+          El oro no cotiza los fines de semana ni en el cierre de cada día: esas horas no tienen
+          ticks, y lo normal es que la captura las marque como un hueco, porque con el mercado
+          cerrado la conexión se corta o la captura la cierra.
         </p>
       ) : null}
       <p className="b-muted w-small">

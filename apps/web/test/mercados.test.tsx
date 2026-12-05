@@ -727,7 +727,7 @@ describe('la vista de Mercados', () => {
     const html = render(ready(chart), LOADING, 'ticks', 1, 'frxXAUUSD');
     expect(html).toContain('aria-label="Precio del oro (frxXAUUSD)');
     expect(text(html)).toContain('El oro no cotiza los fines de semana');
-    expect(text(html)).toContain('lo normal es que la captura lo marque como un hueco');
+    expect(text(html)).toContain('lo normal es que la captura las marque como un hueco');
     expect(text(render(ready(CHART)))).not.toContain('El oro no cotiza');
   });
 
