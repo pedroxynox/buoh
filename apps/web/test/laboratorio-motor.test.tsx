@@ -761,7 +761,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('−0,000120');
     expect(html).toContain('no son evidencia ni una señal');
     expect(html).not.toContain('Los controles fallan');
-    expect(html).toContain('fallan con 4 o más de 20');
+    expect(html).toContain('fallan si lo hacen 4 o más de los últimos 20, o de los que haya');
     expect(html).toContain('Lo que encuentre ahí no se congela');
     expect(html).not.toMatch(NO_CONTROLS);
     const failing = renderReport({
@@ -772,7 +772,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       readAtUtc: READ_AT,
     });
     expect(failing).toContain('Los controles fallan');
-    expect(failing).toContain('4 o más de sus últimos 20 controles');
+    expect(failing).toContain('0 de sus últimos 2 controles aprobaron alguna candidata');
     // Un control que aprueba alguna es una mala señal, no un control que falla (ADR-0025 §4).
     const approved = renderReport({
       kind: 'ready',
@@ -797,6 +797,16 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     });
     expect(quiet).toContain('Ninguna: el motor no corrió ninguna búsqueda esa semana.');
     expect(quiet).toContain('Nada que contar: no hubo búsquedas.');
+    const running = renderReport({
+      kind: 'ready',
+      data: edit(REPORT, (copy) => {
+        const report = copy.report as Json;
+        report.searches = (report.searches as Json[]).filter((item) => item.status === 'running');
+        report.not_found = [];
+      }) as LaboratoryReport,
+      readAtUtc: READ_AT,
+    });
+    expect(running).toContain('Nada que contar todavía: ninguna búsqueda terminó esa semana.');
     const invalid = renderReport({
       kind: 'ready',
       data: { object_sha256: REPORT_SHA256, report: null },

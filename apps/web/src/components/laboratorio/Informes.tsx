@@ -176,7 +176,7 @@ function ReportDetail({
       <h3>{`Semana ${intervalText(report.week)}`}</h3>
       {controls.failing ? (
         <Callout tone="rojo" icon="alertTriangle" title="Los controles fallan">
-          {`En la versión ${controls.engine_version}, 4 o más de sus últimos 20 controles aprobaron alguna candidata sobre datos sin patrón: el motor no congela nada, de ningún mercado, hasta una versión nueva.`}
+          {`En la versión ${controls.engine_version}, ${String(controls.approved)} de sus últimos ${String(controls.considered)} controles aprobaron alguna candidata sobre datos sin patrón, y con 4 o más fallan: el motor no congela nada, de ningún mercado, hasta una versión nueva.`}
         </Callout>
       ) : null}
       <DataMeta
@@ -185,7 +185,7 @@ function ReportDetail({
           ['Candidatas evaluadas', String(report.candidates_evaluated)],
           [
             'Controles',
-            `de los últimos ${String(controls.considered)} de la versión ${controls.engine_version}, ${String(controls.approved)} ${controls.approved === 1 ? 'aprobó' : 'aprobaron'} alguna candidata sobre datos sin patrón; fallan con 4 o más de 20`,
+            `de los últimos ${String(controls.considered)} de la versión ${controls.engine_version}, ${String(controls.approved)} ${controls.approved === 1 ? 'aprobó' : 'aprobaron'} alguna candidata sobre datos sin patrón; fallan si lo hacen 4 o más de los últimos 20, o de los que haya`,
           ],
           [
             'Diferencias de paridad',
@@ -245,18 +245,20 @@ function ReportDetail({
       )}
       <h3>Lo que propone</h3>
       <ProposalsTable items={report.proposals} empty="Nada esta semana." />
-      <h3>Lo que encontró en los mercados que no se capturan en vivo</h3>
+      <h3>Lo que encontró en otros mercados o en velas</h3>
       <ProposalsTable items={report.not_live_findings} empty="Nada esta semana." />
       <p className="b-secondary w-small">
-        Lo que encuentre ahí no se congela: solo se proponen para shadow estrategias de lo que buoh
-        captura en vivo, R_100 y el oro.
+        Lo que encuentre ahí no se congela: solo se proponen para congelar estrategias sobre los
+        ticks de R_100 y del oro, lo que buoh captura en vivo.
       </p>
       <h3>Lo que no encontró</h3>
       {report.not_found.length === 0 ? (
         <p className="b-secondary">
           {report.searches.length === 0
             ? 'Nada que contar: no hubo búsquedas.'
-            : 'Ningún mercado terminó la semana sin finalistas.'}
+            : report.searches.every((search) => search.status === 'running')
+              ? 'Nada que contar todavía: ninguna búsqueda terminó esa semana.'
+              : 'Ningún mercado terminó la semana sin finalistas.'}
         </p>
       ) : (
         <p className="w-small">

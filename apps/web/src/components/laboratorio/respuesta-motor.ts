@@ -8,7 +8,7 @@
  * objetos estrictos y los valores, formatos, rangos y topes de cada campo del estado
  * (`ResearchEngineStatus`), la especificación (`ResearchSearchSpec`), el resumen
  * (`ResearchSearchSummary`) y el informe semanal (`ResearchWeeklyReport`). De las respuestas,
- * comprueba además cada elemento una vez, su orden, que sin `too_many_objects` no falte nada, que el
+ * comprueba además cada elemento una vez, su orden, que con `too_many_objects` no haya nada, que el
  * detalle sea el pedido y que el resumen sea de su búsqueda.
  *
  * No comprueba los SHA-256 de los JCS (el nombre de cada objeto, la identidad de la búsqueda y la del
@@ -16,8 +16,9 @@
  * cuatro documentos comprueban aparte de su forma: las que relacionan campos, como el orden de sus
  * listas o que el disco usado no pase del total, y unos topes, como la semilla de 64 bits, la caída
  * máxima del 50 % o el stop loss menor que la apuesta. La API valida cada respuesta con el esquema
- * de su ruta, que las comprueba todas, y da `internal` o `null` en lo que no las cumple. Lo que no pasa es una respuesta inesperada, nunca un
- * estado o un informe inventado. `test/laboratorio-motor.test.tsx` la contrasta con los esquemas.
+ * de su ruta, que las comprueba todas, y da `internal` o `null` en lo que no las cumple. Lo que no
+ * pasa es una respuesta inesperada, nunca un estado o un informe inventado.
+ * `test/laboratorio-motor.test.tsx` la contrasta con los esquemas.
  */
 import type {
   LaboratoryEngine,
