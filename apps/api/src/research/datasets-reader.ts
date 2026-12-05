@@ -116,24 +116,31 @@ export async function readResearchDatasets(
 ): Promise<ResearchStoredDataset[]> {
   let rows: Row[];
   try {
+    // Tiene que caber en el `statement_timeout` de 10 s del pool (`postgres/pool.ts`), en los
+    // 0,1 CPU de la base (ADR-0018 §2). Por eso la última verificación de cada publicación y modo
+    // sale de una sola lectura de `dataset_verifications`, que no tiene índice por publicación, y
+    // no de una subconsulta por fila, que la recorría entera dos veces por dataset; y el núcleo se
+    // lee una vez por fila con `json_to_record`, y no con cuatro conversiones a `jsonb`.
     ({ rows } = await pool.query<Row>(
-      `SELECT d.dataset_id, g.sequence, g.log_number, g.first_segment, g.last_segment,
+      `WITH latest AS (
+         SELECT DISTINCT ON (v.publication_id, v.mode) v.publication_id, v.mode, v.status
+           FROM ${DATASETS_SCHEMA}.dataset_verifications v
+          ORDER BY v.publication_id, v.mode, v.verification_id DESC
+       )
+       SELECT d.dataset_id, g.sequence, g.log_number, g.first_segment, g.last_segment,
               r.published_at_utc, r.manifest_object_uri, r.manifest_document_sha256,
               r.manifest_object_bytes_sha256,
-              c.core ->> 'event_time_from_utc' AS event_from,
-              c.core ->> 'event_time_to_utc' AS event_to,
-              c.core ->> 'candle_time_from_utc' AS candle_from,
-              c.core ->> 'candle_time_to_utc' AS candle_to,
-              (SELECT v.status FROM ${DATASETS_SCHEMA}.dataset_verifications v
-                WHERE v.publication_id = r.publication_id AND v.mode = 'verify-only'
-                ORDER BY v.verification_id DESC LIMIT 1) AS verify_only,
-              (SELECT v.status FROM ${DATASETS_SCHEMA}.dataset_verifications v
-                WHERE v.publication_id = r.publication_id AND v.mode = 'recompute'
-                ORDER BY v.verification_id DESC LIMIT 1) AS recompute
+              c.event_time_from_utc AS event_from, c.event_time_to_utc AS event_to,
+              c.candle_time_from_utc AS candle_from, c.candle_time_to_utc AS candle_to,
+              vo.status AS verify_only, rc.status AS recompute
          FROM ${DATASETS_SCHEMA}.published_manifest_records r
          JOIN ${DATASETS_SCHEMA}.datasets d USING (dataset_id)
          JOIN ${DATASETS_SCHEMA}.dataset_log_ranges g USING (dataset_id)
-         CROSS JOIN LATERAL (SELECT d.manifest_core_jcs::jsonb AS core) c
+         CROSS JOIN LATERAL json_to_record(d.manifest_core_jcs::json)
+              AS c(event_time_from_utc text, event_time_to_utc text,
+                   candle_time_from_utc text, candle_time_to_utc text)
+         LEFT JOIN latest vo ON vo.publication_id = r.publication_id AND vo.mode = 'verify-only'
+         LEFT JOIN latest rc ON rc.publication_id = r.publication_id AND rc.mode = 'recompute'
         WHERE d.source = $1 AND r.deployment_environment = $2 AND r.state = 'active'
           AND g.sequence = ANY($3::text[])
         ORDER BY g.sequence, g.log_number, g.first_segment`,

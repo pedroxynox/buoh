@@ -279,6 +279,7 @@ El propietario entra con su nombre de usuario, su contraseña de buoh y un códi
   - Una secuencia sin el formato de `dataset_log_ranges.sequence` es `DatasetIntegrityError`, o `DataEventIntegrityError` en una publicación.
   - La web pide las dos listas como antes, al abrir la página, y muestra una tabla por secuencia ([concepto de interfaz](../../diseno/concepto-de-interfaz.md) §12 y §14).
 - (Precisión del PR #170 de [ADR-0020](0020-datasets-vivos.md) §8.) De cada modo de la verificación de un dataset, la API lee la última fila de `dataset_verifications`, en la sección Datos y en las rutas del motor de investigación. Con un código nuevo, `buoh-operaciones` vuelve a verificar un `failed` o un `incomplete`, y un `passed` posterior deja el dataset verificado; un `failed` posterior a un `passed` lo deja sin verificar. El código de la API no cambia, y su prueba de integración de las búsquedas lo comprueba en los dos sentidos.
+- (Precisión del PR #202.) La lista de datasets de las rutas del motor (`readResearchDatasets`) cabe en los 10 s por consulta del pool (§7): la última fila de cada modo sale de una sola lectura de `dataset_verifications`, y los instantes de cada dataset, de una sola lectura de su núcleo. Un dataset sin ninguna fila en un modo sigue sin verificar. Las cifras están en la descripción del PR.
 
 ### 9. La web servida por la API
 
