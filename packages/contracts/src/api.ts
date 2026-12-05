@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import { auditEventStructuralSchema } from './audit.js';
+import {
+  BACKTEST_ERROR_CODES,
+  backtestResultSchema,
+  backtestSpecSchema,
+  deriveBacktestId,
+} from './backtest.js';
 import { dataQualityIncidentTypeSchema } from './data-quality.js';
 import {
   conditionTypeSchema,
@@ -1720,6 +1726,147 @@ export const laboratoryReportSchema = z
 /** Los parámetros de ruta de `GET /api/v1/laboratorio/informes/{id}`: el nombre del informe. */
 export const laboratoryReportParamsSchema = z.strictObject({ id: sha256HexSchema });
 
+// --- F2.7: los backtests del Laboratorio (ADR-0024 §10; PR 6a de su §12) ---
+
+/**
+ * El tope de repeticiones de `GET /api/v1/laboratorio/backtests`: las que la API admite en un día
+ * UTC (`RESEARCH_BACKTESTS_PER_DAY` de la API, ADR-0024 §10), así que la lista tiene siempre las
+ * del último día.
+ */
+export const LABORATORY_BACKTESTS_MAX = 500;
+
+/**
+ * Una repetición registrada, como la guarda `research_backtests` (migración `0008_repeticiones.sql`):
+ * su identidad, su búsqueda, la versión de la estrategia, la ventana de la búsqueda en que está, su
+ * variante, su estado con su código si falló, su paridad, el nombre de su `BacktestResult` en
+ * `permanente/` y la hora en que la API la registró. Sin el hash lógico del resultado, que solo
+ * compara la réplica de F2.8.
+ */
+const laboratoryBacktestEntrySchema = z
+  .strictObject({
+    backtest_id: researchIdSchema,
+    search_id: researchIdSchema,
+    strategy_version_id: strategyVersionIdSchema,
+    window: z.enum(['train', 'validation']),
+    variant: z.enum(RESEARCH_BACKTEST_VARIANTS).nullable(),
+    status: z.enum(['completed', 'failed']),
+    error_code: z.enum(BACKTEST_ERROR_CODES).nullable(),
+    parity: z.enum(RESEARCH_BACKTEST_PARITIES),
+    result_sha256: sha256HexSchema,
+    registered_at_utc: utcTimestampMsSchema,
+  })
+  .superRefine((value, context) => {
+    // Las tres reglas de la tabla (migración 0008), que el contrato repite.
+    if ((value.status === 'failed') !== (value.error_code !== null)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Solo un backtest fallido lleva error_code, y siempre.',
+        path: ['error_code'],
+      });
+    }
+    if (value.variant !== null && value.window !== 'validation') {
+      context.addIssue({
+        code: 'custom',
+        message: 'Solo la validación tiene variantes.',
+        path: ['variant'],
+      });
+    }
+    if (
+      (value.parity === 'not_compared') !==
+      (value.status === 'failed' || value.variant !== null)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'La paridad es not_compared exactamente en las variantes y en los fallidos.',
+        path: ['parity'],
+      });
+    }
+  });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/backtests`: las repeticiones de las finalistas que
+ * registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja por su
+ * hora de registro, 500 como mucho, sin leer `permanente/`, y `truncated` si quedaron fuera otras más
+ * viejas.
+ */
+export const laboratoryBacktestsSchema = z
+  .strictObject({
+    backtests: z.array(laboratoryBacktestEntrySchema).max(LABORATORY_BACKTESTS_MAX),
+    truncated: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    if (new Set(value.backtests.map((item) => item.backtest_id)).size !== value.backtests.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Cada backtest sale una vez.',
+        path: ['backtests'],
+      });
+    }
+    for (let index = 1; index < value.backtests.length; index += 1) {
+      const newer = value.backtests[index - 1];
+      const older = value.backtests[index];
+      if (
+        newer !== undefined &&
+        older !== undefined &&
+        newer.registered_at_utc < older.registered_at_utc
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Los backtests van del más nuevo al más viejo.',
+          path: ['backtests', index],
+        });
+      }
+    }
+  })
+  .meta({ id: 'LaboratoryBacktests', title: 'LaboratoryBacktests' });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/backtests/{id}`: una repetición de la cuenta de la sesión,
+ * con su `BacktestSpec` y su `BacktestResult`, leídos de `permanente/` de `buoh-investigacion`, de
+ * donde sale su bloque de contexto (ADR-0024 §10, «El Laboratorio»). Cada uno es `null` si su objeto
+ * no está o no vale: el `BacktestSpec`, con el SHA-256 de la identidad del backtest como nombre, y el
+ * resultado, con `result_sha256`. Los dos son del backtest: el `BacktestSpec` tiene su identidad y su
+ * versión de estrategia, y el resultado, su identidad, su estado y su código.
+ */
+export const laboratoryBacktestSchema = z
+  .strictObject({
+    backtest: laboratoryBacktestEntrySchema,
+    spec: backtestSpecSchema.nullable(),
+    result: backtestResultSchema.nullable(),
+  })
+  .superRefine((value, context) => {
+    const issue = (message: string, path: (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path });
+    };
+    const { backtest, spec, result } = value;
+    if (spec !== null) {
+      if (deriveBacktestId(spec) !== backtest.backtest_id) {
+        issue('backtest_id es la identidad del BacktestSpec.', ['spec']);
+      }
+      if (spec.strategy_version_id !== backtest.strategy_version_id) {
+        issue('El BacktestSpec es de la versión de la estrategia.', [
+          'spec',
+          'strategy_version_id',
+        ]);
+      }
+    }
+    if (result !== null) {
+      if (researchDocumentSha256(result) !== backtest.result_sha256) {
+        issue('result_sha256 es el SHA-256 del JCS del resultado.', ['result']);
+      }
+      if (result.backtest_id !== backtest.backtest_id) {
+        issue('El resultado es del backtest.', ['result', 'backtest_id']);
+      }
+      if (result.status !== backtest.status || result.error_code !== backtest.error_code) {
+        issue('El resultado tiene el estado y el código registrados.', ['result', 'status']);
+      }
+    }
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratoryBacktest', title: 'LaboratoryBacktest' });
+
+/** Los parámetros de ruta de `GET /api/v1/laboratorio/backtests/{id}`: la identidad del backtest. */
+export const laboratoryBacktestParamsSchema = z.strictObject({ id: researchIdSchema });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -1777,3 +1924,7 @@ export type LaboratorySearchParams = z.infer<typeof laboratorySearchParamsSchema
 export type LaboratoryReports = z.infer<typeof laboratoryReportsSchema>;
 export type LaboratoryReport = z.infer<typeof laboratoryReportSchema>;
 export type LaboratoryReportParams = z.infer<typeof laboratoryReportParamsSchema>;
+export type LaboratoryBacktests = z.infer<typeof laboratoryBacktestsSchema>;
+export type LaboratoryBacktestEntry = LaboratoryBacktests['backtests'][number];
+export type LaboratoryBacktest = z.infer<typeof laboratoryBacktestSchema>;
+export type LaboratoryBacktestParams = z.infer<typeof laboratoryBacktestParamsSchema>;

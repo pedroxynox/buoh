@@ -1189,6 +1189,144 @@
         }
       }
     },
+    "/api/v1/laboratorio/backtests": {
+      "get": {
+        "operationId": "getLaboratorioBacktests",
+        "summary": "Las repeticiones de las finalistas que registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja, sin leer permanente/ (ADR-0024 §10).",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaboratoryBacktests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/laboratorio/backtests/{id}": {
+      "get": {
+        "operationId": "getLaboratorioBacktest",
+        "summary": "Una repetición de la cuenta de la sesión, con su BacktestSpec y su BacktestResult de permanente/ de buoh-investigacion, validados con su contrato y su nombre, para su bloque de contexto (ADR-0024 §10).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaboratoryBacktest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la sesión no tiene esa repetición (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/laboratorio/busquedas": {
       "get": {
         "operationId": "getLaboratorioBusquedas",
@@ -4283,6 +4421,777 @@
         "additionalProperties": false,
         "title": "AuditEvents"
       },
+      "BacktestResult": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "backtest_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ]
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dataset_not_verified",
+                  "interrupted",
+                  "log_not_derivable",
+                  "out_of_memory",
+                  "part_integrity_failed",
+                  "part_too_large",
+                  "profile_not_supported",
+                  "result_too_large",
+                  "schedule_missing",
+                  "series_not_contiguous",
+                  "timeout",
+                  "version_unsupported",
+                  "warmup_too_short",
+                  "window_outside_series"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sample": {
+                    "type": "object",
+                    "properties": {
+                      "event_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "used_ticks": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "used_candles": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "days_with_data": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "event_count",
+                      "used_ticks",
+                      "used_candles",
+                      "days_with_data"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "trade_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "trades_by_close_cause": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "cause": {
+                          "type": "string",
+                          "enum": [
+                            "exit_rule",
+                            "expiry",
+                            "max_duration",
+                            "stop_loss",
+                            "stop_out",
+                            "take_profit",
+                            "window_close"
+                          ]
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "net_result_cents": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "net_result_percent": {
+                    "type": "string",
+                    "pattern": "^(?:(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}|-[1-9][0-9]{0,14}\\.[0-9]{6}|-0\\.(?:[1-9][0-9]{5}|0[1-9][0-9]{4}|00[1-9][0-9]{3}|000[1-9][0-9]{2}|0000[1-9][0-9]|00000[1-9]))$"
+                  },
+                  "commissions_paid_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "mean_quoted_payout_cents": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max_drawdown": {
+                    "type": "object",
+                    "properties": {
+                      "percent": {
+                        "type": "string",
+                        "pattern": "^(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}$"
+                      },
+                      "peak_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "trough_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recovery_ms": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "percent",
+                      "peak_utc",
+                      "trough_utc",
+                      "recovery_ms"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "exposure_percent": {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}$"
+                  },
+                  "trades_per_day": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "wins": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "sum_cents": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "mean_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "median_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "largest_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "sum_cents",
+                      "mean_cents",
+                      "median_cents",
+                      "largest_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "losses": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "sum_cents": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "mean_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "median_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "largest_cents": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "sum_cents",
+                      "mean_cents",
+                      "median_cents",
+                      "largest_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "hit_rate_percent": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:0|[1-9][0-9]{0,14})\\.[0-9]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "omitted_by_cause": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "cause": {
+                          "type": "string",
+                          "enum": [
+                            "connection_lost",
+                            "data_stale",
+                            "event_gap_unresolved",
+                            "health_not_healthy",
+                            "max_drawdown",
+                            "pending_continuity",
+                            "candle_incomplete",
+                            "contract_not_offered",
+                            "market_closed",
+                            "max_entries_per_day",
+                            "min_seconds_between_entries",
+                            "schedule_unknown",
+                            "signal_expired",
+                            "signal_pending",
+                            "stop_loss_below_minimum",
+                            "take_profit_below_minimum",
+                            "window_closing"
+                          ]
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "stopped_ms_by_cause": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "cause": {
+                          "type": "string",
+                          "enum": [
+                            "connection_lost",
+                            "data_stale",
+                            "event_gap_unresolved",
+                            "health_not_healthy",
+                            "max_drawdown",
+                            "pending_continuity"
+                          ]
+                        },
+                        "ms": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "ms"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "estimated_positions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "window_close_positions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "stale_quote_positions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "cost_assumption_positions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "offer_assumption_positions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "dataset_incidents": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "incident_type": {
+                          "type": "string",
+                          "enum": [
+                            "invalid_source_frame",
+                            "duplicate_exact",
+                            "source_time_conflict",
+                            "out_of_order",
+                            "delivery_delayed",
+                            "connection_lost",
+                            "event_gap_unresolved",
+                            "persistence_unavailable",
+                            "source_limit_exceeded",
+                            "contract_rejected",
+                            "candle_repeated",
+                            "candle_missing",
+                            "tick_gap"
+                          ]
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "incident_type",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "sample",
+                  "trade_count",
+                  "trades_by_close_cause",
+                  "net_result_cents",
+                  "net_result_percent",
+                  "commissions_paid_cents",
+                  "mean_quoted_payout_cents",
+                  "max_drawdown",
+                  "exposure_percent",
+                  "trades_per_day",
+                  "wins",
+                  "losses",
+                  "hit_rate_percent",
+                  "omitted_by_cause",
+                  "stopped_ms_by_cause",
+                  "estimated_positions",
+                  "window_close_positions",
+                  "stale_quote_positions",
+                  "cost_assumption_positions",
+                  "offer_assumption_positions",
+                  "dataset_incidents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assumptions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "assumption": {
+                      "type": "string",
+                      "enum": [
+                        "deriv_candles_decision_price",
+                        "first_offer_backwards",
+                        "first_quote_backwards",
+                        "history_profile",
+                        "schedule_from_midnight"
+                      ]
+                    },
+                    "decisions": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "assumption",
+                    "decisions"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "part_class": {
+                  "type": "string",
+                  "enum": [
+                    "decisions",
+                    "positions"
+                  ]
+                },
+                "part_index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 19
+                },
+                "row_count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50000
+                },
+                "object_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "object_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16777216
+                },
+                "logical_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "logical_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 67108864
+                }
+              },
+              "required": [
+                "part_class",
+                "part_index",
+                "row_count",
+                "object_sha256",
+                "object_bytes",
+                "logical_sha256",
+                "logical_bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "runner": {
+                "type": "string",
+                "enum": [
+                  "vps",
+                  "api"
+                ]
+              },
+              "node_version": {
+                "type": "string",
+                "pattern": "^v[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$"
+              },
+              "cpu_model": {
+                "type": "string",
+                "pattern": "^[\\x20-\\x7E]{1,256}$"
+              },
+              "packages": {
+                "minItems": 1,
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^(?:@[a-z0-9][a-z0-9._-]{0,63}\\/)?[a-z0-9][a-z0-9._-]{0,127}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[0-9A-Za-z.+-]{1,64}$"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "runner",
+              "node_version",
+              "cpu_model",
+              "packages"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "backtest_id",
+          "status",
+          "error_code",
+          "metrics",
+          "assumptions",
+          "parts",
+          "environment"
+        ],
+        "additionalProperties": false,
+        "title": "BacktestResult"
+      },
+      "BacktestSpec": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "strategy_version_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "series": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "dataset_ids": {
+                  "minItems": 1,
+                  "maxItems": 10000,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "required": [
+                "sequence",
+                "dataset_ids"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "indicators_from_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "window_from_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "window_to_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000
+              },
+              "cost_scale": {
+                "type": "string",
+                "enum": [
+                  "1",
+                  "2",
+                  "1.5"
+                ]
+              }
+            },
+            "required": [
+              "latency_ms",
+              "cost_scale"
+            ],
+            "additionalProperties": false
+          },
+          "versions": {
+            "type": "object",
+            "properties": {
+              "backtest": {
+                "type": "string",
+                "const": "backtest-1.0.0"
+              },
+              "data_view": {
+                "type": "string",
+                "const": "data-view-1.0.0"
+              },
+              "strategy_evaluator": {
+                "type": "string",
+                "const": "strategy-evaluator-1.0.0"
+              },
+              "strategy_host": {
+                "type": "string",
+                "const": "strategy-host-1.0.0"
+              }
+            },
+            "required": [
+              "backtest",
+              "data_view",
+              "strategy_evaluator",
+              "strategy_host"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "strategy_version_id",
+          "series",
+          "indicators_from_utc",
+          "window_from_utc",
+          "window_to_utc",
+          "execution",
+          "versions"
+        ],
+        "additionalProperties": false,
+        "title": "BacktestSpec"
+      },
       "DataCatalog": {
         "type": "object",
         "properties": {
@@ -5707,6 +6616,262 @@
         ],
         "additionalProperties": false,
         "title": "HealthReport"
+      },
+      "LaboratoryBacktest": {
+        "type": "object",
+        "properties": {
+          "backtest": {
+            "type": "object",
+            "properties": {
+              "backtest_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "search_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "window": {
+                "type": "string",
+                "enum": [
+                  "train",
+                  "validation"
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "cost_scale_1.5",
+                      "cost_scale_2",
+                      "latency_0",
+                      "latency_2000"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed"
+                ]
+              },
+              "error_code": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "dataset_not_verified",
+                      "interrupted",
+                      "log_not_derivable",
+                      "out_of_memory",
+                      "part_integrity_failed",
+                      "part_too_large",
+                      "profile_not_supported",
+                      "result_too_large",
+                      "schedule_missing",
+                      "series_not_contiguous",
+                      "timeout",
+                      "version_unsupported",
+                      "warmup_too_short",
+                      "window_outside_series"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parity": {
+                "type": "string",
+                "enum": [
+                  "match",
+                  "mismatch",
+                  "not_compared"
+                ]
+              },
+              "result_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "registered_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "backtest_id",
+              "search_id",
+              "strategy_version_id",
+              "window",
+              "variant",
+              "status",
+              "error_code",
+              "parity",
+              "result_sha256",
+              "registered_at_utc"
+            ],
+            "additionalProperties": false
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "backtest",
+          "spec",
+          "result"
+        ],
+        "additionalProperties": false,
+        "title": "LaboratoryBacktest"
+      },
+      "LaboratoryBacktests": {
+        "type": "object",
+        "properties": {
+          "backtests": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "backtest_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "search_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "strategy_version_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "window": {
+                  "type": "string",
+                  "enum": [
+                    "train",
+                    "validation"
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "cost_scale_1.5",
+                        "cost_scale_2",
+                        "latency_0",
+                        "latency_2000"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "error_code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "dataset_not_verified",
+                        "interrupted",
+                        "log_not_derivable",
+                        "out_of_memory",
+                        "part_integrity_failed",
+                        "part_too_large",
+                        "profile_not_supported",
+                        "result_too_large",
+                        "schedule_missing",
+                        "series_not_contiguous",
+                        "timeout",
+                        "version_unsupported",
+                        "warmup_too_short",
+                        "window_outside_series"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "parity": {
+                  "type": "string",
+                  "enum": [
+                    "match",
+                    "mismatch",
+                    "not_compared"
+                  ]
+                },
+                "result_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "registered_at_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                }
+              },
+              "required": [
+                "backtest_id",
+                "search_id",
+                "strategy_version_id",
+                "window",
+                "variant",
+                "status",
+                "error_code",
+                "parity",
+                "result_sha256",
+                "registered_at_utc"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "backtests",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "title": "LaboratoryBacktests"
       },
       "LaboratoryEngine": {
         "type": "object",

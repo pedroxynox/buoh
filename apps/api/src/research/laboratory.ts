@@ -1,11 +1,20 @@
 import {
+  BACKTEST_RESULT_MAX_BYTES,
+  backtestResultSchema,
+  backtestSpecSchema,
   canonicalJson,
+  LABORATORY_BACKTESTS_MAX,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   RESEARCH_DOCUMENT_MAX_BYTES,
   researchEngineStatusSchema,
   researchWeeklyReportSchema,
   sha256Hex,
+  type BacktestResult,
+  type BacktestSpec,
+  type LaboratoryBacktest,
+  type LaboratoryBacktestEntry,
+  type LaboratoryBacktests,
   type LaboratoryEngine,
   type LaboratoryReport,
   type LaboratoryReports,
@@ -29,10 +38,13 @@ import { ApiRequestError, NOT_READY_FAILURE, StorageUnavailableError } from '../
 import {
   findResearchSearch,
   findResearchSearchSummary,
+  findResearchBacktest,
   hasResearchCredential,
+  listResearchBacktests,
   listResearchSearches,
+  type ResearchBacktestRow,
 } from './store.js';
-import type { ResearchObjects } from './summaries.js';
+import { researchListKey, type ResearchObjects } from './summaries.js';
 
 /**
  * Las lecturas de la sección Laboratorio sobre el motor (ADR-0023 §10; PR 6a de su §14): el último
@@ -43,6 +55,10 @@ import type { ResearchObjects } from './summaries.js';
  * credencial. Lo que escribe el VPS es un dato no confiable (ADR-0023 §5): cada objeto se lee con su
  * techo de 1 MiB y vale solo si su nombre es el SHA-256 de sus bytes, sus bytes son el JCS de su
  * documento y el documento cumple su contrato; si no, la respuesta lo dice con `null`, sin el objeto.
+ *
+ * Desde el PR 6a de ADR-0024 §12, también las repeticiones de las finalistas de la cuenta, de
+ * `research_backtests`, y, de una, su `BacktestSpec` y su `BacktestResult` de `permanente/`, que la
+ * API ya comprobó al registrarla y vuelve a comprobar igual al leerlos.
  */
 
 /** Los estados del motor, aparte del resto de `estado/` (PR 6a de ADR-0023 §14). */
@@ -72,6 +88,10 @@ export interface ResearchLaboratory {
   reports(session: AuthenticatedSession): Promise<LaboratoryReports>;
   /** Un informe por su nombre, o `null` (`GET /api/v1/laboratorio/informes/{id}`). */
   report(session: AuthenticatedSession, sha256: string): Promise<LaboratoryReport | null>;
+  /** Las repeticiones de la cuenta (`GET /api/v1/laboratorio/backtests`). */
+  backtests(session: AuthenticatedSession): Promise<LaboratoryBacktests>;
+  /** Una repetición de la cuenta, o `null` (`GET /api/v1/laboratorio/backtests/{id}`). */
+  backtest(session: AuthenticatedSession, backtestId: string): Promise<LaboratoryBacktest | null>;
 }
 
 const SHA256_NAME = /^[0-9a-f]{64}$/u;
@@ -112,17 +132,19 @@ async function listNamed(
 
 /**
  * El documento de `key`, que se llama `sha256`, si cumple `schema`: su SHA-256 es su nombre y sus
- * bytes son su JCS. `undefined` si no existe; `null` si no vale, también si pasa de 1 MiB.
+ * bytes son su JCS. `undefined` si no existe; `null` si no vale, también si pasa de `maxBytes`, 1 MiB
+ * sin decir otro.
  */
 async function readDocument<T>(
   objects: LaboratoryObjects,
   key: string,
   sha256: string,
   schema: ZodType<T>,
+  maxBytes: number = RESEARCH_DOCUMENT_MAX_BYTES,
 ): Promise<T | null | undefined> {
   let bytes: Uint8Array;
   try {
-    bytes = await objects.get(key, RESEARCH_DOCUMENT_MAX_BYTES);
+    bytes = await objects.get(key, maxBytes);
   } catch (error) {
     if (error instanceof ObjectReadError) {
       return error.reason === 'not_found' ? undefined : null;
@@ -153,6 +175,24 @@ async function readDocument<T>(
 
 function utcOf(ms: number): string {
   return new Date(ms).toISOString();
+}
+
+/** Una repetición como la da el Laboratorio: su fila, sin el hash lógico del resultado. */
+function backtestEntryOf(row: ResearchBacktestRow): LaboratoryBacktestEntry {
+  return {
+    backtest_id: row.backtestId,
+    search_id: row.searchId,
+    strategy_version_id: row.strategyVersionId,
+    window: row.window,
+    variant: row.variant,
+    status: row.status,
+    // La tabla admite cualquier código con su forma; el contrato de la ruta, solo los de
+    // `BacktestResult`, que es de donde lo toma el registro.
+    error_code: row.errorCode as LaboratoryBacktestEntry['error_code'],
+    parity: row.parity,
+    result_sha256: row.resultSha256,
+    registered_at_utc: row.registeredAtUtc,
+  };
 }
 
 export function createResearchLaboratory(deps: {
@@ -289,6 +329,44 @@ export function createResearchLaboratory(deps: {
         researchWeeklyReportSchema,
       );
       return report === undefined ? null : { object_sha256: sha256, report };
+    },
+
+    async backtests(session) {
+      const rows = await listResearchBacktests(
+        deps.pool,
+        session.accountId,
+        LABORATORY_BACKTESTS_MAX + 1,
+      );
+      return {
+        backtests: rows.slice(0, LABORATORY_BACKTESTS_MAX).map(backtestEntryOf),
+        truncated: rows.length > LABORATORY_BACKTESTS_MAX,
+      };
+    },
+
+    async backtest(session, backtestId) {
+      const store = objects();
+      const row = await findResearchBacktest(deps.pool, session.accountId, backtestId);
+      if (row === null) {
+        return null;
+      }
+      // El BacktestSpec se llama como la identidad del backtest, sin `sha256:` (PR 5a de ADR-0024
+      // §12), y el resultado, como su SHA-256. Los dos están en `permanente/`, que no se reescribe ni
+      // se borra (ADR-0023 §7): uno que falta tampoco vale.
+      const specSha256 = row.backtestId.slice('sha256:'.length);
+      const spec = await readDocument<BacktestSpec>(
+        store,
+        researchListKey('permanente', specSha256),
+        specSha256,
+        backtestSpecSchema,
+      );
+      const result = await readDocument<BacktestResult>(
+        store,
+        researchListKey('permanente', row.resultSha256),
+        row.resultSha256,
+        backtestResultSchema,
+        BACKTEST_RESULT_MAX_BYTES,
+      );
+      return { backtest: backtestEntryOf(row), spec: spec ?? null, result: result ?? null };
     },
   };
 }

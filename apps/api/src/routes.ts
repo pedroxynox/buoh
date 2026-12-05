@@ -9,6 +9,9 @@ import {
   dataEventsSchema,
   dataHealthSchema,
   emptyRequestSchema,
+  laboratoryBacktestParamsSchema,
+  laboratoryBacktestSchema,
+  laboratoryBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -37,6 +40,7 @@ import {
   strategyVersionSchema,
   strategyVersionsSchema,
   type DataChartQuery,
+  type LaboratoryBacktestParams,
   type LaboratoryReportParams,
   type LaboratorySearchParams,
   type PreferencesRequest,
@@ -423,6 +427,34 @@ const LABORATORIO_INFORME = {
   },
 } as const satisfies ApiRouteSpec;
 
+const LABORATORIO_BACKTESTS = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/backtests',
+  operationId: 'getLaboratorioBacktests',
+  summary:
+    'Las repeticiones de las finalistas que registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja, sin leer permanente/ (ADR-0024 §10).',
+  querystring: NO_QUERY,
+  responses: { 200: laboratoryBacktestsSchema },
+  errors: { 401: UNAUTHENTICATED, 503: NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_BACKTEST = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/backtests/:id',
+  operationId: 'getLaboratorioBacktest',
+  summary:
+    'Una repetición de la cuenta de la sesión, con su BacktestSpec y su BacktestResult de permanente/ de buoh-investigacion, validados con su contrato y su nombre, para su bloque de contexto (ADR-0024 §10).',
+  querystring: NO_QUERY,
+  params: laboratoryBacktestParamsSchema,
+  responses: { 200: laboratoryBacktestSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa repetición (not_found).',
+    503: LABORATORY_R2_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 /** El cuerpo de las rutas del motor: como mucho 64 KiB (ADR-0023 §5). */
 export const RESEARCH_BODY_LIMIT = 64 * 1024;
 
@@ -603,6 +635,8 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_BUSQUEDA,
   LABORATORIO_INFORMES,
   LABORATORIO_INFORME,
+  LABORATORIO_BACKTESTS,
+  LABORATORIO_BACKTEST,
   INVESTIGACION_DATASETS,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
@@ -1081,6 +1115,29 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: report };
+      },
+    },
+    {
+      ...LABORATORIO_BACKTESTS,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await laboratory().backtests(session) };
+      },
+    },
+    {
+      ...LABORATORIO_BACKTEST,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratoryBacktestParams;
+        const backtest = await laboratory().backtest(session, id);
+        if (backtest === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: backtest };
       },
     },
     {

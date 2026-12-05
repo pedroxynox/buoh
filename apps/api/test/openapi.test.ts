@@ -145,10 +145,15 @@ describe('buildOpenApiDocument', () => {
       '/api/v1/laboratorio/motor',
       '/api/v1/laboratorio/busquedas',
       '/api/v1/laboratorio/informes',
+      '/api/v1/laboratorio/backtests',
     ]) {
       expect(statuses(url, 'get'), url).toEqual(['200', '400', '401', '500', '503']);
     }
-    for (const url of ['/api/v1/laboratorio/busquedas/{id}', '/api/v1/laboratorio/informes/{id}']) {
+    for (const url of [
+      '/api/v1/laboratorio/busquedas/{id}',
+      '/api/v1/laboratorio/informes/{id}',
+      '/api/v1/laboratorio/backtests/{id}',
+    ]) {
       expect(statuses(url, 'get'), url).toEqual(['200', '400', '401', '404', '500', '503']);
     }
     expect(statuses('/api/v1/investigacion/datasets', 'get')).toEqual([
@@ -239,6 +244,8 @@ describe('buildOpenApiDocument', () => {
       'ApiHealth',
       'AuditEvent',
       'AuditEvents',
+      'BacktestResult',
+      'BacktestSpec',
       'DataCatalog',
       'DataChart',
       'DataDatasets',
@@ -246,6 +253,8 @@ describe('buildOpenApiDocument', () => {
       'DataHealth',
       'EmptyRequest',
       'HealthReport',
+      'LaboratoryBacktest',
+      'LaboratoryBacktests',
       'LaboratoryEngine',
       'LaboratoryReport',
       'LaboratoryReports',

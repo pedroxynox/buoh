@@ -334,46 +334,73 @@ export interface ResearchBacktestRow {
   readonly registeredAtUtc: string;
 }
 
+interface ResearchBacktestColumns {
+  backtest_id: string;
+  search_id: string;
+  strategy_version_id: string;
+  window_role: ResearchBacktestRow['window'];
+  variant: ResearchBacktestVariant | null;
+  result_sha256: string;
+  result_logical_sha256: string;
+  status: ResearchBacktestRow['status'];
+  error_code: string | null;
+  parity: ResearchBacktestRow['parity'];
+  registered_at_utc: string;
+}
+
+const RESEARCH_BACKTEST_COLUMNS = `backtest_id, search_id, strategy_version_id, window_role, variant,
+            result_sha256, result_logical_sha256, status, error_code, parity, registered_at_utc`;
+
+function researchBacktestOf(row: ResearchBacktestColumns): ResearchBacktestRow {
+  return {
+    backtestId: row.backtest_id,
+    searchId: row.search_id,
+    strategyVersionId: row.strategy_version_id,
+    window: row.window_role,
+    variant: row.variant,
+    resultSha256: row.result_sha256,
+    resultLogicalSha256: row.result_logical_sha256,
+    status: row.status,
+    errorCode: row.error_code,
+    parity: row.parity,
+    registeredAtUtc: row.registered_at_utc,
+  };
+}
+
 export async function findResearchBacktest(
   client: Queryable,
   accountId: string,
   backtestId: string,
 ): Promise<ResearchBacktestRow | null> {
-  const { rows } = await client.query<{
-    backtest_id: string;
-    search_id: string;
-    strategy_version_id: string;
-    window_role: ResearchBacktestRow['window'];
-    variant: ResearchBacktestVariant | null;
-    result_sha256: string;
-    result_logical_sha256: string;
-    status: ResearchBacktestRow['status'];
-    error_code: string | null;
-    parity: ResearchBacktestRow['parity'];
-    registered_at_utc: string;
-  }>(
-    `SELECT backtest_id, search_id, strategy_version_id, window_role, variant, result_sha256,
-            result_logical_sha256, status, error_code, parity, registered_at_utc
+  const { rows } = await client.query<ResearchBacktestColumns>(
+    `SELECT ${RESEARCH_BACKTEST_COLUMNS}
        FROM buoh_api.research_backtests
       WHERE account_id = $1 AND backtest_id = $2`,
     [accountId, backtestId],
   );
   const row = rows[0];
-  return row === undefined
-    ? null
-    : {
-        backtestId: row.backtest_id,
-        searchId: row.search_id,
-        strategyVersionId: row.strategy_version_id,
-        window: row.window_role,
-        variant: row.variant,
-        resultSha256: row.result_sha256,
-        resultLogicalSha256: row.result_logical_sha256,
-        status: row.status,
-        errorCode: row.error_code,
-        parity: row.parity,
-        registeredAtUtc: row.registered_at_utc,
-      };
+  return row === undefined ? null : researchBacktestOf(row);
+}
+
+/**
+ * Las repeticiones de la cuenta para la sección Laboratorio (PR 6a de ADR-0024 §12), de la más nueva
+ * a la más vieja por su hora de registro y, con la misma hora, por su identidad, `limit` como mucho.
+ * Recorre hacia atrás el índice `research_backtests_by_day`, que empieza por la cuenta y la hora.
+ */
+export async function listResearchBacktests(
+  client: Queryable,
+  accountId: string,
+  limit: number,
+): Promise<readonly ResearchBacktestRow[]> {
+  const { rows } = await client.query<ResearchBacktestColumns>(
+    `SELECT ${RESEARCH_BACKTEST_COLUMNS}
+       FROM buoh_api.research_backtests
+      WHERE account_id = $1
+      ORDER BY registered_at_utc DESC, backtest_id DESC
+      LIMIT $2`,
+    [accountId, limit],
+  );
+  return rows.map(researchBacktestOf);
 }
 
 /** Cuántas repeticiones registró la cuenta desde `fromUtc`: el límite diario (ADR-0024 §10). */
