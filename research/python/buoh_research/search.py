@@ -1646,6 +1646,33 @@ def finalist_decisions(
     return tuple(out)
 
 
+def finalist_definitions(
+    spec: Mapping[str, Any], result: SearchResult, *, responsible: str
+) -> tuple[Mapping[str, Any], ...]:
+    """La `StrategyDefinition` de cada finalista del mercado de `result`, en su orden: la que
+    repite `apps/backtest` (PR 5d de ADR-0024 §12)."""
+    grammar = gr.Grammar(spec)
+    if result.search_id != "sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest():
+        raise ValueError("El resultado no es de esta búsqueda.")
+    if not result.series or result.series[0].role != "market":
+        raise ValueError("El resultado no tiene la serie del mercado.")
+    market = result.series[0]
+    role = _market_role(spec, grammar)
+    definitions = []
+    for number, version in result.finalists:
+        definition = grammar.definition(
+            gr.from_genome(market.rows[number].genome),
+            role,
+            search_id=result.search_id,
+            candidate_number=number,
+            responsible=responsible,
+        )
+        if strategy_version_id(definition) != version:
+            raise ValueError("Las finalistas del resultado no son las de su serie del mercado.")
+        definitions.append(definition)
+    return tuple(definitions)
+
+
 # ---------------------------------------------------------------------------------------------
 # Las listas y el resumen (ADR-0023 §6 y §7)
 

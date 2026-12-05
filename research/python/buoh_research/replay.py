@@ -1,0 +1,646 @@
+"""La repetición de las finalistas en `apps/backtest`, del lado del motor (ADR-0024 §9 y §10; PR 5d
+de su §12; contratos de dominio, «El encargo de la repetición»).
+
+Nada de lo que mide la búsqueda es evidencia: cada finalista del mercado se repite con
+`packages/strategy-sdk`, en `apps/backtest`, que corre la unidad `buoh-backtest` sin red ni
+credenciales, desde la caché del motor. Después de cada búsqueda con finalistas:
+
+1. `replay_plan`, con los datos y el resultado de la búsqueda, da cada finalista con su definición
+   y el hash lógico de sus decisiones en Python, en el entrenamiento y en la validación
+   (`search.finalist_decisions`). El servicio lo guarda junto a su punto de control antes de
+   escribir el resumen (`buoh_research.service`), así que un motor que se corta no necesita otra
+   vez la búsqueda para seguir;
+2. `finalist_backtests` da sus `BacktestSpec`: el entrenamiento, la validación y las cuatro
+   variantes de la validación (ADR-0024 §6), sobre las secuencias de la serie del mercado con los
+   datasets del conjunto de la búsqueda, con el arranque de los indicadores en el principio de su
+   período y su latencia, como los midió la búsqueda. Con una búsqueda de 0 o de 2000 ms, la
+   variante de esa latencia es la validación misma, y va una sola vez (precisión del PR 5a);
+3. `Replayer.replay` los pide en encargos de como mucho 50 (`ResearchBacktestJob`), uno a la vez,
+   por la carpeta del encargo de la vista (`buoh_research.view_jobs`), y espera cada resultado.
+   Lo que deja `buoh-backtest` es dato no confiable: comprueba cada `BacktestResult` y cada parte
+   por su SHA-256 y su tamaño;
+4. sube a `permanente/` de `buoh-investigacion` las partes, el resultado y el `BacktestSpec`, cada
+   uno con su SHA-256 por nombre, y registra cada backtest en la API
+   (`POST /api/v1/investigacion/backtests`) con su paridad: `match` si el hash lógico de las
+   decisiones de `apps/backtest` (`decisions.result_decisions_logical_sha256`) es el de Python,
+   `mismatch` si no, también si Python pasó de sus límites y `apps/backtest` no, y `not_compared`
+   en las variantes y en los fallidos (ADR-0024 §9 y §10);
+5. guarda lo hecho después de cada encargo y borra sus archivos locales.
+
+Un encargo interrumpido se repite una vez. Si falla por systemd (`interrupted` otra vez,
+`out_of_memory` o `timeout`, también el plazo de espera del motor), el motor escribe para cada
+backtest un `BacktestResult` `failed` con ese código, sin partes y con el entorno de la versión
+de `apps/backtest` que lanzó (`backtest_environment`), y lo registra con `not_compared` (ADR-0024
+§9, «Fallos»). Con `job_invalid` o `internal`, que no son códigos de `BacktestResult`, o con un
+encargo `version_unsupported`, que dice que `buoh-backtest` corrió otra versión que la de la
+búsqueda, no escribe ni registra nada, porque hablan de un error del motor o de su versión y no de
+la estrategia, y un `failed` registrado no se podría cambiar: cuenta `internal` en el estado, y
+esos backtests quedan sin repetición, así que sus finalistas no se pueden congelar (ADR-0025 §5).
+Un resultado que no cumple su contrato, o una parte que falta o no es la de su nombre, cuenta
+igual.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final, Literal, Protocol
+
+from buoh_research import search as se
+from buoh_research.api_client import ApiRejectedError
+from buoh_research.contracts import SCHEMA_DIRECTORY, canonical_json, load_validator
+from buoh_research.datasets import DatasetRef
+from buoh_research.decisions import result_decisions_logical_sha256
+from buoh_research.retry import Retrying, retry
+from buoh_research.view_jobs import (
+    RESULTS,
+    RUNNING,
+    Clock,
+    _canonical_document,
+    _manifest,
+    _read_capped,
+    _remove,
+    wait_for_result,
+)
+
+JOB_SCHEMA_VERSION: Final = "1.0.0"
+#: Los backtests de un encargo, como mucho (`RESEARCH_BACKTEST_JOB_MAX_BACKTESTS`).
+MAX_BACKTESTS: Final = 50
+#: Un encargo en JCS, como mucho (`RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES`).
+JOB_MAX_BYTES: Final = 16 * 1024 * 1024
+#: El resultado de un encargo y el manifiesto de un `BacktestResult`, como mucho.
+RESULT_MAX_BYTES: Final = 1024 * 1024
+#: Una parte de un resultado, en gzip, como mucho (ADR-0024 §10).
+PART_MAX_BYTES: Final = 16 * 1024 * 1024
+PERMANENT: Final = "permanente/"
+#: Las versiones de `BacktestSpec` 1.0.0 (`BACKTEST_VERSIONS`).
+BACKTEST_VERSIONS: Final = {
+    "backtest": "backtest-1.0.0",
+    "data_view": "data-view-1.0.0",
+    "strategy_evaluator": "strategy-evaluator-1.0.0",
+    "strategy_host": "strategy-host-1.0.0",
+}
+#: Los fallos del encargo con los que el motor escribe él mismo el resultado de cada backtest.
+SYSTEMD_FAILURES: Final = frozenset({"interrupted", "out_of_memory", "timeout"})
+#: Los paquetes del entorno de `apps/backtest` (`backtestEnvironment`), en orden.
+BACKTEST_PACKAGES: Final = (
+    ("@buoh/backtest", "apps/backtest"),
+    ("@buoh/contracts", "packages/contracts"),
+    ("@buoh/domain", "packages/domain"),
+    ("@buoh/strategy-sdk", "packages/strategy-sdk"),
+)
+# `packages/contracts/generated/json-schema`: la raíz del repositorio está tres niveles arriba.
+REPO_ROOT: Final = SCHEMA_DIRECTORY.parents[3]
+
+FORMAT: Final = "buoh-research-replay"
+FORMAT_VERSION: Final = 1
+
+type Window = Literal["train", "validation"]
+type Parity = Literal["match", "mismatch", "not_compared"]
+#: Lo hecho con cada backtest: su paridad, se registrara o no, o que no se repitió.
+type Done = Literal["match", "mismatch", "not_compared", "not_replayed"]
+
+_DONE: Final = frozenset({"match", "mismatch", "not_compared", "not_replayed"})
+_SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+_SHA256_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
+
+
+class BacktestApi(Protocol):
+    def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
+
+
+class ReplayStore(Protocol):
+    def put_if_absent(self, key: str, data: bytes) -> bool: ...
+
+
+class DataUnavailableError(Exception):
+    """Los datos de la búsqueda no se pueden leer o comprobar para repetirla, como por un dataset
+    que queda fuera: sus finalistas quedan sin repetición."""
+
+
+class ReplayJobError(Exception):
+    """Un encargo de la repetición sin resultado que se pueda usar, con su código."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code: Final = code
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def backtest_environment(
+    root: Path = REPO_ROOT, cpu_info: Path = Path("/proc/cpuinfo")
+) -> dict[str, Any]:
+    """El entorno de un `BacktestResult` que escribe el motor (ADR-0024 §9, «Fallos»): el de la
+    versión de `apps/backtest` que lanzó, que es la de su propio árbol, con el Node que fija
+    `devEngines` y la CPU, como `backtestEnvironment('vps')`."""
+    model = ""
+    try:
+        for line in cpu_info.read_text(encoding="utf-8", errors="replace").splitlines():
+            name, _, value = line.partition(":")
+            if name.strip() == "model name":
+                model = value
+                break
+    except OSError:
+        pass
+    model = "".join(char if " " <= char <= "~" else "?" for char in model).strip()[:256]
+    node = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    packages = []
+    for name, folder in BACKTEST_PACKAGES:
+        package = json.loads((root / folder / "package.json").read_text(encoding="utf-8"))
+        if package["name"] != name:
+            raise ValueError("El árbol de la versión no tiene los paquetes de apps/backtest.")
+        packages.append({"name": name, "version": package["version"]})
+    return {
+        "cpu_model": model or "unknown",
+        "node_version": "v" + node["devEngines"]["runtime"]["version"],
+        "packages": packages,
+        "runner": "vps",
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# Lo que se repite
+
+
+@dataclass(frozen=True, slots=True)
+class FinalistPlan:
+    """Una finalista del mercado: su definición y el hash lógico de sus decisiones en Python, en
+    el entrenamiento y en la validación, o `None` si pasaron de sus límites."""
+
+    candidate_number: int
+    strategy_version_id: str
+    definition: Mapping[str, Any]
+    train: str | None
+    validation: str | None
+
+
+@dataclass(slots=True)
+class ReplayPlan:
+    """Lo que repite el motor de una búsqueda y lo que ya hizo, por la identidad de cada
+    `BacktestSpec`."""
+
+    search_id: str
+    finalists: tuple[FinalistPlan, ...]
+    done: dict[str, Done] = field(default_factory=dict)
+
+    def document(self) -> bytes:
+        """El JCS que guarda el servicio junto al punto de control."""
+        return canonical_json(
+            {
+                "done": dict(sorted(self.done.items())),
+                "finalists": [
+                    {
+                        "candidate_number": item.candidate_number,
+                        "definition": item.definition,
+                        "strategy_version_id": item.strategy_version_id,
+                        "train": item.train,
+                        "validation": item.validation,
+                    }
+                    for item in self.finalists
+                ],
+                "format": FORMAT,
+                "format_version": FORMAT_VERSION,
+                "search_id": self.search_id,
+            }
+        )
+
+    @classmethod
+    def of(cls, document: Mapping[str, Any]) -> ReplayPlan:
+        """El plan de un documento guardado; `ValueError` si no es uno del motor."""
+        validator = load_validator("strategy-definition")
+        try:
+            if (
+                set(document) != {"done", "finalists", "format", "format_version", "search_id"}
+                or document["format"] != FORMAT
+                or document["format_version"] != FORMAT_VERSION
+                or not _SHA256_ID.match(document["search_id"])
+            ):
+                raise ValueError("El plan de la repetición no es del motor.")
+            finalists = []
+            for item in document["finalists"]:
+                definition = item["definition"]
+                hashes = (item["train"], item["validation"])
+                if (
+                    not isinstance(definition, dict)
+                    or validator.errors(definition)
+                    or item["strategy_version_id"]
+                    != "sha256:" + _sha256(canonical_json(definition))
+                    or not isinstance(item["candidate_number"], int)
+                    or any(value is not None and not _SHA256.match(value) for value in hashes)
+                ):
+                    raise ValueError("Una finalista del plan no es válida.")
+                finalists.append(
+                    FinalistPlan(
+                        item["candidate_number"],
+                        item["strategy_version_id"],
+                        definition,
+                        item["train"],
+                        item["validation"],
+                    )
+                )
+            done = dict(document["done"])
+            if any(not _SHA256_ID.match(key) or value not in _DONE for key, value in done.items()):
+                raise ValueError("Lo hecho del plan no es válido.")
+        except KeyError, TypeError, AttributeError:
+            raise ValueError("El plan de la repetición no es del motor.") from None
+        return cls(document["search_id"], tuple(finalists), done)
+
+    @property
+    def mismatch(self) -> bool:
+        """Si alguna repetición del entrenamiento o de la validación no dio las decisiones de
+        Python."""
+        return "mismatch" in self.done.values()
+
+
+def replay_plan(
+    spec: Mapping[str, Any],
+    data: Mapping[str, se.SeriesData],
+    result: se.SearchResult,
+    *,
+    responsible: str,
+    work_dir: Path | None = None,
+) -> ReplayPlan:
+    """Las finalistas del mercado de `result`, con su definición y el hash lógico de sus
+    decisiones en Python, con los datos de la búsqueda (`search.finalist_decisions`)."""
+    if not result.finalists:
+        return ReplayPlan(result.search_id, ())
+    definitions = se.finalist_definitions(spec, result, responsible=responsible)
+    decisions = se.finalist_decisions(
+        spec, data, result, responsible=responsible, work_dir=work_dir
+    )
+    hashes = {(item.candidate_number, item.window): item.logical_sha256 for item in decisions}
+    return ReplayPlan(
+        result.search_id,
+        tuple(
+            FinalistPlan(
+                number,
+                version,
+                definition,
+                hashes[number, "train"],
+                hashes[number, "validation"],
+            )
+            for (number, version), definition in zip(result.finalists, definitions, strict=True)
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Backtest:
+    """Un `BacktestSpec` de una finalista, con su identidad, su ventana, su variante y, en el
+    entrenamiento y la validación, el hash lógico de las decisiones de Python."""
+
+    spec: Mapping[str, Any]
+    definition: Mapping[str, Any]
+    backtest_id: str
+    window: Window
+    variant: str | None
+    python_sha256: str | None
+
+
+def _market_series(spec: Mapping[str, Any]) -> Mapping[str, Any]:
+    return next(item for item in spec["series"] if item["role"] == "market")
+
+
+def series_of(spec: Mapping[str, Any], registration: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """La serie de los backtests de la búsqueda: las secuencias de su serie del mercado, en orden,
+    con sus datasets en el orden del conjunto (precisión del PR 5a de ADR-0024 §12)."""
+    sequences = set(_market_series(spec)["sequences"])
+    return [
+        {"sequence": item["sequence"], "dataset_ids": list(item["dataset_ids"])}
+        for item in sorted(
+            registration["dataset_set"]["series"], key=lambda item: str(item["sequence"])
+        )
+        if item["sequence"] in sequences and item["dataset_ids"]
+    ]
+
+
+def job_datasets(spec: Mapping[str, Any], registration: Mapping[str, Any]) -> list[DatasetRef]:
+    """Los datasets de la serie de los backtests, en su orden, como los lleva el encargo."""
+    by_id = {entry["dataset_id"]: DatasetRef.of(entry) for entry in registration["datasets"]}
+    return [
+        by_id[dataset_id]
+        for item in series_of(spec, registration)
+        for dataset_id in item["dataset_ids"]
+    ]
+
+
+def finalist_backtests(
+    spec: Mapping[str, Any], registration: Mapping[str, Any], plan: ReplayPlan
+) -> tuple[Backtest, ...]:
+    """Los `BacktestSpec` de cada finalista del plan, en su orden: el entrenamiento, la validación
+    y sus variantes (ADR-0024 §6 y §10)."""
+    series = series_of(spec, registration)
+    latency = spec["execution"]["latency_ms"]
+    runs: list[tuple[Window, int, str, str | None]] = [
+        ("train", latency, "1", None),
+        ("validation", latency, "1", None),
+        ("validation", latency, "1.5", "cost_scale_1.5"),
+        ("validation", latency, "2", "cost_scale_2"),
+    ]
+    for other, name in ((0, "latency_0"), (2000, "latency_2000")):
+        if other != latency:
+            runs.append(("validation", other, "1", name))
+    validator = load_validator("backtest-spec")
+    out: list[Backtest] = []
+    for finalist in plan.finalists:
+        for window, latency_ms, cost_scale, variant in runs:
+            document = {
+                "execution": {"cost_scale": cost_scale, "latency_ms": latency_ms},
+                "indicators_from_utc": spec["period"]["from_utc"],
+                "schema_version": "1.0.0",
+                "series": series,
+                "strategy_version_id": finalist.strategy_version_id,
+                "versions": dict(BACKTEST_VERSIONS),
+                "window_from_utc": spec["windows"][window]["from_utc"],
+                "window_to_utc": spec["windows"][window]["to_utc"],
+            }
+            if validator.errors(document):
+                raise ValueError("El motor armó un BacktestSpec que no cumple su contrato.")
+            python: str | None = None
+            if variant is None:
+                python = finalist.train if window == "train" else finalist.validation
+            out.append(
+                Backtest(
+                    spec=document,
+                    definition=finalist.definition,
+                    backtest_id="sha256:" + _sha256(canonical_json(document)),
+                    window=window,
+                    variant=variant,
+                    python_sha256=python,
+                )
+            )
+    return tuple(out)
+
+
+def parity_of(backtest: Backtest, result: Mapping[str, Any]) -> Parity:
+    """La paridad del registro: `not_compared` en las variantes y en los fallidos; si no, `match`
+    si el hash lógico de las decisiones de `apps/backtest` es el de Python."""
+    if backtest.variant is not None or result["status"] != "completed":
+        return "not_compared"
+    logical = result_decisions_logical_sha256(result)
+    if backtest.python_sha256 is not None and logical == backtest.python_sha256:
+        return "match"
+    return "mismatch"
+
+
+def job_document(
+    version: str, datasets: Sequence[DatasetRef], backtests: Sequence[Backtest]
+) -> dict[str, Any]:
+    """El encargo de unos backtests de la misma serie (`ResearchBacktestJob`)."""
+    return {
+        "backtests": [
+            {
+                "definition": item.definition,
+                "spec": {key: value for key, value in item.spec.items() if key != "series"},
+            }
+            for item in backtests
+        ],
+        "datasets": [_manifest(ref) for ref in datasets],
+        "schema_version": JOB_SCHEMA_VERSION,
+        "version": version,
+    }
+
+
+def job_result_rule_errors(result: Mapping[str, Any]) -> list[str]:
+    """Las reglas de `ResearchBacktestJobResult` que no están en su JSON Schema."""
+    errors: list[str] = []
+    failed = result["status"] == "failed"
+    if failed != (result["error_code"] is not None):
+        errors.append("Solo un encargo fallido lleva su código.")
+    if failed and result["backtests"]:
+        errors.append("Un encargo fallido no da backtests.")
+    ids = [item["backtest_id"] for item in result["backtests"]]
+    if len(set(ids)) != len(ids):
+        errors.append("Un backtest va una sola vez.")
+    return errors
+
+
+# ---------------------------------------------------------------------------------------------
+# Los encargos, la subida y el registro
+
+
+class _BrokenResultError(Exception):
+    """Lo que dejó `buoh-backtest` de un backtest no cumple su contrato o falta."""
+
+
+@dataclass
+class Replayer:
+    """La repetición en `folder`, la carpeta de los encargos que comparten el motor y
+    `buoh-backtest`, con `version`, el commit de la versión del motor que corre. `prepare`, si
+    está, deja en la caché los objetos de los datasets antes del primer encargo de una búsqueda
+    (`datasets.fetch_datasets`); `on_wait` se llama en cada espera, como en el encargo de la
+    vista."""
+
+    folder: Path
+    version: str
+    clock: Clock
+    sleep: Callable[[float], None]
+    api: BacktestApi
+    bucket: ReplayStore
+    retrying: Retrying
+    environment: Mapping[str, Any]
+    prepare: Callable[[Sequence[DatasetRef]], None] | None = None
+    on_wait: Callable[[], None] | None = None
+    #: Se llama con cada repetición `mismatch`, antes de registrarla: la diferencia es un hecho de
+    #: la versión del motor, se registre o no.
+    on_mismatch: Callable[[], None] | None = None
+
+    def __post_init__(self) -> None:
+        self._job_validator = load_validator("research-backtest-job")
+        self._job_result_validator = load_validator("research-backtest-job-result")
+        self._result_validator = load_validator("backtest-result")
+
+    def replay(
+        self,
+        spec: Mapping[str, Any],
+        registration: Mapping[str, Any],
+        plan: ReplayPlan,
+        save: Callable[[ReplayPlan], None],
+    ) -> ReplayPlan:
+        """Repite lo que falta del plan, encargo a encargo, y guarda lo hecho con `save` después
+        de cada uno. Da el plan con lo hecho."""
+        backtests = finalist_backtests(spec, registration, plan)
+        datasets = job_datasets(spec, registration)
+        prepared = False
+        for start in range(0, len(backtests), MAX_BACKTESTS):
+            chunk = backtests[start : start + MAX_BACKTESTS]
+            if all(item.backtest_id in plan.done for item in chunk):
+                continue
+            if not prepared and self.prepare is not None:
+                self.prepare(datasets)
+                prepared = True
+            self._run(plan, job_document(self.version, datasets, chunk), chunk)
+            save(plan)
+        return plan
+
+    def _run(self, plan: ReplayPlan, job: Mapping[str, Any], backtests: Sequence[Backtest]) -> None:
+        data = canonical_json(job)
+        if self._job_validator.errors(job) or len(data) > JOB_MAX_BYTES:
+            raise ValueError("El motor armó un encargo que no cumple su contrato.")
+        sha256 = _sha256(data)
+        files = [self.folder / RESULTS / f"{sha256}.json"]
+        code = self._wait(sha256, data)
+        if isinstance(code, dict):
+            self._completed(plan, backtests, code, files)
+        elif code in SYSTEMD_FAILURES:
+            for item in backtests:
+                if item.backtest_id not in plan.done:
+                    self._failed(plan, item, code)
+        else:
+            self._not_replayed(plan, backtests)
+        # Hecho el encargo, se borra lo que dejó, también lo que no se pudo usar: el motor deja un
+        # encargo a la vez, así que todo `resultados/` es suyo si no hay ninguno en curso. Con un
+        # fallo de R2 o de la API que sale de aquí, se queda: al volver, el mismo encargo usa su
+        # resultado sin repetirlo.
+        for path in files:
+            _remove(path)
+        if not any((self.folder / RUNNING).iterdir()):
+            for path in (self.folder / RESULTS).iterdir():
+                _remove(path)
+
+    def _wait(self, sha256: str, data: bytes) -> dict[str, Any] | str:
+        """El resultado completo del encargo o el código con el que falló, después de repetir
+        una vez uno interrumpido."""
+
+        def valid(document: dict[str, Any]) -> bool:
+            return not self._job_result_validator.errors(document) and not (
+                job_result_rule_errors(document)
+            )
+
+        retried = False
+        while True:
+            try:
+                result = wait_for_result(
+                    self.folder,
+                    sha256,
+                    data,
+                    clock=self.clock,
+                    sleep=self.sleep,
+                    on_wait=self.on_wait,
+                    valid=valid,
+                    error=ReplayJobError,
+                )
+            except ReplayJobError as error:
+                return error.code
+            if result["status"] == "completed":
+                return result
+            _remove(self.folder / RESULTS / f"{sha256}.json")
+            if result["error_code"] == "interrupted" and not retried:
+                retried = True
+                continue
+            return str(result["error_code"])
+
+    def _not_replayed(self, plan: ReplayPlan, backtests: Sequence[Backtest]) -> None:
+        self.retrying.on_error("internal")
+        for item in backtests:
+            plan.done.setdefault(item.backtest_id, "not_replayed")
+
+    def _completed(
+        self,
+        plan: ReplayPlan,
+        backtests: Sequence[Backtest],
+        result: Mapping[str, Any],
+        files: list[Path],
+    ) -> None:
+        if [item["backtest_id"] for item in result["backtests"]] != [
+            item.backtest_id for item in backtests
+        ]:
+            self._not_replayed(plan, backtests)
+            return
+        for index, (item, entry) in enumerate(zip(backtests, result["backtests"], strict=True)):
+            if item.backtest_id in plan.done:
+                continue
+            try:
+                raw, document = self._result(item, entry, files)
+                for part in document["parts"]:
+                    self._put(part["object_sha256"], self._part(part, files))
+            except _BrokenResultError:
+                self._not_replayed(plan, backtests[index:])
+                return
+            self._put(entry["result_sha256"], raw)
+            self._register(plan, item, entry["result_sha256"], parity_of(item, document))
+
+    def _result(
+        self, item: Backtest, entry: Mapping[str, Any], files: list[Path]
+    ) -> tuple[bytes, Mapping[str, Any]]:
+        path = self.folder / RESULTS / f"{entry['result_sha256']}.resultado.json"
+        files.append(path)
+        raw = _read_capped(path, RESULT_MAX_BYTES)
+        if (
+            raw is None
+            or len(raw) != entry["result_bytes"]
+            or _sha256(raw) != entry["result_sha256"]
+        ):
+            raise _BrokenResultError
+        document = _canonical_document(raw)
+        if (
+            not isinstance(document, dict)
+            or self._result_validator.errors(document)
+            or document["backtest_id"] != item.backtest_id
+            or document["environment"]["runner"] != "vps"
+            or (document["status"] == "failed") != (document["error_code"] is not None)
+            or (document["status"] == "failed" and document["parts"])
+        ):
+            raise _BrokenResultError
+        return raw, document
+
+    def _part(self, part: Mapping[str, Any], files: list[Path]) -> bytes:
+        path = self.folder / RESULTS / f"{part['object_sha256']}.ndjson.gz"
+        files.append(path)
+        data = _read_capped(path, PART_MAX_BYTES)
+        if (
+            data is None
+            or len(data) != part["object_bytes"]
+            or _sha256(data) != part["object_sha256"]
+        ):
+            raise _BrokenResultError
+        return data
+
+    def _failed(self, plan: ReplayPlan, item: Backtest, code: str) -> None:
+        """El `BacktestResult` `failed` que escribe el motor cuando el encargo no dejó el suyo."""
+        document: dict[str, Any] = {
+            "assumptions": None,
+            "backtest_id": item.backtest_id,
+            "environment": dict(self.environment),
+            "error_code": code,
+            "metrics": None,
+            "parts": [],
+            "schema_version": "1.0.0",
+            "status": "failed",
+        }
+        if self._result_validator.errors(document):
+            raise ValueError("El motor armó un BacktestResult que no cumple su contrato.")
+        raw = canonical_json(document)
+        sha256 = _sha256(raw)
+        self._put(sha256, raw)
+        self._register(plan, item, sha256, "not_compared")
+
+    def _put(self, sha256: str, data: bytes) -> None:
+        retry(lambda: self.bucket.put_if_absent(PERMANENT + sha256, data), self.retrying)
+
+    def _register(
+        self, plan: ReplayPlan, item: Backtest, result_sha256: str, parity: Parity
+    ) -> None:
+        """Sube el `BacktestSpec` y registra el backtest. Un rechazo de la API con un 422, como
+        `already_registered` u otro que no se arregla repitiendo, ya contado como `api_rejected`,
+        deja el backtest sin registrar y sigue con el siguiente."""
+        if parity == "mismatch" and self.on_mismatch is not None:
+            self.on_mismatch()
+        self._put(item.backtest_id.removeprefix("sha256:"), canonical_json(item.spec))
+        body = {
+            "backtest_id": item.backtest_id,
+            "parity": parity,
+            "result_sha256": result_sha256,
+            "search_id": plan.search_id,
+        }
+        try:
+            retry(lambda: self.api.register_backtest(body), self.retrying)
+        except ApiRejectedError as error:
+            if error.status != 422:
+                raise
+        plan.done[item.backtest_id] = parity

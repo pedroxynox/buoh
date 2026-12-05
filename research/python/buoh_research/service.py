@@ -16,7 +16,13 @@
    horas: el principio de la búsqueda y el fin del último lote que entra en sus listas. Un lote
    que termina después del tope no entra, así que una búsqueda nunca pasa de 48 horas;
 5. guarda el resumen en el disco y lo registra en la API, otra vez sin rendirse ante un fallo
-   pasajero. Si el servicio se corta antes de registrarlo, al volver registra el mismo resumen.
+   pasajero. Si el servicio se corta antes de registrarlo, al volver registra el mismo resumen;
+6. con F2.7, repite sus finalistas en `apps/backtest` y registra cada repetición con su paridad
+   (`buoh_research.replay`; PR 5d de ADR-0024 §12). Lo que repite sale de los datos y del
+   resultado de la búsqueda, y lo guarda antes del resumen, con lo que va haciendo: si el servicio
+   se corta, al volver sigue la repetición sin volver a buscar. Una búsqueda que vuelve después de
+   su tope, o un plan que falta, lo arma de nuevo con su último punto de control y sus datos. Los
+   puntos de control se borran al terminar la repetición.
 
 Las listas van a `temporal/` hasta que el motor calcule los filtros de ADR-0025 §4 (su PR 6): sin
 ellos ninguna finalista se puede congelar, y solo las listas de las búsquedas con finalistas que se
@@ -41,6 +47,7 @@ from typing import Any, Final, Literal, Protocol
 
 from buoh_research import grammar as gr
 from buoh_research import lists as ls
+from buoh_research import replay as rp
 from buoh_research import search as se
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.checkpoint import Checkpoint, CheckpointStore, SeriesState
@@ -147,6 +154,10 @@ class SearchObserver(Protocol):
         """La búsqueda escribe sus listas y registra su resumen."""
         ...
 
+    def replaying(self, outcome: SearchOutcome) -> None:
+        """El resumen de `outcome` está registrado, y la búsqueda repite sus finalistas."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class ServiceContext:
@@ -163,6 +174,8 @@ class ServiceContext:
     processes: int = 1
     work_dir: Path | None = None
     observer: SearchObserver | None = None
+    #: Quien repite las finalistas en `apps/backtest`; sin él, como fuera del VPS, no se repiten.
+    replayer: rp.Replayer | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,12 +339,91 @@ def _register_summary(
         )
     except ApiRejectedError as error:
         if error.status == 422 and error.reason == "already_summarized":
-            # Otro proceso ya la resumió: la búsqueda está hecha.
-            context.checkpoints.discard(search_id)
+            # Otro proceso ya la resumió: la búsqueda está hecha, y sus finalistas no son las suyas.
             return SearchOutcome(summary, None)
         raise
-    context.checkpoints.discard(search_id)
     return SearchOutcome(summary, registration)
+
+
+def _save_plan(context: ServiceContext, plan: rp.ReplayPlan) -> None:
+    context.checkpoints.save_replay(plan.search_id, plan.document())
+
+
+def _make_plan(
+    spec: Mapping[str, Any],
+    data: Mapping[str, se.SeriesData],
+    result: se.SearchResult,
+    context: ServiceContext,
+) -> rp.ReplayPlan:
+    plan = rp.replay_plan(
+        spec, data, result, responsible=context.responsible, work_dir=context.work_dir
+    )
+    _save_plan(context, plan)
+    return plan
+
+
+def _saved_plan(search_id: str, context: ServiceContext) -> rp.ReplayPlan | None:
+    document = context.checkpoints.load_replay(search_id)
+    if document is None:
+        return None
+    try:
+        plan = rp.ReplayPlan.of(document)
+    except ValueError:
+        context.retrying.on_error("checkpoint_failed")
+        return None
+    return plan if plan.search_id == search_id else None
+
+
+def _replay(
+    spec: Mapping[str, Any],
+    registration: Mapping[str, Any],
+    outcome: SearchOutcome,
+    context: ServiceContext,
+    load_series: SeriesLoader,
+    *,
+    plan: rp.ReplayPlan | None = None,
+    result: se.SearchResult | None = None,
+) -> SearchOutcome:
+    """Repite las finalistas de una búsqueda resumida por este motor y borra sus puntos de
+    control. Sin el plan, lo arma con el resultado o con el último punto de control, y con los
+    datos de la búsqueda."""
+    search_id = registration["search_id"]
+    replayer = context.replayer
+    finalists = [item["strategy_version_id"] for item in outcome.summary["finalists"]]
+    if outcome.registration is None or replayer is None or not finalists:
+        context.checkpoints.discard(search_id)
+        return outcome
+    if context.observer is not None:
+        context.observer.replaying(outcome)
+    if plan is None:
+        plan = _saved_plan(search_id, context)
+        if plan is not None and [item.strategy_version_id for item in plan.finalists] != finalists:
+            # Guardado antes de un resumen que, tras un corte, salió de un punto de control más
+            # viejo: se rehace como si faltara.
+            plan = None
+    try:
+        if plan is None:
+            if result is None:
+                loaded = context.checkpoints.load(search_id)
+                if loaded is not None and loaded.record is not None:
+                    result = se.result_from_record(
+                        spec, loaded.record, responsible=context.responsible
+                    )
+            if result is not None:
+                plan = _make_plan(spec, load_series(registration), result, context)
+        if plan is None or [item.strategy_version_id for item in plan.finalists] != finalists:
+            # Sin el resultado de la búsqueda, o con otras finalistas que las de su resumen, no
+            # hay qué repetir: esas finalistas quedan sin repetición.
+            context.retrying.on_error("internal")
+            context.checkpoints.discard(search_id)
+            return outcome
+        replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+    except rp.DataUnavailableError:
+        # Ya contado por quien lee los datos. La búsqueda está resumida: se da por hecha, y lo que
+        # no se repitió queda sin repetición, así que esas finalistas no se pueden congelar.
+        pass
+    context.checkpoints.discard(search_id)
+    return outcome
 
 
 def run_registered_search(
@@ -345,7 +437,11 @@ def run_registered_search(
     search_id = registration["search_id"]
     saved = context.checkpoints.load_summary(search_id)
     if saved is not None and saved.get("search_id") == search_id and not _summary_errors(saved):
-        return _register_summary(search_id, saved, context)
+        if context.observer is not None:
+            context.observer.started(search_id, instant_ms(saved["started_at_utc"]))
+            context.observer.summarizing()
+        summarized = _register_summary(search_id, saved, context)
+        return _replay(spec, registration, summarized, context, load_series)
 
     loaded = context.checkpoints.load(search_id)
     now = context.clock.now_ms()
@@ -375,17 +471,25 @@ def run_registered_search(
         tracker.replay_ms = tracker.last_ms = tracker.checkpoint_ms
 
     outcome: Outcome
+    plan: rp.ReplayPlan | None = None
     if record is not None and loaded is not None and now > tracker.deadline_ms:
         # Volvió después del tope: resume lo que guardó su último punto de control, a su hora,
-        # como terminada si tenía todas sus series terminadas.
+        # como terminada si tenía todas sus series terminadas. Sus datos, si hay finalistas que
+        # repetir, se leen después del resumen.
         result = se.result_from_record(spec, record, responsible=context.responsible)
         outcome = "completed" if _complete(spec, record) else "interrupted"
         finished_ms = instant_ms(loaded.checkpoint.written_at_utc)
+        if context.observer is not None:
+            context.observer.summarizing()
     else:
-        result, outcome, finished_ms = _run(spec, load_series(registration), record, tracker)
+        data = load_series(registration)
+        result, outcome, finished_ms = _run(spec, data, record, tracker)
+        if context.observer is not None:
+            context.observer.summarizing()
+        if context.replayer is not None:
+            # Antes del resumen: con él guardado, al volver no hay datos ni resultado en memoria.
+            plan = _make_plan(spec, data, result, context)
 
-    if context.observer is not None:
-        context.observer.summarizing()
     lists = [
         tracker.lists.get(index) or se.candidate_list(search_id, series)
         for index, series in enumerate(result.series)
@@ -407,7 +511,8 @@ def run_registered_search(
         outcome=outcome,
     )
     context.checkpoints.save_summary(search_id, canonical_json(summary))
-    return _register_summary(search_id, summary, context)
+    registered = _register_summary(search_id, summary, context)
+    return _replay(spec, registration, registered, context, load_series, plan=plan, result=result)
 
 
 def _run(

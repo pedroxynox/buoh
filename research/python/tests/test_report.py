@@ -170,6 +170,40 @@ def test_lo_que_no_encontro_son_los_mercados_sin_finalistas() -> None:
     assert report["proposals"] == report["not_live_findings"] == []
 
 
+def test_las_versiones_con_una_diferencia_de_paridad_son_las_sabidas_antes_de_su_fin() -> None:
+    journal = _journal(_entry(1), _entry(2))
+    # La de hace 200 días ya no tiene búsquedas en el registro, y sus congelaciones siguen
+    # detenidas; la que se supo después de la semana no va en su informe.
+    journal.parity_mismatches = {
+        "0.9.0": MONDAY - 200 * DAY,
+        "1.0.0": MONDAY + 2 * DAY,
+        "1.2.0": MONDAY + 7 * DAY,
+    }
+    report = rp.weekly_report(journal, MONDAY, engine_version="1.1.0")
+    _valid(report)
+    assert report["parity_mismatch_versions"] == ["0.9.0", "1.0.0"]
+    assert report["engine_versions"] == ["0.9.0", "1.0.0", "1.1.0"]
+    assert [item["search_id"] for item in report["searches"]] == [
+        _entry(1).search_id,
+        _entry(2).search_id,
+    ]
+    next_week = rp.weekly_report(journal, MONDAY + 7 * DAY, engine_version="1.2.0")
+    _valid(next_week)
+    assert next_week["parity_mismatch_versions"] == ["0.9.0", "1.0.0", "1.2.0"]
+    plain = rp.weekly_report(_journal(_entry(1)), MONDAY, engine_version="1.0.0")
+    assert plain["parity_mismatch_versions"] == []
+
+
+def test_con_mas_de_15_versiones_con_diferencias_van_las_ultimas_que_se_supieron() -> None:
+    journal = _journal(_entry(1))
+    journal.parity_mismatches = {f"2.0.{number}": MONDAY - number * DAY for number in range(20)}
+    report = rp.weekly_report(journal, MONDAY, engine_version="1.0.0")
+    _valid(report)
+    assert report["parity_mismatch_versions"] == sorted(f"2.0.{number}" for number in range(15))
+    assert len(report["engine_versions"]) == rp.MAX_VERSIONS
+    assert "1.0.0" in report["engine_versions"]
+
+
 def _report() -> dict[str, Any]:
     gold = _entry(
         2, symbol="frxXAUUSD", controls=(("shuffled", "approved"), ("r_100", "not_approved"))

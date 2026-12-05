@@ -242,6 +242,33 @@ def test_registra_el_resumen_y_comprueba_su_identidad() -> None:
         client.register_summary(SEARCH_ID, summary)
 
 
+def test_registra_un_backtest_y_comprueba_la_respuesta() -> None:
+    body = {
+        "search_id": SEARCH_ID,
+        "backtest_id": "sha256:" + "1" * 64,
+        "result_sha256": "2" * 64,
+        "parity": "match",
+    }
+    answer = {
+        **body,
+        "window": "train",
+        "variant": None,
+        "status": "completed",
+        "registered_at_utc": "2026-12-04T12:00:00.000Z",
+    }
+    api = FakeApi((201, answer), (200, answer), (201, {**answer, "parity": "mismatch"}))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.register_backtest(body) == (answer, True)
+    assert client.register_backtest(body) == (answer, False)
+    assert api.requests[0][:2] == ("POST", "/api/v1/investigacion/backtests")
+    assert api.requests[0][3] == canonical_json(body)
+    with pytest.raises(ac.ApiUnavailableError):
+        client.register_backtest(body)
+    with pytest.raises(ValueError, match="contrato"):
+        client.register_backtest({**body, "parity": "igual"})
+    assert len(api.requests) == 3
+
+
 def test_da_los_tramos_de_los_datasets() -> None:
     datasets = {
         "sequences": [

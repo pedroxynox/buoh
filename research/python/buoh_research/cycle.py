@@ -59,8 +59,8 @@ espera más de 48 horas (ADR-0023 §9).
 
 import functools
 import hashlib
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -70,12 +70,19 @@ from buoh_research.agenda import Agenda, AgendaEntry, compose_spec, search_id_of
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.checkpoint import CheckpointStore
 from buoh_research.contracts import canonical_json, load_validator
-from buoh_research.datasets import ObjectCache, VerifiedDataset, dataset_refs, fetch_datasets
+from buoh_research.datasets import (
+    DatasetRef,
+    ObjectCache,
+    VerifiedDataset,
+    dataset_refs,
+    fetch_datasets,
+)
 from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
+from buoh_research.replay import DataUnavailableError, Replayer, backtest_environment
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
 from buoh_research.series import SeriesError, SeriesExclusionError
-from buoh_research.service import Clock, ServiceContext, run_registered_search
+from buoh_research.service import Clock, SearchOutcome, ServiceContext, run_registered_search
 from buoh_research.status import Probe, StatusReporter
 from buoh_research.storage import (
     ListedObject,
@@ -106,6 +113,8 @@ class CycleApi(Protocol):
     def register_summary(
         self, search_id: str, summary: Mapping[str, Any]
     ) -> tuple[Mapping[str, Any], bool]: ...
+
+    def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
 
 
 class CycleBucket(Protocol):
@@ -153,6 +162,9 @@ class CycleContext:
     processes: int = 1
     work_dir: Path | None = None
     commit: str | None = None
+    #: La carpeta de los encargos que comparte con `buoh-backtest`: con el commit, el ciclo repite
+    #: las finalistas de cada búsqueda (`buoh_research.replay`).
+    jobs_dir: Path | None = None
     current_version: Callable[[], str | None] | None = None
     last_update: Callable[[], Mapping[str, Any] | None] | None = None
 
@@ -162,11 +174,12 @@ class VersionChangedError(Exception):
     el ciclo sale."""
 
 
-class DatasetsExcludedError(Exception):
-    """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre."""
+class DatasetsExcludedError(DataUnavailableError):
+    """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre, o, con su resumen
+    ya registrado, no se repite."""
 
 
-class SeriesUnavailableError(Exception):
+class SeriesUnavailableError(DataUnavailableError):
     """La serie de la búsqueda no se pudo armar (`SeriesError`): la búsqueda no corre."""
 
 
@@ -217,8 +230,13 @@ class Engine:
         self.context.sleep(seconds)
 
     def _waiting(self) -> None:
-        """Mientras espera la vista de una búsqueda, el estado de cada hora sigue saliendo."""
-        self.tick(self.context.clock.now_ms())
+        """Mientras espera un encargo de una búsqueda, el estado de cada hora sigue saliendo, y una
+        repetición que espera su encargo avanza."""
+        now = self.context.clock.now_ms()
+        entry = self.journal.searches.get(self._search_id or "")
+        if entry is not None and entry.replaying and entry.last_ms < now:
+            self.journal.update(entry.search_id, last_ms=now)
+        self.tick(now)
 
     def tick(self, now_ms: int) -> None:
         """Escribe el informe de cada semana que terminó y, si pasó una hora, el estado."""
@@ -302,6 +320,33 @@ class Engine:
     def summarizing(self) -> None:
         self.reporter.stage("summary")
 
+    def replaying(self, outcome: SearchOutcome) -> None:
+        """Con su resumen registrado, la búsqueda queda terminada en el registro, para el informe
+        semanal, y marcada para seguir su repetición si el motor se corta."""
+        self.reporter.stage("summary")
+        spec, search_id = self._spec, self._search_id
+        if spec is None or search_id is None:
+            return
+        entry = self._finished_entry(spec, search_id, outcome, replaying=True)
+        previous = self.journal.searches.get(search_id)
+        if previous is not None and previous.replaying:
+            # Al seguirla, conserva la última vez que avanzó su repetición.
+            entry = replace(entry, last_ms=previous.last_ms)
+        self.journal.searches[search_id] = entry
+        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+
+    def _mismatch(self) -> None:
+        """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
+        de la búsqueda quedan detenidas desde ahora (ADR-0024 §9)."""
+        spec = self._spec
+        if spec is None:
+            return
+        version = spec["versions"]["engine"]
+        if version not in self.journal.parity_mismatches:
+            now = self.context.clock.now_ms()
+            self.journal.parity_mismatches[version] = now
+            self.journals.save(self.journal, now, upload=True)
+
     # -- Una entrada de la agenda
 
     def _load(
@@ -347,13 +392,26 @@ class Engine:
         week = week_start(now)
         self.journal.studies[(week, symbol)] = StudyEntry(week, symbol, now, result.patterns)
 
-    def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: Any) -> None:
+    def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: SearchOutcome) -> None:
+        self.journal.searches[search_id] = self._finished_entry(
+            spec, search_id, outcome, replaying=False
+        )
+        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+
+    def _finished_entry(
+        self,
+        spec: Mapping[str, Any],
+        search_id: str,
+        outcome: SearchOutcome,
+        *,
+        replaying: bool,
+    ) -> SearchEntry:
         summary = outcome.summary
         now = self.context.clock.now_ms()
         finished = instant_ms(summary["finished_at_utc"])
         elsewhere = outcome.registration is None
         market = spec["market"]
-        self.journal.searches[search_id] = SearchEntry(
+        return SearchEntry(
             search_id=search_id,
             engine_version=spec["versions"]["engine"],
             symbol=market["symbol"],
@@ -373,8 +431,38 @@ class Engine:
                 if item["role"] != "market"
             ),
             engine_commit=self.context.commit,
+            replaying=replaying,
         )
-        self.journals.save(self.journal, now, upload=True)
+
+    def _prepare(self, refs: Sequence[DatasetRef]) -> None:
+        """Antes de repetir las finalistas, los objetos de sus datasets en la caché, comprobados:
+        `buoh-backtest` los lee de ahí."""
+        verified, excluded = retry(
+            lambda: fetch_datasets(self.context.capture, self.context.objects, tuple(refs)),
+            self.retrying,
+        )
+        self.reporter.exclusions([item.ref.dataset_id for item in verified], excluded)
+        if excluded:
+            for _item in excluded:
+                self._error("dataset_excluded")
+            raise DatasetsExcludedError
+
+    def _replayer(self) -> Replayer | None:
+        if self.context.commit is None or self.context.jobs_dir is None:
+            return None
+        return Replayer(
+            folder=self.context.jobs_dir,
+            version=self.context.commit,
+            clock=self.context.clock,
+            sleep=self.context.sleep,
+            api=self.context.api,
+            bucket=self.context.bucket,
+            retrying=self.retrying,
+            environment=backtest_environment(),
+            prepare=self._prepare,
+            on_wait=self._waiting,
+            on_mismatch=self._mismatch,
+        )
 
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
         """Corre la búsqueda de `spec`. Dice si terminó con su resumen."""
@@ -389,6 +477,7 @@ class Engine:
             processes=self.context.processes,
             work_dir=self.context.work_dir,
             observer=self,
+            replayer=self._replayer(),
         )
         self._spec, self._created = spec, False
         self._attempted.add(search_id)
@@ -396,7 +485,8 @@ class Engine:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
         except DatasetsExcludedError, SeriesUnavailableError:
             # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
-            # siguiente si la agenda da la misma especificación.
+            # siguiente si la agenda da la misma especificación. Después del resumen no llega
+            # aquí: el servicio da la búsqueda por hecha.
             if self._created:
                 self.journal.searches.pop(search_id, None)
                 self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
@@ -426,13 +516,13 @@ class Engine:
         return self._run_spec(spec, search_id)
 
     def _own_running(self) -> list[SearchEntry]:
-        """Las búsquedas en curso del registro de esta versión del motor y de su commit, de la más
-        vieja a la más nueva."""
+        """Las búsquedas en curso del registro, o que repiten sus finalistas, de esta versión del
+        motor y de su commit, de la más vieja a la más nueva."""
         return sorted(
             (
                 entry
                 for entry in self.journal.searches.values()
-                if not entry.done
+                if (not entry.done or entry.replaying)
                 and entry.engine_version == gr.ENGINE_VERSION
                 and entry.engine_commit == self.context.commit
             ),

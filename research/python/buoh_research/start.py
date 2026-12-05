@@ -166,6 +166,7 @@ def build_engine(
         processes=config.processes,
         work_dir=config.work_dir,
         commit=commit,
+        jobs_dir=config.jobs_dir,
         current_version=current_version,
         last_update=lambda: last_update(versions_dir),
     )

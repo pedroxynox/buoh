@@ -12,6 +12,7 @@ motor (`cached_series`, PR 4d1 de ADR-0023 §14), escrita de parte en parte como
 
 import gzip
 import hashlib
+import itertools
 from collections.abc import Iterable, Iterator
 from typing import Any, Final
 
@@ -46,6 +47,11 @@ def observation(index: int) -> str:
     return f"00000000-0000-7000-8000-{index:012x}"
 
 
+#: Los números de las cotizaciones, lejos de los de los ticks, que empiezan en 0: como los de los
+#: ticks, tienen la forma de un UUIDv7, que `apps/backtest` exige en una posición.
+QUOTES_FROM: Final = 10**11
+
+
 def _records(symbol: str, days: int) -> list[hs.HostInput]:
     """Los registros de los lotes de cada día: su horario, su oferta y sus cotizaciones."""
     records: list[hs.HostInput] = []
@@ -66,6 +72,7 @@ def _records(symbol: str, days: int) -> list[hs.HostInput]:
             )
         ),
     )
+    quotes = itertools.count(QUOTES_FROM)
     for day in range(days):
         start = START + day * DAY
         date = ev._date_of(start // DAY)
@@ -77,9 +84,7 @@ def _records(symbol: str, days: int) -> list[hs.HostInput]:
                     hs.QuoteInput(
                         symbol=symbol,
                         received_at_ms=start,
-                        place=ev.ObservationRef(
-                            "lotes_cotizaciones", 1, f"m{day}{kind}{multiplier}"
-                        ),
+                        place=ev.ObservationRef("lotes_cotizaciones", 1, observation(next(quotes))),
                         contract=hs.MultiplierQuoted(kind, str(multiplier)),
                         stake="10",
                         amount="0.36",
@@ -91,9 +96,7 @@ def _records(symbol: str, days: int) -> list[hs.HostInput]:
                     hs.QuoteInput(
                         symbol=symbol,
                         received_at_ms=start,
-                        place=ev.ObservationRef(
-                            "lotes_cotizaciones", 1, f"c{day}{kind}{count}{unit}"
-                        ),
+                        place=ev.ObservationRef("lotes_cotizaciones", 1, observation(next(quotes))),
                         contract=hs.CallPutQuoted(kind, count, unit),  # type: ignore[arg-type]
                         stake="10",
                         amount="19.5",

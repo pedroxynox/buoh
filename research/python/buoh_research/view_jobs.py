@@ -389,50 +389,77 @@ class ViewJobs:
     def _wait(self, sha256: str, data: bytes) -> dict[str, Any]:
         """El resultado del encargo: el que ya está, o el que deja `buoh-backtest` después de
         dejarle el encargo."""
-        name = f"{sha256}.json"
-        results = self.folder / RESULTS
-        result_path = results / name
-        if not result_path.exists():
-            self._leave(name, data)
-        deadline = self.clock.now_ms() + JOB_DEADLINE_MS
-        while not result_path.exists():
-            if self.clock.now_ms() >= deadline:
-                for folder in (JOBS, RUNNING):
-                    _remove(self.folder / folder / name)
-                raise ViewJobError("timeout")
-            if self.on_wait is not None:
-                self.on_wait()
-            self.sleep(POLL_SECONDS)
-        raw = _read_capped(result_path, DOCUMENT_MAX_BYTES)
-        document = None if raw is None else _canonical_document(raw)
-        if (
-            not isinstance(document, dict)
-            or self._result_validator.errors(document)
-            or result_rule_errors(document)
-            or document["job_sha256"] != sha256
-        ):
-            _remove(result_path)
-            raise ViewJobError("internal")
-        return document
 
-    def _leave(self, name: str, data: bytes) -> None:
-        """Deja el encargo en `encargos/`, salvo si ya está o en curso, como el que dejó un motor
-        que se cortó: `buoh-backtest` puede estar escribiendo ya sus partes. Si no, quita los
-        encargos que no son este y, si no hay ninguno en curso, los restos de resultados
-        anteriores: el motor deja un encargo a la vez."""
-        jobs, running, results = (self.folder / item for item in (JOBS, RUNNING, RESULTS))
-        if (jobs / name).exists() or (running / name).exists():
-            return
-        # El resultado pudo llegar entre medias: `buoh-backtest` lo escribe antes de vaciar
-        # `en-curso/`, así que con él aquí no se borra nada.
-        if (results / name).exists():
-            return
-        for path in jobs.iterdir():
+        def valid(document: dict[str, Any]) -> bool:
+            return not self._result_validator.errors(document) and not result_rule_errors(document)
+
+        return wait_for_result(
+            self.folder,
+            sha256,
+            data,
+            clock=self.clock,
+            sleep=self.sleep,
+            on_wait=self.on_wait,
+            valid=valid,
+            error=ViewJobError,
+        )
+
+
+def wait_for_result(
+    folder: Path,
+    sha256: str,
+    data: bytes,
+    *,
+    clock: Clock,
+    sleep: Callable[[float], None],
+    on_wait: Callable[[], None] | None,
+    valid: Callable[[dict[str, Any]], bool],
+    error: Callable[[str], Exception],
+) -> dict[str, Any]:
+    """El resultado del encargo `data`, de nombre `sha256`, en la carpeta `folder` que comparten
+    el motor y `buoh-backtest`: el que ya está, o el que deja `buoh-backtest` después de dejarle
+    el encargo. Sirve para el de la vista y para el de la repetición (PR 5d de ADR-0024 §12). Sin
+    resultado en `JOB_DEADLINE_MS`, da `error("timeout")`; con uno que no es JCS, no cumple `valid`
+    o es de otro encargo, `error("internal")`."""
+    name = f"{sha256}.json"
+    result_path = folder / RESULTS / name
+    if not result_path.exists():
+        leave_job(folder, name, data)
+    deadline = clock.now_ms() + JOB_DEADLINE_MS
+    while not result_path.exists():
+        if clock.now_ms() >= deadline:
+            for item in (JOBS, RUNNING):
+                _remove(folder / item / name)
+            raise error("timeout")
+        if on_wait is not None:
+            on_wait()
+        sleep(POLL_SECONDS)
+    raw = _read_capped(result_path, DOCUMENT_MAX_BYTES)
+    document = None if raw is None else _canonical_document(raw)
+    if not isinstance(document, dict) or not valid(document) or document["job_sha256"] != sha256:
+        _remove(result_path)
+        raise error("internal")
+    return document
+
+
+def leave_job(folder: Path, name: str, data: bytes) -> None:
+    """Deja el encargo en `encargos/`, salvo si ya está o en curso, como el que dejó un motor que
+    se cortó: `buoh-backtest` puede estar escribiendo ya sus partes. Si no, quita los encargos que
+    no son este y, si no hay ninguno en curso, los restos de resultados anteriores: el motor deja
+    un encargo a la vez."""
+    jobs, running, results = (folder / item for item in (JOBS, RUNNING, RESULTS))
+    if (jobs / name).exists() or (running / name).exists():
+        return
+    # El resultado pudo llegar entre medias: `buoh-backtest` lo escribe antes de vaciar
+    # `en-curso/`, así que con él aquí no se borra nada.
+    if (results / name).exists():
+        return
+    for path in jobs.iterdir():
+        _remove(path)
+    if not any(running.iterdir()):
+        for path in results.iterdir():
             _remove(path)
-        if not any(running.iterdir()):
-            for path in results.iterdir():
-                _remove(path)
-        preparing = self.folder / PREPARING / name
-        preparing.parent.mkdir(parents=True, exist_ok=True)
-        preparing.write_bytes(data)
-        preparing.replace(jobs / name)
+    preparing = folder / PREPARING / name
+    preparing.parent.mkdir(parents=True, exist_ok=True)
+    preparing.write_bytes(data)
+    preparing.replace(jobs / name)

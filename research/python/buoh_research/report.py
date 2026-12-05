@@ -13,12 +13,16 @@ hora:
   (ADR-0025 §4): `not_computed` no cuenta, y hasta el PR 6 de ADR-0025 ninguno está calculado;
 - los patrones del último estudio de cada mercado en la semana;
 - `not_found`: los mercados con alguna búsqueda terminada en la semana y ninguna búsqueda de la
-  semana con finalistas.
+  semana con finalistas;
+- las versiones del motor con una diferencia de paridad (ADR-0024 §9; PR 5d de su §12): las que
+  el registro sabe, desde antes del fin de la semana, con alguna repetición de una finalista en
+  `apps/backtest` que no dio las decisiones de Python. Sus congelaciones quedan detenidas, y la
+  marca no vence con sus búsquedas.
 
 Las propuestas y los hallazgos de los mercados que no se capturan en vivo necesitan los filtros de
 ADR-0025 §4, que llegan con su PR 6: hasta entonces van vacíos, porque ninguna finalista se puede
-congelar. Las versiones con una diferencia de paridad llegan con F2.7 (ADR-0024 §9) y las búsquedas
-inconsistentes con el PR 4 de ADR-0025: también van vacías. Un resultado negativo se muestra entero.
+congelar. Las búsquedas inconsistentes llegan con el PR 4 de ADR-0025: también van vacías. Un
+resultado negativo se muestra entero.
 
 Un motor que estuvo parado escribe al volver los informes de las semanas que faltan, también vacíos.
 El primer informe es el de la semana en que arrancó el motor por primera vez.
@@ -108,9 +112,24 @@ def weekly_report(journal: Journal, from_ms: int, *, engine_version: str) -> dic
     )[:MAX_SEARCHES]
     entries.sort(key=lambda entry: entry.search_id)
     searches = [_search_document(entry) for entry in entries]
-    versions = sorted({engine_version, *(entry.engine_version for entry in entries)})
+    # Las que se supieron antes del fin de la semana; si son muchas, las últimas que se supieron:
+    # el informe nombra como mucho `MAX_VERSIONS`.
+    mismatch = [
+        version
+        for version, _found in sorted(
+            (
+                (version, found)
+                for version, found in journal.parity_mismatches.items()
+                if found < to_ms
+            ),
+            key=lambda pair: (-pair[1], pair[0]),
+        )
+    ][: MAX_VERSIONS - 1]
+    pinned = {engine_version, *mismatch}
+    versions = sorted(pinned | {entry.engine_version for entry in entries})
     if len(versions) > MAX_VERSIONS:
-        keep = {engine_version, *sorted(versions, reverse=True)[: MAX_VERSIONS - 1]}
+        others = sorted(set(versions) - pinned, reverse=True)
+        keep = pinned | set(others[: MAX_VERSIONS - len(pinned)])
         searches = [item for item in searches if item["engine_version"] in keep]
         versions = sorted(keep)
     patterns = [
@@ -137,7 +156,7 @@ def weekly_report(journal: Journal, from_ms: int, *, engine_version: str) -> dic
         "inconsistent_searches": [],
         "not_found": not_found,
         "not_live_findings": [],
-        "parity_mismatch_versions": [],
+        "parity_mismatch_versions": sorted(mismatch),
         "patterns": patterns,
         "proposals": [],
         "schema_version": "1.0.0",

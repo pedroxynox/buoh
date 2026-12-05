@@ -32,6 +32,7 @@ from buoh_research.storage import (
 )
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
+from tests import test_replay as tr
 
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
@@ -183,6 +184,7 @@ class Api:
         self.summaries: dict[str, dict[str, Any]] = {}
         # Las entradas cuyo registro rechaza, por su presupuesto al azar.
         self.rejected_budgets: set[int] = set()
+        self.backtests: list[dict[str, Any]] = []
 
     def datasets(self) -> dict[str, Any]:
         return self.coverage
@@ -194,7 +196,8 @@ class Api:
         self.registered.append(search_id)
         self.specs[search_id] = copy.deepcopy(spec)
         new = search_id not in self.registered[:-1]
-        return {"datasets": [DATASET], "search_id": search_id}, new
+        dataset_set = {"series": [{"sequence": "R_100", "dataset_ids": [DATASET["dataset_id"]]}]}
+        return {"dataset_set": dataset_set, "datasets": [DATASET], "search_id": search_id}, new
 
     def search(self, search_id: str) -> dict[str, Any]:
         self.searched.append(search_id)
@@ -209,6 +212,12 @@ class Api:
         self.summaries[search_id] = dict(summary)
         summary_id = "sha256:" + hashlib.sha256(canonical_json(summary)).hexdigest()
         return {"search_id": search_id, "summary_id": summary_id}, existing is None
+
+    def register_backtest(self, body: Any) -> tuple[dict[str, Any], bool]:
+        new = body not in self.backtests
+        if new:
+            self.backtests.append(dict(body))
+        return dict(body), new
 
 
 class Probe:
@@ -247,6 +256,8 @@ class Harness:
         *,
         commit: str | None = None,
         current_version: Callable[[], str | None] | None = None,
+        jobs_dir: Path | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> cy.Engine:
         def view_loader(
             spec: Any,
@@ -272,7 +283,7 @@ class Harness:
                 objects=ObjectCache(self.tmp_path / "cache"),
                 bucket=self.bucket,
                 clock=self.clock,
-                sleep=self.clock.sleep,
+                sleep=sleep or self.clock.sleep,
                 state_dir=self.tmp_path / state,
                 probe=self.probe,
                 environment=ENVIRONMENT,
@@ -280,6 +291,7 @@ class Harness:
                 view_loader=view_loader,
                 commit=commit,
                 current_version=current_version,
+                jobs_dir=jobs_dir,
             ),
         )
 
@@ -791,3 +803,174 @@ def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
     assert stuck.version_changed()
     stuck.run()
     assert set(harness.api.registered) == {first}
+
+
+def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: Harness) -> None:
+    """El ciclo arma la repetición (PR 5d de ADR-0024 §12): comprueba otra vez los datasets antes
+    del encargo, registra cada backtest y guarda en el registro si alguno no dio las decisiones de
+    Python."""
+    commit = "c" * 40
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    fetched: list[int] = []
+
+    def fetch(refs: tuple[DatasetRef, ...]) -> Any:
+        fetched.append(len(refs))
+        return _verified(refs)
+
+    harness.fetch = fetch
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit=commit, jobs_dir=backtest.folder, sleep=sleep)
+    assert engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.status == "completed" and entry.finalists > 0
+    assert len(harness.api.backtests) == 6 * entry.finalists
+    assert {body["search_id"] for body in harness.api.backtests} == {entry.search_id}
+    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
+    assert fetched == [1, 1]
+    assert all(job["version"] == commit for job in backtest.jobs)
+    report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version="1.0.0")
+    assert report["parity_mismatch_versions"] == ["1.0.0"]
+
+
+def test_con_su_resumen_registrado_una_busqueda_que_no_se_puede_repetir_se_da_por_hecha(
+    harness: Harness,
+) -> None:
+    """Un dataset que queda fuera al repetir, después del resumen, no deja la búsqueda en curso:
+    se da por hecha, con su resumen, y sus finalistas quedan sin repetición."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    fetches: list[int] = []
+
+    def fetch(refs: tuple[DatasetRef, ...]) -> Any:
+        fetches.append(1)
+        return _excluded(refs) if len(fetches) == 2 else _verified(refs)
+
+    harness.fetch = fetch
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.status == "completed" and entry.finalists > 0
+    assert entry.summary_sha256 is not None
+    assert len(harness.api.summaries) == 1 and harness.api.backtests == []
+    assert backtest.jobs == [] and engine.journal.parity_mismatches == {}
+    assert not (harness.tmp_path / "estado" / "puntos-de-control").exists() or not any(
+        (harness.tmp_path / "estado" / "puntos-de-control").iterdir()
+    )
+    _later(engine, harness.clock)
+    (status,) = harness.statuses()[-1:]
+    assert any(item["code"] == "dataset_excluded" for item in status["errors"])
+
+
+def test_una_diferencia_de_paridad_se_guarda_al_saberse(harness: Harness) -> None:
+    """La versión queda con sus congelaciones detenidas aunque el registro de esa repetición, o la
+    repetición entera, no termine."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    calls: list[int] = []
+    original = harness.api.register_backtest
+
+    def register(body: Any) -> tuple[dict[str, Any], bool]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise ApiRejectedError(403, "forbidden")
+        return original(body)
+
+    harness.api.register_backtest = register  # type: ignore[method-assign]
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert not engine.run_round()
+    assert harness.api.backtests == []
+    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
+    saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
+    assert set(saved.parity_mismatches) == {"1.0.0"}
+
+
+def test_el_informe_escrito_mientras_repite_cuenta_la_busqueda_terminada_con_su_resumen(
+    harness: Harness,
+) -> None:
+    """Con el resumen registrado, la búsqueda queda terminada en el registro antes de repetir: el
+    informe de la semana que termina mientras espera un encargo la lleva con su resumen y sus
+    finalistas, y un corte durante la repetición la sigue en la vuelta siguiente."""
+    # La búsqueda termina el domingo, y `buoh-backtest` no deja nada hasta el lunes a la 01:00.
+    monday = rp.week_start(NOW) + rp.WEEK_MS
+    harness.clock.now = monday - HOUR
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    backtest.enabled = False
+    seen: list[jn.SearchEntry] = []
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        seen.extend(engine.journal.searches.values())
+        backtest.enabled = harness.clock.now >= monday + HOUR
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert engine.run_round()
+    assert seen and all(item.replaying and item.status == "completed" for item in seen)
+    # Mientras espera su encargo, la repetición avanza: no se abandona a los 8 días.
+    assert seen[-1].last_ms > seen[0].last_ms
+    (entry,) = engine.journal.searches.values()
+    assert entry.finished_ms is not None and entry.finished_ms < monday
+    assert not entry.replaying and entry.finalists > 0
+    assert len(harness.api.backtests) == 6 * entry.finalists
+    (report,) = harness.bucket.documents("permanente/", "research-weekly-report")
+    assert report["week"]["from_utc"] == ds.iso(monday - rp.WEEK_MS)
+    (search,) = report["searches"]
+    assert search["status"] == "completed" and search["finalists"] == entry.finalists
+    assert search["summary_sha256"] == entry.summary_sha256
+
+
+def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandona(
+    harness: Harness,
+) -> None:
+    """Un corte durante la repetición deja la búsqueda terminada y marcada: la vuelta siguiente
+    sigue su repetición desde su resumen guardado. Si no avanza en 8 días, deja de seguirla, y la
+    búsqueda sigue en el registro con su resumen."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    original = harness.api.register_backtest
+    rejected = [True]
+
+    def register(body: Any) -> tuple[dict[str, Any], bool]:
+        if rejected[0]:
+            raise ApiRejectedError(403, "forbidden")
+        return original(body)
+
+    harness.api.register_backtest = register  # type: ignore[method-assign]
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert not engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.replaying and entry.status == "completed" and entry.summary_sha256 is not None
+    saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
+    assert saved.searches[entry.search_id] == entry
+    # La vuelta siguiente la sigue, sin volver a buscar, y termina la repetición.
+    loads = harness.loads
+    rejected[0] = False
+    assert engine.run_round()
+    assert harness.loads == loads
+    (done,) = engine.journal.searches.values()
+    assert not done.replaying and done.summary_sha256 == entry.summary_sha256
+    assert len(harness.api.backtests) == 6 * done.finalists
+
+    # Otra que sigue rechazada: a los 8 días sin avanzar, sigue en el registro sin repetir.
+    stuck = jn.Journal(rp.week_start(NOW), rp.week_start(NOW))
+    stuck.searches[entry.search_id] = entry
+    stuck.prune(entry.last_ms + jn.ABANDON_MS)
+    assert stuck.searches[entry.search_id].replaying
+    stuck.prune(entry.last_ms + jn.ABANDON_MS + 1)
+    assert stuck.searches[entry.search_id] == dataclasses.replace(entry, replaying=False)
