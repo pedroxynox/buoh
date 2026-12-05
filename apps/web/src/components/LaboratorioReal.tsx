@@ -4,6 +4,7 @@ import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
+import { BacktestsView, BacktestView, type BacktestState } from './laboratorio/Backtests';
 import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
 import { MotorView, type EngineState } from './laboratorio/Motor';
@@ -89,6 +90,8 @@ function useSelected<T>(load: (id: string) => Promise<T>, fallback: string) {
 const loadEngine = () => api.laboratoryEngine();
 const loadSearches = () => api.laboratorySearches();
 const loadSearch = (id: string) => api.laboratorySearch(id);
+const loadBacktests = () => api.laboratoryBacktests();
+const loadBacktest = (id: string) => api.laboratoryBacktest(id);
 const loadReports = () => api.laboratoryReports();
 const loadReport = (id: string) => api.laboratoryReport(id);
 const loadVersions = () => api.strategyVersions();
@@ -96,20 +99,26 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
- * §14; concepto de interfaz §15 y §16): pide al abrir la página el último estado del motor de
- * investigación, sus búsquedas, sus informes semanales y las versiones de estrategia de la cuenta y,
- * al elegir una búsqueda, un informe o una versión, su detalle, y guarda la hora de cada lectura,
- * porque no se actualiza sola. No aprueba, no rechaza, no arranca ni para nada: la aprobación llega
+ * §14; ADR-0024 §10, PR 6b de su §12; concepto de interfaz §15 a §17): pide al abrir la página el
+ * último estado del motor de investigación, sus búsquedas, las repeticiones de sus finalistas, sus
+ * informes semanales y las versiones de estrategia de la cuenta y, al elegir una búsqueda, una
+ * repetición, un informe o una versión, su detalle, y guarda la hora de cada lectura, porque no se
+ * actualiza sola. No aprueba, no rechaza, no arranca ni para nada: la aprobación llega
  * con la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLoaded(loadEngine, 'No se pudo cargar el estado del motor.');
   const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.');
+  const backtests = useLoaded(loadBacktests, 'No se pudieron cargar las repeticiones.');
   const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.');
   const versions = useLoaded(loadVersions, 'No se pudieron cargar las versiones de estrategia.');
   const [search, selectSearch, searchId] = useSelected(
     loadSearch,
     'No se pudo cargar la búsqueda.',
+  );
+  const [backtest, selectBacktest, backtestId] = useSelected(
+    loadBacktest,
+    'No se pudo cargar la repetición.',
   );
   const [report, selectReport, reportId] = useSelected(loadReport, 'No se pudo cargar el informe.');
   const [version, selectVersion, versionId] = useSelected(
@@ -123,6 +132,10 @@ export function LaboratorioReal() {
     search.kind === 'loading' || search.kind === 'error'
       ? { ...search, searchId: search.id }
       : search;
+  const backtestState: BacktestState =
+    backtest.kind === 'loading' || backtest.kind === 'error'
+      ? { ...backtest, backtestId: backtest.id }
+      : backtest;
   const reportState: ReportState =
     report.kind === 'loading' || report.kind === 'error'
       ? { ...report, reportId: report.id }
@@ -133,6 +146,7 @@ export function LaboratorioReal() {
       : version;
 
   const hasSearches = searches.kind === 'ready' && searches.data.searches.length > 0;
+  const hasBacktests = backtests.kind === 'ready' && backtests.data.backtests.length > 0;
   const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
 
@@ -141,12 +155,14 @@ export function LaboratorioReal() {
       <PageHeader
         eyebrow="Laboratorio"
         title="¿Esta estrategia tiene evidencia?"
-        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta. Aquí se ven su estado, sus búsquedas y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con el backtest y la evaluación."
+        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta. Aquí se ven su estado, sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con la evaluación."
       />
 
       <MotorView state={engineState} />
       <BusquedasView state={searches} selectedId={searchId} onSelect={selectSearch} />
       {hasSearches ? <BusquedaView state={searchState} /> : null}
+      <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
+      {hasBacktests ? <BacktestView state={backtestState} /> : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
       {hasReports ? <InformeView state={reportState} /> : null}
       <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
@@ -180,11 +196,12 @@ export function LaboratorioReal() {
           <ul className="b-secondary w-small w-stack">
             <li>
               El informe de evidencia de cada versión, con sus tramos fuera de muestra, sus costes y
-              sus pérdidas: llega con el backtest y la evaluación.
+              sus pérdidas: llega con la evaluación.
             </li>
             <li>
-              La repetición de cada finalista con el evaluador de buoh, con su contexto: llega con
-              el backtest.
+              La réplica de cada repetición en la API, que es la evidencia, y la prueba fuera de
+              muestra: llegan con la evaluación. Las repeticiones de esta página corrieron en el VPS
+              y son investigación.
             </li>
             <li>Aprobar o rechazar una versión: llega con la evaluación, junto a su informe.</li>
             <li>
