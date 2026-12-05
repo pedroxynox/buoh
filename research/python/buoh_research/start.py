@@ -6,15 +6,16 @@ nueva del actualizador (`<versions_dir>/actual`, `buoh_research.updater`). La or
 1. lee la configuración (`buoh_research.config`) y comprueba que corre desde una versión instalada:
    su commit es el nombre de su carpeta, en `<versions_dir>/versiones/`, y está entre las listas.
    Fuera de una versión instalada no arranca;
-2. elige la versión: la de la búsqueda en curso más vieja del registro del disco cuya versión sigue
-   instalada y que no pasó su tope de 48 horas y, si no hay ninguna, la actual. Cada búsqueda corre
+2. elige la versión: la de la búsqueda en curso, o ya resumida y que repite sus finalistas, más
+   vieja del registro del disco cuya versión sigue instalada y que no pasó su tope de 48 horas y,
+   si no hay ninguna, la actual. Cada búsqueda corre
    entera con una sola versión, también tras un reinicio (ADR-0023 §9). Si la elegida no es la
    suya, se reemplaza por la de esa versión (`execv`), que ya no vuelve a elegir (`--elegida`). Una
    búsqueda en curso de una versión que ya no está, como en un VPS reconstruido, o que no es la
    actual y pasó su tope con el motor parado, no se sigue: sale del registro a los 8 días, y queda
    registrada en la API sin resumen;
-3. deja en `<state_dir>/versiones-en-uso.json` su versión y las de las búsquedas en curso, que el
-   actualizador no quita (`--en-uso`);
+3. deja en `<state_dir>/versiones-en-uso.json` su versión y las de las búsquedas en curso o que
+   repiten sus finalistas, que el actualizador no quita (`--en-uso`);
 4. lee las tres credenciales de la carpeta de `LoadCredentialEncrypted`, que systemd da en
    `CREDENTIALS_DIRECTORY`, y arma sus clientes, cada uno con la suya;
 5. arma el ciclo (`buoh_research.cycle`) con la agenda de su versión y las series desde la caché
@@ -66,8 +67,9 @@ from buoh_research.updater import (
     write_atomic,
 )
 
-#: La carpeta de la versión que corre: `<versions_dir>/versiones/<commit>`.
-CODE_ROOT: Final = Path(__file__).resolve().parents[2]
+#: La carpeta de la versión que corre: `<versions_dir>/versiones/<commit>`, la raíz de su árbol, de
+#: la que este archivo es `research/python/buoh_research/start.py`.
+CODE_ROOT: Final = Path(__file__).resolve().parents[3]
 IN_USE_FILE: Final = "versiones-en-uso.json"
 _JOURNAL_FILE: Final = "registro.json"
 _JOURNAL_MAX_BYTES: Final = 4 * 1024 * 1024
@@ -102,21 +104,24 @@ def local_journal(state_dir: Path) -> Journal | None:
 
 
 def _running(journal: Journal | None) -> list[tuple[int, str, str]]:
-    """Las búsquedas en curso con su versión: su inicio, su identidad y su commit."""
+    """Las búsquedas en curso, o que repiten sus finalistas, con su versión: su inicio, su
+    identidad y su commit. Las que repiten las sigue el ciclo como a las en curso
+    (`buoh_research.cycle`), y solo su versión las sigue."""
     if journal is None:
         return []
     return sorted(
         (entry.started_ms, entry.search_id, entry.engine_commit)
         for entry in journal.searches.values()
-        if not entry.done and entry.engine_commit is not None
+        if (not entry.done or entry.replaying) and entry.engine_commit is not None
     )
 
 
 def choose_version(
     current: str, installed: Sequence[str], journal: Journal | None, now_ms: int
 ) -> str:
-    """La versión con la que arranca el motor: la de la búsqueda en curso más vieja que sigue
-    instalada y dentro de su tope de 48 horas o, si no hay ninguna, la actual. Pasado el tope, la
+    """La versión con la que arranca el motor: la de la búsqueda en curso, o que repite sus
+    finalistas, más vieja que sigue instalada y dentro de su tope de 48 horas o, si no hay
+    ninguna, la actual. Pasado el tope, la
     búsqueda ya no retiene su versión (`buoh_research.cycle`)."""
     for started, _search, commit in _running(journal):
         if commit in installed and now_ms <= started + MAX_SEARCH_MS:
@@ -125,7 +130,7 @@ def choose_version(
 
 
 def in_use(commit: str, journal: Journal | None) -> list[str]:
-    """La versión que corre y las de las búsquedas en curso."""
+    """La versión que corre y las de las búsquedas en curso o que repiten sus finalistas."""
     return sorted({commit, *(item[2] for item in _running(journal))})
 
 
