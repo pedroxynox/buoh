@@ -44,7 +44,8 @@ export const BACKTEST_ERROR_NAMES: Readonly<Record<NonNullable<Entry['error_code
   out_of_memory: 'se quedó sin memoria',
   part_integrity_failed: 'una parte de un dataset no pasó su verificación',
   part_too_large: 'una parte de un dataset pasa de su tope',
-  profile_not_supported: 'el perfil de calidad de un dataset no es el de la estrategia',
+  profile_not_supported:
+    'los datos de la serie no son los que declara la estrategia: su clase, su símbolo o su perfil de calidad, ni uno equivalente',
   result_too_large: 'el resultado pasa del millón de filas',
   schedule_missing: 'falta el horario de un día',
   series_not_contiguous: 'la serie tiene un salto entre sus datasets',
@@ -91,7 +92,7 @@ export const OMIT_CAUSE_NAMES: Readonly<
   signal_pending: 'señal pendiente',
   stop_loss_below_minimum: 'stop loss por debajo del mínimo de Deriv',
   take_profit_below_minimum: 'take profit por debajo del mínimo de Deriv',
-  window_closing: 'la ventana se cierra antes de la entrada',
+  window_closing: 'entraría o vencería después del cierre de la ventana',
 };
 
 /** Los supuestos que declara un resultado (ADR-0024 §4 y §6). */
@@ -189,11 +190,8 @@ function sampleText(metrics: Metrics): string {
   return `${String(sample.event_count)} eventos, ${String(sample.used_ticks)} ticks y ${String(sample.used_candles)} velas usados, en ${String(sample.days_with_data)} ${sample.days_with_data === 1 ? 'día' : 'días'} con datos; ${String(metrics.trade_count)} ${metrics.trade_count === 1 ? 'operación' : 'operaciones'}`;
 }
 
-function costsText(spec: Spec | null, result: Result, metrics: Metrics): string {
-  const execution =
-    spec === null
-      ? 'Sin su BacktestSpec, no se sabe con qué costos y latencia corrió'
-      : `Lo que cobraba Deriv en cada momento, ×${spec.execution.cost_scale.replace('.', ',')}, con una latencia de ${String(spec.execution.latency_ms)} ms`;
+function costsText(spec: Spec, result: Result, metrics: Metrics): string {
+  const execution = `Lo que cobraba Deriv en cada momento, ×${spec.execution.cost_scale.replace('.', ',')}, con una latencia de ${String(spec.execution.latency_ms)} ms`;
   const paid = `comisiones pagadas ${centsText(metrics.commissions_paid_cents)}`;
   const payout =
     metrics.mean_quoted_payout_cents === null
@@ -206,19 +204,19 @@ function costsText(spec: Spec | null, result: Result, metrics: Metrics): string 
   return `${execution}; ${paid}${payout}. ${assumptions}.`;
 }
 
-function versionText(spec: Spec | null, result: Result): string {
+function versionText(spec: Spec, result: Result): string {
   const { environment } = result;
-  const versions =
-    spec === null
-      ? ''
-      : `${spec.versions.backtest}, ${spec.versions.data_view}, ${spec.versions.strategy_host} y ${spec.versions.strategy_evaluator}; `;
+  const versions = `${spec.versions.backtest}, ${spec.versions.data_view}, ${spec.versions.strategy_host} y ${spec.versions.strategy_evaluator}; `;
   return `${versions}Node ${environment.node_version}, ${spanishList(environment.packages.map((item) => `${item.name} ${item.version}`))}`;
 }
 
 /** Los resultados estimados y los que usan un supuesto, contados aparte (ADR-0024 §10). */
 export function apartText(metrics: Metrics): string {
   const parts: [number, string][] = [
-    [metrics.estimated_positions, 'con un resultado estimado, porque cruzaron un tramo sin datos'],
+    [
+      metrics.estimated_positions,
+      'con un resultado estimado, por un tramo sin datos o una vela que falta',
+    ],
     [metrics.window_close_positions, 'liquidadas al cerrar la ventana'],
     [metrics.stale_quote_positions, 'con una cotización de más de 1 hora'],
     [metrics.cost_assumption_positions, 'con el costo supuesto hacia atrás'],
@@ -262,17 +260,18 @@ export function periodText(spec: Spec): string {
 /**
  * El bloque de contexto de un resultado terminado (concepto de interfaz §4, «Métrica con
  * contexto»): el origen `backtest`, el período, la muestra, los costos con sus supuestos, las
- * pérdidas, la peor caída, las versiones y las limitaciones.
+ * pérdidas, la peor caída, las versiones y las limitaciones. Sin su `BacktestSpec` no hay contexto
+ * completo, y la vista no muestra ninguna cifra.
  */
 export function backtestContext(
   entry: Entry,
-  spec: Spec | null,
+  spec: Spec,
   result: Result,
   metrics: Metrics,
 ): PerformanceContext {
   return {
     source: 'backtest',
-    period: spec === null ? 'Sin su BacktestSpec, no se sabe' : periodText(spec),
+    period: periodText(spec),
     sample: sampleText(metrics),
     costs: costsText(spec, result, metrics),
     losses: outcomeText(metrics.losses),

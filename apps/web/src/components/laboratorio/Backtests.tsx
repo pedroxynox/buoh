@@ -235,8 +235,20 @@ function ResultDetail({
             ? 'Falló sin resultado: un backtest que falla no deja métricas, ni decisiones, ni posiciones, así que nada a medias entra en un resultado.'
             : 'El resultado no trae métricas.'}
         </p>
+      ) : spec === null ? (
+        <p className="b-secondary">
+          Sin su BacktestSpec, buoh no muestra ninguna cifra de esta repetición: le faltarían su
+          período, sus costos y sus versiones, y una cifra nunca va sin su contexto.
+        </p>
       ) : (
         <>
+          {metrics.estimated_positions > 0 ? (
+            <p>
+              <Badge tone="naranja" icon="alertTriangle">
+                {`Incluye ${String(metrics.estimated_positions)} ${metrics.estimated_positions === 1 ? 'resultado estimado' : 'resultados estimados'}`}
+              </Badge>
+            </p>
+          ) : null}
           <MetricWithContext
             label="Resultado neto, después de costos"
             value={netResultText(metrics)}
@@ -304,7 +316,8 @@ function BacktestDetail({
       {spec === null ? (
         <Callout tone="rojo" icon="alertTriangle" title="Su BacktestSpec no es válido">
           El BacktestSpec guardado en permanente/ falta, no cumple su contrato o su nombre no es el
-          hash de su contenido. Sin él no se sabe con qué ventana, serie, costos ni latencia corrió.
+          hash de su contenido. Sin él no se sabe con qué ventana, serie, costos ni latencia corrió,
+          así que buoh no muestra ninguna cifra de esta repetición.
         </Callout>
       ) : (
         <DataMeta

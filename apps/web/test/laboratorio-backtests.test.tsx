@@ -38,10 +38,12 @@ import {
 import {
   apartText,
   backtestContext,
+  causesText,
   centsText,
   drawdownText,
   fixed6PercentText,
   fixed6Text,
+  OMIT_CAUSE_NAMES,
 } from '../src/components/laboratorio/textos-backtests';
 
 type Json = Record<string, unknown>;
@@ -196,6 +198,52 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
       expect(laboratoryBacktestSchema.safeParse(sample).success).toBe(false);
       const requested = ((sample as Json).backtest as Json).backtest_id as string;
       expect(readLaboratoryBacktest(sample, requested)).toBeNull();
+    }
+  });
+
+  it('los topes de cada campo: 500 repeticiones, la latencia, las partes, sus filas, los datasets y las fechas', () => {
+    const distinct = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...ENTRY,
+        backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+      }));
+    const full = { backtests: distinct(500), truncated: true };
+    expect(laboratoryBacktestsSchema.safeParse(full).success).toBe(true);
+    expect(readLaboratoryBacktests(full)).toEqual(full);
+    const over = { backtests: distinct(501), truncated: true };
+    expect(laboratoryBacktestsSchema.safeParse(over).success).toBe(false);
+    expect(readLaboratoryBacktests(over)).toBeNull();
+    const details: unknown[] = [
+      edit(BACKTEST, (copy) => {
+        ((copy.spec as Json).execution as Json).latency_ms = 5001;
+      }),
+      edit(BACKTEST, (copy) => {
+        const [series] = (copy.spec as Json).series as Json[];
+        if (series !== undefined) {
+          series.dataset_ids = Array.from(
+            { length: 10_001 },
+            (_, index) => `sha256:${index.toString(16).padStart(64, '0')}`,
+          );
+        }
+      }),
+      edit(BACKTEST, (copy) => {
+        (copy.spec as Json).window_to_utc = '2026-02-30T00:00:00.000Z';
+      }),
+      edit(BACKTEST, (copy) => {
+        const [part] = (copy.result as Json).parts as Json[];
+        if (part !== undefined) {
+          part.row_count = 50_001;
+        }
+      }),
+      edit(BACKTEST, (copy) => {
+        const result = copy.result as Json;
+        const [part] = result.parts as Json[];
+        result.parts = Array.from({ length: 41 }, () => part);
+      }),
+    ];
+    for (const sample of details) {
+      expect(laboratoryBacktestSchema.safeParse(sample).success).toBe(false);
+      expect(readLaboratoryBacktest(sample, BACKTEST_ID)).toBeNull();
     }
   });
 
@@ -472,10 +520,6 @@ describe('los backtests en palabras', () => {
     expect(context.limitations).toContain('Un resultado del pasado no promete nada.');
     expect(context.limitations).not.toContain('velas de Deriv');
     expect(context.limitations).not.toContain('no coinciden');
-    // Sin su BacktestSpec, el período y los costos dicen que no se saben.
-    const blind = backtestContext(ENTRY, null, FIXTURE.result, metrics);
-    expect(blind.period).toBe('Sin su BacktestSpec, no se sabe');
-    expect(blind.costs).toMatch(/^Sin su BacktestSpec, no se sabe con qué costos/u);
     // Con velas de Deriv y una paridad que no coincide, las limitaciones lo dicen.
     const candles = backtestContext(
       { ...ENTRY, parity: 'mismatch' },
@@ -490,9 +534,24 @@ describe('los backtests en palabras', () => {
     expect(candles.limitations).toContain('Sus decisiones no coinciden con las del motor');
   });
 
+  it('las causas de una omisión, como las define ADR-0024', () => {
+    // window_closing: un sube/baja que vencería después de la ventana, o una entrada que llegaría
+    // después de ella (ADR-0024 §3 y §6).
+    expect(
+      causesText(
+        [
+          { cause: 'signal_pending', count: 3 },
+          { cause: 'window_closing', count: 1 },
+        ],
+        OMIT_CAUSE_NAMES,
+      ),
+    ).toBe('señal pendiente: 3; entraría o vencería después del cierre de la ventana: 1');
+    expect(causesText([], OMIT_CAUSE_NAMES)).toBe('Ninguna');
+  });
+
   it('los resultados aparte, contados por su clase', () => {
     expect(apartText(metrics)).toBe(
-      'De sus 2 posiciones: 0 con un resultado estimado, porque cruzaron un tramo sin datos; 0 liquidadas al cerrar la ventana; 0 con una cotización de más de 1 hora; 1 con el costo supuesto hacia atrás; 1 con los contratos supuestos hacia atrás.',
+      'De sus 2 posiciones: 0 con un resultado estimado, por un tramo sin datos o una vela que falta; 0 liquidadas al cerrar la ventana; 0 con una cotización de más de 1 hora; 1 con el costo supuesto hacia atrás; 1 con los contratos supuestos hacia atrás.',
     );
     expect(apartText({ ...metrics, trade_count: 0 })).toBe('Ninguno: no abrió ninguna posición.');
   });
@@ -601,6 +660,7 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(html).toContain('2 entregas retrasadas');
     expect(html).toContain('0,00496 % del tiempo de la ventana');
     expect(html).not.toContain('Las decisiones no coinciden con el motor');
+    expect(html).not.toContain('Incluye');
     expect(html).not.toMatch(NO_CONTROLS);
   });
 
@@ -616,6 +676,25 @@ describe('la vista de las repeticiones, en cada estado', () => {
       readAtUtc: READ_AT,
     });
     expect(mismatch).toContain('Las decisiones no coinciden con el motor');
+    // Sin su BacktestSpec, ninguna cifra: le faltaría su contexto.
+    const blind = renderDetail({
+      kind: 'ready',
+      data: { ...BACKTEST, spec: null },
+      readAtUtc: READ_AT,
+    });
+    expect(blind).toContain('Su BacktestSpec no es válido');
+    expect(blind).toContain('Sin su BacktestSpec, buoh no muestra ninguna cifra');
+    expect(blind).not.toContain('Resultado neto');
+    expect(blind).not.toContain('USD');
+    // Un resultado con posiciones estimadas lleva su marca encima de la cifra.
+    const estimated = renderDetail({
+      kind: 'ready',
+      data: edit(BACKTEST, (copy) => {
+        ((copy.result as Json).metrics as Json).estimated_positions = 1;
+      }) as LaboratoryBacktest,
+      readAtUtc: READ_AT,
+    });
+    expect(estimated).toContain('Incluye 1 resultado estimado');
     const invalid = renderDetail({
       kind: 'ready',
       data: { backtest: ENTRY, spec: FIXTURE.spec, result: null },
@@ -626,7 +705,7 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(invalid).not.toContain('Resultado neto');
   });
 
-  it('la página pide las repeticiones al abrirse, y su detalle solo aparece con alguna', () => {
+  it('la página pide las repeticiones al abrirse, sin la tarjeta del detalle mientras carga', () => {
     const html = renderToStaticMarkup(<LaboratorioReal />);
     expect(html).toContain('Cargando las repeticiones…');
     expect(html).not.toContain('Resultado y contexto');
