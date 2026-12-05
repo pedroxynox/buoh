@@ -155,6 +155,10 @@ class SearchObserver(Protocol):
         """La búsqueda escribe sus listas y registra su resumen."""
         ...
 
+    def replaying(self) -> None:
+        """El resumen está registrado, y la búsqueda repite sus finalistas."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class ServiceContext:
@@ -392,6 +396,8 @@ def _replay(
     if outcome.registration is None or replayer is None or not finalists:
         context.checkpoints.discard(search_id)
         return outcome
+    if context.observer is not None:
+        context.observer.replaying()
     if plan is None:
         plan = _saved_plan(search_id, context)
     if plan is None:
@@ -423,6 +429,9 @@ def run_registered_search(
     search_id = registration["search_id"]
     saved = context.checkpoints.load_summary(search_id)
     if saved is not None and saved.get("search_id") == search_id and not _summary_errors(saved):
+        if context.observer is not None:
+            context.observer.started(search_id, instant_ms(saved["started_at_utc"]))
+            context.observer.summarizing()
         summarized = _register_summary(search_id, saved, context)
         return _replay(spec, registration, summarized, context, load_series)
 

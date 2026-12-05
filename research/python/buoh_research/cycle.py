@@ -201,8 +201,10 @@ class Engine:
         self._measured = 0
         self._search_id: str | None = None
         self._spec: Mapping[str, Any] | None = None
-        # Si la búsqueda en curso entró en el registro en este intento.
+        # Si la búsqueda en curso entró en el registro en este intento, y si ya registró su
+        # resumen.
         self._created = False
+        self._summarized = False
         # Las búsquedas que ya intentó la vuelta en curso.
         self._attempted: set[str] = set()
         # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
@@ -314,6 +316,11 @@ class Engine:
     def summarizing(self) -> None:
         self.reporter.stage("summary")
 
+    def replaying(self) -> None:
+        # El resumen está registrado: la búsqueda ya no sale del registro si no se puede repetir.
+        self._summarized = True
+        self.reporter.stage("summary")
+
     # -- Una entrada de la agenda
 
     def _load(
@@ -385,8 +392,9 @@ class Engine:
                 if item["role"] != "market"
             ),
             engine_commit=self.context.commit,
-            parity_mismatch=outcome.parity_mismatch,
         )
+        if outcome.parity_mismatch:
+            self.journal.parity_mismatches.setdefault(spec["versions"]["engine"], now)
         self.journals.save(self.journal, now, upload=True)
 
     def _prepare(self, refs: Sequence[DatasetRef]) -> None:
@@ -439,8 +447,9 @@ class Engine:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
         except DatasetsExcludedError, SeriesUnavailableError:
             # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
-            # siguiente si la agenda da la misma especificación.
-            if self._created:
+            # siguiente si la agenda da la misma especificación. Con su resumen registrado, se
+            # queda en curso, y la sigue cada vuelta hasta repetir sus finalistas.
+            if self._created and not self._summarized:
                 self.journal.searches.pop(search_id, None)
                 self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
             return False
@@ -451,6 +460,7 @@ class Engine:
             self.reporter.finished(self._measured)
             self._measured = 0
             self._search_id, self._spec, self._created = None, None, False
+            self._summarized = False
         self._finish(spec, search_id, outcome)
         return True
 

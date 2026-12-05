@@ -829,8 +829,39 @@ def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: 
     assert entry.status == "completed" and entry.finalists > 0
     assert len(harness.api.backtests) == 6 * entry.finalists
     assert {body["search_id"] for body in harness.api.backtests} == {entry.search_id}
-    assert entry.parity_mismatch
+    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
     assert fetched == [1, 1]
     assert all(job["version"] == commit for job in backtest.jobs)
     report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version="1.0.0")
     assert report["parity_mismatch_versions"] == ["1.0.0"]
+
+
+def test_con_su_resumen_registrado_una_busqueda_que_no_se_repite_sigue_en_curso(
+    harness: Harness,
+) -> None:
+    """Un dataset que queda fuera al repetir, después del resumen, no saca la búsqueda del
+    registro: la vuelta siguiente la sigue y la repite."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    fetches: list[int] = []
+
+    def fetch(refs: tuple[DatasetRef, ...]) -> Any:
+        fetches.append(1)
+        return _excluded(refs) if len(fetches) == 2 else _verified(refs)
+
+    harness.fetch = fetch
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert not engine.run_round()
+    (entry,) = engine.journal.searches.values()
+    assert entry.status == "running"
+    assert len(harness.api.summaries) == 1 and harness.api.backtests == []
+    # Con datos de otro día, la entrada daría otra búsqueda: la cortada se sigue igual.
+    harness.api.coverage = _coverage(ds.START + 8 * DAY + 6 * HOUR)
+    engine.run_round()
+    done = engine.journal.searches[entry.search_id]
+    assert done.status == "completed"
+    assert len(harness.api.backtests) == 6 * done.finalists

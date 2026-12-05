@@ -45,8 +45,8 @@ type EntryStatus = Literal["running", "completed", "interrupted", "elsewhere"]
 type ControlResult = Literal["approved", "not_approved", "not_computed"]
 
 FORMAT: Final = "buoh-research-journal"
-#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14), y la 3, si alguna
-#: repetición de sus finalistas no dio las decisiones de Python (PR 5d de ADR-0024 §12).
+#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14), y la 3, las versiones
+#: del motor con una diferencia de paridad (PR 5d de ADR-0024 §12).
 FORMAT_VERSION: Final = 3
 PREFIX: Final = "estado/"
 DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
@@ -102,9 +102,6 @@ class SearchEntry:
     #: El commit de la versión instalada que la corre, que es el de sus encargos de la vista;
     #: `None` fuera de una versión instalada, como en las pruebas.
     engine_commit: str | None = None
-    #: Si alguna repetición de sus finalistas en `apps/backtest` no dio las decisiones de Python:
-    #: detiene las congelaciones de su versión del motor (ADR-0024 §9).
-    parity_mismatch: bool = False
 
     @property
     def done(self) -> bool:
@@ -128,6 +125,10 @@ class Journal:
     reported_until_ms: int
     searches: dict[str, SearchEntry] = field(default_factory=dict)
     studies: dict[tuple[int, str], StudyEntry] = field(default_factory=dict)
+    #: Las versiones del motor con alguna repetición de una finalista en `apps/backtest` que no dio
+    #: las decisiones de Python, con la hora en que se supo la primera: sus congelaciones quedan
+    #: detenidas (ADR-0024 §9). No vencen con sus búsquedas.
+    parity_mismatches: dict[str, int] = field(default_factory=dict)
 
     def done(self, search_id: str) -> bool:
         entry = self.searches.get(search_id)
@@ -172,7 +173,6 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
         "finalists": entry.finalists,
         "finished_ms": entry.finished_ms,
         "last_ms": entry.last_ms,
-        "parity_mismatch": entry.parity_mismatch,
         "search_id": entry.search_id,
         "started_ms": entry.started_ms,
         "status": entry.status,
@@ -188,6 +188,9 @@ def journal_document(journal: Journal, now_ms: int) -> bytes:
             "first_week_ms": journal.first_week_ms,
             "format": FORMAT,
             "format_version": FORMAT_VERSION,
+            "parity_mismatches": [
+                [version, found] for version, found in sorted(journal.parity_mismatches.items())
+            ],
             "reported_until_ms": journal.reported_until_ms,
             "searches": [
                 _search_document(journal.searches[key]) for key in sorted(journal.searches)
@@ -224,12 +227,6 @@ def _text(value: Any, pattern: re.Pattern[str]) -> str:
     return value
 
 
-def _flag(value: Any) -> bool:
-    if not isinstance(value, bool):
-        raise JournalError("Un valor del registro no es válido.")
-    return value
-
-
 def _choice[T: str](value: Any, options: tuple[T, ...]) -> T:
     for option in options:
         if value == option:
@@ -249,7 +246,6 @@ def _parse_search(value: Any) -> SearchEntry:
             "finalists",
             "finished_ms",
             "last_ms",
-            "parity_mismatch",
             "search_id",
             "started_ms",
             "status",
@@ -285,7 +281,6 @@ def _parse_search(value: Any) -> SearchEntry:
         finalists=_int(item["finalists"], 0, 1000),
         controls=tuple(parsed_controls),
         engine_commit=None if commit is None else _text(commit, _COMMIT),
-        parity_mismatch=_flag(item["parity_mismatch"]),
     )
     if (status == "running") != (entry.finished_ms is None) or (
         status in {"completed", "interrupted"}
@@ -340,6 +335,7 @@ def parse_journal(data: bytes) -> Journal:
             "first_week_ms",
             "format",
             "format_version",
+            "parity_mismatches",
             "reported_until_ms",
             "searches",
             "studies",
@@ -353,7 +349,8 @@ def parse_journal(data: bytes) -> Journal:
     except TypeError, ValueError:
         raise JournalError("La hora del registro no es válida.") from None
     searches, studies = item["searches"], item["studies"]
-    if not isinstance(searches, list) or not isinstance(studies, list):
+    mismatches = item["parity_mismatches"]
+    if not all(isinstance(value, list) for value in (searches, studies, mismatches)):
         raise JournalError("El registro no tiene sus listas.")
     journal = Journal(_int(item["first_week_ms"]), _int(item["reported_until_ms"]))
     if (
@@ -362,6 +359,13 @@ def parse_journal(data: bytes) -> Journal:
         or journal.reported_until_ms < journal.first_week_ms
     ):
         raise JournalError("Las semanas del registro empiezan un lunes a las 00:00 UTC.")
+    for value in mismatches:
+        if not isinstance(value, list) or len(value) != 2:
+            raise JournalError("Una diferencia de paridad del registro no es válida.")
+        version = _text(value[0], _SEMVER)
+        if version in journal.parity_mismatches:
+            raise JournalError("Una versión se repite en las diferencias de paridad.")
+        journal.parity_mismatches[version] = _int(value[1])
     for value in searches:
         entry = _parse_search(value)
         if entry.search_id in journal.searches:

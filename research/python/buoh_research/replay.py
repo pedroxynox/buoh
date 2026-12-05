@@ -31,11 +31,13 @@ Un encargo interrumpido se repite una vez. Si falla por systemd (`interrupted` o
 `out_of_memory` o `timeout`, también el plazo de espera del motor), el motor escribe para cada
 backtest un `BacktestResult` `failed` con ese código, sin partes y con el entorno de la versión
 de `apps/backtest` que lanzó (`backtest_environment`), y lo registra con `not_compared` (ADR-0024
-§9, «Fallos»). Con `job_invalid`, `internal` o `version_unsupported`, que no son códigos de
-`BacktestResult` y no dicen nada de la estrategia sino de un error del motor o de su versión, no
-escribe ni registra nada: cuenta `internal` en el estado y esos backtests quedan sin repetición,
-así que sus finalistas no se pueden congelar (ADR-0025 §5). Un resultado que no cumple su
-contrato, o una parte que falta o no es la de su nombre, cuenta igual.
+§9, «Fallos»). Con `job_invalid` o `internal`, que no son códigos de `BacktestResult`, o con un
+encargo `version_unsupported`, que dice que `buoh-backtest` corrió otra versión que la de la
+búsqueda, no escribe ni registra nada, porque hablan de un error del motor o de su versión y no de
+la estrategia, y un `failed` registrado no se podría cambiar: cuenta `internal` en el estado, y
+esos backtests quedan sin repetición, así que sus finalistas no se pueden congelar (ADR-0025 §5).
+Un resultado que no cumple su contrato, o una parte que falta o no es la de su nombre, cuenta
+igual.
 """
 
 import hashlib

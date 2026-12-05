@@ -14,10 +14,10 @@ hora:
 - los patrones del último estudio de cada mercado en la semana;
 - `not_found`: los mercados con alguna búsqueda terminada en la semana y ninguna búsqueda de la
   semana con finalistas;
-- las versiones del motor con una diferencia de paridad (ADR-0024 §9; PR 5d de su §12): las de
-  las búsquedas del registro, de esa semana o anteriores, con alguna repetición de una finalista
-  en `apps/backtest` que no dio las decisiones de Python. Sus congelaciones quedan detenidas hasta
-  una versión nueva.
+- las versiones del motor con una diferencia de paridad (ADR-0024 §9; PR 5d de su §12): las que
+  el registro sabe, desde antes del fin de la semana, con alguna repetición de una finalista en
+  `apps/backtest` que no dio las decisiones de Python. Sus congelaciones quedan detenidas, y la
+  marca no vence con sus búsquedas.
 
 Las propuestas y los hallazgos de los mercados que no se capturan en vivo necesitan los filtros de
 ADR-0025 §4, que llegan con su PR 6: hasta entonces van vacíos, porque ninguna finalista se puede
@@ -112,11 +112,19 @@ def weekly_report(journal: Journal, from_ms: int, *, engine_version: str) -> dic
     )[:MAX_SEARCHES]
     entries.sort(key=lambda entry: entry.search_id)
     searches = [_search_document(entry) for entry in entries]
-    # Las más nuevas, si son muchas: el informe nombra como mucho `MAX_VERSIONS`.
-    mismatch = sorted(
-        {entry.engine_version for entry in journal.searches.values() if entry.parity_mismatch},
-        reverse=True,
-    )[: MAX_VERSIONS - 1]
+    # Las que se supieron antes del fin de la semana; si son muchas, las últimas que se supieron:
+    # el informe nombra como mucho `MAX_VERSIONS`.
+    mismatch = [
+        version
+        for version, _found in sorted(
+            (
+                (version, found)
+                for version, found in journal.parity_mismatches.items()
+                if found < to_ms
+            ),
+            key=lambda pair: (-pair[1], pair[0]),
+        )
+    ][: MAX_VERSIONS - 1]
     pinned = {engine_version, *mismatch}
     versions = sorted(pinned | {entry.engine_version for entry in entries})
     if len(versions) > MAX_VERSIONS:

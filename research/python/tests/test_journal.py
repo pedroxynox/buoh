@@ -75,8 +75,8 @@ def _journal() -> jn.Journal:
         NOW,
         "running",
         engine_commit="c" * 40,
-        parity_mismatch=True,
     )
+    journal.parity_mismatches["0.9.0"] = NOW - 200 * DAY
     pattern = Pattern("autocorrelation", "R_100", None, 1, NOW - 9 * DAY, NOW - 2 * DAY, -51, 900)
     journal.studies[(LAST_MONDAY, "R_100")] = jn.StudyEntry(
         LAST_MONDAY, "R_100", NOW - DAY, (pattern,)
@@ -98,8 +98,11 @@ def test_el_registro_sale_igual_de_su_jcs() -> None:
     [
         # La versión 1 no llevaba el commit de cada búsqueda, y la 2, su paridad.
         lambda text: text.replace(b'"format_version":3', b'"format_version":2'),
-        lambda text: text.replace(b'"parity_mismatch":false', b'"parity_mismatch":0', 1),
-        lambda text: text.replace(b',"parity_mismatch":true', b"", 1),
+        lambda text: text.replace(b'"parity_mismatches":[["0.9.0"', b'"parity_mismatches":[["0.9"'),
+        lambda text: text.replace(
+            b'"parity_mismatches":[["0.9.0",', b'"parity_mismatches":[["0.9.0","1",'
+        ),
+        lambda text: text.replace(b'"parity_mismatches":[', b'"parity_mismatches":[["0.9.0",1],'),
         lambda text: text.replace(b'"engine_commit":null', b'"engine_commit":"abc"', 1),
         lambda text: text.replace(b'"status":"completed"', b'"status":"running"'),
         lambda text: text.replace(b'"summary_sha256":"2222', b'"summary_sha256":"zzzz'),
