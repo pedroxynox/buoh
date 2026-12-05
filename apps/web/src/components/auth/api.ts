@@ -18,6 +18,8 @@ import type {
   DataDatasets,
   DataEvents,
   DataHealth,
+  LaboratoryBacktest,
+  LaboratoryBacktests,
   LaboratoryEngine,
   LaboratoryReport,
   LaboratoryReports,
@@ -36,6 +38,10 @@ import type {
 import { readDataEvents } from '../auditoria/respuesta';
 import { readDataDatasets } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
+import {
+  readLaboratoryBacktest,
+  readLaboratoryBacktests,
+} from '../laboratorio/respuesta-backtests';
 import {
   readLaboratoryEngine,
   readLaboratoryReport,
@@ -300,6 +306,34 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return report;
+  },
+  /** Las repeticiones de las finalistas de la cuenta (ADR-0024 §10), sin el token CSRF. */
+  laboratoryBacktests: async (): Promise<LaboratoryBacktests> => {
+    const backtests = readLaboratoryBacktests(
+      await request<unknown>('GET', '/api/v1/laboratorio/backtests'),
+    );
+    if (backtests === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return backtests;
+  },
+  /**
+   * Una repetición con su `BacktestSpec` y su resultado (ADR-0024 §10), sin el token CSRF. La
+   * identidad va codificada en la ruta (`:` es `%3A`). Una respuesta de otra repetición es
+   * `unexpected`.
+   */
+  laboratoryBacktest: async (backtestId: string): Promise<LaboratoryBacktest> => {
+    const backtest = readLaboratoryBacktest(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/backtests/${encodeURIComponent(backtestId)}`,
+      ),
+      backtestId,
+    );
+    if (backtest === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return backtest;
   },
   /** El catálogo de Deriv del log activo (ADR-0019 §8), sin el token CSRF, como la salud. */
   dataCatalog: async (): Promise<DataCatalog> => {

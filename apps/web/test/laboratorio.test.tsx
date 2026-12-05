@@ -1135,7 +1135,8 @@ describe('la vista del Laboratorio', () => {
     expect(html).toContain(
       'En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.',
     );
-    expect(html).toContain('llega con el backtest y la evaluación');
+    expect(html).toContain('sus costes y sus pérdidas: llega con la evaluación.');
+    expect(html).toContain('La réplica de cada repetición en la API, que es la evidencia');
   });
 });
 

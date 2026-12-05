@@ -1,0 +1,499 @@
+/**
+ * La forma de las respuestas del Laboratorio sobre los backtests (ADR-0024 §10; PR 6b de su §12),
+ * comprobada en el navegador antes de dibujarla (CONTRIBUTING, «Reglas de implementación»):
+ * `GET /api/v1/laboratorio/backtests` (`LaboratoryBacktests`) y `/backtests/{id}`
+ * (`LaboratoryBacktest`). Como la del motor (`respuesta-motor.ts`), no usa los esquemas de
+ * `@buoh/contracts`, cuya entrada principal carga módulos de Node, y repite sus reglas de forma:
+ * objetos estrictos y los valores, formatos, rangos y topes de cada campo de la fila, del
+ * `BacktestSpec` y del `BacktestResult`. De las respuestas comprueba además las tres reglas de cada
+ * fila (el código solo en las fallidas, la variante solo en la validación y `not_compared`
+ * exactamente en las variantes y en las fallidas), cada repetición una vez, su orden, que el detalle
+ * sea el pedido, y que su `BacktestSpec` y su resultado sean de su fila: la misma versión de
+ * estrategia, la misma identidad y el mismo estado con el mismo código.
+ *
+ * No comprueba los SHA-256 de los JCS (que la identidad de la fila es la del `BacktestSpec` y que
+ * `result_sha256` es la del resultado), que en el navegador solo se pueden calcular de forma
+ * asíncrona, ni las reglas que el `BacktestSpec` y el resultado comprueban aparte de su forma: las
+ * que relacionan campos, como el orden de sus listas, que la ventana no esté vacía, que el resultado
+ * neto sea la suma de las ganancias y las pérdidas o que uno fallido no tenga métricas. La API valida
+ * cada respuesta con el esquema de su ruta, que las comprueba todas, y da `internal` o `null` en lo
+ * que no las cumple. Lo que no pasa es una respuesta inesperada, nunca un backtest inventado.
+ * `test/laboratorio-backtests.test.tsx` la contrasta con los esquemas.
+ */
+import type { LaboratoryBacktest, LaboratoryBacktests } from '@buoh/contracts';
+
+/** Cuántas repeticiones trae como mucho la lista (`LABORATORY_BACKTESTS_MAX` de los contratos). */
+export const LABORATORY_BACKTESTS_MAX = 500;
+
+/** Los patrones de los escalares de los contratos (`scalars.ts`, `backtest.ts` y `api.ts`). */
+const UTC_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+const SHA256_ID = /^sha256:[0-9a-f]{64}$/u;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+const SEQUENCE = /^[A-Za-z0-9_]{1,64}$/u;
+const FIXED6 = /^(?:0|[1-9][0-9]{0,14})\.[0-9]{6}$/u;
+const SIGNED_FIXED6 =
+  /^(?:(?:0|[1-9][0-9]{0,14})\.[0-9]{6}|-[1-9][0-9]{0,14}\.[0-9]{6}|-0\.(?:[1-9][0-9]{5}|0[1-9][0-9]{4}|00[1-9][0-9]{3}|000[1-9][0-9]{2}|0000[1-9][0-9]|00000[1-9]))$/u;
+const NODE_VERSION = /^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/u;
+const CPU_MODEL = /^[\x20-\x7E]{1,256}$/u;
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,127}$/u;
+const PACKAGE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/u;
+const MIB = 1024 * 1024;
+
+type Entry = LaboratoryBacktests['backtests'][number];
+type Spec = NonNullable<LaboratoryBacktest['spec']>;
+type Result = NonNullable<LaboratoryBacktest['result']>;
+type Metrics = NonNullable<Result['metrics']>;
+
+const WINDOWS = { train: true, validation: true } as const satisfies Record<Entry['window'], true>;
+
+const VARIANTS = {
+  'cost_scale_1.5': true,
+  cost_scale_2: true,
+  latency_0: true,
+  latency_2000: true,
+} as const satisfies Record<NonNullable<Entry['variant']>, true>;
+
+const STATUSES = { completed: true, failed: true } as const satisfies Record<Entry['status'], true>;
+
+const PARITIES = { match: true, mismatch: true, not_compared: true } as const satisfies Record<
+  Entry['parity'],
+  true
+>;
+
+const ERROR_CODES = {
+  dataset_not_verified: true,
+  interrupted: true,
+  log_not_derivable: true,
+  out_of_memory: true,
+  part_integrity_failed: true,
+  part_too_large: true,
+  profile_not_supported: true,
+  result_too_large: true,
+  schedule_missing: true,
+  series_not_contiguous: true,
+  timeout: true,
+  version_unsupported: true,
+  warmup_too_short: true,
+  window_outside_series: true,
+} as const satisfies Record<NonNullable<Entry['error_code']>, true>;
+
+const COST_SCALES = { '1': true, '1.5': true, '2': true } as const satisfies Record<
+  Spec['execution']['cost_scale'],
+  true
+>;
+
+const CLOSE_CAUSES = {
+  exit_rule: true,
+  expiry: true,
+  max_duration: true,
+  stop_loss: true,
+  stop_out: true,
+  take_profit: true,
+  window_close: true,
+} as const satisfies Record<Metrics['trades_by_close_cause'][number]['cause'], true>;
+
+const STOP_CAUSES = {
+  connection_lost: true,
+  data_stale: true,
+  event_gap_unresolved: true,
+  health_not_healthy: true,
+  max_drawdown: true,
+  pending_continuity: true,
+} as const satisfies Record<Metrics['stopped_ms_by_cause'][number]['cause'], true>;
+
+const OMIT_CAUSES = {
+  ...STOP_CAUSES,
+  candle_incomplete: true,
+  contract_not_offered: true,
+  market_closed: true,
+  max_entries_per_day: true,
+  min_seconds_between_entries: true,
+  schedule_unknown: true,
+  signal_expired: true,
+  signal_pending: true,
+  stop_loss_below_minimum: true,
+  take_profit_below_minimum: true,
+  window_closing: true,
+} as const satisfies Record<Metrics['omitted_by_cause'][number]['cause'], true>;
+
+const INCIDENT_TYPES = {
+  invalid_source_frame: true,
+  duplicate_exact: true,
+  source_time_conflict: true,
+  out_of_order: true,
+  delivery_delayed: true,
+  connection_lost: true,
+  event_gap_unresolved: true,
+  persistence_unavailable: true,
+  source_limit_exceeded: true,
+  contract_rejected: true,
+  candle_repeated: true,
+  candle_missing: true,
+  tick_gap: true,
+} as const satisfies Record<Metrics['dataset_incidents'][number]['incident_type'], true>;
+
+const ASSUMPTIONS = {
+  deriv_candles_decision_price: true,
+  first_offer_backwards: true,
+  first_quote_backwards: true,
+  history_profile: true,
+  schedule_from_midnight: true,
+} as const satisfies Record<NonNullable<Result['assumptions']>[number]['assumption'], true>;
+
+const PART_CLASSES = { decisions: true, positions: true } as const satisfies Record<
+  Result['parts'][number]['part_class'],
+  true
+>;
+
+const RUNNERS = { vps: true, api: true } as const satisfies Record<
+  Result['environment']['runner'],
+  true
+>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasExactly(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(value).sort();
+  return own.length === keys.length && [...keys].sort().every((key, index) => own[index] === key);
+}
+
+/** Un objeto con exactamente esas claves. */
+function isStrict(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return isRecord(value) && hasExactly(value, keys);
+}
+
+function isKeyOf<T extends object>(table: T, value: unknown): value is keyof T {
+  return typeof value === 'string' && Object.hasOwn(table, value);
+}
+
+function matches(pattern: RegExp, value: unknown): value is string {
+  return typeof value === 'string' && pattern.test(value);
+}
+
+/** Un instante UTC real con milisegundos, que se vuelve a escribir idéntico (`UtcTimestampMs`). */
+function isUtc(value: unknown): value is string {
+  if (!matches(UTC_MS, value)) {
+    return false;
+  }
+  const parsed = new Date(value);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString() === value;
+}
+
+function isInteger(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/** Un entero de 0 en adelante que cabe en un entero seguro (`nonNegativeIntegerSchema`). */
+function isCount(value: unknown): value is number {
+  return isInteger(value, 0, Number.MAX_SAFE_INTEGER);
+}
+
+/** De 1 en adelante, un entero seguro. */
+function isPositive(value: unknown): value is number {
+  return isInteger(value, 1, Number.MAX_SAFE_INTEGER);
+}
+
+/** Centavos con signo, un entero seguro. */
+function isCents(value: unknown): value is number {
+  return isInteger(value, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+}
+
+function isListOf(
+  value: unknown,
+  min: number,
+  max: number,
+  item: (entry: unknown) => boolean,
+): value is unknown[] {
+  return Array.isArray(value) && value.length >= min && value.length <= max && value.every(item);
+}
+
+function isNullOr(value: unknown, check: (entry: unknown) => boolean): boolean {
+  return value === null || check(value);
+}
+
+const ENTRY_KEYS = [
+  'backtest_id',
+  'search_id',
+  'strategy_version_id',
+  'window',
+  'variant',
+  'status',
+  'error_code',
+  'parity',
+  'result_sha256',
+  'registered_at_utc',
+] as const satisfies readonly (keyof Entry)[];
+
+/** Una fila de `research_backtests`, con las tres reglas de su tabla (migración 0008). */
+function isEntry(value: unknown): value is Entry {
+  if (
+    !isStrict(value, ENTRY_KEYS) ||
+    !matches(SHA256_ID, value.backtest_id) ||
+    !matches(SHA256_ID, value.search_id) ||
+    !matches(SHA256_ID, value.strategy_version_id) ||
+    !isKeyOf(WINDOWS, value.window) ||
+    !isNullOr(value.variant, (variant) => isKeyOf(VARIANTS, variant)) ||
+    !isKeyOf(STATUSES, value.status) ||
+    !isNullOr(value.error_code, (code) => isKeyOf(ERROR_CODES, code)) ||
+    !isKeyOf(PARITIES, value.parity) ||
+    !matches(SHA256_HEX, value.result_sha256) ||
+    !isUtc(value.registered_at_utc)
+  ) {
+    return false;
+  }
+  const failed = value.status === 'failed';
+  return (
+    failed === (value.error_code !== null) &&
+    (value.variant === null || value.window === 'validation') &&
+    (value.parity === 'not_compared') === (failed || value.variant !== null)
+  );
+}
+
+const SPEC_KEYS = [
+  'schema_version',
+  'strategy_version_id',
+  'series',
+  'indicators_from_utc',
+  'window_from_utc',
+  'window_to_utc',
+  'execution',
+  'versions',
+] as const satisfies readonly (keyof Spec)[];
+
+/** `BacktestSpec` 1.0.0, solo su forma. */
+function isSpec(value: unknown): value is Spec {
+  return (
+    isStrict(value, SPEC_KEYS) &&
+    value.schema_version === '1.0.0' &&
+    matches(SHA256_ID, value.strategy_version_id) &&
+    isListOf(
+      value.series,
+      1,
+      8,
+      (item) =>
+        isStrict(item, ['sequence', 'dataset_ids']) &&
+        matches(SEQUENCE, item.sequence) &&
+        isListOf(item.dataset_ids, 1, 10_000, (id) => matches(SHA256_ID, id)),
+    ) &&
+    isUtc(value.indicators_from_utc) &&
+    isUtc(value.window_from_utc) &&
+    isUtc(value.window_to_utc) &&
+    isStrict(value.execution, ['latency_ms', 'cost_scale']) &&
+    isInteger(value.execution.latency_ms, 0, 5000) &&
+    isKeyOf(COST_SCALES, value.execution.cost_scale) &&
+    isStrict(value.versions, ['backtest', 'data_view', 'strategy_evaluator', 'strategy_host']) &&
+    value.versions.backtest === 'backtest-1.0.0' &&
+    value.versions.data_view === 'data-view-1.0.0' &&
+    value.versions.strategy_evaluator === 'strategy-evaluator-1.0.0' &&
+    value.versions.strategy_host === 'strategy-host-1.0.0'
+  );
+}
+
+function isOutcome(value: unknown): boolean {
+  return (
+    isStrict(value, ['count', 'sum_cents', 'mean_cents', 'median_cents', 'largest_cents']) &&
+    isCount(value.count) &&
+    isCents(value.sum_cents) &&
+    isNullOr(value.mean_cents, isCents) &&
+    isNullOr(value.median_cents, isCents) &&
+    isNullOr(value.largest_cents, isCents)
+  );
+}
+
+/** Una lista de `{ <clave>: <nombre>, <cifra>: positivo }`, como las de las métricas. */
+function isCountedList(value: unknown, key: string, names: object, amount: string): boolean {
+  return isListOf(
+    value,
+    0,
+    Number.MAX_SAFE_INTEGER,
+    (item) =>
+      isStrict(item, [key, amount]) && isKeyOf(names, item[key]) && isPositive(item[amount]),
+  );
+}
+
+const METRICS_KEYS = [
+  'sample',
+  'trade_count',
+  'trades_by_close_cause',
+  'net_result_cents',
+  'net_result_percent',
+  'commissions_paid_cents',
+  'mean_quoted_payout_cents',
+  'max_drawdown',
+  'exposure_percent',
+  'trades_per_day',
+  'wins',
+  'losses',
+  'hit_rate_percent',
+  'omitted_by_cause',
+  'stopped_ms_by_cause',
+  'estimated_positions',
+  'window_close_positions',
+  'stale_quote_positions',
+  'cost_assumption_positions',
+  'offer_assumption_positions',
+  'dataset_incidents',
+] as const satisfies readonly (keyof Metrics)[];
+
+function isMetrics(value: unknown): boolean {
+  if (!isStrict(value, METRICS_KEYS)) {
+    return false;
+  }
+  const { sample, max_drawdown: drawdown } = value;
+  return (
+    isStrict(sample, ['event_count', 'used_ticks', 'used_candles', 'days_with_data']) &&
+    isCount(sample.event_count) &&
+    isCount(sample.used_ticks) &&
+    isCount(sample.used_candles) &&
+    isCount(sample.days_with_data) &&
+    isCount(value.trade_count) &&
+    isCountedList(value.trades_by_close_cause, 'cause', CLOSE_CAUSES, 'count') &&
+    isCents(value.net_result_cents) &&
+    matches(SIGNED_FIXED6, value.net_result_percent) &&
+    isCount(value.commissions_paid_cents) &&
+    isNullOr(value.mean_quoted_payout_cents, isCount) &&
+    isStrict(drawdown, ['percent', 'peak_utc', 'trough_utc', 'recovery_ms']) &&
+    matches(FIXED6, drawdown.percent) &&
+    isNullOr(drawdown.peak_utc, isUtc) &&
+    isNullOr(drawdown.trough_utc, isUtc) &&
+    isNullOr(drawdown.recovery_ms, isCount) &&
+    matches(FIXED6, value.exposure_percent) &&
+    isNullOr(value.trades_per_day, (perDay) => matches(FIXED6, perDay)) &&
+    isOutcome(value.wins) &&
+    isOutcome(value.losses) &&
+    isNullOr(value.hit_rate_percent, (rate) => matches(FIXED6, rate)) &&
+    isCountedList(value.omitted_by_cause, 'cause', OMIT_CAUSES, 'count') &&
+    isCountedList(value.stopped_ms_by_cause, 'cause', STOP_CAUSES, 'ms') &&
+    isCount(value.estimated_positions) &&
+    isCount(value.window_close_positions) &&
+    isCount(value.stale_quote_positions) &&
+    isCount(value.cost_assumption_positions) &&
+    isCount(value.offer_assumption_positions) &&
+    isCountedList(value.dataset_incidents, 'incident_type', INCIDENT_TYPES, 'count')
+  );
+}
+
+const PART_KEYS = [
+  'part_class',
+  'part_index',
+  'row_count',
+  'object_sha256',
+  'object_bytes',
+  'logical_sha256',
+  'logical_bytes',
+] as const satisfies readonly (keyof Result['parts'][number])[];
+
+function isPart(value: unknown): boolean {
+  return (
+    isStrict(value, PART_KEYS) &&
+    isKeyOf(PART_CLASSES, value.part_class) &&
+    isInteger(value.part_index, 0, 19) &&
+    isInteger(value.row_count, 1, 50_000) &&
+    matches(SHA256_HEX, value.object_sha256) &&
+    isInteger(value.object_bytes, 1, 16 * MIB) &&
+    matches(SHA256_HEX, value.logical_sha256) &&
+    isInteger(value.logical_bytes, 1, 64 * MIB)
+  );
+}
+
+const RESULT_KEYS = [
+  'schema_version',
+  'backtest_id',
+  'status',
+  'error_code',
+  'metrics',
+  'assumptions',
+  'parts',
+  'environment',
+] as const satisfies readonly (keyof Result)[];
+
+/** `BacktestResult` 1.0.0, solo su forma. */
+function isResult(value: unknown): value is Result {
+  if (!isStrict(value, RESULT_KEYS)) {
+    return false;
+  }
+  const { environment } = value;
+  return (
+    value.schema_version === '1.0.0' &&
+    matches(SHA256_ID, value.backtest_id) &&
+    isKeyOf(STATUSES, value.status) &&
+    isNullOr(value.error_code, (code) => isKeyOf(ERROR_CODES, code)) &&
+    isNullOr(value.metrics, isMetrics) &&
+    isNullOr(value.assumptions, (assumptions) =>
+      isListOf(
+        assumptions,
+        0,
+        Number.MAX_SAFE_INTEGER,
+        (item) =>
+          isStrict(item, ['assumption', 'decisions']) &&
+          isKeyOf(ASSUMPTIONS, item.assumption) &&
+          isCount(item.decisions),
+      ),
+    ) &&
+    isListOf(value.parts, 0, 40, isPart) &&
+    isStrict(environment, ['runner', 'node_version', 'cpu_model', 'packages']) &&
+    isKeyOf(RUNNERS, environment.runner) &&
+    matches(NODE_VERSION, environment.node_version) &&
+    matches(CPU_MODEL, environment.cpu_model) &&
+    isListOf(
+      environment.packages,
+      1,
+      32,
+      (item) =>
+        isStrict(item, ['name', 'version']) &&
+        matches(PACKAGE_NAME, item.name) &&
+        matches(PACKAGE_VERSION, item.version),
+    )
+  );
+}
+
+/** La lista de repeticiones como `LaboratoryBacktests` si cumple el contrato, o `null`. */
+export function readLaboratoryBacktests(value: unknown): LaboratoryBacktests | null {
+  if (
+    !isStrict(value, ['backtests', 'truncated']) ||
+    typeof value.truncated !== 'boolean' ||
+    !isListOf(value.backtests, 0, LABORATORY_BACKTESTS_MAX, isEntry)
+  ) {
+    return null;
+  }
+  const backtests = value.backtests as Entry[];
+  const ids = backtests.map((item) => item.backtest_id);
+  const ordered = backtests.every((item, index) => {
+    const newer = index === 0 ? undefined : backtests[index - 1];
+    return newer === undefined || newer.registered_at_utc >= item.registered_at_utc;
+  });
+  return new Set(ids).size === ids.length && ordered
+    ? (value as unknown as LaboratoryBacktests)
+    : null;
+}
+
+/**
+ * Una repetición con su `BacktestSpec` y su resultado como `LaboratoryBacktest` si cumple el
+ * contrato, es la pedida y los dos son de su fila, o `null`.
+ */
+export function readLaboratoryBacktest(
+  value: unknown,
+  backtestId: string,
+): LaboratoryBacktest | null {
+  if (
+    !isStrict(value, ['backtest', 'spec', 'result']) ||
+    !isEntry(value.backtest) ||
+    value.backtest.backtest_id !== backtestId ||
+    !isNullOr(value.spec, isSpec) ||
+    !isNullOr(value.result, isResult)
+  ) {
+    return null;
+  }
+  const { backtest } = value;
+  const spec = value.spec as Spec | null;
+  const result = value.result as Result | null;
+  const ofItsRow =
+    (spec === null || spec.strategy_version_id === backtest.strategy_version_id) &&
+    (result === null ||
+      (result.backtest_id === backtest.backtest_id &&
+        result.status === backtest.status &&
+        result.error_code === backtest.error_code));
+  return ofItsRow ? (value as unknown as LaboratoryBacktest) : null;
+}

@@ -163,6 +163,11 @@ export function datasetEnd(dataset: DataDataset): string {
   return `${dataset.clean ? 'Limpio, con' : 'Con algo abierto:'} ${spanishList(parts)}`;
 }
 
+/** Un número de incidencias de un tipo, como «2 entregas retrasadas». */
+export function incidentCountText(type: IncidentType, count: number): string {
+  return counted(count, INCIDENT_NAMES[type]);
+}
+
 /** Cuántas incidencias tiene y de qué tipos, o «Ninguna». */
 export function datasetIncidents(dataset: DataDataset): string {
   if (dataset.incident_count === 0) {
