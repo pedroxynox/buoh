@@ -118,7 +118,7 @@
     "/api/v1/datos/grafico": {
       "get": {
         "operationId": "getDatosGrafico",
-        "summary": "El gráfico de R_100 de las últimas horas del log activo: sus ticks y los huecos que marca el log, con su motivo, leídos de R2 (ADR-0019 §8).",
+        "summary": "El gráfico de R_100 o del oro (symbol, por defecto R_100) de las últimas horas del log activo de su secuencia: sus ticks y los huecos que marca el log, con su motivo, leídos de R2 (ADR-0019 §8).",
         "parameters": [
           {
             "name": "hours",
@@ -127,6 +127,19 @@
             "schema": {
               "type": "string",
               "pattern": "^(?:[1-9]|1[0-9]|2[0-4])$"
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "R_100",
+              "type": "string",
+              "enum": [
+                "R_100",
+                "frxXAUUSD"
+              ]
             }
           }
         ],
@@ -142,7 +155,7 @@
             }
           },
           "400": {
-            "description": "La petición no cumple su contrato: las horas faltan o no son un entero de 1 a la ventana máxima (invalid_request).",
+            "description": "La petición no cumple su contrato: las horas faltan o no son un entero de 1 a la ventana máxima de su símbolo, 24 en R_100 y 12 en frxXAUUSD, o el símbolo no es uno de los dos (invalid_request).",
             "content": {
               "application/json": {
                 "schema": {

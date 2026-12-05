@@ -9,6 +9,8 @@ import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CHART_CACHE_ITEMS,
+  CHART_SEQUENCES,
   createMarketDataReader,
   LruCache,
   ObjectBytesCache,
@@ -39,6 +41,39 @@ describe('LruCache', () => {
     expect(cache.get('a')).toBe('1');
     expect(cache.get('c')).toBe('3');
     expect(cache.size).toBe(2);
+  });
+
+  it('con pesos, saca las más viejas hasta caber, y no guarda una que pesa más que el tope', () => {
+    const cache = new LruCache<number[]>(10, (items) => items.length);
+    cache.set('a', [1, 2, 3, 4]);
+    cache.set('b', [1, 2, 3, 4]);
+    expect(cache.weight).toBe(8);
+    cache.set('c', [1, 2, 3, 4, 5, 6]);
+    expect(cache.get('a')).toBeUndefined();
+    expect(cache.get('b')).toHaveLength(4);
+    expect(cache.get('c')).toHaveLength(6);
+    expect(cache.weight).toBe(10);
+    // Volver a guardar una clave no suma su peso dos veces.
+    cache.set('c', [1, 2]);
+    expect(cache.weight).toBe(6);
+    cache.set('grande', new Array<number>(11).fill(0));
+    expect(cache.get('grande')).toBeUndefined();
+    expect(cache.weight).toBe(6);
+    expect(cache.size).toBe(2);
+  });
+
+  it('el tope del gráfico son los ticks de los 312 segmentos de 5 minutos de R_100, uno cada 2 s', () => {
+    expect(CHART_CACHE_ITEMS).toBe(312 * 150);
+  });
+});
+
+describe('CHART_SEQUENCES', () => {
+  it('cada símbolo del gráfico lee su secuencia de logs (ADR-0021 §1)', () => {
+    expect(CHART_SEQUENCES.R_100).toMatchObject({ name: 'R_100', schemaStem: 'buoh_log_' });
+    expect(CHART_SEQUENCES.frxXAUUSD).toMatchObject({
+      name: 'frxXAUUSD',
+      schemaStem: 'buoh_frxxauusd_log_',
+    });
   });
 });
 
@@ -139,13 +174,14 @@ describe('readOnlyObjects', () => {
 });
 
 describe('createMarketDataReader', () => {
-  it('lee un gráfico a la vez: el siguiente no empieza hasta que termina el anterior, aunque falle', async () => {
-    // Un pool que no responde hasta que la prueba lo suelta: cada gráfico empieza listando los logs.
-    const queries: string[] = [];
+  it('lee un gráfico a la vez, también de otro símbolo: el siguiente no empieza hasta que termina el anterior, aunque falle', async () => {
+    // Un pool que no responde hasta que la prueba lo suelta: cada gráfico empieza listando los logs
+    // de su secuencia.
+    const queries: unknown[] = [];
     const answers: ((failure?: Error) => void)[] = [];
     const pool = {
-      query: (text: string) => {
-        queries.push(text);
+      query: (text: string, values: unknown[]) => {
+        queries.push(values[0]);
         return new Promise((resolve, reject) => {
           answers.push((failure) => {
             if (failure === undefined) {
@@ -169,9 +205,9 @@ describe('createMarketDataReader', () => {
         await Promise.resolve();
       }
     };
-    const first = market.chart(1);
-    const second = market.chart(6);
-    const third = market.chart(24);
+    const first = market.chart(1, 'R_100');
+    const second = market.chart(6, 'frxXAUUSD');
+    const third = market.chart(24, 'R_100');
     await settle();
     expect(queries).toHaveLength(1);
     answers[0]?.(Object.assign(new Error('se cortó'), { code: 'ECONNRESET' }));
@@ -181,12 +217,20 @@ describe('createMarketDataReader', () => {
     answers[1]?.();
     await expect(second).resolves.toMatchObject({
       log: null,
+      symbol: 'frxXAUUSD',
       from_utc: '2026-11-08T06:00:00.000Z',
     });
     await settle();
     expect(queries).toHaveLength(3);
     answers[2]?.();
-    await expect(third).resolves.toMatchObject({ log: null, from_utc: '2026-11-07T12:00:00.000Z' });
+    await expect(third).resolves.toMatchObject({
+      log: null,
+      symbol: 'R_100',
+      from_utc: '2026-11-07T12:00:00.000Z',
+    });
+    expect(queries[0]).toBe(queries[2]);
+    expect(String(queries[1])).toContain('buoh_frxxauusd_log_');
+    expect(String(queries[0])).not.toContain('frxxauusd');
   });
 });
 

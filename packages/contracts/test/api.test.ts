@@ -10,8 +10,11 @@ import {
   apiHealthSchema,
   auditEventsResponseSchema,
   DATA_CHART_MAX_HOURS,
+  DATA_CHART_SYMBOL_MAX_HOURS,
+  DATA_CHART_SYMBOLS,
   DATA_DATASETS_LIMIT,
   dataCatalogSchema,
+  dataChartMaxHours,
   dataChartQuerySchema,
   dataChartSchema,
   dataDatasetsSchema,
@@ -524,6 +527,7 @@ describe('DataChartQuery', () => {
     for (let hours = 1; hours <= DATA_CHART_MAX_HOURS; hours += 1) {
       expect(dataChartQuerySchema.parse({ hours: String(hours) })).toEqual({
         hours: String(hours),
+        symbol: 'R_100',
       });
     }
     for (const hours of ['0', String(DATA_CHART_MAX_HOURS + 1), '01', '6.0', '', ' 6', 'x', 6]) {
@@ -531,6 +535,30 @@ describe('DataChartQuery', () => {
     }
     expect(accepts(dataChartQuerySchema, {})).toBe(false);
     expect(accepts(dataChartQuerySchema, { hours: '6', extra: '1' })).toBe(false);
+  });
+
+  it('el símbolo es R_100, por defecto, o el oro, que llega a 12 horas (ADR-0021 §5)', () => {
+    expect(DATA_CHART_SYMBOLS).toEqual(['R_100', 'frxXAUUSD']);
+    expect(DATA_CHART_SYMBOL_MAX_HOURS).toEqual({ R_100: 24, frxXAUUSD: 12 });
+    for (let hours = 1; hours <= 12; hours += 1) {
+      const query = { hours: String(hours), symbol: 'frxXAUUSD' };
+      expect(dataChartQuerySchema.parse(query)).toEqual(query);
+    }
+    expect(dataChartQuerySchema.parse({ hours: '24', symbol: 'R_100' })).toEqual({
+      hours: '24',
+      symbol: 'R_100',
+    });
+    for (const query of [
+      { hours: '13', symbol: 'frxXAUUSD' },
+      { hours: '24', symbol: 'frxXAUUSD' },
+      { hours: '6', symbol: 'frxxauusd' },
+      { hours: '6', symbol: 'R_10' },
+      { hours: '6', symbol: '' },
+      { hours: '6', symbol: ['R_100'] },
+      { symbol: 'frxXAUUSD' },
+    ]) {
+      expect(accepts(dataChartQuerySchema, query), JSON.stringify(query)).toBe(false);
+    }
   });
 });
 
@@ -621,6 +649,18 @@ describe('DataChart', () => {
     ]) {
       expect(accepts(dataChartSchema, { ...empty, from_utc }), from_utc).toBe(false);
     }
+  });
+
+  it('la del oro llega a 12 horas, y la de un símbolo que no es del gráfico, a la máxima', () => {
+    const gold = { ...empty, symbol: 'frxXAUUSD', from_utc: '2026-11-08T00:00:00.000Z' };
+    expect(dataChartSchema.parse(gold)).toEqual(gold);
+    expect(dataChartMaxHours('frxXAUUSD')).toBe(12);
+    expect(dataChartMaxHours('R_100')).toBe(DATA_CHART_MAX_HOURS);
+    expect(dataChartMaxHours('R_50')).toBe(DATA_CHART_MAX_HOURS);
+    expect(accepts(dataChartSchema, { ...gold, from_utc: '2026-11-07T23:00:00.000Z' })).toBe(false);
+    expect(
+      accepts(dataChartSchema, { ...empty, symbol: 'R_50', from_utc: '2026-11-07T12:00:00.000Z' }),
+    ).toBe(true);
   });
 
   it('cada tick tiene su hora dentro de la ventana, en orden y sin repetir, y su cotización decimal', () => {

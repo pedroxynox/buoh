@@ -12,6 +12,7 @@ import {
   buildRawSourceFrame,
   createPool as createWorkerPool,
   derivLogProfileRow,
+  GOLD_SEQUENCE,
   loadConfig,
   logLocation,
   migrate,
@@ -49,8 +50,8 @@ import { apiRoutes } from '../src/routes.js';
  * `GET /api/v1/datos/grafico` y `GET /api/v2/datos/catalogo` con el pool de lectura de la API y el
  * código del worker por la ruta `lectura`. El superusuario hace de `ingest` y de `buoh-operaciones`:
  * crea el log con las migraciones del worker, le da a un rol de prueba lo que tiene `buoh_lectura`
- * y escribe una captura sintética de R_100, con la forma de los mensajes de Deriv y precios
- * inventados, bajo el prefijo del log en el bucket de las pruebas. El esquema de fuente es uno
+ * y escribe una captura sintética de R_100 o del oro, en su secuencia (ADR-0021 §1), con la forma de
+ * los mensajes de Deriv y precios inventados, bajo el prefijo del log en el bucket de las pruebas. El esquema de fuente es uno
  * sintético, porque los de Deriv no están en el repositorio (ADR-0012 §2). Las sesiones son falsas.
  */
 const DATABASE = 'buoh_integration_api_mercado';
@@ -109,6 +110,11 @@ const profile = createDerivMeasurementProfileFromSourceSchema({
   source_schema_bytes: TICKS_SCHEMA,
   source_schema_release: RELEASE.release,
   symbol: 'R_100',
+});
+const goldProfile = createDerivMeasurementProfileFromSourceSchema({
+  source_schema_bytes: TICKS_SCHEMA,
+  source_schema_release: RELEASE.release,
+  symbol: 'frxXAUUSD',
 });
 
 let local: PostgresConfig;
@@ -182,9 +188,15 @@ function apiWith(client = s3) {
   return { app, get, lines };
 }
 
-/** Crea el log `number` con las migraciones del worker y le da al rol de prueba lo de `buoh_lectura`. */
-async function createLog(number: number): Promise<string> {
-  const { schema } = logLocation(number);
+/**
+ * Crea el log `number` de `sequence`, por defecto la de R_100, con las migraciones del worker y le da
+ * al rol de prueba lo de `buoh_lectura`.
+ */
+async function createLog(
+  number: number,
+  sequence?: Parameters<typeof logLocation>[1],
+): Promise<string> {
+  const { schema } = logLocation(number, sequence);
   await ready(admin).query(`CREATE SCHEMA ${schema}`);
   const pool = createWorkerPool({ ...local, database: DATABASE, schema, sslMode: 'disable' });
   try {
@@ -317,6 +329,67 @@ async function writeCapture(schema: string, log: number): Promise<void> {
       snapshot_id: deriveCatalogSnapshotId(body),
     });
     await new PostgresCatalogStore(pool, objects).record(snapshot);
+  } finally {
+    await pool.end();
+  }
+}
+
+/**
+ * Media hora de ticks del oro en su log `log`, uno por segundo de 11:30 a 11:59:59, el ritmo más alto
+ * del oro, con un segmento cerrado cada 300 eventos.
+ */
+async function writeGoldCapture(log: number): Promise<void> {
+  const location = logLocation(log, GOLD_SEQUENCE);
+  const objects = new S3ObjectStore(s3, worker.s3.bucket, location.prefix);
+  await objects.putIfAbsent(contentKey(sha256(TICKS_SCHEMA)), TICKS_SCHEMA, 'application/json');
+  const pool = createWorkerPool({
+    ...local,
+    database: DATABASE,
+    schema: location.schema,
+    sslMode: 'disable',
+  });
+  try {
+    const writer = await SourceEventLog.open({
+      objects,
+      source: DERIV_SOURCE,
+      store: new PostgresSourceLogStore(pool),
+      zlibVersion: process.versions.zlib,
+    });
+    const start = Date.parse('2026-11-08T11:30:00.000Z');
+    const events: SourceEvent[] = [
+      {
+        connection_id: A,
+        event_id: id(),
+        kind: 'connection_opened',
+        occurred_at_utc: iso(start - 1000),
+        schema_version: '1.0.0',
+        source: DERIV_SOURCE,
+        supersedes_connection_id: null,
+      },
+    ];
+    for (let at = start; at < NOW; at += 1000) {
+      const quote = (4200 + ((at / 1000) % 60) / 4).toFixed(2);
+      events.push(
+        buildRawSourceFrame(
+          {
+            connection_id: A,
+            observation_id: id(),
+            payload_utf8: `{"echo_req":{"req_id":2,"subscribe":1,"ticks":"frxXAUUSD"},"msg_type":"tick","req_id":2,"subscription":{"id":"sub-oro"},"tick":{"epoch":${String(at / 1000)},"id":"sub-oro","pip_size":2,"quote":${quote},"symbol":"frxXAUUSD"}}`,
+            received_at_utc: iso(at + 300),
+          },
+          goldProfile,
+        ),
+      );
+    }
+    let inSegment = 0;
+    for (const event of events) {
+      await writer.append(event);
+      inSegment += 1;
+      if (inSegment === 300) {
+        await writer.close('window');
+        inSegment = 0;
+      }
+    }
   } finally {
     await pool.end();
   }
@@ -496,6 +569,49 @@ describe('GET /api/v1/datos/grafico y /api/v2/datos/catalogo contra PostgreSQL y
         is_trading_suspended: 0,
       },
     ]);
+    expect(lines.filter((line) => line.event === 'api_error')).toEqual([]);
+  });
+
+  it('el oro, del log activo de su secuencia, que cuenta sus logs desde 1 como R_100, sin mezclar sus cachés (ADR-0021 §5)', async () => {
+    const { get, lines } = apiWith();
+    const r100 = await get('/api/v1/datos/grafico?hours=1');
+    expect(r100.status).toBe(200);
+    expect(await get('/api/v1/datos/grafico?hours=1&symbol=frxXAUUSD')).toMatchObject({
+      body: { log: null, symbol: 'frxXAUUSD', ticks: { offsets_ms: [] } },
+      status: 200,
+    });
+    await createLog(1, GOLD_SEQUENCE);
+    await writeGoldCapture(1);
+    const first = await get('/api/v1/datos/grafico?hours=1&symbol=frxXAUUSD');
+    expect(first.status).toBe(200);
+    const gold = dataChartSchema.parse(first.body);
+    expect(gold).toMatchObject({
+      log: 1,
+      source: DERIV_SOURCE,
+      symbol: 'frxXAUUSD',
+      from_utc: '2026-11-08T11:00:00.000Z',
+      to_utc: '2026-11-08T12:00:00.000Z',
+      log_started_at_utc: '2026-11-08T11:29:59.000Z',
+      gaps: [],
+    });
+    // 1800 ticks, uno por segundo de 11:30 a 11:59:59.
+    expect(gold.ticks.offsets_ms).toHaveLength(1800);
+    expect(gold.ticks.offsets_ms[0]).toBe(30 * 60_000);
+    expect(gold.ticks.offsets_ms.at(-1)).toBe(60 * 60_000 - 1000);
+    expect(gold.ticks.quotes[0]).toMatch(/^42\d\d\.\d{2}$/u);
+    // Con los segmentos de los dos logs 1 en la caché, cada gráfico sigue siendo el suyo.
+    expect(await get('/api/v1/datos/grafico?hours=1')).toEqual(r100);
+    expect(await get('/api/v1/datos/grafico?hours=1&symbol=frxXAUUSD')).toEqual(first);
+    const longest = dataChartSchema.parse(
+      (await get('/api/v1/datos/grafico?hours=12&symbol=frxXAUUSD')).body,
+    );
+    expect(longest.ticks.quotes).toEqual(gold.ticks.quotes);
+    expect(await get('/api/v1/datos/grafico?hours=13&symbol=frxXAUUSD')).toMatchObject({
+      body: { error: { code: 'invalid_request' } },
+      status: 400,
+    });
+    // El catálogo sigue siendo el del log activo de R_100.
+    expect(await get('/api/v2/datos/catalogo')).toMatchObject({ body: { log: 1 }, status: 200 });
     expect(lines.filter((line) => line.event === 'api_error')).toEqual([]);
   });
 

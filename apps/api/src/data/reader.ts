@@ -14,6 +14,7 @@ import {
   DERIV_SOURCE,
   isLogExpired,
   listCaptureLogs,
+  type liveSequenceOf,
   R_100_SEQUENCE,
   readDatasetPublications,
   readLatestStoredHealth,
@@ -101,22 +102,32 @@ function toContract(observation: StoredHealthObservation): NonNullable<DataHealt
       };
 }
 
+/** Una secuencia de logs (ADR-0021 §1), como la da `liveSequenceOf`. */
+export type CaptureSequence = NonNullable<ReturnType<typeof liveSequenceOf>>;
+
 /**
- * El log activo de la captura de Deriv (ADR-0018 §6), o `null`, y la hora con que se buscó. Como
- * `findActiveLog`: lee los logs y después toma la hora. Rechaza con `LogsUnreadableError` si hay
- * logs y el rol del pool no puede leer ninguno.
+ * El log activo de la captura de Deriv en `sequence` (ADR-0018 §6; ADR-0021 §1), por defecto la de
+ * R_100, o `null`, y la hora con que se buscó. Como `findActiveLog`: lee los logs y después toma la
+ * hora. Rechaza con `LogsUnreadableError` si hay logs y el rol del pool no puede leer ninguno.
  */
 export async function activeCaptureLog(
   deps: Pick<DataReaderDeps, 'clock' | 'pool'>,
+  sequence: CaptureSequence = R_100_SEQUENCE,
 ): Promise<{ readonly log: LogLocation | null; readonly now: number }> {
-  const logs = await readableCaptureLogs(deps);
+  const logs = await readableCaptureLogs(deps, sequence);
   const now = deps.clock();
   return { log: selectActiveLog(logs, new Date(now).toISOString()), now };
 }
 
-/** Los logs de la captura de Deriv, o `LogsUnreadableError` si hay y el rol no puede leer ninguno. */
-async function readableCaptureLogs(deps: Pick<DataReaderDeps, 'pool'>): Promise<CaptureLog[]> {
-  const logs = await listCaptureLogs(deps.pool, DERIV_SOURCE);
+/**
+ * Los logs de la captura de Deriv en `sequence`, por defecto la de R_100, o `LogsUnreadableError` si
+ * hay y el rol no puede leer ninguno.
+ */
+async function readableCaptureLogs(
+  deps: Pick<DataReaderDeps, 'pool'>,
+  sequence: CaptureSequence = R_100_SEQUENCE,
+): Promise<CaptureLog[]> {
+  const logs = await listCaptureLogs(deps.pool, DERIV_SOURCE, sequence);
   if (logs.length > 0 && logs.every((log) => !log.readable)) {
     throw new LogsUnreadableError();
   }

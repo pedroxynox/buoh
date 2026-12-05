@@ -15,6 +15,7 @@ import type {
   AuditEventsResponse,
   DataCatalog,
   DataChart,
+  DataChartSymbol,
   DataDatasets,
   DataEvents,
   DataHealth,
@@ -184,13 +185,18 @@ export const api = {
     return health;
   },
   /**
-   * El gráfico de R_100 de las últimas `hours` horas (ADR-0019 §8), sin el token CSRF, como la salud.
-   * Una respuesta sin la forma de `DataChart`, o de otra ventana, es `unexpected`.
+   * El gráfico de `symbol` de las últimas `hours` horas (ADR-0019 §8), sin el token CSRF, como la
+   * salud. Una respuesta sin la forma de `DataChart`, de otra ventana o de otro símbolo es
+   * `unexpected`.
    */
-  dataChart: async (hours: number): Promise<DataChart> => {
+  dataChart: async (hours: number, symbol: DataChartSymbol): Promise<DataChart> => {
     const chart = readDataChart(
-      await request<unknown>('GET', `/api/v1/datos/grafico?hours=${String(hours)}`),
+      await request<unknown>(
+        'GET',
+        `/api/v1/datos/grafico?hours=${String(hours)}&symbol=${encodeURIComponent(symbol)}`,
+      ),
       hours,
+      symbol,
     );
     if (chart === null) {
       throw new ApiCallError({ code: 'unexpected' });

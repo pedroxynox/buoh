@@ -1,7 +1,7 @@
 'use client';
 
 import { Badge, Callout, Card } from '@buoh/design-system/react';
-import type { DataCatalog, DataChart } from '@buoh/contracts';
+import type { DataCatalog, DataChart, DataChartSymbol } from '@buoh/contracts';
 import { formatUtc, formatUtcTime } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
@@ -21,6 +21,7 @@ import { CandleChart, GapList, TickChart } from './mercados/MarketCharts';
 import {
   CHART_HOURS,
   CHART_REFRESH_MS,
+  CHART_SYMBOLS,
   useMercados,
   type ChartHours,
   type Load,
@@ -34,9 +35,15 @@ export type ChartKind = 'ticks' | 'candles';
 
 /**
  * Los símbolos que se capturan en la Fase 2, R_100 y, desde el PR 3 de ADR-0021 §9, el oro: sus
- * filas del catálogo lo dicen. El gráfico sigue siendo el de R_100 (ADR-0021 §5).
+ * filas del catálogo lo dicen, y el gráfico muestra el que se elige (ADR-0021 §5).
  */
-const CAPTURED_SYMBOLS: ReadonlySet<string> = new Set(['R_100', 'frxXAUUSD']);
+const CAPTURED_SYMBOLS: ReadonlySet<string> = new Set<string>(CHART_SYMBOLS);
+
+/** El nombre oficial de cada símbolo del gráfico en el catálogo de Deriv. */
+const SYMBOL_NAMES: Readonly<Record<DataChartSymbol, string>> = {
+  R_100: 'Volatility 100 Index',
+  frxXAUUSD: 'Gold/USD',
+};
 
 const iso = (timeMs: number) => new Date(timeMs).toISOString();
 
@@ -193,7 +200,10 @@ function ChartReady({
   const ticks = ticksOf(chart);
   const gaps = gapsOf(chart);
   const minutes = candleMinutes(toMs - fromMs);
-  const title = `Precio de Volatility 100 (${chart.symbol})`;
+  const title =
+    chart.symbol === 'frxXAUUSD'
+      ? `Precio del oro (${chart.symbol})`
+      : `Precio de Volatility 100 (${chart.symbol})`;
   const meta = (
     <DataMeta
       items={chartMeta(chart, kind, minutes, receivedAtMs, ticks.at(-1)?.timeMs ?? null, gaps)}
@@ -235,6 +245,12 @@ function ChartReady({
           {`El log ${String(chart.log)} empezó el ${formatUtc(started)}: antes, esta ventana no tiene datos suyos, como justo después del corte semanal.`}
         </p>
       )}
+      {chart.symbol === 'frxXAUUSD' ? (
+        <p className="b-muted w-small">
+          El oro no cotiza los fines de semana ni en el cierre de cada día, así que entonces la
+          ventana puede no tener ticks, sin ningún hueco: la captura sigue conectada.
+        </p>
+      ) : null}
       <p className="b-muted w-small">
         Los huecos salen del registro de la captura, nunca de la distancia entre dos ticks, y no se
         rellenan. Los ticks que recuperó la historia todavía no se dibujan.
@@ -247,7 +263,7 @@ function ChartBody({ state, kind }: { readonly state: MercadosState; readonly ki
   const { chart } = state;
   switch (chart.kind) {
     case 'loading':
-      return <Loading text="Cargando el gráfico de R_100" />;
+      return <Loading text={`Cargando el gráfico de ${state.symbol}`} />;
     case 'failed':
       return <FailureCallout title="No se pudo leer el gráfico" failure={chart.failure} />;
     case 'ready':
@@ -353,18 +369,21 @@ function CatalogBody({ catalog }: { readonly catalog: Load<DataCatalog> }) {
 
 /**
  * Mercados con los datos de producción (`F2-UI-001`; concepto de interfaz §11): el gráfico de R_100
- * de la ventana elegida, en ticks o en velas, con los huecos que marca el log y su motivo, y el
- * catálogo de Deriv con su versión y su fecha. Es una vista pura: la lectura llega en `state`.
+ * o del oro, el que se elige, en la ventana elegida, en ticks o en velas, con los huecos que marca el
+ * log y su motivo, y el catálogo de Deriv con su versión y su fecha. Es una vista pura: la lectura
+ * llega en `state`.
  */
 export function MercadosView({
   state,
   kind,
   onHours,
+  onSymbol,
   onKind,
 }: {
   readonly state: MercadosState;
   readonly kind: ChartKind;
   readonly onHours: (hours: ChartHours) => void;
+  readonly onSymbol: (symbol: DataChartSymbol) => void;
   readonly onKind: (kind: ChartKind) => void;
 }) {
   const chartGaps = state.chart.kind === 'ready' ? gapsOf(state.chart.data) : null;
@@ -373,11 +392,11 @@ export function MercadosView({
       <PageHeader
         eyebrow="Mercados"
         title="¿Qué sigo y qué tan buenos son sus datos?"
-        summary="El R_100 de Deriv con los datos de producción: sus ticks en su hora de fuente, con los huecos que marca la captura y su motivo, y el catálogo oficial de Deriv, con los nombres sin reinterpretar."
+        summary="El R_100 y el oro de Deriv con los datos de producción: sus ticks en su hora de fuente, con los huecos que marca la captura y su motivo, y el catálogo oficial de Deriv, con los nombres sin reinterpretar."
       />
 
       <Card
-        title="Volatility 100 Index"
+        title={SYMBOL_NAMES[state.symbol]}
         subtitle={`${hoursText(state.hours)} · se actualiza sola ${refreshText(state.hours)}`}
         actions={chartGaps === null ? undefined : <QualityBadge gaps={chartGaps} />}
         headingLevel={2}
@@ -385,8 +404,15 @@ export function MercadosView({
         <div className="w-stack">
           <div className="w-row">
             <Choice
+              label="Símbolo"
+              options={CHART_SYMBOLS}
+              value={state.symbol}
+              text={(symbol) => (symbol === 'R_100' ? 'R_100' : 'Oro')}
+              onChange={onSymbol}
+            />
+            <Choice
               label="Ventana"
-              options={CHART_HOURS}
+              options={CHART_HOURS[state.symbol]}
               value={state.hours}
               text={(hours) => `${String(hours)}\u00a0h`}
               onChange={onHours}
@@ -416,7 +442,8 @@ export function MercadosView({
       </Card>
 
       <p className="b-muted w-small">
-        En la Fase 2, buoh captura R_100 y el oro (frxXAUUSD) de Deriv, y esta página muestra R_100.
+        En la Fase 2, buoh captura R_100 y el oro (frxXAUUSD) de Deriv, y esta página muestra los
+        dos. El gráfico del oro llega a 12 horas, que traen como mucho los ticks de las 24 de R_100.
         Las demás fuentes llegan en su fase.
       </p>
     </>
@@ -425,7 +452,15 @@ export function MercadosView({
 
 /** Mercados con los datos reales de la API. */
 export function MercadosReal() {
-  const [state, setHours] = useMercados();
+  const [state, setHours, setSymbol] = useMercados();
   const [kind, setKind] = useState<ChartKind>('ticks');
-  return <MercadosView state={state} kind={kind} onHours={setHours} onKind={setKind} />;
+  return (
+    <MercadosView
+      state={state}
+      kind={kind}
+      onHours={setHours}
+      onSymbol={setSymbol}
+      onKind={setKind}
+    />
+  );
 }
