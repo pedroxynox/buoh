@@ -66,8 +66,9 @@ from buoh_research.updater import (
     write_atomic,
 )
 
-#: La carpeta de la versión que corre: `<versions_dir>/versiones/<commit>`.
-CODE_ROOT: Final = Path(__file__).resolve().parents[2]
+#: La carpeta de la versión que corre: `<versions_dir>/versiones/<commit>`, la raíz de su árbol, de
+#: la que este archivo es `research/python/buoh_research/start.py`.
+CODE_ROOT: Final = Path(__file__).resolve().parents[3]
 IN_USE_FILE: Final = "versiones-en-uso.json"
 _JOURNAL_FILE: Final = "registro.json"
 _JOURNAL_MAX_BYTES: Final = 4 * 1024 * 1024
@@ -102,13 +103,15 @@ def local_journal(state_dir: Path) -> Journal | None:
 
 
 def _running(journal: Journal | None) -> list[tuple[int, str, str]]:
-    """Las búsquedas en curso con su versión: su inicio, su identidad y su commit."""
+    """Las búsquedas en curso, o que repiten sus finalistas, con su versión: su inicio, su
+    identidad y su commit. Las que repiten las sigue el ciclo como a las en curso
+    (`buoh_research.cycle`), y solo su versión las sigue."""
     if journal is None:
         return []
     return sorted(
         (entry.started_ms, entry.search_id, entry.engine_commit)
         for entry in journal.searches.values()
-        if not entry.done and entry.engine_commit is not None
+        if (not entry.done or entry.replaying) and entry.engine_commit is not None
     )
 
 

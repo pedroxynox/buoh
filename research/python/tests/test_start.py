@@ -3,6 +3,7 @@ versión lista del actualizador, sigue con la versión de la búsqueda en curso 
 instalada, deja las versiones en uso para el actualizador, lee las credenciales de la carpeta de
 systemd y arma el ciclo con la caché, la carpeta de los encargos y el commit de su versión."""
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -253,3 +254,40 @@ def test_una_busqueda_que_paso_su_tope_no_retiene_su_version(layout: Layout) -> 
     )
     assert st.choose_version(C1, (C0, C1), journal, NOW) == C1
     assert st.choose_version(C1, (C0, C1), journal, NOW - 1) == C0
+
+
+def test_la_carpeta_de_la_version_es_la_raiz_de_su_arbol() -> None:
+    """`buoh-motor` arranca sin `code_root`: la carpeta es la de su commit, con `research/python`
+    dentro, como la deja el actualizador (`versiones/<commit>`)."""
+    assert (
+        Path(st.__file__).resolve()
+        == st.CODE_ROOT / "research" / "python" / "buoh_research" / "start.py"
+    )
+    assert (st.CODE_ROOT / "research" / "python" / "agenda.json").is_file()
+
+
+def test_una_busqueda_que_repite_sus_finalistas_retiene_su_version(layout: Layout) -> None:
+    """Ya resumida, sigue repitiendo con su versión (PR 5d de ADR-0024 §12): tras un reinicio,
+    dentro de su tope, el motor vuelve a ella, y el actualizador no la borra."""
+    journal = jn.Journal(1_795_996_800_000, 1_795_996_800_000)
+    search = "sha256:" + "8" * 64
+    journal.searches[search] = jn.SearchEntry(
+        search,
+        "1.0.0",
+        "R_100",
+        "ticks",
+        NOW - 1000,
+        NOW,
+        "completed",
+        finished_ms=NOW - 500,
+        summary_sha256="0" * 64,
+        engine_commit=C0,
+        replaying=True,
+    )
+    assert st.choose_version(C1, (C0, C1), journal, NOW) == C0
+    assert st.in_use(C1, journal) == [C0, C1]
+    # Al terminar la repetición, ya no la retiene.
+    done = jn.Journal(journal.first_week_ms, journal.reported_until_ms)
+    done.searches[search] = dataclasses.replace(journal.searches[search], replaying=False)
+    assert st.choose_version(C1, (C0, C1), done, NOW) == C1
+    assert st.in_use(C1, done) == [C1]
