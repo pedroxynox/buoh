@@ -4,12 +4,10 @@ import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
-import {
-  VersionesView,
-  VersionView,
-  type VersionsState,
-  type VersionState,
-} from './laboratorio/Versiones';
+import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
+import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
+import { MotorView, type EngineState } from './laboratorio/Motor';
+import { VersionesView, VersionView, type VersionState } from './laboratorio/Versiones';
 
 function failureOf(caught: unknown, fallback: string) {
   return {
@@ -19,66 +17,123 @@ function failureOf(caught: unknown, fallback: string) {
 }
 
 /**
- * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; concepto de interfaz §15): pide
- * al abrir la página las versiones de estrategia de la cuenta y, al elegir una, sus reglas y su ciclo
- * de vida, y guarda la hora de cada lectura, porque no se actualiza sola. No aprueba, no rechaza ni
- * edita nada: la aprobación llega con la evaluación, cuando existe el informe que la justifica. Sin
- * sesión, invita a iniciarla.
+ * Lo que se pide una vez al abrir la página: leyendo, la respuesta con la hora de su lectura o el
+ * fallo con su texto fijo. Una respuesta que llega después de cerrar la página no se usa.
  */
-export function LaboratorioReal() {
-  const [versions, setVersions] = useState<VersionsState>({ kind: 'loading' });
-  const [version, setVersion] = useState<VersionState>({ kind: 'none' });
-  // La última versión pedida: la respuesta de una elegida antes no la reemplaza.
-  const requested = useRef<string | null>(null);
-
+function useLoaded<T>(load: () => Promise<T>, fallback: string) {
+  type State =
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
+    | { readonly kind: 'ready'; readonly data: T; readonly readAtUtc: string };
+  const [state, setState] = useState<State>({ kind: 'loading' });
   useEffect(() => {
     let active = true;
-    api
-      .strategyVersions()
+    load()
       .then((data) => {
-        if (active) setVersions({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
+        if (active) setState({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
       })
       .catch((caught: unknown) => {
-        if (active) {
-          setVersions({
-            kind: 'error',
-            ...failureOf(caught, 'No se pudieron cargar las versiones de estrategia.'),
-          });
-        }
+        if (active) setState({ kind: 'error', ...failureOf(caught, fallback) });
       });
     return () => {
       active = false;
-      requested.current = null;
     };
-  }, []);
+  }, [load, fallback]);
+  return state;
+}
 
-  const select = useCallback((versionId: string) => {
-    requested.current = versionId;
-    setVersion({ kind: 'loading', versionId });
-    api
-      .strategyVersion(versionId)
-      .then((data) => {
-        if (requested.current === versionId) {
-          setVersion({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
-        }
-      })
-      .catch((caught: unknown) => {
-        if (requested.current === versionId) {
-          setVersion({
-            kind: 'error',
-            versionId,
-            ...failureOf(caught, 'No se pudo cargar la versión.'),
-          });
-        }
-      });
-  }, []);
+/**
+ * Lo que se pide al elegir un elemento de una lista: ninguno, leyendo, la respuesta o el fallo. La
+ * respuesta de uno elegido antes no reemplaza la del último.
+ */
+function useSelected<T>(load: (id: string) => Promise<T>, fallback: string) {
+  type State =
+    | { readonly kind: 'none' }
+    | { readonly kind: 'loading'; readonly id: string }
+    | {
+        readonly kind: 'error';
+        readonly id: string;
+        readonly message: string;
+        readonly unauthenticated: boolean;
+      }
+    | { readonly kind: 'ready'; readonly id: string; readonly data: T; readonly readAtUtc: string };
+  const [state, setState] = useState<State>({ kind: 'none' });
+  const requested = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      requested.current = null;
+    },
+    [],
+  );
+  const select = useCallback(
+    (id: string) => {
+      requested.current = id;
+      setState({ kind: 'loading', id });
+      load(id)
+        .then((data) => {
+          if (requested.current === id) {
+            setState({ kind: 'ready', id, data, readAtUtc: new Date().toISOString() });
+          }
+        })
+        .catch((caught: unknown) => {
+          if (requested.current === id) {
+            setState({ kind: 'error', id, ...failureOf(caught, fallback) });
+          }
+        });
+    },
+    [load, fallback],
+  );
+  return [state, select, state.kind === 'none' ? null : state.id] as const;
+}
 
-  const selectedId =
-    version.kind === 'none'
-      ? null
-      : version.kind === 'ready'
-        ? version.data.version_id
-        : version.versionId;
+const loadEngine = () => api.laboratoryEngine();
+const loadSearches = () => api.laboratorySearches();
+const loadSearch = (id: string) => api.laboratorySearch(id);
+const loadReports = () => api.laboratoryReports();
+const loadReport = (id: string) => api.laboratoryReport(id);
+const loadVersions = () => api.strategyVersions();
+const loadVersion = (id: string) => api.strategyVersion(id);
+
+/**
+ * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
+ * §14; concepto de interfaz §15 y §16): pide al abrir la página el último estado del motor de
+ * investigación, sus búsquedas, sus informes semanales y las versiones de estrategia de la cuenta y,
+ * al elegir una búsqueda, un informe o una versión, su detalle, y guarda la hora de cada lectura,
+ * porque no se actualiza sola. No aprueba, no rechaza, no arranca ni para nada: la aprobación llega
+ * con la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
+ */
+export function LaboratorioReal() {
+  const engine = useLoaded(loadEngine, 'No se pudo cargar el estado del motor.');
+  const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.');
+  const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.');
+  const versions = useLoaded(loadVersions, 'No se pudieron cargar las versiones de estrategia.');
+  const [search, selectSearch, searchId] = useSelected(
+    loadSearch,
+    'No se pudo cargar la búsqueda.',
+  );
+  const [report, selectReport, reportId] = useSelected(loadReport, 'No se pudo cargar el informe.');
+  const [version, selectVersion, versionId] = useSelected(
+    loadVersion,
+    'No se pudo cargar la versión.',
+  );
+
+  const engineState: EngineState =
+    engine.kind === 'ready' ? { kind: 'ready', data: engine.data } : engine;
+  const searchState: SearchState =
+    search.kind === 'loading' || search.kind === 'error'
+      ? { ...search, searchId: search.id }
+      : search;
+  const reportState: ReportState =
+    report.kind === 'loading' || report.kind === 'error'
+      ? { ...report, reportId: report.id }
+      : report;
+  const versionState: VersionState =
+    version.kind === 'loading' || version.kind === 'error'
+      ? { ...version, versionId: version.id }
+      : version;
+
+  const hasSearches = searches.kind === 'ready' && searches.data.searches.length > 0;
+  const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
 
   return (
@@ -86,11 +141,16 @@ export function LaboratorioReal() {
       <PageHeader
         eyebrow="Laboratorio"
         title="¿Esta estrategia tiene evidencia?"
-        summary="Cada estrategia es una versión inmutable que propone el motor de investigación. Aquí se ven sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con el backtest y la evaluación."
+        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta. Aquí se ven su estado, sus búsquedas y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con el backtest y la evaluación."
       />
 
-      <VersionesView state={versions} selectedId={selectedId} onSelect={select} />
-      {hasVersions ? <VersionView state={version} /> : null}
+      <MotorView state={engineState} />
+      <BusquedasView state={searches} selectedId={searchId} onSelect={selectSearch} />
+      {hasSearches ? <BusquedaView state={searchState} /> : null}
+      <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
+      {hasReports ? <InformeView state={reportState} /> : null}
+      <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
+      {hasVersions ? <VersionView state={versionState} /> : null}
 
       <div className="w-grid w-grid--2">
         <Card title="Cómo llega una versión a shadow" subtitle="Ciclo de vida">
@@ -121,6 +181,10 @@ export function LaboratorioReal() {
             <li>
               El informe de evidencia de cada versión, con sus tramos fuera de muestra, sus costes y
               sus pérdidas: llega con el backtest y la evaluación.
+            </li>
+            <li>
+              La repetición de cada finalista con el evaluador de buoh, con su contexto: llega con
+              el backtest.
             </li>
             <li>Aprobar o rechazar una versión: llega con la evaluación, junto a su informe.</li>
             <li>
