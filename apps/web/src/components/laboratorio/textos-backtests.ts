@@ -92,7 +92,7 @@ export const OMIT_CAUSE_NAMES: Readonly<
   signal_pending: 'señal pendiente',
   stop_loss_below_minimum: 'stop loss por debajo del mínimo de Deriv',
   take_profit_below_minimum: 'take profit por debajo del mínimo de Deriv',
-  window_closing: 'entraría o vencería después del cierre de la ventana',
+  window_closing: 'entraría o vencería en el cierre de la ventana o después',
 };
 
 /** Los supuestos que declara un resultado (ADR-0024 §4 y §6). */

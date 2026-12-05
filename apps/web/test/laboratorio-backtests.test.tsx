@@ -534,9 +534,9 @@ describe('los backtests en palabras', () => {
     expect(candles.limitations).toContain('Sus decisiones no coinciden con las del motor');
   });
 
-  it('las causas de una omisión, como las define ADR-0024', () => {
-    // window_closing: un sube/baja que vencería después de la ventana, o una entrada que llegaría
-    // después de ella (ADR-0024 §3 y §6).
+  it('el nombre de window_closing, como lo define ADR-0024, y una lista sin omisiones', () => {
+    // window_closing: un sube/baja que vencería en el cierre de la ventana o después, o una entrada
+    // que llegaría después de ella (ADR-0024 §3 y §6).
     expect(
       causesText(
         [
@@ -545,7 +545,7 @@ describe('los backtests en palabras', () => {
         ],
         OMIT_CAUSE_NAMES,
       ),
-    ).toBe('señal pendiente: 3; entraría o vencería después del cierre de la ventana: 1');
+    ).toBe('señal pendiente: 3; entraría o vencería en el cierre de la ventana o después: 1');
     expect(causesText([], OMIT_CAUSE_NAMES)).toBe('Ninguna');
   });
 
