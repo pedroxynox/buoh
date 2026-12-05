@@ -12,7 +12,7 @@ type Condition = Definition['entry']['groups'][number][number];
 type Timeframe = Definition['market']['timeframe'];
 
 /** El nombre de cada mercado, con su símbolo de Deriv. */
-const SYMBOL_NAMES: Readonly<Record<Definition['market']['symbol'], string>> = {
+export const SYMBOL_NAMES: Readonly<Record<Definition['market']['symbol'], string>> = {
   R_100: 'R_100',
   cryBTCUSD: 'Bitcoin (cryBTCUSD)',
   cryETHUSD: 'Ethereum (cryETHUSD)',
@@ -53,7 +53,7 @@ export const LIFECYCLE_ACTORS: Readonly<Record<StrategyLifecycleEvent['actor'], 
 };
 
 /** Una lista en español: «a», «a y b», «a, b y c». */
-function spanishList(items: readonly string[]): string {
+export function spanishList(items: readonly string[]): string {
   if (items.length <= 1) {
     return items.join('');
   }

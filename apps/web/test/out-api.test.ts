@@ -188,10 +188,23 @@ describe('variante servida por la API (out-api)', () => {
     }
   });
 
-  it('el Laboratorio es la variante real: pide las versiones de estrategia a la API, sin los datos ficticios', () => {
+  it('el Laboratorio es la variante real: pide el motor y las versiones de estrategia a la API, sin los datos ficticios', () => {
     const text = textOf(read(['laboratorio', 'index.html']));
     expect(text).toContain('Versiones de estrategia');
     expect(text).toContain('Cargando las versiones de estrategia');
+    expect(text).toContain('Cargando el estado del motor');
+    expect(text).toContain('Cargando las búsquedas');
+    expect(text).toContain('Cargando los informes');
+    for (const route of [
+      '/api/v1/laboratorio/motor',
+      '/api/v1/laboratorio/busquedas',
+      '/api/v1/laboratorio/informes',
+    ]) {
+      const asking = files(OUT_API, '.js').filter((script) =>
+        readFileSync(script, 'utf8').includes(route),
+      );
+      expect(asking.length, route).toBeGreaterThan(0);
+    }
     // Ni la tabla ficticia del escritorio ni su curva ni su evidencia.
     expect(text).not.toMatch(
       /Ruptura de rango|Retorno a la media|Validación por tramos|Pérdida neta/u,

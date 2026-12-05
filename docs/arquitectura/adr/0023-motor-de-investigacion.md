@@ -384,6 +384,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    - la API lista esos prefijos con el token `api-investigacion`, de solo lectura, que en R2 también lista, como `agente-investigacion` lista `estado/` ([runbook del motor](../../operacion/runbook-motor-de-investigacion.md), «El diagnóstico»). De los objetos nombrados por un SHA-256, el más nuevo por la hora de R2 decide, y uno que no vale se muestra como tal, sin buscar uno anterior;
    - el estado y los informes no son de una cuenta: los ve la que tuvo alguna vez la credencial del motor (precisión de ADR-0019 §4);
    - las rutas, sus mensajes y lo que comprueba cada una están en los [contratos de dominio](../contratos-de-dominio.md), «Mensajes de la API».
+
+   (Precisión del PR 6b.) El 2026-12-05, con `b643fee` desplegado, `GET /api/v1/laboratorio/motor` respondió 200 en la sesión del propietario, a las 17:04:21 UTC, con un estado válido de las 16:54:32 UTC, y `GET /api/v1/laboratorio/informes`, 200 con la lista vacía: el token `api-investigacion` lista en R2, como suponía el 6a. La hora de R2 (`stored_at_utc`) llegó con milisegundos, no al segundo. La sección dice «En marcha» si el último estado tiene como mucho 2 horas en la lectura de la API, y si no, «Sin noticias desde» su hora; el resto de lo que muestra, y cómo comprueba cada respuesta, está en el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §16. Sin cambiar ninguna decisión.
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
 
 ### Relación con ADR anteriores

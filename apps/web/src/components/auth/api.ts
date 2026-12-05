@@ -18,6 +18,11 @@ import type {
   DataDatasets,
   DataEvents,
   DataHealth,
+  LaboratoryEngine,
+  LaboratoryReport,
+  LaboratoryReports,
+  LaboratorySearch,
+  LaboratorySearches,
   LinkSecret,
   LinkUse,
   PasswordRejectionReason,
@@ -31,6 +36,13 @@ import type {
 import { readDataEvents } from '../auditoria/respuesta';
 import { readDataDatasets } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
+import {
+  readLaboratoryEngine,
+  readLaboratoryReport,
+  readLaboratoryReports,
+  readLaboratorySearch,
+  readLaboratorySearches,
+} from '../laboratorio/respuesta-motor';
 import { readDataCatalog, readDataChart } from '../mercados/respuesta';
 import { readDataHealth } from '../salud/respuesta';
 import { readAccountPreferences } from '../tema';
@@ -227,6 +239,68 @@ export const api = {
     }
     return version;
   },
+  /**
+   * El último estado del motor de investigación (ADR-0023 §10), para el Laboratorio, sin el token
+   * CSRF, como la salud. Una respuesta sin la forma de `LaboratoryEngine` es `unexpected`.
+   */
+  laboratoryEngine: async (): Promise<LaboratoryEngine> => {
+    const engine = readLaboratoryEngine(await request<unknown>('GET', '/api/v1/laboratorio/motor'));
+    if (engine === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return engine;
+  },
+  /** Las búsquedas del motor de la cuenta (ADR-0023 §10), sin el token CSRF. */
+  laboratorySearches: async (): Promise<LaboratorySearches> => {
+    const searches = readLaboratorySearches(
+      await request<unknown>('GET', '/api/v1/laboratorio/busquedas'),
+    );
+    if (searches === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return searches;
+  },
+  /**
+   * Una búsqueda con su especificación y su resumen (ADR-0023 §10), sin el token CSRF. La identidad va
+   * codificada en la ruta (`:` es `%3A`). Una respuesta de otra búsqueda es `unexpected`.
+   */
+  laboratorySearch: async (searchId: string): Promise<LaboratorySearch> => {
+    const search = readLaboratorySearch(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}`,
+      ),
+      searchId,
+    );
+    if (search === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return search;
+  },
+  /** Los informes semanales del motor, sin leerlos (ADR-0023 §10), sin el token CSRF. */
+  laboratoryReports: async (): Promise<LaboratoryReports> => {
+    const reports = readLaboratoryReports(
+      await request<unknown>('GET', '/api/v1/laboratorio/informes'),
+    );
+    if (reports === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return reports;
+  },
+  /** Un informe semanal por su nombre (ADR-0023 §10), sin el token CSRF; otro es `unexpected`. */
+  laboratoryReport: async (objectSha256: string): Promise<LaboratoryReport> => {
+    const report = readLaboratoryReport(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/informes/${encodeURIComponent(objectSha256)}`,
+      ),
+      objectSha256,
+    );
+    if (report === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return report;
+  },
   /** El catálogo de Deriv del log activo (ADR-0019 §8), sin el token CSRF, como la salud. */
   dataCatalog: async (): Promise<DataCatalog> => {
     const catalog = readDataCatalog(await request<unknown>('GET', '/api/v2/datos/catalogo'));
@@ -265,7 +339,7 @@ const FAILURE_MESSAGES: Readonly<
   not_found: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   internal: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   // Solo las rutas del motor de investigación, que la web no llama, dan estos cuatro (ADR-0023 §5;
-  // ADR-0024 §10).
+  // ADR-0024 §10). Las del Laboratorio sobre el motor, que sí llama, no los dan.
   search_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   limit_reached: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   summary_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',

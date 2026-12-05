@@ -1527,7 +1527,8 @@ const LABORATORY_RULES = { when: (payload: z.core.ParsePayload) => payload.issue
  * a los 8 días, o si la cuenta de la sesión nunca tuvo la credencial del motor; también, con
  * `too_many_objects`, si el prefijo tiene más objetos que su tope. `read_at_utc` es la hora de la
  * lectura, para que la web diga desde cuándo no hay noticias comparándola con `written_at_utc` del
- * estado, la hora del motor; `stored_at_utc` es la de R2, al segundo.
+ * estado, la hora del motor; `stored_at_utc` es la de R2 (`LastModified`), que en producción llega
+ * con milisegundos.
  */
 export const laboratoryEngineSchema = z
   .strictObject({
