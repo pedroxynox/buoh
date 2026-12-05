@@ -2,9 +2,14 @@ import { readFileSync } from 'node:fs';
 
 import {
   apiErrorSchema,
+  BACKTEST_RESULT_MAX_BYTES,
   canonicalJson,
+  deriveBacktestId,
+  LABORATORY_BACKTESTS_MAX,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
+  laboratoryBacktestSchema,
+  laboratoryBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
@@ -12,6 +17,8 @@ import {
   laboratorySearchesSchema,
   RESEARCH_DOCUMENT_MAX_BYTES,
   sha256Hex,
+  type BacktestResult,
+  type BacktestSpec,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
 } from '@buoh/contracts';
@@ -62,6 +69,18 @@ const FIXTURE = JSON.parse(
 const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
 const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
 const SUMMARY_ID = 'sha256:afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1';
+
+/** El BacktestSpec y los dos resultados del ejemplo de packages/contracts (PR 6a de ADR-0024 §12). */
+const BACKTEST = JSON.parse(
+  readFileSync(
+    new URL('../../../packages/contracts/test/fixtures/backtest-contracts.json', import.meta.url),
+    'utf8',
+  ),
+) as { spec: BacktestSpec; result: BacktestResult; failed: BacktestResult };
+/** Sus SHA-256, calculados con Python: la identidad del BacktestSpec y los nombres de los resultados. */
+const SPEC_SHA256 = '19bf111b6df1e98eccd4746ee46e23d67a66af01b14edf38f221642e518c1b55';
+const RESULT_SHA256 = '08c6c8184500aca90a204dec2edb0f005a7b126902cffca27e438b50848efb9e';
+const FAILED_SHA256 = '72a0aa93d42404801afed3f9faff77691ebce8a67f40cc58ef0e7a8e9cd5552e';
 
 const SID = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
 const CSRF = 'a'.repeat(64);
@@ -148,6 +167,20 @@ function memoryBucket() {
   };
 }
 
+interface BacktestRow {
+  backtest_id: string;
+  search_id: string;
+  strategy_version_id: string;
+  window_role: 'train' | 'validation';
+  variant: string | null;
+  result_sha256: string;
+  result_logical_sha256: string;
+  status: 'completed' | 'failed';
+  error_code: string | null;
+  parity: 'match' | 'mismatch' | 'not_compared';
+  registered_at_utc: string;
+}
+
 interface SearchRow {
   search_id: string;
   spec_jcs: string;
@@ -164,6 +197,7 @@ interface SearchRow {
 function fakePool(data: {
   readonly credential?: boolean;
   readonly searches?: readonly SearchRow[];
+  readonly backtests?: readonly BacktestRow[];
   readonly failure?: Error;
 }) {
   const queries: string[] = [];
@@ -216,6 +250,15 @@ function fakePool(data: {
                 ],
         });
       }
+      const backtests = own ? (data.backtests ?? []) : [];
+      if (text.includes('FROM buoh_api.research_backtests') && text.includes('ORDER BY')) {
+        queries.push(`backtests ${String(account)} ${String(values[1])}`);
+        return Promise.resolve({ rows: backtests.slice(0, Number(values[1])) });
+      }
+      if (text.includes('FROM buoh_api.research_backtests')) {
+        queries.push(`backtest ${String(account)} ${String(values[1])}`);
+        return Promise.resolve({ rows: backtests.filter((row) => row.backtest_id === values[1]) });
+      }
       return Promise.reject(new Error(`consulta inesperada: ${text}`));
     },
   };
@@ -231,6 +274,38 @@ const SEARCH: SearchRow = {
   summarized_at_utc: '2026-11-25T00:00:00.000Z',
 };
 
+/** La repetición del ejemplo: la validación sin variante, con su paridad. */
+const BACKTEST_ROW: BacktestRow = {
+  backtest_id: `sha256:${SPEC_SHA256}`,
+  search_id: FIXTURE.search_id,
+  strategy_version_id: BACKTEST.spec.strategy_version_id,
+  window_role: 'validation',
+  variant: null,
+  result_sha256: RESULT_SHA256,
+  result_logical_sha256: 'e'.repeat(64),
+  status: 'completed',
+  error_code: null,
+  parity: 'match',
+  registered_at_utc: '2026-12-05T10:00:00.000Z',
+};
+/** Una fallida, de otro backtest, cuyo BacktestSpec no está en el ejemplo. */
+const FAILED_ROW: BacktestRow = {
+  ...BACKTEST_ROW,
+  backtest_id: BACKTEST.failed.backtest_id,
+  result_sha256: FAILED_SHA256,
+  status: 'failed',
+  error_code: 'interrupted',
+  parity: 'not_compared',
+  registered_at_utc: '2026-12-05T09:00:00.000Z',
+};
+
+/** El BacktestSpec y los resultados del ejemplo en `permanente/`, con su JCS. */
+function putBacktests(bucket: ReturnType<typeof memoryBucket>): void {
+  bucket.put(`permanente/${SPEC_SHA256}`, encode(canonicalJson(BACKTEST.spec)), NOW);
+  bucket.put(`permanente/${RESULT_SHA256}`, encode(canonicalJson(BACKTEST.result)), NOW);
+  bucket.put(`permanente/${FAILED_SHA256}`, encode(canonicalJson(BACKTEST.failed)), NOW);
+}
+
 function appWith(
   options: {
     readonly bucket?: ReturnType<typeof memoryBucket> | null;
@@ -241,7 +316,8 @@ function appWith(
 ) {
   const calls: string[] = [];
   const bucket = options.bucket === undefined ? memoryBucket() : options.bucket;
-  const pool = options.pool ?? fakePool({ credential: true, searches: [SEARCH] });
+  const pool =
+    options.pool ?? fakePool({ credential: true, searches: [SEARCH], backtests: [BACKTEST_ROW] });
   const laboratory =
     options.laboratory === undefined
       ? createResearchLaboratory({
@@ -274,6 +350,8 @@ const statusBytes = (status: unknown) => encode(canonicalJson(status as never));
 const MOTOR = '/api/v1/laboratorio/motor';
 const BUSQUEDAS = '/api/v1/laboratorio/busquedas';
 const INFORMES = '/api/v1/laboratorio/informes';
+const BACKTESTS = '/api/v1/laboratorio/backtests';
+const BACKTEST_URL = `${BACKTESTS}/${BACKTEST_ROW.backtest_id}`;
 
 describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)', () => {
   const urls = [
@@ -282,6 +360,8 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     `${BUSQUEDAS}/${FIXTURE.search_id}`,
     INFORMES,
     `${INFORMES}/${REPORT_SHA256}`,
+    BACKTESTS,
+    BACKTEST_URL,
   ];
 
   it('sin sesión responden unauthenticated sin leer nada', async () => {
@@ -297,6 +377,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
   it('renuevan la inactividad solo con el token CSRF, y la línea del registro lleva la cuenta', async () => {
     const { bucket } = appWith();
     bucket?.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    if (bucket) putBacktests(bucket);
     for (const url of urls) {
       const plain = appWith({ bucket });
       const response = await plain.app.inject({ method: 'GET', url, headers: COOKIE });
@@ -314,7 +395,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     }
   });
 
-  it('sin las migraciones o sin el Laboratorio responden not_ready, y sin el token de R2 solo el estado y los informes', async () => {
+  it('sin las migraciones o sin el Laboratorio responden not_ready, y sin el token de R2 solo el estado, los informes y una repetición', async () => {
     for (const url of urls) {
       const waiting = appWith({ ready: false });
       expectError(
@@ -333,7 +414,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     for (const url of urls) {
       const noToken = appWith({ bucket: null });
       const response = await noToken.app.inject({ method: 'GET', url, headers: COOKIE });
-      if (url.startsWith(BUSQUEDAS)) {
+      if (url.startsWith(BUSQUEDAS) || url === BACKTESTS) {
         expect(response.statusCode, url).toBe(200);
       } else {
         expectError(response, 503, 'not_ready');
@@ -351,6 +432,9 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
       `${INFORMES}/sha256:${REPORT_SHA256}`,
       `${INFORMES}/${REPORT_SHA256.toUpperCase()}`,
       `${INFORMES}/${REPORT_SHA256}0`,
+      `${BACKTESTS}?limit=5`,
+      `${BACKTESTS}/${SPEC_SHA256}`,
+      `${BACKTESTS}/sha256:${SPEC_SHA256.toUpperCase()}`,
     ]) {
       const { app, bucket, pool } = appWith();
       expectError(
@@ -376,7 +460,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
       );
       expect(JSON.stringify(lines)).not.toContain('dpg-sintetico');
     }
-    for (const url of [MOTOR, INFORMES, `${INFORMES}/${REPORT_SHA256}`]) {
+    for (const url of [MOTOR, INFORMES, `${INFORMES}/${REPORT_SHA256}`, BACKTEST_URL]) {
       const bucket = memoryBucket();
       bucket.fail(Object.assign(new Error('r2-sintetico no responde'), { name: 'TimeoutError' }));
       const { app, lines } = appWith({ bucket });
@@ -765,6 +849,223 @@ describe('GET /api/v1/laboratorio/busquedas y /busquedas/{id}: las búsquedas de
         url: `${BUSQUEDAS}/${FIXTURE.search_id}`,
         headers: COOKIE,
       }),
+      500,
+      'internal',
+    );
+  });
+});
+
+describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones de la cuenta', () => {
+  it('la lista da cada repetición como la guarda su tabla, sin el hash lógico y sin leer R2', async () => {
+    const pool = fakePool({ credential: true, backtests: [BACKTEST_ROW, FAILED_ROW] });
+    const { app, bucket } = appWith({ pool });
+    const response = await app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE });
+    const entry = {
+      backtest_id: BACKTEST_ROW.backtest_id,
+      search_id: FIXTURE.search_id,
+      strategy_version_id: BACKTEST.spec.strategy_version_id,
+      window: 'validation',
+      variant: null,
+      status: 'completed',
+      error_code: null,
+      parity: 'match',
+      result_sha256: RESULT_SHA256,
+      registered_at_utc: '2026-12-05T10:00:00.000Z',
+    };
+    expect(laboratoryBacktestsSchema.parse(response.json())).toEqual({
+      backtests: [
+        entry,
+        {
+          ...entry,
+          backtest_id: BACKTEST.failed.backtest_id,
+          status: 'failed',
+          error_code: 'interrupted',
+          parity: 'not_compared',
+          result_sha256: FAILED_SHA256,
+          registered_at_utc: '2026-12-05T09:00:00.000Z',
+        },
+      ],
+      truncated: false,
+    });
+    expect(pool.queries).toEqual([`backtests ${ACCOUNT} ${String(LABORATORY_BACKTESTS_MAX + 1)}`]);
+    expect(bucket?.reads).toEqual([]);
+  });
+
+  it('con más de su tope, la lista se corta y lo dice; sin repeticiones, está vacía', async () => {
+    const rows = Array.from({ length: LABORATORY_BACKTESTS_MAX + 1 }, (_, index) => ({
+      ...BACKTEST_ROW,
+      backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+    }));
+    const cut = appWith({ pool: fakePool({ backtests: rows }) });
+    const listed = laboratoryBacktestsSchema.parse(
+      (await cut.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
+    );
+    expect(listed.backtests).toHaveLength(LABORATORY_BACKTESTS_MAX);
+    expect(listed.truncated).toBe(true);
+    const exact = appWith({
+      pool: fakePool({ backtests: rows.slice(0, LABORATORY_BACKTESTS_MAX) }),
+    });
+    const whole = laboratoryBacktestsSchema.parse(
+      (await exact.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
+    );
+    expect(whole.backtests).toHaveLength(LABORATORY_BACKTESTS_MAX);
+    expect(whole.truncated).toBe(false);
+    const empty = appWith({ pool: fakePool({}) });
+    expect(
+      (await empty.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
+    ).toEqual({ backtests: [], truncated: false });
+  });
+
+  it('una repetición da su fila, su BacktestSpec y su resultado de permanente/, cada uno con su techo', async () => {
+    const bucket = memoryBucket();
+    putBacktests(bucket);
+    const pool = fakePool({ backtests: [BACKTEST_ROW, FAILED_ROW] });
+    const { app } = appWith({ bucket, pool });
+    const response = await app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE });
+    const detail = laboratoryBacktestSchema.parse(response.json());
+    expect(detail.spec).toEqual(BACKTEST.spec);
+    expect(detail.result).toEqual(BACKTEST.result);
+    expect(detail.backtest).toMatchObject({
+      backtest_id: BACKTEST_ROW.backtest_id,
+      parity: 'match',
+    });
+    expect(deriveBacktestId(BACKTEST.spec)).toBe(BACKTEST_ROW.backtest_id);
+    expect(pool.queries).toEqual([`backtest ${ACCOUNT} ${BACKTEST_ROW.backtest_id}`]);
+    expect(bucket.reads).toEqual([
+      `get permanente/${SPEC_SHA256} ${String(RESEARCH_DOCUMENT_MAX_BYTES)}`,
+      `get permanente/${RESULT_SHA256} ${String(BACKTEST_RESULT_MAX_BYTES)}`,
+    ]);
+    // Una fallida, cuyo BacktestSpec falta: su resultado sí, con su código.
+    const failed = laboratoryBacktestSchema.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `${BACKTESTS}/${FAILED_ROW.backtest_id}`,
+          headers: COOKIE,
+        })
+      ).json(),
+    );
+    expect(failed.spec).toBeNull();
+    expect(failed.result).toEqual(BACKTEST.failed);
+    expect(failed.backtest).toMatchObject({ status: 'failed', error_code: 'interrupted' });
+  });
+
+  it('una repetición de otra cuenta, o que no existe, es not_found sin leer R2', async () => {
+    for (const id of [`sha256:${'8'.repeat(64)}`, BACKTEST_ROW.backtest_id]) {
+      const bucket = memoryBucket();
+      putBacktests(bucket);
+      const pool = fakePool({ backtests: id === BACKTEST_ROW.backtest_id ? [] : [BACKTEST_ROW] });
+      const { app } = appWith({ bucket, pool });
+      expectError(
+        await app.inject({ method: 'GET', url: `${BACKTESTS}/${id}`, headers: COOKIE }),
+        404,
+        'not_found',
+      );
+      expect(bucket.reads).toEqual([]);
+    }
+  });
+
+  it('un objeto que falta, pasa de su techo o no es el JCS válido de su nombre llega como null', async () => {
+    const specKey = `permanente/${SPEC_SHA256}`;
+    const resultKey = `permanente/${RESULT_SHA256}`;
+    const specText = canonicalJson(BACKTEST.spec);
+    const resultText = canonicalJson(BACKTEST.result);
+    const cases: readonly [string, (bucket: ReturnType<typeof memoryBucket>) => void][] = [
+      ['sin el BacktestSpec', (bucket) => bucket.objects.delete(specKey)],
+      ['sin el resultado', (bucket) => bucket.objects.delete(resultKey)],
+      // Otros bytes con el mismo nombre: no son su SHA-256.
+      [
+        'otro BacktestSpec',
+        (bucket) => {
+          bucket.put(specKey, encode(`${specText} `), NOW);
+        },
+      ],
+      // El JSON del resultado con otra escritura, que no es su JCS ni tiene su SHA-256.
+      [
+        'un resultado sin JCS',
+        (bucket) => {
+          bucket.put(resultKey, encode(JSON.stringify(BACKTEST.result, null, 1)), NOW);
+        },
+      ],
+      [
+        'un BOM',
+        (bucket) => {
+          bucket.put(resultKey, encode(`\uFEFF${resultText}`), NOW);
+        },
+      ],
+      [
+        'un resultado de más de 1 MiB',
+        (bucket) => {
+          bucket.put(resultKey, new Uint8Array(BACKTEST_RESULT_MAX_BYTES + 1), NOW);
+        },
+      ],
+    ];
+    for (const [name, change] of cases) {
+      const bucket = memoryBucket();
+      putBacktests(bucket);
+      change(bucket);
+      const { app } = appWith({ bucket });
+      const response = await app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE });
+      expect(response.statusCode, name).toBe(200);
+      const detail = laboratoryBacktestSchema.parse(response.json());
+      const specMissing = name.includes('BacktestSpec');
+      expect(detail.spec === null, name).toBe(specMissing);
+      expect(detail.result === null, name).toBe(!specMissing);
+    }
+  });
+
+  it('un BacktestSpec o un resultado con su nombre que no cumplen su contrato llegan como null', async () => {
+    // Bien nombrados por su JCS, pero sin su contrato: otra versión de esquema.
+    const badSpec = { ...BACKTEST.spec, schema_version: '9.0.0' };
+    const badSpecText = canonicalJson(badSpec);
+    const badResult = { ...BACKTEST.result, error_code: 'timeout' };
+    const badResultText = canonicalJson(badResult);
+    const bucket = memoryBucket();
+    bucket.put(`permanente/${sha256Hex(badSpecText)}`, encode(badSpecText), NOW);
+    bucket.put(`permanente/${sha256Hex(badResultText)}`, encode(badResultText), NOW);
+    const row: BacktestRow = {
+      ...BACKTEST_ROW,
+      backtest_id: `sha256:${sha256Hex(badSpecText)}`,
+      result_sha256: sha256Hex(badResultText),
+    };
+    const { app } = appWith({ bucket, pool: fakePool({ backtests: [row] }) });
+    const detail = laboratoryBacktestSchema.parse(
+      (
+        await app.inject({ method: 'GET', url: `${BACKTESTS}/${row.backtest_id}`, headers: COOKIE })
+      ).json(),
+    );
+    expect(detail).toMatchObject({ spec: null, result: null });
+  });
+
+  it('una fila guardada que no cumple su contrato es internal', async () => {
+    for (const row of [
+      { ...BACKTEST_ROW, error_code: 'job_invalid', status: 'failed', parity: 'not_compared' },
+      { ...BACKTEST_ROW, variant: 'latency_0' },
+      { ...BACKTEST_ROW, registered_at_utc: '2026-12-05T10:00:00Z' },
+    ] as BacktestRow[]) {
+      const bucket = memoryBucket();
+      putBacktests(bucket);
+      const list = appWith({ bucket, pool: fakePool({ backtests: [row] }) });
+      expectError(
+        await list.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE }),
+        500,
+        'internal',
+      );
+      expectError(
+        await list.app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE }),
+        500,
+        'internal',
+      );
+    }
+    // Un resultado bien nombrado y válido, pero de otro backtest que su fila.
+    const bucket = memoryBucket();
+    putBacktests(bucket);
+    const other = appWith({
+      bucket,
+      pool: fakePool({ backtests: [{ ...BACKTEST_ROW, result_sha256: FAILED_SHA256 }] }),
+    });
+    expectError(
+      await other.app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE }),
       500,
       'internal',
     );

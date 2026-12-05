@@ -52,6 +52,10 @@ import {
   researchSearchSummaryRegistrationSchema,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
+  LABORATORY_BACKTESTS_MAX,
+  laboratoryBacktestParamsSchema,
+  laboratoryBacktestSchema,
+  laboratoryBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -1822,5 +1826,115 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
     );
     expect(accepts(laboratoryReportParamsSchema, { id: REPORT_SHA256 })).toBe(true);
     expect(accepts(laboratoryReportParamsSchema, { id: `sha256:${REPORT_SHA256}` })).toBe(false);
+  });
+});
+
+describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
+  // Los SHA-256 de los JCS del BacktestSpec y de los dos resultados del ejemplo se calcularon fuera de
+  // packages/contracts, con Python (`hashlib` y `json.dumps` con `sort_keys` y sin espacios).
+  const backtestFixtures = JSON.parse(
+    readFileSync(new URL('./fixtures/backtest-contracts.json', import.meta.url), 'utf8'),
+  ) as { spec: { strategy_version_id: string }; result: unknown; failed: unknown };
+  const BACKTEST_ID = 'sha256:19bf111b6df1e98eccd4746ee46e23d67a66af01b14edf38f221642e518c1b55';
+  const RESULT_SHA256 = '08c6c8184500aca90a204dec2edb0f005a7b126902cffca27e438b50848efb9e';
+  const FAILED_ID = 'sha256:c035e3c09b03c2778474337b47a260858b21d388c4fe98937dcc629bb280a454';
+  const FAILED_SHA256 = '72a0aa93d42404801afed3f9faff77691ebce8a67f40cc58ef0e7a8e9cd5552e';
+  const entry = {
+    backtest_id: BACKTEST_ID,
+    search_id: `sha256:${'5'.repeat(64)}`,
+    strategy_version_id: backtestFixtures.spec.strategy_version_id,
+    window: 'validation',
+    variant: null,
+    status: 'completed',
+    error_code: null,
+    parity: 'match',
+    result_sha256: RESULT_SHA256,
+    registered_at_utc: '2026-12-05T10:00:00.000Z',
+  };
+  const failedEntry = {
+    ...entry,
+    backtest_id: FAILED_ID,
+    status: 'failed',
+    error_code: 'interrupted',
+    parity: 'not_compared',
+    result_sha256: FAILED_SHA256,
+    registered_at_utc: '2026-12-05T09:00:00.000Z',
+  };
+
+  it('LaboratoryBacktests: de la más nueva a la más vieja, cada una una vez, con las reglas de su tabla', () => {
+    const list = (backtests: readonly unknown[], truncated = false) => ({ backtests, truncated });
+    expect(accepts(laboratoryBacktestsSchema, list([entry, failedEntry]))).toBe(true);
+    expect(accepts(laboratoryBacktestsSchema, list([]))).toBe(true);
+    expect(accepts(laboratoryBacktestsSchema, list([failedEntry, entry]))).toBe(false);
+    expect(accepts(laboratoryBacktestsSchema, list([entry, entry]))).toBe(false);
+    expect(LABORATORY_BACKTESTS_MAX).toBe(500);
+    expect(
+      accepts(
+        laboratoryBacktestsSchema,
+        list(
+          Array.from({ length: LABORATORY_BACKTESTS_MAX + 1 }, (_, index) => ({
+            ...entry,
+            backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+          })),
+          true,
+        ),
+      ),
+    ).toBe(false);
+    // Una variante es de la validación, sin paridad comparada.
+    const variant = { ...entry, variant: 'latency_2000', parity: 'not_compared' };
+    expect(accepts(laboratoryBacktestsSchema, list([variant]))).toBe(true);
+    for (const broken of [
+      { ...entry, error_code: 'timeout' },
+      { ...failedEntry, error_code: null },
+      { ...failedEntry, error_code: 'job_invalid' },
+      { ...failedEntry, parity: 'match' },
+      { ...entry, parity: 'not_compared' },
+      { ...variant, parity: 'match' },
+      { ...variant, window: 'train' },
+      { ...entry, result_sha256: `sha256:${RESULT_SHA256}` },
+      { ...entry, result_logical_sha256: RESULT_SHA256 },
+    ]) {
+      expect(accepts(laboratoryBacktestsSchema, list([broken])), JSON.stringify(broken)).toBe(
+        false,
+      );
+    }
+  });
+
+  it('LaboratoryBacktest: el BacktestSpec y el resultado son del backtest, o null', () => {
+    const detail = {
+      backtest: entry,
+      spec: backtestFixtures.spec,
+      result: backtestFixtures.result,
+    };
+    expect(accepts(laboratoryBacktestSchema, detail)).toBe(true);
+    expect(accepts(laboratoryBacktestSchema, { ...detail, spec: null, result: null })).toBe(true);
+    expect(
+      accepts(laboratoryBacktestSchema, {
+        backtest: failedEntry,
+        spec: null,
+        result: backtestFixtures.failed,
+      }),
+    ).toBe(true);
+    for (const broken of [
+      // La identidad del BacktestSpec y su versión de estrategia.
+      { ...detail, backtest: { ...entry, backtest_id: FAILED_ID } },
+      {
+        ...detail,
+        backtest: { ...entry, strategy_version_id: `sha256:${'2'.repeat(64)}` },
+      },
+      // El nombre del resultado, su backtest y su estado.
+      { ...detail, backtest: { ...entry, result_sha256: FAILED_SHA256 } },
+      { ...detail, spec: null, backtest: { ...entry, backtest_id: FAILED_ID } },
+      {
+        backtest: { ...failedEntry, error_code: 'timeout' },
+        spec: null,
+        result: backtestFixtures.failed,
+      },
+      { ...detail, extra: 1 },
+    ]) {
+      expect(accepts(laboratoryBacktestSchema, broken)).toBe(false);
+    }
+    expect(accepts(laboratoryBacktestParamsSchema, { id: BACKTEST_ID })).toBe(true);
+    expect(accepts(laboratoryBacktestParamsSchema, { id: RESULT_SHA256 })).toBe(false);
   });
 });

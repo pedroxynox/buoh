@@ -10,7 +10,10 @@ import {
   deriveBacktestResultLogicalSha256,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
+  LABORATORY_BACKTESTS_MAX,
   LABORATORY_SEARCHES_MAX,
+  laboratoryBacktestSchema,
+  laboratoryBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
@@ -1380,6 +1383,81 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       [body.backtest_id],
     );
     expect(rows).toEqual([{ status: 'failed', error_code: 'interrupted' }]);
+  });
+
+  it('el Laboratorio lista las repeticiones de la cuenta y da cada una con lo suyo de permanente/ (PR 6a de ADR-0024 §12)', async () => {
+    const at = (iso: string) => services(testClock(Date.parse(iso))).research;
+    const stored = [
+      await storedBacktest(await searchOf(410)),
+      await storedBacktest(await searchOf(411)),
+      await storedBacktest(await searchOf(412), { failed: true }),
+    ];
+    // Las dos primeras con la misma hora; la fallida, después.
+    for (const [index, item] of stored.entries()) {
+      await at(
+        index < 2 ? '2026-12-05T11:00:00.000Z' : '2026-12-05T12:00:00.000Z',
+      ).registerBacktest({
+        principal,
+        backtest: item.body,
+        requestId: `00000000-0000-4000-8000-00000000031${String(index)}`,
+      });
+    }
+    const laboratory = createResearchLaboratory({
+      pool: ready(api),
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+    });
+    const session = (accountId: string): AuthenticatedSession => ({
+      sessionId: nextUuid(),
+      sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+      accountId,
+      lastActivityMs: 0,
+    });
+    const own = session(principal.accountId);
+    const listed = laboratoryBacktestsSchema.parse(await laboratory.backtests(own));
+    const { rows } = await ready(admin).query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM buoh_api.research_backtests WHERE account_id = $1',
+      [principal.accountId],
+    );
+    expect(listed.backtests).toHaveLength(Math.min(rows[0]?.count ?? 0, LABORATORY_BACKTESTS_MAX));
+    // La más nueva primero y, con la misma hora, de la identidad mayor a la menor.
+    const [failed, ...twins] = [stored[2], stored[0], stored[1]].map((item) => item?.body);
+    expect(listed.backtests[0]).toMatchObject({
+      backtest_id: failed?.backtest_id,
+      status: 'failed',
+      error_code: 'interrupted',
+      parity: 'not_compared',
+      registered_at_utc: '2026-12-05T12:00:00.000Z',
+    });
+    expect(listed.backtests.slice(1, 3).map((item) => item.backtest_id)).toEqual(
+      twins
+        .map((body) => body?.backtest_id)
+        .sort()
+        .reverse(),
+    );
+    const first = stored[0];
+    expect(
+      laboratoryBacktestSchema.parse(await laboratory.backtest(own, first?.body.backtest_id ?? '')),
+    ).toEqual({
+      backtest: {
+        backtest_id: first?.body.backtest_id,
+        search_id: first?.body.search_id,
+        strategy_version_id: first?.spec.strategy_version_id,
+        window: 'train',
+        variant: null,
+        status: 'completed',
+        error_code: null,
+        parity: 'match',
+        result_sha256: first?.body.result_sha256,
+        registered_at_utc: '2026-12-05T11:00:00.000Z',
+      },
+      spec: first?.spec,
+      result: first?.result,
+    });
+    // Otra cuenta no ve ninguna.
+    const stranger = session(nextUuid());
+    expect(await laboratory.backtests(stranger)).toEqual({ backtests: [], truncated: false });
+    expect(await laboratory.backtest(stranger, first?.body.backtest_id ?? '')).toBeNull();
   });
 
   it('sin la búsqueda en la cuenta, null; sin su resumen, sin el token o sin su BacktestSpec, se rechaza sin registrar nada', async () => {
