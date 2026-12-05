@@ -78,7 +78,7 @@ from buoh_research.datasets import (
     fetch_datasets,
 )
 from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
-from buoh_research.replay import Replayer, backtest_environment
+from buoh_research.replay import DataUnavailableError, Replayer, backtest_environment
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
 from buoh_research.series import SeriesError, SeriesExclusionError
@@ -174,11 +174,12 @@ class VersionChangedError(Exception):
     el ciclo sale."""
 
 
-class DatasetsExcludedError(Exception):
-    """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre."""
+class DatasetsExcludedError(DataUnavailableError):
+    """Un dataset del conjunto de la búsqueda quedó fuera: la búsqueda no corre, o, con su resumen
+    ya registrado, no se repite."""
 
 
-class SeriesUnavailableError(Exception):
+class SeriesUnavailableError(DataUnavailableError):
     """La serie de la búsqueda no se pudo armar (`SeriesError`): la búsqueda no corre."""
 
 
@@ -201,10 +202,8 @@ class Engine:
         self._measured = 0
         self._search_id: str | None = None
         self._spec: Mapping[str, Any] | None = None
-        # Si la búsqueda en curso entró en el registro en este intento, y si ya registró su
-        # resumen.
+        # Si la búsqueda en curso entró en el registro en este intento.
         self._created = False
-        self._summarized = False
         # Las búsquedas que ya intentó la vuelta en curso.
         self._attempted: set[str] = set()
         # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
@@ -317,9 +316,19 @@ class Engine:
         self.reporter.stage("summary")
 
     def replaying(self) -> None:
-        # El resumen está registrado: la búsqueda ya no sale del registro si no se puede repetir.
-        self._summarized = True
         self.reporter.stage("summary")
+
+    def _mismatch(self) -> None:
+        """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
+        de la búsqueda quedan detenidas desde ahora (ADR-0024 §9)."""
+        spec = self._spec
+        if spec is None:
+            return
+        version = spec["versions"]["engine"]
+        if version not in self.journal.parity_mismatches:
+            now = self.context.clock.now_ms()
+            self.journal.parity_mismatches[version] = now
+            self.journals.save(self.journal, now, upload=True)
 
     # -- Una entrada de la agenda
 
@@ -393,8 +402,6 @@ class Engine:
             ),
             engine_commit=self.context.commit,
         )
-        if outcome.parity_mismatch:
-            self.journal.parity_mismatches.setdefault(spec["versions"]["engine"], now)
         self.journals.save(self.journal, now, upload=True)
 
     def _prepare(self, refs: Sequence[DatasetRef]) -> None:
@@ -424,6 +431,7 @@ class Engine:
             environment=backtest_environment(),
             prepare=self._prepare,
             on_wait=self._waiting,
+            on_mismatch=self._mismatch,
         )
 
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
@@ -447,9 +455,9 @@ class Engine:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
         except DatasetsExcludedError, SeriesUnavailableError:
             # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
-            # siguiente si la agenda da la misma especificación. Con su resumen registrado, se
-            # queda en curso, y la sigue cada vuelta hasta repetir sus finalistas.
-            if self._created and not self._summarized:
+            # siguiente si la agenda da la misma especificación. Después del resumen no llega
+            # aquí: el servicio da la búsqueda por hecha.
+            if self._created:
                 self.journal.searches.pop(search_id, None)
                 self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
             return False
@@ -460,7 +468,6 @@ class Engine:
             self.reporter.finished(self._measured)
             self._measured = 0
             self._search_id, self._spec, self._created = None, None, False
-            self._summarized = False
         self._finish(spec, search_id, outcome)
         return True
 

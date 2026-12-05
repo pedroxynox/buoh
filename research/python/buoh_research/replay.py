@@ -115,6 +115,11 @@ class ReplayStore(Protocol):
     def put_if_absent(self, key: str, data: bytes) -> bool: ...
 
 
+class DataUnavailableError(Exception):
+    """Los datos de la búsqueda no se pueden leer o comprobar para repetirla, como por un dataset
+    que queda fuera: sus finalistas quedan sin repetición."""
+
+
 class ReplayJobError(Exception):
     """Un encargo de la repetición sin resultado que se pueda usar, con su código."""
 
@@ -441,6 +446,9 @@ class Replayer:
     environment: Mapping[str, Any]
     prepare: Callable[[Sequence[DatasetRef]], None] | None = None
     on_wait: Callable[[], None] | None = None
+    #: Se llama con cada repetición `mismatch`, antes de registrarla: la diferencia es un hecho de
+    #: la versión del motor, se registre o no.
+    on_mismatch: Callable[[], None] | None = None
 
     def __post_init__(self) -> None:
         self._job_validator = load_validator("research-backtest-job")
@@ -621,6 +629,8 @@ class Replayer:
         """Sube el `BacktestSpec` y registra el backtest. Un rechazo de la API con un 422, como
         `already_registered` u otro que no se arregla repitiendo, ya contado como `api_rejected`,
         deja el backtest sin registrar y sigue con el siguiente."""
+        if parity == "mismatch" and self.on_mismatch is not None:
+            self.on_mismatch()
         self._put(item.backtest_id.removeprefix("sha256:"), canonical_json(item.spec))
         body = {
             "backtest_id": item.backtest_id,

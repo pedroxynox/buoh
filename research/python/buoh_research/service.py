@@ -400,22 +400,29 @@ def _replay(
         context.observer.replaying()
     if plan is None:
         plan = _saved_plan(search_id, context)
-    if plan is None:
-        if result is None:
-            loaded = context.checkpoints.load(search_id)
-            if loaded is not None and loaded.record is not None:
-                result = se.result_from_record(spec, loaded.record, responsible=context.responsible)
-        if result is not None:
-            plan = _make_plan(spec, load_series(registration), result, context)
-    if plan is None or [item.strategy_version_id for item in plan.finalists] != finalists:
-        # Sin el resultado de la búsqueda, o con otras finalistas que las de su resumen, no hay
-        # qué repetir: esas finalistas quedan sin repetición.
-        context.retrying.on_error("internal")
-        context.checkpoints.discard(search_id)
-        return outcome
-    plan = replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+    try:
+        if plan is None:
+            if result is None:
+                loaded = context.checkpoints.load(search_id)
+                if loaded is not None and loaded.record is not None:
+                    result = se.result_from_record(
+                        spec, loaded.record, responsible=context.responsible
+                    )
+            if result is not None:
+                plan = _make_plan(spec, load_series(registration), result, context)
+        if plan is None or [item.strategy_version_id for item in plan.finalists] != finalists:
+            # Sin el resultado de la búsqueda, o con otras finalistas que las de su resumen, no
+            # hay qué repetir: esas finalistas quedan sin repetición.
+            context.retrying.on_error("internal")
+            context.checkpoints.discard(search_id)
+            return outcome
+        replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+    except rp.DataUnavailableError:
+        # Ya contado por quien lee los datos. La búsqueda está resumida: se da por hecha, y lo que
+        # no se repitió queda sin repetición, así que esas finalistas no se pueden congelar.
+        pass
     context.checkpoints.discard(search_id)
-    return dataclasses.replace(outcome, parity_mismatch=plan.mismatch)
+    return dataclasses.replace(outcome, parity_mismatch=plan is not None and plan.mismatch)
 
 
 def run_registered_search(

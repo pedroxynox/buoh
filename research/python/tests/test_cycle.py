@@ -836,11 +836,11 @@ def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: 
     assert report["parity_mismatch_versions"] == ["1.0.0"]
 
 
-def test_con_su_resumen_registrado_una_busqueda_que_no_se_repite_sigue_en_curso(
+def test_con_su_resumen_registrado_una_busqueda_que_no_se_puede_repetir_se_da_por_hecha(
     harness: Harness,
 ) -> None:
-    """Un dataset que queda fuera al repetir, después del resumen, no saca la búsqueda del
-    registro: la vuelta siguiente la sigue y la repite."""
+    """Un dataset que queda fuera al repetir, después del resumen, no deja la búsqueda en curso:
+    se da por hecha, con su resumen, y sus finalistas quedan sin repetición."""
     backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
     fetches: list[int] = []
 
@@ -855,13 +855,42 @@ def test_con_su_resumen_registrado_una_busqueda_que_no_se_repite_sigue_en_curso(
         backtest.sleep(seconds)
 
     engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
-    assert not engine.run_round()
+    assert engine.run_round()
     (entry,) = engine.journal.searches.values()
-    assert entry.status == "running"
+    assert entry.status == "completed" and entry.finalists > 0
+    assert entry.summary_sha256 is not None
     assert len(harness.api.summaries) == 1 and harness.api.backtests == []
-    # Con datos de otro día, la entrada daría otra búsqueda: la cortada se sigue igual.
-    harness.api.coverage = _coverage(ds.START + 8 * DAY + 6 * HOUR)
-    engine.run_round()
-    done = engine.journal.searches[entry.search_id]
-    assert done.status == "completed"
-    assert len(harness.api.backtests) == 6 * done.finalists
+    assert backtest.jobs == [] and engine.journal.parity_mismatches == {}
+    assert not (harness.tmp_path / "estado" / "puntos-de-control").exists() or not any(
+        (harness.tmp_path / "estado" / "puntos-de-control").iterdir()
+    )
+    _later(engine, harness.clock)
+    (status,) = harness.statuses()[-1:]
+    assert any(item["code"] == "dataset_excluded" for item in status["errors"])
+
+
+def test_una_diferencia_de_paridad_se_guarda_al_saberse(harness: Harness) -> None:
+    """La versión queda con sus congelaciones detenidas aunque el registro de esa repetición, o la
+    repetición entera, no termine."""
+    backtest = tr.FakeBacktest(harness.tmp_path / "encargos", tr.Clock())
+    calls: list[int] = []
+    original = harness.api.register_backtest
+
+    def register(body: Any) -> tuple[dict[str, Any], bool]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise ApiRejectedError(403, "forbidden")
+        return original(body)
+
+    harness.api.register_backtest = register  # type: ignore[method-assign]
+
+    def sleep(seconds: float) -> None:
+        harness.clock.sleep(seconds)
+        backtest.sleep(seconds)
+
+    engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
+    assert not engine.run_round()
+    assert harness.api.backtests == []
+    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
+    saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
+    assert set(saved.parity_mismatches) == {"1.0.0"}

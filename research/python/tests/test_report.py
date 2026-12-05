@@ -194,6 +194,16 @@ def test_las_versiones_con_una_diferencia_de_paridad_son_las_sabidas_antes_de_su
     assert plain["parity_mismatch_versions"] == []
 
 
+def test_con_mas_de_15_versiones_con_diferencias_van_las_ultimas_que_se_supieron() -> None:
+    journal = _journal(_entry(1))
+    journal.parity_mismatches = {f"2.0.{number}": MONDAY - number * DAY for number in range(20)}
+    report = rp.weekly_report(journal, MONDAY, engine_version="1.0.0")
+    _valid(report)
+    assert report["parity_mismatch_versions"] == sorted(f"2.0.{number}" for number in range(15))
+    assert len(report["engine_versions"]) == rp.MAX_VERSIONS
+    assert "1.0.0" in report["engine_versions"]
+
+
 def _report() -> dict[str, Any]:
     gold = _entry(
         2, symbol="frxXAUUSD", controls=(("shuffled", "approved"), ("r_100", "not_approved"))

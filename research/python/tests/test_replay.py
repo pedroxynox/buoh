@@ -447,6 +447,20 @@ def test_repite_sube_y_registra_cada_backtest_con_su_paridad(harness: Harness) -
     assert harness.files() == []
 
 
+def test_cada_diferencia_se_avisa_antes_de_registrarla(harness: Harness) -> None:
+    seen: list[int] = []
+    replayer = harness.replayer()
+    replayer.on_mismatch = lambda: seen.append(len(harness.api.calls))
+    replayer.replay(
+        _search_spec(),
+        _registration(),
+        _plan((TEMPLATE_SHA, "c" * 64), ("d" * 64, TEMPLATE_SHA)),
+        lambda _done: None,
+    )
+    # La validación de la primera y el entrenamiento de la segunda, antes de su registro.
+    assert seen == [1, 6]
+
+
 def test_un_resultado_fallido_de_apps_backtest_va_sin_comparar(harness: Harness) -> None:
     def failed(result: dict[str, Any]) -> None:
         result.update(_BACKTEST["failed"], backtest_id=result["backtest_id"])

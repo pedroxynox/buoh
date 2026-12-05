@@ -789,3 +789,45 @@ def test_otro_resumen_ya_registrado_no_repite_nada(
     assert harness.replay_api.backtests.calls == []
     assert harness.backtest.jobs == []
     assert not _checkpoint_dir(harness, spec).exists()
+
+
+class Observer:
+    """Lo que ve el estado del motor."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def started(self, search_id: str, started_ms: int) -> None:
+        self.calls.append(f"started:{started_ms}")
+
+    def batch(self, now_ms: int, progress: se.SearchProgress, checkpoint_ms: int | None) -> None:
+        if not self.calls or self.calls[-1] != "batch":
+            self.calls.append("batch")
+
+    def summarizing(self) -> None:
+        self.calls.append("summarizing")
+
+    def replaying(self) -> None:
+        self.calls.append("replaying")
+
+
+def test_el_estado_sigue_la_busqueda_al_repetir_desde_su_resumen_guardado(
+    tmp_path: Path, spec: dict[str, Any], market: se.SeriesData
+) -> None:
+    harness = ReplayHarness(tmp_path, spec)
+    harness.replay_api.backtest_failures[0] = CrashError()
+    first = Observer()
+    with pytest.raises(CrashError):
+        sv.run_registered_search(
+            spec,
+            _loader(market),
+            dataclasses.replace(harness.context(Clock(START_MS, 20 * MINUTE)), observer=first),
+        )
+    assert first.calls == [f"started:{START_MS}", "batch", "summarizing", "replaying"]
+    again = Observer()
+    sv.run_registered_search(
+        spec,
+        _no_loader,
+        dataclasses.replace(harness.context(Clock(START_MS + 3_600_000, MINUTE)), observer=again),
+    )
+    assert again.calls == [f"started:{START_MS}", "summarizing", "replaying"]
