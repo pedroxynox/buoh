@@ -1721,6 +1721,22 @@ describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14
       },
     });
     expect(listed.searches[position(second)]?.summary).toBeNull();
+
+    // Con la misma hora de registro, de la identidad mayor a la menor.
+    const twins = [specOf(602), specOf(603)];
+    for (const [index, spec] of twins.entries()) {
+      await at('2026-12-04T11:00:00.000Z').register({
+        principal,
+        spec,
+        requestId: `00000000-0000-4000-8000-00000000060${String(4 + index)}`,
+      });
+    }
+    const tied = laboratorySearchesSchema.parse(await laboratory().searches(own));
+    const twinIds = twins
+      .map((spec) => deriveResearchSearchId(spec))
+      .sort()
+      .reverse();
+    expect(tied.searches.slice(0, 2).map((item) => item.search_id)).toEqual(twinIds);
     expect(
       laboratorySearchSchema.parse(await laboratory().search(own, deriveResearchSearchId(first))),
     ).toEqual({

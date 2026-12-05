@@ -546,6 +546,24 @@ describe('GET /api/v1/laboratorio/informes y /informes/{id}: los informes semana
     expect(reports.reports).toHaveLength(LABORATORY_REPORTS_MAX);
     expect(reports.truncated).toBe(true);
     expect(reports.reports[0]?.object_sha256).toBe('0'.repeat(64));
+    // Con exactamente su tope, no se corta: el más viejo sale último.
+    many.objects.delete(
+      LABORATORY_REPORT_PREFIX + LABORATORY_REPORTS_MAX.toString(16).padStart(64, '0'),
+    );
+    const exact = laboratoryReportsSchema.parse(
+      (
+        await appWith({ bucket: many }).app.inject({
+          method: 'GET',
+          url: INFORMES,
+          headers: COOKIE,
+        })
+      ).json(),
+    );
+    expect(exact.reports).toHaveLength(LABORATORY_REPORTS_MAX);
+    expect(exact.truncated).toBe(false);
+    expect(exact.reports.at(-1)?.object_sha256).toBe(
+      (LABORATORY_REPORTS_MAX - 1).toString(16).padStart(64, '0'),
+    );
   });
 
   it('la lista está vacía para una cuenta sin la credencial, y con too_many_objects si pasa del tope', async () => {
@@ -671,6 +689,15 @@ describe('GET /api/v1/laboratorio/busquedas y /busquedas/{id}: las búsquedas de
     );
     expect(cut.searches).toHaveLength(LABORATORY_SEARCHES_MAX);
     expect(cut.truncated).toBe(true);
+    // Con exactamente su tope, no se corta.
+    const exact = appWith({
+      pool: fakePool({ credential: true, searches: rows.slice(0, LABORATORY_SEARCHES_MAX) }),
+    });
+    const whole = laboratorySearchesSchema.parse(
+      (await exact.app.inject({ method: 'GET', url: BUSQUEDAS, headers: COOKIE })).json(),
+    );
+    expect(whole.searches).toHaveLength(LABORATORY_SEARCHES_MAX);
+    expect(whole.truncated).toBe(false);
     const empty = appWith({ pool: fakePool({ credential: false }) });
     expect(
       (await empty.app.inject({ method: 'GET', url: BUSQUEDAS, headers: COOKIE })).json(),

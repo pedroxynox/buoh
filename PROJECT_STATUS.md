@@ -73,7 +73,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 
 1. **Las comprobaciones que dejó el PR 8 de ADR-0021** ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Pendiente»): después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil; hacia el 2026-12-12, que la verificación de las historias terminó sin fallos; y, sin esa verificación, que las lecturas de clase B de R2 no pasan de lo que aceptó el propietario el 2026-12-03. Un PR de documentación las registra.
 2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): el VPS está preparado. Desde el PR #202, la consulta de `GET /api/v1/investigacion/datasets` cabe en los 10 s del pool de `buoh-api`. Cuando además la API vea verificada la historia de R_100 (paso 1), el agente comprueba los puntos 2 y 3 del paso 9 del runbook, y un PR de documentación lo registra.
-3. **Después**, el PR 6b de ADR-0023, la sección Laboratorio de la web con las rutas del 6a: el estado del motor, las búsquedas y los informes (ADR-0023 §10 y §14).
+3. **Después**, el PR 6b de ADR-0023, la sección Laboratorio de la web con las rutas del 6a: el estado del motor, las búsquedas y los informes (ADR-0023 §10 y §14). Antes, el agente comprueba en producción que `GET /api/v1/laboratorio/motor` y `GET /api/v1/laboratorio/informes` responden 200, porque que el token `api-investigacion` pueda listar `buoh-investigacion` es un supuesto del 6a.
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
 

@@ -172,7 +172,7 @@ for objeto in objetos[:200]:
 FIN
 ```
 
-El estado de cada hora se lee igual, con `research-engine-status` y `status_rule_errors` de `buoh_research.status`. Desde el PR 6a de ADR-0023 §14, el motor lo escribe en `estado/estados/` y los informes semanales en `permanente/informes/`, para que la API los encuentre sin leer lo demás; lo escrito antes sigue donde estaba: los estados, en `estado/`, hasta que vencen a los 8 días, y un informe, en `permanente/`, sin vencer. `list_prefix("estado/")` lista los dos prefijos de los estados. La sección Laboratorio lee solo los prefijos nuevos, así que no muestra un informe escrito antes de que el VPS tenga esa versión.
+El estado de cada hora se lee igual, con `research-engine-status` y `status_rule_errors` de `buoh_research.status`. Desde que el motor corre la versión del PR 6a de ADR-0023 §14, lo escribe en `estado/estados/`, y los informes semanales en `permanente/informes/`, para que la API los encuentre sin leer lo demás. El actualizador instala esa versión, pero una búsqueda en curso sigue con la suya, hasta 48 horas (ADR-0023 §9). Lo escrito antes sigue donde estaba: los estados, en `estado/`, hasta que vencen a los 8 días, y un informe, en `permanente/`, sin vencer. `list_prefix("estado/")` lista los dos prefijos de los estados. La sección Laboratorio lee solo los prefijos nuevos, así que no muestra un informe escrito antes de que el motor corra esa versión.
 
 ## Si algo falla al preparar
 
