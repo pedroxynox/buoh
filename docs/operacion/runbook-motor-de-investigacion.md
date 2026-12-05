@@ -120,7 +120,7 @@ Repetirlo no rompe nada, y no vuelve a pedir la configuración ni las credencial
 ## 9. Comprobar (lo hace el agente)
 
 1. Le pides al VPS un diagnóstico (abajo) y el agente lo lee: `buoh-motor.service` en `active`, la versión actual es el commit instalado, `buoh-motor-actualizar.timer` y `buoh-backtest.path`, en `active`, y la sonda de `motor-lectura`, en `denied`. La de `motor-investigacion` da `no_object` mientras `permanente/` está vacío; con el primer informe semanal, tiene que dar `locked`. Con otro valor, como `accepted` (`motor-lectura` puede escribir o, en la de `permanente/`, el objeto listado ya no estaba y la sonda dejó uno vacío) o `not_locked` (falta la regla de `permanente/`), el agente te dice qué revisar en Cloudflare antes de seguir.
-2. El agente lee el estado del motor (`ResearchEngineStatus`, en `estado/`), que se escribe cada hora: su búsqueda en curso y ningún error que se repita.
+2. El agente lee el estado del motor (`ResearchEngineStatus`, en `estado/estados/` desde el PR 6a de ADR-0023 §14, y antes en `estado/`), que se escribe cada hora: su búsqueda en curso y ningún error que se repita.
 3. En la sección **Auditoría** de la web ves «Búsqueda del motor registrada» y ninguna fila de peticiones del motor rechazadas.
 
 ### La primera preparación
@@ -172,7 +172,7 @@ for objeto in objetos[:200]:
 FIN
 ```
 
-El estado de cada hora se lee igual, con `research-engine-status` y `status_rule_errors` de `buoh_research.status`.
+El estado de cada hora se lee igual, con `research-engine-status` y `status_rule_errors` de `buoh_research.status`. Desde el PR 6a de ADR-0023 §14, el motor lo escribe en `estado/estados/` y los informes semanales en `permanente/informes/`, para que la API los encuentre sin leer lo demás; lo escrito antes sigue donde estaba: los estados, en `estado/`, hasta que vencen a los 8 días, y un informe, en `permanente/`, sin vencer. `list_prefix("estado/")` lista los dos prefijos de los estados. La sección Laboratorio lee solo los prefijos nuevos, así que no muestra un informe escrito antes de que el VPS tenga esa versión.
 
 ## Si algo falla al preparar
 
@@ -230,5 +230,5 @@ Borra el motor y su VPS, no la captura ni la API. No se puede deshacer, así que
 2. En el VPS, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer buoh-backtest.path`. Después, en OVHcloud, da de baja el VPS.
 3. En Render, borra `BUOH_API_MOTOR_IPS` y las dos `BUOH_API_INVESTIGACION_S3_*` de `buoh-api`, y guarda con **Save and deploy**. Después, el agente quita sus tres entradas de `render-datos.yaml` con un PR, para que el archivo diga lo mismo que el panel.
 4. En Cloudflare, borra los cuatro tokens (`motor-lectura`, `motor-investigacion`, `api-investigacion` y `agente-investigacion`), y en Kiro, los dos secretos `BUOH_AGENTE_INVESTIGACION_*`.
-5. El bucket guarda en `permanente/` los informes semanales y las listas de las búsquedas con finalistas, sin vencimiento. Para borrarlo, quita antes sus tres reglas de bloqueo: con alguna puesta, Cloudflare no deja vaciarlo. Después, **Empty Bucket** y bórralo.
+5. El bucket guarda en `permanente/` los informes semanales, en `permanente/informes/` desde el PR 6a de ADR-0023 §14, y las listas de las búsquedas con finalistas, sin vencimiento. Para borrarlo, quita antes sus tres reglas de bloqueo: con alguna puesta, Cloudflare no deja vaciarlo. Después, **Empty Bucket** y bórralo.
 6. Avísale al agente, que registra el borrado en un PR.

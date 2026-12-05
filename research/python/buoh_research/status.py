@@ -1,11 +1,11 @@
 """El estado de cada hora (`ResearchEngineStatus`; ADR-0023 §8, §10 y §11; PR 4d3b de su §14).
 
-Cada hora, el motor escribe en `estado/` de `buoh-investigacion`, con su SHA-256 por nombre
-(ADR-0023 §7), su versión; la búsqueda en curso, con su etapa, la serie y sus candidatas evaluadas;
-las candidatas que midió en la última hora; su último punto de control; el disco de su carpeta de
-estado; la memoria anónima de su cgroup y su tope (`anon` de `memory.stat` y `memory.max`,
-ADR-0023 §11); los datasets que dejó fuera, con su código (ADR-0023 §4); y los errores desde el
-estado anterior, por su código. Un proceso que el kernel mató por memoria (`oom_kill` de
+Cada hora, el motor escribe en `estado/estados/` de `buoh-investigacion`, con su SHA-256 por nombre
+(ADR-0023 §7; PR 6a de su §14), su versión; la búsqueda en curso, con su etapa, la serie y sus
+candidatas evaluadas; las candidatas que midió en la última hora; su último punto de control; el
+disco de su carpeta de estado; la memoria anónima de su cgroup y su tope (`anon` de `memory.stat` y
+`memory.max`, ADR-0023 §11); los datasets que dejó fuera, con su código (ADR-0023 §4); y los errores
+desde el estado anterior, por su código. Un proceso que el kernel mató por memoria (`oom_kill` de
 `memory.events`) cuenta como `out_of_memory`.
 
 Nunca lleva un mensaje, una variable del entorno, una línea de comandos, una dirección ni una
@@ -36,6 +36,9 @@ from buoh_research.storage import StorageUnavailableError
 from buoh_research.view import instant_ms
 
 PREFIX: Final = "estado/"
+#: Los estados, con su SHA-256 por nombre, aparte de los puntos de control, el registro del ciclo y
+#: los diagnósticos, para que la API encuentre el último sin leer los demás (PR 6a de ADR-0023 §14).
+STATUS_PREFIX: Final = PREFIX + "estados/"
 HOUR_MS: Final = 3_600_000
 DOCUMENT_MAX_BYTES: Final = 1024 * 1024
 MAX_EXCLUDED: Final = 1000
@@ -184,7 +187,7 @@ def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
 
 
 class StatusReporter:
-    """Lo que el motor sabe para su estado, y su escritura en `estado/`."""
+    """Lo que el motor sabe para su estado, y su escritura en `estado/estados/`."""
 
     def __init__(
         self,
@@ -343,7 +346,8 @@ class StatusReporter:
         return self.written_ms is None or now_ms - self.written_ms >= HOUR_MS
 
     def write(self, now_ms: int) -> bool:
-        """Escribe el estado en `estado/`. Si lo escribe, los errores vuelven a contar desde 0."""
+        """Escribe el estado en `estado/estados/`. Si lo escribe, los errores vuelven a contar desde
+        0."""
         document = self.document(now_ms)
         errors = load_validator("research-engine-status").errors(document)
         rules = [] if errors else status_rule_errors(document)
@@ -351,7 +355,7 @@ class StatusReporter:
         if errors or rules or len(data) > DOCUMENT_MAX_BYTES:
             raise ValueError("El estado no es un ResearchEngineStatus.")
         try:
-            self._bucket.put_if_absent(PREFIX + hashlib.sha256(data).hexdigest(), data)
+            self._bucket.put_if_absent(STATUS_PREFIX + hashlib.sha256(data).hexdigest(), data)
         except StorageUnavailableError as error:
             self.error(error.code, instant_ms(document["written_at_utc"]))
             return False

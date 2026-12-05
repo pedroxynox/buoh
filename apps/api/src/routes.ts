@@ -9,6 +9,13 @@ import {
   dataEventsSchema,
   dataHealthSchema,
   emptyRequestSchema,
+  laboratoryEngineSchema,
+  laboratoryReportParamsSchema,
+  laboratoryReportSchema,
+  laboratoryReportsSchema,
+  laboratorySearchParamsSchema,
+  laboratorySearchSchema,
+  laboratorySearchesSchema,
   linkSecretRequestSchema,
   linkSecretSchema,
   linkUseRequestSchema,
@@ -30,6 +37,8 @@ import {
   strategyVersionSchema,
   strategyVersionsSchema,
   type DataChartQuery,
+  type LaboratoryReportParams,
+  type LaboratorySearchParams,
   type PreferencesRequest,
   type ResearchBacktest,
   type ResearchSearchParams,
@@ -66,6 +75,7 @@ import { ApiRequestError, CSRF_REJECTED_FAILURE, NOT_READY_FAILURE } from './err
 import type { Readiness } from './readiness.js';
 import { ResearchBacktestRejectedError } from './research/backtests.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
+import type { ResearchLaboratory } from './research/laboratory.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
 import type { StrategyRegistry } from './strategies/registry.js';
@@ -343,6 +353,76 @@ const ESTRATEGIA = {
   },
 } as const satisfies ApiRouteSpec;
 
+const LABORATORY_R2_NOT_READY =
+  'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).';
+
+const LABORATORIO_MOTOR = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/motor',
+  operationId: 'getLaboratorioMotor',
+  summary:
+    'El último estado del motor de investigación en estado/estados/ de buoh-investigacion, por la hora en que lo guardó R2, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10).',
+  querystring: NO_QUERY,
+  responses: { 200: laboratoryEngineSchema },
+  errors: { 401: UNAUTHENTICATED, 503: LABORATORY_R2_NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_BUSQUEDAS = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/busquedas',
+  operationId: 'getLaboratorioBusquedas',
+  summary:
+    'Las búsquedas que registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja, con su mercado, sus ventanas y lo esencial de su resumen (ADR-0023 §10).',
+  querystring: NO_QUERY,
+  responses: { 200: laboratorySearchesSchema },
+  errors: { 401: UNAUTHENTICATED, 503: NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_BUSQUEDA = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/busquedas/:id',
+  operationId: 'getLaboratorioBusqueda',
+  summary:
+    'Una búsqueda de la cuenta de la sesión, con su especificación registrada y su resumen, si lo tiene (ADR-0023 §10).',
+  querystring: NO_QUERY,
+  params: laboratorySearchParamsSchema,
+  responses: { 200: laboratorySearchSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa búsqueda (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_INFORMES = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/informes',
+  operationId: 'getLaboratorioInformes',
+  summary:
+    'Los informes semanales del motor en permanente/informes/ de buoh-investigacion, por su nombre y la hora en que los guardó R2, del más nuevo al más viejo, sin leerlos, para la cuenta que tuvo la credencial del motor (ADR-0023 §10).',
+  querystring: NO_QUERY,
+  responses: { 200: laboratoryReportsSchema },
+  errors: { 401: UNAUTHENTICATED, 503: LABORATORY_R2_NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_INFORME = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/informes/:id',
+  operationId: 'getLaboratorioInforme',
+  summary:
+    'Un informe semanal del motor por su nombre, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10).',
+  querystring: NO_QUERY,
+  params: laboratoryReportParamsSchema,
+  responses: { 200: laboratoryReportSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el nombre no son 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'No hay un informe con ese nombre, o la cuenta de la sesión nunca tuvo la credencial del motor (not_found).',
+    503: LABORATORY_R2_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 /** El cuerpo de las rutas del motor: como mucho 64 KiB (ADR-0023 §5). */
 export const RESEARCH_BODY_LIMIT = 64 * 1024;
 
@@ -518,6 +598,11 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   DATOS_CATALOGO,
   ESTRATEGIAS,
   ESTRATEGIA,
+  LABORATORIO_MOTOR,
+  LABORATORIO_BUSQUEDAS,
+  LABORATORIO_BUSQUEDA,
+  LABORATORIO_INFORMES,
+  LABORATORIO_INFORME,
   INVESTIGACION_DATASETS,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
@@ -558,6 +643,11 @@ export interface ApiRouteDeps {
    * otras rutas, sus rutas responden `not_ready`.
    */
   readonly strategies?: StrategyRegistry;
+  /**
+   * Las lecturas del Laboratorio sobre el motor (ADR-0023 §10). Sin el servicio, como en las pruebas
+   * de otras rutas, sus rutas responden `not_ready`.
+   */
+  readonly laboratory?: ResearchLaboratory;
 }
 
 function requireReady(readiness: Readiness): void {
@@ -690,6 +780,13 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
       throw new ApiRequestError(NOT_READY_FAILURE);
     }
     return deps.strategies;
+  };
+
+  const laboratory = (): ResearchLaboratory => {
+    if (deps.laboratory === undefined) {
+      throw new ApiRequestError(NOT_READY_FAILURE);
+    }
+    return deps.laboratory;
   };
 
   /** Un enlace que no vale cuenta como un fallo por dirección (ADR-0019 §1). */
@@ -929,6 +1026,61 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: version };
+      },
+    },
+    {
+      ...LABORATORIO_MOTOR,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await laboratory().engine(session) };
+      },
+    },
+    {
+      ...LABORATORIO_BUSQUEDAS,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await laboratory().searches(session) };
+      },
+    },
+    {
+      ...LABORATORIO_BUSQUEDA,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratorySearchParams;
+        const search = await laboratory().search(session, id);
+        if (search === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: search };
+      },
+    },
+    {
+      ...LABORATORIO_INFORMES,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await laboratory().reports(session) };
+      },
+    },
+    {
+      ...LABORATORIO_INFORME,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratoryReportParams;
+        const report = await laboratory().report(session, id);
+        if (report === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: report };
       },
     },
     {

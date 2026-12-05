@@ -1,0 +1,745 @@
+import { readFileSync } from 'node:fs';
+
+import {
+  apiErrorSchema,
+  canonicalJson,
+  LABORATORY_REPORTS_MAX,
+  LABORATORY_SEARCHES_MAX,
+  laboratoryEngineSchema,
+  laboratoryReportSchema,
+  laboratoryReportsSchema,
+  laboratorySearchSchema,
+  laboratorySearchesSchema,
+  RESEARCH_DOCUMENT_MAX_BYTES,
+  sha256Hex,
+  type ResearchSearchSpec,
+  type ResearchSearchSummary,
+} from '@buoh/contracts';
+import { ObjectReadError, type ListedObject } from '@buoh/market-data-worker/lectura';
+import type { LightMyRequestResponse } from 'fastify';
+import { describe, expect, it } from 'vitest';
+
+import type { AuthenticatedSession, SessionService } from '../src/accounts/sessions.js';
+import { SESSION_COOKIE_NAME } from '../src/auth/session-token.js';
+import {
+  createResearchLaboratory,
+  LABORATORY_LIST_MAX_OBJECTS,
+  LABORATORY_REPORT_PREFIX,
+  LABORATORY_STATUS_PREFIX,
+  type LaboratoryObjects,
+  type ResearchLaboratory,
+} from '../src/research/laboratory.js';
+import { apiRoutes } from '../src/routes.js';
+import {
+  EXPECTED_JSON_HEADERS,
+  routeDeps,
+  testApp,
+  testRequestId,
+  useDeterminismGuards,
+} from './support.js';
+
+// La sección Laboratorio sobre el motor (ADR-0023 §10; PR 6a de su §14): sus cinco rutas de sesión
+// con el Laboratorio de verdad sobre un almacenamiento y un pool falsos. El estado y los informes
+// se leen de `buoh-investigacion` como datos no confiables (ADR-0023 §5): el más nuevo por la hora
+// de R2, cada objeto con su techo, su nombre como el SHA-256 de su JCS y su contrato. Los ejemplos
+// son los de packages/contracts, con sus SHA-256 calculados fuera, con Python. Las consultas contra
+// PostgreSQL están en integration/research.test.ts.
+useDeterminismGuards();
+
+const FIXTURE = JSON.parse(
+  readFileSync(
+    new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
+    'utf8',
+  ),
+) as {
+  spec: ResearchSearchSpec;
+  status: Record<string, unknown>;
+  report: Record<string, unknown>;
+  summary: ResearchSearchSummary;
+  search_id: string;
+};
+/** Los SHA-256 de los JCS del estado y del informe del ejemplo, calculados con Python. */
+const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
+const SUMMARY_ID = 'sha256:afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1';
+
+const SID = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+const CSRF = 'a'.repeat(64);
+const ACCOUNT = '01900000-0000-7000-8000-00000000a001';
+const SESSION: AuthenticatedSession = {
+  sessionId: '01900000-0000-7000-8000-00000000b001',
+  sessionSecret: SID,
+  accountId: ACCOUNT,
+  lastActivityMs: 0,
+};
+const COOKIE = { cookie: `${SESSION_COOKIE_NAME}=${SID}` };
+const NOW = Date.parse('2026-12-05T15:00:00.000Z');
+const encode = (text: string) => new TextEncoder().encode(text);
+
+/** Las sesiones falsas: solo vale la cookie `SID` y el token `CSRF`; anotan cada llamada. */
+function fakeSessions(calls: string[]): SessionService {
+  return {
+    login: () => Promise.reject(new Error('sin inicio de sesión en esta prueba')),
+    authenticate: (secret) => {
+      calls.push('authenticate');
+      return Promise.resolve(secret === SID ? SESSION : null);
+    },
+    renewActivity: () => {
+      calls.push('renewActivity');
+      return Promise.resolve();
+    },
+    logout: () => Promise.resolve(0),
+    closeOthers: () => Promise.resolve(0),
+    listAudit: () => Promise.resolve([]),
+    csrfToken: () => CSRF,
+    validateCsrf: (_secret, token) => token === CSRF,
+    flushPendingFailures: () => Promise.resolve(),
+  };
+}
+
+/** Un bucket en memoria: cada objeto con sus bytes y su hora de R2; anota cada lectura. */
+function memoryBucket() {
+  const objects = new Map<string, { bytes: Uint8Array; modifiedMs: number }>();
+  const reads: string[] = [];
+  let failure: Error | null = null;
+  const store: LaboratoryObjects = {
+    get: (key, maxBytes) => {
+      reads.push(`get ${key} ${String(maxBytes)}`);
+      if (failure !== null) {
+        return Promise.reject(failure);
+      }
+      const found = objects.get(key);
+      if (found === undefined) {
+        return Promise.reject(new ObjectReadError('not_found', key));
+      }
+      return found.bytes.byteLength > maxBytes
+        ? Promise.reject(new ObjectReadError('too_large', key))
+        : Promise.resolve(found.bytes);
+    },
+    head: () => Promise.reject(new Error('el Laboratorio no lee cabeceras')),
+    list: (prefix, maxObjects) => {
+      reads.push(`list ${prefix} ${String(maxObjects)}`);
+      if (failure !== null) {
+        return Promise.reject(failure);
+      }
+      const listed: ListedObject[] = [...objects.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, value]) => ({
+          key,
+          bytes: value.bytes.byteLength,
+          modifiedMs: value.modifiedMs,
+        }));
+      return listed.length > maxObjects
+        ? Promise.reject(new ObjectReadError('too_large', prefix))
+        : Promise.resolve(listed);
+    },
+  };
+  return {
+    objects,
+    reads,
+    store,
+    put: (key: string, bytes: Uint8Array, modifiedMs: number) => {
+      objects.set(key, { bytes, modifiedMs });
+    },
+    fail: (error: Error) => {
+      failure = error;
+    },
+  };
+}
+
+interface SearchRow {
+  search_id: string;
+  spec_jcs: string;
+  registered_at_utc: string;
+  summary_id: string | null;
+  summary_jcs: string | null;
+  summarized_at_utc: string | null;
+}
+
+/**
+ * Un pool falso con las tablas de la investigación de cada cuenta: si tuvo la credencial y sus
+ * búsquedas. Responde cada consulta por su texto y anota la cuenta que pide.
+ */
+function fakePool(data: {
+  readonly credential?: boolean;
+  readonly searches?: readonly SearchRow[];
+  readonly failure?: Error;
+}) {
+  const queries: string[] = [];
+  const pool = {
+    query: (text: string, values: readonly unknown[]) => {
+      if (data.failure !== undefined) {
+        return Promise.reject(data.failure);
+      }
+      const account = values[0];
+      const own = account === ACCOUNT;
+      if (text.includes('EXISTS (SELECT 1 FROM buoh_api.research_credentials')) {
+        queries.push(`credential ${String(account)}`);
+        return Promise.resolve({ rows: [{ found: own && data.credential !== false }] });
+      }
+      const searches = own ? (data.searches ?? []) : [];
+      if (text.includes('LEFT JOIN buoh_api.research_search_summaries')) {
+        queries.push(`list ${String(account)} ${String(values[1])}`);
+        return Promise.resolve({ rows: searches.slice(0, Number(values[1])) });
+      }
+      if (text.includes('JOIN buoh_api.research_dataset_sets')) {
+        queries.push(`search ${String(account)} ${String(values[1])}`);
+        const found = searches.find((row) => row.search_id === values[1]);
+        return Promise.resolve({
+          rows:
+            found === undefined
+              ? []
+              : [
+                  {
+                    ...found,
+                    dataset_set_id: `sha256:${'d'.repeat(64)}`,
+                    set_jcs: '{}',
+                    manifests_jcs: '[]',
+                  },
+                ],
+        });
+      }
+      if (text.includes('FROM buoh_api.research_search_summaries')) {
+        queries.push(`summary ${String(account)} ${String(values[1])}`);
+        const found = searches.find((row) => row.search_id === values[1]);
+        return Promise.resolve({
+          rows:
+            found?.summary_jcs == null
+              ? []
+              : [
+                  {
+                    summary_id: found.summary_id,
+                    summary_jcs: found.summary_jcs,
+                    summarized_at_utc: found.summarized_at_utc,
+                  },
+                ],
+        });
+      }
+      return Promise.reject(new Error(`consulta inesperada: ${text}`));
+    },
+  };
+  return { pool: pool as never, queries };
+}
+
+const SEARCH: SearchRow = {
+  search_id: FIXTURE.search_id,
+  spec_jcs: canonicalJson(FIXTURE.spec),
+  registered_at_utc: '2026-11-23T00:00:00.000Z',
+  summary_id: SUMMARY_ID,
+  summary_jcs: canonicalJson(FIXTURE.summary),
+  summarized_at_utc: '2026-11-25T00:00:00.000Z',
+};
+
+function appWith(
+  options: {
+    readonly bucket?: ReturnType<typeof memoryBucket> | null;
+    readonly pool?: ReturnType<typeof fakePool>;
+    readonly laboratory?: ResearchLaboratory | null;
+    readonly ready?: boolean;
+  } = {},
+) {
+  const calls: string[] = [];
+  const bucket = options.bucket === undefined ? memoryBucket() : options.bucket;
+  const pool = options.pool ?? fakePool({ credential: true, searches: [SEARCH] });
+  const laboratory =
+    options.laboratory === undefined
+      ? createResearchLaboratory({
+          pool: pool.pool,
+          objects: bucket === null ? null : bucket.store,
+          clock: () => NOW,
+        })
+      : (options.laboratory ?? undefined);
+  const built = testApp(
+    apiRoutes(
+      routeDeps({
+        readiness: { isReady: () => options.ready ?? true },
+        sessions: fakeSessions(calls),
+        ...(laboratory === undefined ? {} : { laboratory }),
+      }),
+    ),
+  );
+  return { ...built, calls, bucket, pool };
+}
+
+function expectError(response: LightMyRequestResponse, status: number, code: string): void {
+  expect(response.statusCode).toBe(status);
+  expect(apiErrorSchema.parse(response.json()).error.code).toBe(code);
+  for (const [name, value] of Object.entries(EXPECTED_JSON_HEADERS)) {
+    expect(response.headers[name], name).toBe(value);
+  }
+}
+
+const statusBytes = (status: unknown) => encode(canonicalJson(status as never));
+const MOTOR = '/api/v1/laboratorio/motor';
+const BUSQUEDAS = '/api/v1/laboratorio/busquedas';
+const INFORMES = '/api/v1/laboratorio/informes';
+
+describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)', () => {
+  const urls = [
+    MOTOR,
+    BUSQUEDAS,
+    `${BUSQUEDAS}/${FIXTURE.search_id}`,
+    INFORMES,
+    `${INFORMES}/${REPORT_SHA256}`,
+  ];
+
+  it('sin sesión responden unauthenticated sin leer nada', async () => {
+    for (const url of urls) {
+      const { app, calls, bucket, pool } = appWith();
+      expectError(await app.inject({ method: 'GET', url }), 401, 'unauthenticated');
+      expect(calls).toEqual(['authenticate']);
+      expect(bucket?.reads).toEqual([]);
+      expect(pool.queries).toEqual([]);
+    }
+  });
+
+  it('renuevan la inactividad solo con el token CSRF, y la línea del registro lleva la cuenta', async () => {
+    const { bucket } = appWith();
+    bucket?.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    for (const url of urls) {
+      const plain = appWith({ bucket });
+      const response = await plain.app.inject({ method: 'GET', url, headers: COOKIE });
+      expect(response.statusCode, url).toBe(200);
+      expect(plain.calls).toEqual(['authenticate']);
+      expect(plain.lines.at(-1)).toMatchObject({
+        event: 'api_request',
+        status: 200,
+        request_id: testRequestId(1),
+        account_id: ACCOUNT,
+      });
+      const owner = appWith({ bucket });
+      await owner.app.inject({ method: 'GET', url, headers: { ...COOKIE, 'x-csrf-token': CSRF } });
+      expect(owner.calls).toEqual(['authenticate', 'renewActivity']);
+    }
+  });
+
+  it('sin las migraciones o sin el Laboratorio responden not_ready, y sin el token de R2 solo el estado y los informes', async () => {
+    for (const url of urls) {
+      const waiting = appWith({ ready: false });
+      expectError(
+        await waiting.app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'not_ready',
+      );
+      expect(waiting.calls).toEqual([]);
+      const without = appWith({ laboratory: null });
+      expectError(
+        await without.app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'not_ready',
+      );
+    }
+    for (const url of urls) {
+      const noToken = appWith({ bucket: null });
+      const response = await noToken.app.inject({ method: 'GET', url, headers: COOKIE });
+      if (url.startsWith(BUSQUEDAS)) {
+        expect(response.statusCode, url).toBe(200);
+      } else {
+        expectError(response, 503, 'not_ready');
+      }
+    }
+  });
+
+  it('no admiten parámetros de consulta, y un identificador mal formado es invalid_request sin leer nada', async () => {
+    for (const url of [
+      `${MOTOR}?x=1`,
+      `${BUSQUEDAS}?limit=5`,
+      `${INFORMES}?x=1`,
+      `${BUSQUEDAS}/${FIXTURE.search_id.slice(7)}`,
+      `${BUSQUEDAS}/sha256:${'A'.repeat(64)}`,
+      `${INFORMES}/sha256:${REPORT_SHA256}`,
+      `${INFORMES}/${REPORT_SHA256.toUpperCase()}`,
+      `${INFORMES}/${REPORT_SHA256}0`,
+    ]) {
+      const { app, bucket, pool } = appWith();
+      expectError(
+        await app.inject({ method: 'GET', url, headers: COOKIE }),
+        400,
+        'invalid_request',
+      );
+      expect(bucket?.reads).toEqual([]);
+      expect(pool.queries).toEqual([]);
+    }
+  });
+
+  it('si PostgreSQL no responde, postgres_unavailable sin el mensaje; si R2 no responde, storage_unavailable', async () => {
+    const failure = Object.assign(new Error('connect ECONNREFUSED dpg-sintetico:5432'), {
+      code: 'ECONNREFUSED',
+    });
+    for (const url of urls) {
+      const { app, lines } = appWith({ pool: fakePool({ failure }) });
+      expectError(
+        await app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'postgres_unavailable',
+      );
+      expect(JSON.stringify(lines)).not.toContain('dpg-sintetico');
+    }
+    for (const url of [MOTOR, INFORMES, `${INFORMES}/${REPORT_SHA256}`]) {
+      const bucket = memoryBucket();
+      bucket.fail(Object.assign(new Error('r2-sintetico no responde'), { name: 'TimeoutError' }));
+      const { app, lines } = appWith({ bucket });
+      expectError(
+        await app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'storage_unavailable',
+      );
+      expect(JSON.stringify(lines)).not.toContain('r2-sintetico');
+    }
+  });
+});
+
+describe('GET /api/v1/laboratorio/motor: el último estado del motor', () => {
+  async function engine(bucket: ReturnType<typeof memoryBucket>, credential = true) {
+    const { app } = appWith({ bucket, pool: fakePool({ credential }) });
+    const response = await app.inject({ method: 'GET', url: MOTOR, headers: COOKIE });
+    expect(response.statusCode).toBe(200);
+    return laboratoryEngineSchema.parse(response.json());
+  }
+
+  it('el más nuevo por la hora de R2, con su nombre y su estado, lee solo ese objeto', async () => {
+    const bucket = memoryBucket();
+    const older = { ...FIXTURE.status, written_at_utc: '2026-11-24T11:00:00.000Z' };
+    const olderBytes = statusBytes(older);
+    bucket.put(LABORATORY_STATUS_PREFIX + sha256Hex(olderBytes), olderBytes, NOW - 7_200_000);
+    bucket.put(
+      LABORATORY_STATUS_PREFIX + STATUS_SHA256,
+      statusBytes(FIXTURE.status),
+      NOW - 3_600_000,
+    );
+    // Lo demás de `estado/` y lo que no se llama por un SHA-256 no cuenta.
+    bucket.put(`estado/${'e'.repeat(64)}`, encode('{}'), NOW);
+    bucket.put(`${LABORATORY_STATUS_PREFIX}leeme.txt`, encode('{}'), NOW);
+    bucket.put(`${LABORATORY_STATUS_PREFIX}sub/${'f'.repeat(64)}`, encode('{}'), NOW);
+    expect(await engine(bucket)).toEqual({
+      read_at_utc: '2026-12-05T15:00:00.000Z',
+      latest: {
+        object_sha256: STATUS_SHA256,
+        stored_at_utc: '2026-12-05T14:00:00.000Z',
+        status: FIXTURE.status,
+      },
+      too_many_objects: false,
+    });
+    expect(bucket.reads).toEqual([
+      `list ${LABORATORY_STATUS_PREFIX} ${String(LABORATORY_LIST_MAX_OBJECTS)}`,
+      `get ${LABORATORY_STATUS_PREFIX}${STATUS_SHA256} ${String(RESEARCH_DOCUMENT_MAX_BYTES)}`,
+    ]);
+  });
+
+  it('con la misma hora de R2 decide el nombre menor, como el motor', async () => {
+    const bucket = memoryBucket();
+    const later = { ...FIXTURE.status, written_at_utc: '2026-11-24T12:30:00.000Z' };
+    const laterBytes = statusBytes(later);
+    const names = [STATUS_SHA256, sha256Hex(laterBytes)].sort();
+    bucket.put(LABORATORY_STATUS_PREFIX + STATUS_SHA256, statusBytes(FIXTURE.status), NOW);
+    bucket.put(LABORATORY_STATUS_PREFIX + sha256Hex(laterBytes), laterBytes, NOW);
+    expect((await engine(bucket)).latest?.object_sha256).toBe(names[0]);
+  });
+
+  it('si el más nuevo no vale, status es null, sin buscar otro anterior', async () => {
+    const good = statusBytes(FIXTURE.status);
+    const badStatus = { ...FIXTURE.status, disk: { used_bytes: 2, total_bytes: 1 } };
+    const notJcs = encode(JSON.stringify(FIXTURE.status, null, 1));
+    const withBom = new Uint8Array([0xef, 0xbb, 0xbf, ...good]);
+    const cases: [string, Uint8Array][] = [
+      // Su nombre no es el SHA-256 de sus bytes.
+      ['a'.repeat(64), good],
+      // Bytes que no son JSON, ni UTF-8.
+      [sha256Hex(encode('no es json')), encode('no es json')],
+      [sha256Hex(new Uint8Array([0xff])), new Uint8Array([0xff])],
+      // JSON que no es el JCS del estado, ni con un BOM delante.
+      [sha256Hex(notJcs), notJcs],
+      [sha256Hex(withBom), withBom],
+      // Un estado que no cumple su contrato, o que es otro documento.
+      [sha256Hex(statusBytes(badStatus)), statusBytes(badStatus)],
+      [REPORT_SHA256, statusBytes(FIXTURE.report)],
+    ];
+    for (const [name, bytes] of cases) {
+      const bucket = memoryBucket();
+      bucket.put(LABORATORY_STATUS_PREFIX + STATUS_SHA256, good, NOW - 3_600_000);
+      bucket.put(LABORATORY_STATUS_PREFIX + name, bytes, NOW);
+      const result = await engine(bucket);
+      expect(result.latest, name).toEqual({
+        object_sha256: name,
+        stored_at_utc: '2026-12-05T15:00:00.000Z',
+        status: null,
+      });
+      expect(bucket.reads.filter((read) => read.startsWith('get'))).toHaveLength(1);
+    }
+    // Uno de más de 1 MiB no se lee entero.
+    const bucket = memoryBucket();
+    const big = new Uint8Array(RESEARCH_DOCUMENT_MAX_BYTES + 1);
+    bucket.put(LABORATORY_STATUS_PREFIX + 'b'.repeat(64), big, NOW);
+    expect((await engine(bucket)).latest?.status).toBeNull();
+  });
+
+  it('sin estados, con demasiados objetos o para una cuenta sin la credencial, latest es null', async () => {
+    expect(await engine(memoryBucket())).toEqual({
+      read_at_utc: '2026-12-05T15:00:00.000Z',
+      latest: null,
+      too_many_objects: false,
+    });
+    const full = memoryBucket();
+    for (let index = 0; index <= LABORATORY_LIST_MAX_OBJECTS; index += 1) {
+      full.put(LABORATORY_STATUS_PREFIX + index.toString(16).padStart(64, '0'), encode('{}'), NOW);
+    }
+    expect(await engine(full)).toMatchObject({ latest: null, too_many_objects: true });
+    expect(full.reads.filter((read) => read.startsWith('get'))).toEqual([]);
+
+    const stranger = memoryBucket();
+    stranger.put(LABORATORY_STATUS_PREFIX + STATUS_SHA256, statusBytes(FIXTURE.status), NOW);
+    expect(await engine(stranger, false)).toMatchObject({ latest: null, too_many_objects: false });
+    expect(stranger.reads).toEqual([]);
+  });
+
+  it('un estado que desaparece entre el listado y la lectura cuenta como uno que no vale', async () => {
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_STATUS_PREFIX + STATUS_SHA256, statusBytes(FIXTURE.status), NOW);
+    const store: LaboratoryObjects = {
+      ...bucket.store,
+      get: (key) => Promise.reject(new ObjectReadError('not_found', key)),
+    };
+    const laboratory = createResearchLaboratory({
+      pool: fakePool({ credential: true }).pool,
+      objects: store,
+      clock: () => NOW,
+    });
+    expect((await laboratory.engine(SESSION)).latest?.status).toBeNull();
+  });
+});
+
+describe('GET /api/v1/laboratorio/informes y /informes/{id}: los informes semanales', () => {
+  it('la lista da los nombres del más nuevo al más viejo, sin leerlos, con su tope', async () => {
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_REPORT_PREFIX + 'a'.repeat(64), encode('{}'), NOW - 2 * 604_800_000);
+    bucket.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    bucket.put(`permanente/${'c'.repeat(64)}`, encode('{}'), NOW);
+    const { app } = appWith({ bucket });
+    const response = await app.inject({ method: 'GET', url: INFORMES, headers: COOKIE });
+    expect(laboratoryReportsSchema.parse(response.json())).toEqual({
+      reports: [
+        { object_sha256: REPORT_SHA256, stored_at_utc: '2026-12-05T15:00:00.000Z' },
+        { object_sha256: 'a'.repeat(64), stored_at_utc: '2026-11-21T15:00:00.000Z' },
+      ],
+      truncated: false,
+      too_many_objects: false,
+    });
+    expect(bucket.reads).toEqual([
+      `list ${LABORATORY_REPORT_PREFIX} ${String(LABORATORY_LIST_MAX_OBJECTS)}`,
+    ]);
+
+    const many = memoryBucket();
+    for (let index = 0; index <= LABORATORY_REPORTS_MAX; index += 1) {
+      many.put(
+        LABORATORY_REPORT_PREFIX + index.toString(16).padStart(64, '0'),
+        encode('{}'),
+        NOW - index * 604_800_000,
+      );
+    }
+    const cut = await appWith({ bucket: many }).app.inject({
+      method: 'GET',
+      url: INFORMES,
+      headers: COOKIE,
+    });
+    const reports = laboratoryReportsSchema.parse(cut.json());
+    expect(reports.reports).toHaveLength(LABORATORY_REPORTS_MAX);
+    expect(reports.truncated).toBe(true);
+    expect(reports.reports[0]?.object_sha256).toBe('0'.repeat(64));
+  });
+
+  it('la lista está vacía para una cuenta sin la credencial, y con too_many_objects si pasa del tope', async () => {
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    const stranger = appWith({ bucket, pool: fakePool({ credential: false }) });
+    const response = await stranger.app.inject({ method: 'GET', url: INFORMES, headers: COOKIE });
+    expect(response.json()).toEqual({ reports: [], truncated: false, too_many_objects: false });
+    expect(bucket.reads).toEqual([]);
+
+    const full = memoryBucket();
+    for (let index = 0; index <= LABORATORY_LIST_MAX_OBJECTS; index += 1) {
+      full.put(LABORATORY_REPORT_PREFIX + index.toString(16).padStart(64, '0'), encode('{}'), NOW);
+    }
+    const over = await appWith({ bucket: full }).app.inject({
+      method: 'GET',
+      url: INFORMES,
+      headers: COOKIE,
+    });
+    expect(over.json()).toEqual({ reports: [], truncated: false, too_many_objects: true });
+  });
+
+  it('un informe se lee por su nombre en permanente/informes/, validado; si no vale, report es null', async () => {
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    bucket.put(LABORATORY_REPORT_PREFIX + STATUS_SHA256, statusBytes(FIXTURE.status), NOW);
+    bucket.put(LABORATORY_REPORT_PREFIX + 'c'.repeat(64), statusBytes(FIXTURE.report), NOW);
+    const { app } = appWith({ bucket });
+    const good = await app.inject({
+      method: 'GET',
+      url: `${INFORMES}/${REPORT_SHA256}`,
+      headers: COOKIE,
+    });
+    expect(good.statusCode).toBe(200);
+    expect(laboratoryReportSchema.parse(good.json())).toEqual({
+      object_sha256: REPORT_SHA256,
+      report: FIXTURE.report,
+    });
+    expect(bucket.reads).toEqual([
+      `get ${LABORATORY_REPORT_PREFIX}${REPORT_SHA256} ${String(RESEARCH_DOCUMENT_MAX_BYTES)}`,
+    ]);
+    // Un estado no es un informe, y unos bytes con otro nombre no valen.
+    for (const name of [STATUS_SHA256, 'c'.repeat(64)]) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `${INFORMES}/${name}`,
+        headers: COOKIE,
+      });
+      expect(response.json()).toEqual({ object_sha256: name, report: null });
+    }
+  });
+
+  it('un informe que no existe, o de una cuenta sin la credencial, es not_found', async () => {
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_REPORT_PREFIX + REPORT_SHA256, statusBytes(FIXTURE.report), NOW);
+    const { app } = appWith({ bucket });
+    expectError(
+      await app.inject({ method: 'GET', url: `${INFORMES}/${'d'.repeat(64)}`, headers: COOKIE }),
+      404,
+      'not_found',
+    );
+    const stranger = appWith({ bucket, pool: fakePool({ credential: false }) });
+    expectError(
+      await stranger.app.inject({
+        method: 'GET',
+        url: `${INFORMES}/${REPORT_SHA256}`,
+        headers: COOKIE,
+      }),
+      404,
+      'not_found',
+    );
+  });
+});
+
+describe('GET /api/v1/laboratorio/busquedas y /busquedas/{id}: las búsquedas de la cuenta', () => {
+  it('la lista da el mercado, las ventanas y lo esencial del resumen de cada una, de la cuenta de la sesión', async () => {
+    const unsummarized: SearchRow = {
+      ...SEARCH,
+      search_id: `sha256:${'9'.repeat(64)}`,
+      registered_at_utc: '2026-11-22T00:00:00.000Z',
+      summary_id: null,
+      summary_jcs: null,
+      summarized_at_utc: null,
+    };
+    const pool = fakePool({ credential: true, searches: [SEARCH, unsummarized] });
+    const { app } = appWith({ pool });
+    const response = await app.inject({ method: 'GET', url: BUSQUEDAS, headers: COOKIE });
+    expect(laboratorySearchesSchema.parse(response.json())).toEqual({
+      searches: [
+        {
+          search_id: FIXTURE.search_id,
+          registered_at_utc: '2026-11-23T00:00:00.000Z',
+          market: FIXTURE.spec.market,
+          windows: FIXTURE.spec.windows,
+          summary: {
+            summary_id: SUMMARY_ID,
+            summarized_at_utc: '2026-11-25T00:00:00.000Z',
+            outcome: FIXTURE.summary.outcome,
+            finalists: FIXTURE.summary.finalists.length,
+          },
+        },
+        {
+          search_id: unsummarized.search_id,
+          registered_at_utc: '2026-11-22T00:00:00.000Z',
+          market: FIXTURE.spec.market,
+          windows: FIXTURE.spec.windows,
+          summary: null,
+        },
+      ],
+      truncated: false,
+    });
+    expect(pool.queries).toEqual([`list ${ACCOUNT} ${String(LABORATORY_SEARCHES_MAX + 1)}`]);
+  });
+
+  it('con más de su tope, la lista se corta y lo dice; sin búsquedas, está vacía', async () => {
+    const rows = Array.from({ length: LABORATORY_SEARCHES_MAX + 1 }, (_, index) => ({
+      ...SEARCH,
+      search_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+    }));
+    const { app } = appWith({ pool: fakePool({ credential: true, searches: rows }) });
+    const cut = laboratorySearchesSchema.parse(
+      (await app.inject({ method: 'GET', url: BUSQUEDAS, headers: COOKIE })).json(),
+    );
+    expect(cut.searches).toHaveLength(LABORATORY_SEARCHES_MAX);
+    expect(cut.truncated).toBe(true);
+    const empty = appWith({ pool: fakePool({ credential: false }) });
+    expect(
+      (await empty.app.inject({ method: 'GET', url: BUSQUEDAS, headers: COOKIE })).json(),
+    ).toEqual({
+      searches: [],
+      truncated: false,
+    });
+  });
+
+  it('una búsqueda da su especificación y su resumen; sin resumen, null; de otra cuenta, not_found', async () => {
+    const pool = fakePool({
+      credential: true,
+      searches: [SEARCH, { ...SEARCH, search_id: `sha256:${'9'.repeat(64)}`, summary_jcs: null }],
+    });
+    const { app } = appWith({ pool });
+    const response = await app.inject({
+      method: 'GET',
+      url: `${BUSQUEDAS}/${FIXTURE.search_id}`,
+      headers: COOKIE,
+    });
+    expect(laboratorySearchSchema.parse(response.json())).toEqual({
+      search_id: FIXTURE.search_id,
+      registered_at_utc: '2026-11-23T00:00:00.000Z',
+      spec: FIXTURE.spec,
+      summary: {
+        summary_id: SUMMARY_ID,
+        summarized_at_utc: '2026-11-25T00:00:00.000Z',
+        summary: FIXTURE.summary,
+      },
+    });
+    expect(pool.queries).toEqual([
+      `search ${ACCOUNT} ${FIXTURE.search_id}`,
+      `summary ${ACCOUNT} ${FIXTURE.search_id}`,
+    ]);
+    const unsummarized = appWith({
+      pool: fakePool({ credential: true, searches: [{ ...SEARCH, summary_jcs: null }] }),
+    });
+    const bare = await unsummarized.app.inject({
+      method: 'GET',
+      url: `${BUSQUEDAS}/${FIXTURE.search_id}`,
+      headers: COOKIE,
+    });
+    expect(laboratorySearchSchema.parse(bare.json()).summary).toBeNull();
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `${BUSQUEDAS}/sha256:${'8'.repeat(64)}`,
+        headers: COOKIE,
+      }),
+      404,
+      'not_found',
+    );
+  });
+
+  it('una fila guardada que no cumple su contrato es internal', async () => {
+    const broken = appWith({
+      pool: fakePool({
+        credential: true,
+        searches: [{ ...SEARCH, summary_id: `sha256:${'0'.repeat(64)}` }],
+      }),
+    });
+    expectError(
+      await broken.app.inject({
+        method: 'GET',
+        url: `${BUSQUEDAS}/${FIXTURE.search_id}`,
+        headers: COOKIE,
+      }),
+      500,
+      'internal',
+    );
+  });
+});

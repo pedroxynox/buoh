@@ -296,7 +296,7 @@ class Harness:
         )
 
     def statuses(self) -> list[dict[str, Any]]:
-        return self.bucket.documents("estado/", "research-engine-status")
+        return self.bucket.documents("estado/estados/", "research-engine-status")
 
 
 def _verified(refs: tuple[DatasetRef, ...]) -> Any:
@@ -492,10 +492,10 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
     summary = harness.api.summaries[search_id]
     monday = rp.week_start(NOW) + rp.WEEK_MS
     engine.tick(monday - 1)
-    assert harness.bucket.documents("permanente/", "research-weekly-report") == []
+    assert harness.bucket.documents("permanente/informes/", "research-weekly-report") == []
     # Dos semanas después: los informes de las dos, el segundo sin búsquedas.
     engine.tick(monday + rp.WEEK_MS + 5)
-    first, second = harness.bucket.documents("permanente/", "research-weekly-report")
+    first, second = harness.bucket.documents("permanente/informes/", "research-weekly-report")
     for report in (first, second):
         assert rp.report_rule_errors(report) == []
     assert first["week"] == {"from_utc": ds.iso(monday - rp.WEEK_MS), "to_utc": ds.iso(monday)}
@@ -525,7 +525,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
     assert engine.journal.reported_until_ms == monday + rp.WEEK_MS
     # No los vuelve a escribir.
     engine.tick(monday + rp.WEEK_MS + 10)
-    assert len(harness.bucket.documents("permanente/", "research-weekly-report")) == 2
+    assert len(harness.bucket.documents("permanente/informes/", "research-weekly-report")) == 2
 
 
 def test_un_fallo_del_motor_deja_el_estado_escrito_y_sale(harness: Harness) -> None:
@@ -582,7 +582,7 @@ def test_un_informe_que_no_cumple_su_contrato_no_se_escribe(
     week = engine.journal.reported_until_ms
     harness.clock.now = week + rp.WEEK_MS + HOUR
     engine.tick(harness.clock.now_ms())
-    assert harness.bucket.documents("permanente/", "research-weekly-report") == []
+    assert harness.bucket.documents("permanente/informes/", "research-weekly-report") == []
     assert engine.journal.reported_until_ms == week
     assert [item["code"] for item in harness.statuses()[-1]["errors"]] == ["internal"]
 
@@ -924,7 +924,7 @@ def test_el_informe_escrito_mientras_repite_cuenta_la_busqueda_terminada_con_su_
     assert entry.finished_ms is not None and entry.finished_ms < monday
     assert not entry.replaying and entry.finalists > 0
     assert len(harness.api.backtests) == 6 * entry.finalists
-    (report,) = harness.bucket.documents("permanente/", "research-weekly-report")
+    (report,) = harness.bucket.documents("permanente/informes/", "research-weekly-report")
     assert report["week"]["from_utc"] == ds.iso(monday - rp.WEEK_MS)
     (search,) = report["searches"]
     assert search["status"] == "completed" and search["finalists"] == entry.finalists

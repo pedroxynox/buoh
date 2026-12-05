@@ -14,7 +14,12 @@ import {
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   researchDatasetSetSchema,
+  researchDocumentSha256,
+  researchEngineStatusSchema,
   researchSearchSpecSchema,
+  researchSearchSpecStructuralSchema,
+  researchSearchSummarySchema,
+  researchWeeklyReportSchema,
 } from './research.js';
 import {
   conditionKeySchema,
@@ -1488,6 +1493,231 @@ export const strategyVersionSchema = z
 /** Los parámetros de ruta de `GET /api/v1/estrategias/{id}`: la identidad de la versión. */
 export const strategyVersionParamsSchema = z.strictObject({ id: strategyVersionIdSchema });
 
+// --- F2.6b: el Laboratorio del motor (ADR-0023 §10; PR 6a de su §14) ---
+
+/** El tope de búsquedas de `GET /api/v1/laboratorio/busquedas`. */
+export const LABORATORY_SEARCHES_MAX = 100;
+/** El tope de informes de `GET /api/v1/laboratorio/informes`: dos años de semanas. */
+export const LABORATORY_REPORTS_MAX = 104;
+
+/** Si `object_sha256` es la identidad del documento: el SHA-256 de su JCS, su nombre en el bucket. */
+function checkObjectName(
+  document: Parameters<typeof researchDocumentSha256>[0] | null,
+  objectSha256: string,
+  path: readonly (number | string)[],
+  context: z.core.$RefinementCtx,
+): void {
+  if (document !== null && researchDocumentSha256(document) !== objectSha256) {
+    context.addIssue({
+      code: 'custom',
+      message: 'object_sha256 es el SHA-256 del JCS del documento.',
+      path: [...path, 'object_sha256'],
+    });
+  }
+}
+
+/** Las reglas entre campos corren solo sin otros errores: sin la forma, el JCS puede lanzar. */
+const LABORATORY_RULES = { when: (payload: z.core.ParsePayload) => payload.issues.length === 0 };
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/motor` (ADR-0023 §10; PR 6a de su §14): el último estado
+ * del motor en `estado/estados/` de `buoh-investigacion`, por la hora en que lo guardó R2, con su
+ * nombre, esa hora y el estado (`ResearchEngineStatus`), o `null` en `status` si ese objeto no es el
+ * JCS de un estado válido con ese nombre. `latest` es `null` sin ningún estado guardado, que vencen
+ * a los 8 días, o si la cuenta de la sesión nunca tuvo la credencial del motor; también, con
+ * `too_many_objects`, si el prefijo tiene más objetos que su tope. `read_at_utc` es la hora de la
+ * lectura, para que la web diga desde cuándo no hay noticias.
+ */
+export const laboratoryEngineSchema = z
+  .strictObject({
+    read_at_utc: utcTimestampMsSchema,
+    latest: z
+      .strictObject({
+        object_sha256: sha256HexSchema,
+        stored_at_utc: utcTimestampMsSchema,
+        status: researchEngineStatusSchema.nullable(),
+      })
+      .nullable(),
+    too_many_objects: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    if (value.too_many_objects && value.latest !== null) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Con too_many_objects no hay último estado.',
+        path: ['latest'],
+      });
+    }
+    if (value.latest !== null) {
+      checkObjectName(value.latest.status, value.latest.object_sha256, ['latest'], context);
+    }
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratoryEngine', title: 'LaboratoryEngine' });
+
+/** Una búsqueda de la lista: su mercado, sus ventanas y lo esencial de su resumen, si lo tiene. */
+const laboratorySearchEntrySchema = z.strictObject({
+  search_id: researchIdSchema,
+  registered_at_utc: utcTimestampMsSchema,
+  market: researchSearchSpecStructuralSchema.shape.market,
+  windows: researchSearchSpecStructuralSchema.shape.windows,
+  summary: z
+    .strictObject({
+      summary_id: researchIdSchema,
+      summarized_at_utc: utcTimestampMsSchema,
+      outcome: z.enum(['completed', 'interrupted']),
+      finalists: nonNegativeIntegerSchema,
+    })
+    .nullable(),
+});
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas`: las búsquedas que registró la credencial del
+ * motor de la cuenta de la sesión, de la más nueva a la más vieja por su hora de registro, con su
+ * mercado, sus ventanas y, si lo tienen, lo esencial de su resumen, y `truncated` si quedaron fuera
+ * otras más viejas.
+ */
+export const laboratorySearchesSchema = z
+  .strictObject({
+    searches: z.array(laboratorySearchEntrySchema).max(LABORATORY_SEARCHES_MAX),
+    truncated: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    if (new Set(value.searches.map((item) => item.search_id)).size !== value.searches.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Cada búsqueda sale una vez.',
+        path: ['searches'],
+      });
+    }
+    for (let index = 1; index < value.searches.length; index += 1) {
+      const newer = value.searches[index - 1];
+      const older = value.searches[index];
+      if (
+        newer !== undefined &&
+        older !== undefined &&
+        newer.registered_at_utc < older.registered_at_utc
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Las búsquedas van de la más nueva a la más vieja.',
+          path: ['searches', index],
+        });
+      }
+    }
+  })
+  .meta({ id: 'LaboratorySearches', title: 'LaboratorySearches' });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}`: una búsqueda de la cuenta de la sesión,
+ * con su especificación registrada y, si lo tiene, su resumen, con su identidad y su hora.
+ */
+export const laboratorySearchSchema = z
+  .strictObject({
+    search_id: researchIdSchema,
+    registered_at_utc: utcTimestampMsSchema,
+    spec: researchSearchSpecSchema,
+    summary: z
+      .strictObject({
+        summary_id: researchIdSchema,
+        summarized_at_utc: utcTimestampMsSchema,
+        summary: researchSearchSummarySchema,
+      })
+      .nullable(),
+  })
+  .superRefine((value, context) => {
+    if (deriveResearchSearchId(value.spec) !== value.search_id) {
+      context.addIssue({
+        code: 'custom',
+        message: 'search_id es la identidad de la especificación.',
+        path: ['search_id'],
+      });
+    }
+    if (value.summary !== null) {
+      if (value.summary.summary.search_id !== value.search_id) {
+        context.addIssue({
+          code: 'custom',
+          message: 'El resumen es el de la búsqueda.',
+          path: ['summary', 'summary', 'search_id'],
+        });
+      }
+      if (`sha256:${researchDocumentSha256(value.summary.summary)}` !== value.summary.summary_id) {
+        context.addIssue({
+          code: 'custom',
+          message: 'summary_id es la identidad del resumen.',
+          path: ['summary', 'summary_id'],
+        });
+      }
+    }
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratorySearch', title: 'LaboratorySearch' });
+
+/** Los parámetros de ruta de `GET /api/v1/laboratorio/busquedas/{id}`: la identidad de la búsqueda. */
+export const laboratorySearchParamsSchema = z.strictObject({ id: researchIdSchema });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/informes`: los informes semanales en
+ * `permanente/informes/` de `buoh-investigacion`, por su nombre y la hora en que los guardó R2, del
+ * más nuevo al más viejo, sin leerlos, y `truncated` si quedaron fuera otros más viejos. Vacía si la
+ * cuenta de la sesión nunca tuvo la credencial del motor, o, con `too_many_objects`, si el prefijo
+ * tiene más objetos que su tope.
+ */
+export const laboratoryReportsSchema = z
+  .strictObject({
+    reports: z
+      .array(
+        z.strictObject({ object_sha256: sha256HexSchema, stored_at_utc: utcTimestampMsSchema }),
+      )
+      .max(LABORATORY_REPORTS_MAX),
+    truncated: z.boolean(),
+    too_many_objects: z.boolean(),
+  })
+  .superRefine((value, context) => {
+    if (value.too_many_objects && (value.reports.length > 0 || value.truncated)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Con too_many_objects no hay informes.',
+        path: ['reports'],
+      });
+    }
+    if (new Set(value.reports.map((item) => item.object_sha256)).size !== value.reports.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Cada informe sale una vez.',
+        path: ['reports'],
+      });
+    }
+    for (let index = 1; index < value.reports.length; index += 1) {
+      const newer = value.reports[index - 1];
+      const older = value.reports[index];
+      if (newer !== undefined && older !== undefined && newer.stored_at_utc < older.stored_at_utc) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Los informes van del más nuevo al más viejo.',
+          path: ['reports', index],
+        });
+      }
+    }
+  })
+  .meta({ id: 'LaboratoryReports', title: 'LaboratoryReports' });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/informes/{id}`: un informe semanal por su nombre, con el
+ * informe (`ResearchWeeklyReport`), o `null` en `report` si el objeto no es el JCS de un informe
+ * válido con ese nombre.
+ */
+export const laboratoryReportSchema = z
+  .strictObject({
+    object_sha256: sha256HexSchema,
+    report: researchWeeklyReportSchema.nullable(),
+  })
+  .superRefine((value, context) => {
+    checkObjectName(value.report, value.object_sha256, [], context);
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratoryReport', title: 'LaboratoryReport' });
+
+/** Los parámetros de ruta de `GET /api/v1/laboratorio/informes/{id}`: el nombre del informe. */
+export const laboratoryReportParamsSchema = z.strictObject({ id: sha256HexSchema });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -1537,3 +1767,11 @@ export type StrategyVersions = z.infer<typeof strategyVersionsSchema>;
 export type StrategyVersionEntry = StrategyVersions['versions'][number];
 export type StrategyVersion = z.infer<typeof strategyVersionSchema>;
 export type StrategyVersionParams = z.infer<typeof strategyVersionParamsSchema>;
+export type LaboratoryEngine = z.infer<typeof laboratoryEngineSchema>;
+export type LaboratorySearches = z.infer<typeof laboratorySearchesSchema>;
+export type LaboratorySearchEntry = LaboratorySearches['searches'][number];
+export type LaboratorySearch = z.infer<typeof laboratorySearchSchema>;
+export type LaboratorySearchParams = z.infer<typeof laboratorySearchParamsSchema>;
+export type LaboratoryReports = z.infer<typeof laboratoryReportsSchema>;
+export type LaboratoryReport = z.infer<typeof laboratoryReportSchema>;
+export type LaboratoryReportParams = z.infer<typeof laboratoryReportParamsSchema>;
