@@ -4,6 +4,7 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import {
+  binaryBytesText,
   bytesText,
   ENGINE_ERROR_NAMES,
   ENGINE_STALE_MS,
@@ -60,6 +61,13 @@ function StatusDetail({
           {`Escribe uno cada hora, y el último tiene más de ${String(ENGINE_STALE_MS / 3_600_000)} horas. Puede estar parado o sin acceso al almacenamiento: pide al VPS un diagnóstico (runbook del motor, «El diagnóstico»).`}
         </Callout>
       )}
+      {status.last_update?.result === 'rejected' ? (
+        <Callout tone="naranja" icon="alertTriangle" title="El motor no se actualiza solo">
+          El actualizador rechazó un commit: el motor sigue con su versión y no vuelve a
+          actualizarse solo hasta que el propietario lo destrabe con el script del VPS (ADR-0023
+          §9).
+        </Callout>
+      ) : null}
       <DataMeta
         items={[
           ['Estado escrito', formatUtc(status.written_at_utc)],
@@ -90,7 +98,7 @@ function StatusDetail({
           ],
           [
             'Memoria',
-            `${bytesText(status.memory.anon_bytes)} de un tope de ${bytesText(status.memory.max_bytes)}`,
+            `${binaryBytesText(status.memory.anon_bytes)} de un tope de ${binaryBytesText(status.memory.max_bytes)}`,
           ],
         ]}
       />
@@ -184,8 +192,10 @@ export function MotorView({ state }: { readonly state: EngineState }) {
         </Callout>
       ) : state.data.latest === null ? (
         <p className="b-secondary">
-          Todavía no hay ningún estado del motor: escribe uno cada hora desde que corre, y cada uno
-          vence a los 8 días. Vuelve a abrir la página más tarde.
+          No hay ningún estado del motor: escribe uno cada hora desde que corre, y cada uno vence a
+          los 8 días. Si acaba de empezar, vuelve a abrir la página más tarde; si ya corría, puede
+          llevar más de 8 días parado: pide al VPS un diagnóstico (runbook del motor, «El
+          diagnóstico»).
         </p>
       ) : (
         <LatestDetail latest={state.data.latest} readAtUtc={state.data.read_at_utc} />

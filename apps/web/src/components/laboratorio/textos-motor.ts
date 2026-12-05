@@ -50,9 +50,15 @@ export function intervalText(interval: { readonly from_utc: string; readonly to_
   return `del ${formatUtc(interval.from_utc)} al ${formatUtc(interval.to_utc)}`;
 }
 
-/** Bytes en GB o MB decimales, con un decimal y coma. */
+/** Bytes en GB o MB decimales, con un decimal y coma: el disco, como lo da el VPS. */
 export function bytesText(bytes: number): string {
   const [value, unit] = bytes >= 1e9 ? [bytes / 1e9, 'GB'] : [bytes / 1e6, 'MB'];
+  return `${value.toFixed(1).replace('.', ',')} ${unit}`;
+}
+
+/** Bytes en GiB o MiB, con un decimal y coma: la memoria, como su tope (ADR-0023 §11). */
+export function binaryBytesText(bytes: number): string {
+  const [value, unit] = bytes >= 2 ** 30 ? [bytes / 2 ** 30, 'GiB'] : [bytes / 2 ** 20, 'MiB'];
   return `${value.toFixed(1).replace('.', ',')} ${unit}`;
 }
 
@@ -127,10 +133,14 @@ export const FILTER_NAMES: Readonly<Record<SummarySeries['filters'][number]['fil
   subwindows: 'Subventanas',
 };
 
-/** En un control, aprobar alguna candidata sobre datos sin patrón es la mala noticia. */
+/**
+ * En un control, aprobar alguna candidata sobre datos sin patrón es una mala señal, pero uno solo no
+ * basta: por azar pasa alrededor de un 5 % de las veces, y los controles fallan cuando 4 o más de los
+ * últimos 20 de la versión aprueban alguna (ADR-0025 §4, «Controles negativos»).
+ */
 export const CONTROL_RESULT_NAMES: Readonly<Record<NonNullable<SummarySeries['control']>, string>> =
   {
-    approved: 'Aprobó alguna: el control falla',
+    approved: 'Aprobó alguna sobre datos sin patrón',
     not_approved: 'No aprobó ninguna',
     not_computed: 'Sin calcular',
   };
@@ -205,7 +215,7 @@ function indicatorRangeText(item: Grammar['indicators'][number]): string {
     item.n === null
       ? ''
       : item.n.min === item.n.max
-        ? ` de ${String(item.n.min)} periodos`
+        ? ` de ${String(item.n.min)} ${item.n.min === 1 ? 'periodo' : 'periodos'}`
         : ` ${rangeText(item.n, String)} periodos`;
   const k = item.k === null ? '' : ` y ${spanishList(item.k.map(decimalText))} desviaciones`;
   return `${name}${n}${k}`;

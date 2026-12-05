@@ -236,6 +236,8 @@ function SummaryDetail({
         Una finalista no es una estrategia aprobada ni una promesa: buoh la vuelve a evaluar con su
         propio evaluador, y solo con la prueba fuera de muestra y el informe de la evaluación (F2.8)
         puede proponerse para shadow. Los filtros cuentan las finalistas medidas que pasó cada uno.
+        En un control, aprobar alguna es una mala señal, y los controles fallan cuando 4 o más de
+        los últimos 20 de la versión aprueban alguna.
       </p>
     </div>
   );
@@ -278,8 +280,8 @@ function SearchDetail({
       <h3>Resumen</h3>
       {search.summary === null ? (
         <p className="b-secondary">
-          Todavía no tiene resumen: el motor lo registra al terminar la búsqueda, como mucho 48
-          horas después de empezarla.
+          Todavía no tiene resumen: el motor lo registra al terminar la búsqueda, que dura como
+          mucho 48 horas. Si ya pasaron, mira el estado del motor.
         </p>
       ) : (
         <SummaryDetail

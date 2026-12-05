@@ -54,6 +54,7 @@ import {
   readLaboratorySearches,
 } from '../src/components/laboratorio/respuesta-motor';
 import {
+  binaryBytesText,
   bytesText,
   engineIsFresh,
   percentText,
@@ -524,6 +525,8 @@ describe('el motor en palabras', () => {
   it('bytes, porcentajes y la especificación del ejemplo, sin interpretarla', () => {
     expect(bytesText(4_111_945_728)).toBe('4,1 GB');
     expect(bytesText(94_883_840)).toBe('94,9 MB');
+    expect(binaryBytesText(6_442_450_944)).toBe('6,0 GiB');
+    expect(binaryBytesText(94_883_840)).toBe('90,5 MiB');
     expect(percentText('0.123456')).toBe('12,3456 %');
     expect(percentText('0.500000')).toBe('50 %');
     expect(percentText('1.000000')).toBe('100 %');
@@ -563,6 +566,8 @@ describe('el motor en palabras', () => {
     single.grammar.signal_expiry_ms = { min: 5000, max: 5000 };
     const singleRows = Object.fromEntries(specRows(single));
     expect(singleRows.Indicadores).toBe('media simple de 20 periodos');
+    single.grammar.indicators = [{ indicator: 'return', n: { min: 1, max: 1 }, k: null }];
+    expect(Object.fromEntries(specRows(single)).Indicadores).toBe('retorno de 1 periodo');
     expect(singleRows.Señales).toMatch(/^vencen 5 s después;/u);
   });
 });
@@ -589,7 +594,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
         kind: 'ready',
         data: { read_at_utc: READ_AT, latest: null, too_many_objects: false },
       }),
-    ).toContain('Todavía no hay ningún estado del motor');
+    ).toContain('si ya corría, puede llevar más de 8 días parado');
     expect(
       renderEngine({
         kind: 'ready',
@@ -615,13 +620,32 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('41000 candidatas evaluadas');
     expect(html).toContain('52000');
     expect(html).toContain('21,0 GB usados de 75,0 GB');
-    expect(html).toContain('3,2 GB de un tope de 6,4 GB');
+    expect(html).toContain('3,0 GiB de un tope de 6,0 GiB');
+    expect(html).not.toContain('El motor no se actualiza solo');
     expect(html).toContain('Sin cambios, 24 nov 2026, 11:45:00 UTC');
     expect(html).toContain('La API no respondió');
     expect(html).toContain('api_unavailable');
     expect(html).toContain('el hash del manifiesto no coincide');
     expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; la página no se actualiza sola.');
     expect(html).not.toMatch(NO_CONTROLS);
+  });
+
+  it('un commit rechazado por el actualizador se avisa: el motor ya no se actualiza solo', () => {
+    const html = renderEngine({
+      kind: 'ready',
+      data: edit(ENGINE, (copy) => {
+        ((copy.latest as Json).status as Json).last_update = {
+          checked_at_utc: '2026-11-24T11:45:00.000Z',
+          commit: null,
+          result: 'rejected',
+          code: 'not_merged_by_owner',
+        };
+      }) as LaboratoryEngine,
+    });
+    expect(html).toContain('El motor no se actualiza solo');
+    expect(html).toContain(
+      'Rechazó un commit: el commit no lo fusionó el propietario (not_merged_by_owner), 24 nov 2026, 11:45:00 UTC',
+    );
   });
 
   it('el motor sin noticias: dice desde cuándo', () => {
@@ -737,6 +761,8 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('−0,000120');
     expect(html).toContain('no son evidencia ni una señal');
     expect(html).not.toContain('Los controles fallan');
+    expect(html).toContain('fallan con 4 o más de 20');
+    expect(html).toContain('Lo que encuentre ahí no se congela');
     expect(html).not.toMatch(NO_CONTROLS);
     const failing = renderReport({
       kind: 'ready',
@@ -746,6 +772,31 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       readAtUtc: READ_AT,
     });
     expect(failing).toContain('Los controles fallan');
+    expect(failing).toContain('4 o más de sus últimos 20 controles');
+    // Un control que aprueba alguna es una mala señal, no un control que falla (ADR-0025 §4).
+    const approved = renderReport({
+      kind: 'ready',
+      data: edit(REPORT, (copy) => {
+        (((copy.report as Json).searches as Json[])[0]?.controls as Json[])[0] = {
+          role: 'shuffled',
+          result: 'approved',
+        };
+      }) as LaboratoryReport,
+      readAtUtc: READ_AT,
+    });
+    expect(approved).toContain('Control: serie barajada: Aprobó alguna sobre datos sin patrón');
+    expect(approved).not.toContain('Los controles fallan');
+    const quiet = renderReport({
+      kind: 'ready',
+      data: edit(REPORT, (copy) => {
+        const report = copy.report as Json;
+        report.searches = [];
+        report.not_found = [];
+      }) as LaboratoryReport,
+      readAtUtc: READ_AT,
+    });
+    expect(quiet).toContain('Ninguna: el motor no corrió ninguna búsqueda esa semana.');
+    expect(quiet).toContain('Nada que contar: no hubo búsquedas.');
     const invalid = renderReport({
       kind: 'ready',
       data: { object_sha256: REPORT_SHA256, report: null },

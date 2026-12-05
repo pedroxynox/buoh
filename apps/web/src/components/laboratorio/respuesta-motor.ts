@@ -12,10 +12,11 @@
  * detalle sea el pedido y que el resumen sea de su búsqueda.
  *
  * No comprueba los SHA-256 de los JCS (el nombre de cada objeto, la identidad de la búsqueda y la del
- * resumen), que en el navegador solo se pueden calcular de forma asíncrona, ni las reglas entre los
- * campos de esos cuatro documentos, como el orden de sus listas o que el disco usado no pase del
- * total: la API valida cada respuesta con el esquema de su ruta, que las comprueba todas, y da
- * `internal` o `null` en lo que no las cumple. Lo que no pasa es una respuesta inesperada, nunca un
+ * resumen), que en el navegador solo se pueden calcular de forma asíncrona, ni las reglas que esos
+ * cuatro documentos comprueban aparte de su forma: las que relacionan campos, como el orden de sus
+ * listas o que el disco usado no pase del total, y unos topes, como la semilla de 64 bits, la caída
+ * máxima del 50 % o el stop loss menor que la apuesta. La API valida cada respuesta con el esquema
+ * de su ruta, que las comprueba todas, y da `internal` o `null` en lo que no las cumple. Lo que no pasa es una respuesta inesperada, nunca un
  * estado o un informe inventado. `test/laboratorio-motor.test.tsx` la contrasta con los esquemas.
  */
 import type {
