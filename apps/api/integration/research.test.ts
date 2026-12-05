@@ -236,8 +236,8 @@ const nextSegment = new Map<string, number>();
 
 /**
  * Un dataset publicado en `buoh_datasets` con sus filas, como `datasets:publish`, y verificado en los
- * dos modos salvo con `verified: false`. El núcleo solo lleva los instantes que lee la API: la base
- * comprueba que `dataset_id` es su SHA-256.
+ * dos modos salvo con `verified: false` o con `modes`. El núcleo solo lleva los instantes que lee la
+ * API: la base comprueba que `dataset_id` es su SHA-256.
  */
 async function publish(
   sequence: string,
@@ -255,6 +255,8 @@ async function publish(
      * `buoh-operaciones` vuelve a verificar con un código nuevo (precisión del PR #170 de ADR-0020 §8).
      */
     readonly earlier?: 'failed' | 'incomplete' | 'passed';
+    /** Los modos con alguna verificación, si no son los dos: sin ninguna, todavía sin verificar. */
+    readonly modes?: readonly ('verify-only' | 'recompute')[];
     readonly environment?: string;
   } = {},
 ): Promise<string> {
@@ -319,7 +321,7 @@ async function publish(
       ],
     );
   };
-  for (const mode of ['verify-only', 'recompute']) {
+  for (const mode of input.modes ?? ['verify-only', 'recompute']) {
     const passed =
       mode === 'recompute' ? (input.recompute ?? input.verified ?? true) : (input.verified ?? true);
     if (input.earlier !== undefined) {
@@ -416,6 +418,24 @@ beforeAll(async () => {
   ids['Q2'] = await publish('lotes_cotizaciones', 1, { published: '2026-01-10T00:30:00.000Z' });
   ids['S1'] = await publish('lotes_horarios', 1, { earlier: 'incomplete' });
   ids['S2'] = await publish('lotes_horarios', 1, { published: '2026-01-10T00:00:00.000Z' });
+  // Sin ninguna verificación, como los de la historia que esperan la suya, o con un solo modo: cada
+  // uno corta el tramo, y el log siguiente, desde su segmento 0, empieza otro.
+  for (const [log, modes] of [
+    [1, []],
+    [2, ['verify-only']],
+    [3, ['recompute']],
+    [4, undefined],
+  ] as const) {
+    await publish('lotes_historia_velas', log, {
+      candles: [`2026-01-0${String(log)}T00:00:00.000Z`, `2026-01-0${String(log)}T11:59:00.000Z`],
+    });
+    if (modes !== undefined) {
+      await publish('lotes_historia_velas', log, {
+        candles: [`2026-01-0${String(log)}T12:00:00.000Z`, `2026-01-0${String(log)}T23:59:00.000Z`],
+        modes,
+      });
+    }
+  }
   // Un día de velas de 1 minuto: su instante es el fin de cada vela.
   await publish('lotes_velas', 1, {
     candles: ['2026-01-05T00:00:00.000Z', '2026-01-05T23:59:00.000Z'],
@@ -557,9 +577,22 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       ['lotes_cotizaciones', 'records', 1],
       ['lotes_historia_frxxauusd', 'ticks', 1],
       ['lotes_historia_r_100', 'ticks', 1],
+      ['lotes_historia_velas', 'candles', 4],
       ['lotes_horarios', 'records', 1],
       ['lotes_velas', 'candles', 1],
     ]);
+    // Un dataset sin ninguna verificación, o con un solo modo, también corta el tramo.
+    expect(
+      datasets.sequences.find((item) => item.sequence === 'lotes_historia_velas')?.intervals,
+    ).toEqual(
+      [1, 2, 3, 4].map((log) => ({
+        first_log: log,
+        last_log: log,
+        dataset_count: 1,
+        from_utc: `2026-01-0${String(log)}T00:01:00.000Z`,
+        to_utc: `2026-01-0${String(log)}T12:00:00.000Z`,
+      })),
+    );
     expect(datasets.sequences.at(-1)?.intervals).toEqual([
       {
         first_log: 1,
