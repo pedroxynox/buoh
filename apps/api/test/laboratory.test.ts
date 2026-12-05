@@ -420,6 +420,17 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
         expectError(response, 503, 'not_ready');
       }
     }
+    // Sin el token, una repetición responde not_ready antes de leer PostgreSQL, también una que
+    // la cuenta no tiene.
+    for (const url of [BACKTEST_URL, `${BACKTESTS}/sha256:${'8'.repeat(64)}`]) {
+      const noToken = appWith({ bucket: null });
+      expectError(
+        await noToken.app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'not_ready',
+      );
+      expect(noToken.pool.queries, url).toEqual([]);
+    }
   });
 
   it('no admiten parámetros de consulta, y un identificador mal formado es invalid_request sin leer nada', async () => {
