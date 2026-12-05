@@ -286,6 +286,10 @@ def test_una_busqueda_que_repite_sus_finalistas_retiene_su_version(layout: Layou
     )
     assert st.choose_version(C1, (C0, C1), journal, NOW) == C0
     assert st.in_use(C1, journal) == [C0, C1]
+    # Pasado su tope ya no retiene su versión, que sigue en uso hasta que termine o se abandone.
+    after = NOW - 1000 + 48 * 3_600_000 + 1
+    assert st.choose_version(C1, (C0, C1), journal, after) == C1
+    assert st.in_use(C1, journal) == [C0, C1]
     # Al terminar la repetición, ya no la retiene.
     done = jn.Journal(journal.first_week_ms, journal.reported_until_ms)
     done.searches[search] = dataclasses.replace(journal.searches[search], replaying=False)
