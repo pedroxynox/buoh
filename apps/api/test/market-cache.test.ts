@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHART_CACHE_ITEMS,
   CHART_SEQUENCES,
+  createChartSegmentsCache,
   createMarketDataReader,
   LruCache,
   ObjectBytesCache,
@@ -64,6 +65,29 @@ describe('LruCache', () => {
 
   it('el tope del gráfico son los ticks de los 312 segmentos de 5 minutos de R_100, uno cada 2 s', () => {
     expect(CHART_CACHE_ITEMS).toBe(312 * 150);
+  });
+
+  it('la caché del gráfico pesa cada segmento por sus elementos: un segmento del oro pesa el doble', () => {
+    const tick = { kind: 'stop' } as const;
+    const r100 = new Array<typeof tick>(150).fill(tick);
+    const gold = new Array<typeof tick>(300).fill(tick);
+    const cache = createChartSegmentsCache();
+    for (let index = 0; index < 312; index += 1) {
+      cache.set(`r100:${String(index)}`, r100);
+    }
+    expect(cache.weight).toBe(CHART_CACHE_ITEMS);
+    expect(cache.size).toBe(312);
+    // Los 144 segmentos de 12 horas del oro sacan los de R_100 que hace más que no se usan.
+    for (let index = 0; index < 144; index += 1) {
+      cache.set(`oro:${String(index)}`, gold);
+    }
+    expect(cache.weight).toBeLessThanOrEqual(CHART_CACHE_ITEMS);
+    expect(cache.size).toBe(144 + 24);
+    expect(cache.get('r100:0')).toBeUndefined();
+    expect(cache.get('r100:311')).toHaveLength(150);
+    // Un segmento sin elementos pesa 1.
+    cache.set('vacio', []);
+    expect(cache.get('vacio')).toEqual([]);
   });
 });
 

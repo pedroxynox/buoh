@@ -1,5 +1,5 @@
 /**
- * El gráfico de R_100 con datos reales (concepto de interfaz §9 y §11; ADR-0019 §8), sin React ni
+ * El gráfico de R_100 o del oro con datos reales (concepto de interfaz §9 y §11; ADR-0019 §8), sin React ni
  * navegador. De la respuesta `DataChart` salen los ticks en su hora de fuente, la línea cortada en
  * los huecos, la banda de cada hueco, las velas y las alternativas en texto y en tabla. El eje
  * horizontal es el tiempo UTC, así que un hueco ocupa lo que duró. Un hueco es siempre uno que marca

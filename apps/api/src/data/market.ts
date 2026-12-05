@@ -249,6 +249,16 @@ export class ObjectBytesCache {
   }
 }
 
+/**
+ * La caché de los segmentos cerrados del gráfico, entre los dos símbolos: cada segmento pesa sus
+ * elementos, y uno sin ninguno, 1, con `CHART_CACHE_ITEMS` de tope.
+ */
+export function createChartSegmentsCache(): LruCache<readonly ChartItem[]> {
+  return new LruCache<readonly ChartItem[]>(CHART_CACHE_ITEMS, (items) =>
+    Math.max(1, items.length),
+  );
+}
+
 /** Una escritura que estas lecturas nunca hacen: si un error de programación la pidiera, falla. */
 function refuseWrite(): Promise<never> {
   return Promise.reject(new TypeError('Las lecturas de la API no escriben en ningún almacén.'));
@@ -334,9 +344,7 @@ type LogProfile = ReturnType<typeof createDerivLogProfile>;
 export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataReader {
   const release = deps.schemaRelease ?? DERIV_SCHEMA_RELEASE;
   const objectsCache = new ObjectBytesCache(OBJECT_CACHE_BYTES, OBJECT_CACHE_MAX_OBJECT_BYTES);
-  const segments = new LruCache<readonly ChartItem[]>(CHART_CACHE_ITEMS, (items) =>
-    Math.max(1, items.length),
-  );
+  const segments = createChartSegmentsCache();
   /**
    * El perfil del último log de cada símbolo en el que se armó (ADR-0020 §4): sale de su fila de
    * `log_quality_profile` y del esquema fijado en la release, que `ingest` guardó en él. Se vuelve a
