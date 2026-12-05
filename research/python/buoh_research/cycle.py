@@ -99,7 +99,9 @@ POLL_MS: Final = 3_600_000
 SLEEP_SLICE_MS: Final = 3_600_000
 #: Lo que duerme como mucho de una vez con un actualizador, que revisa `main` cada 15 minutos.
 VERSION_SLICE_MS: Final = 900_000
-REPORT_PREFIX: Final = "permanente/"
+#: Los informes semanales, aparte de las listas y los backtests de `permanente/`, para que la API
+#: los encuentre sin leer lo demás (PR 6a de ADR-0023 §14).
+REPORT_PREFIX: Final = "permanente/informes/"
 REPORT_MAX_BYTES: Final = 1024 * 1024
 
 

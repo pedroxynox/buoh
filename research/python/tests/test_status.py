@@ -33,7 +33,7 @@ class Bucket:
 
     def last(self) -> dict[str, Any]:
         key, data = list(self.objects.items())[-1]
-        assert key == "estado/" + hashlib.sha256(data).hexdigest()
+        assert key == "estado/estados/" + hashlib.sha256(data).hexdigest()
         document: dict[str, Any] = json.loads(data)
         assert load_validator("research-engine-status").errors(document) == []
         assert stt.status_rule_errors(document) == []

@@ -25,7 +25,12 @@ export {
 } from './config.js';
 export { createPool, postgresSslOption, type PoolTimeouts } from './postgres/metadata-store.js';
 export { openStores, type OpenStoresOptions } from './runtime.js';
-export { createS3Client, S3ObjectStore, type S3Timeouts } from './s3/object-store.js';
+export {
+  createS3Client,
+  S3ObjectStore,
+  type ListedObject,
+  type S3Timeouts,
+} from './s3/object-store.js';
 export type { MetadataStore, ObjectStore } from './ports.js';
 
 // La búsqueda del log activo (ADR-0018 §6).

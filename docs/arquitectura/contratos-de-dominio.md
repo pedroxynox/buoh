@@ -1013,6 +1013,34 @@ StrategyLifecycleEvent {
   reason: 1 a 64 caracteres de a-z, 0-9 y "_", empezando por una letra,
   recorded_at_utc: UtcTimestampMs, audit_event_id: UUIDv7   # su entrada de auditoría
 }
+LaboratoryEngine {                               # GET /api/v1/laboratorio/motor (F2.6b)
+  read_at_utc: UtcTimestampMs,                   # la hora de la lectura
+  latest: { object_sha256: Sha256Hex,            # su nombre en estado/estados/
+            stored_at_utc: UtcTimestampMs,       # cuándo lo guardó R2
+            status: ResearchEngineStatus | null } | null,   # null: no vale
+  too_many_objects: booleano                     # entonces latest es null
+}
+LaboratorySearches {                             # GET /api/v1/laboratorio/busquedas (F2.6b)
+  searches: {                                    # 100 como mucho, de la más nueva a la más vieja
+    search_id: SearchId, registered_at_utc: UtcTimestampMs,
+    market: ResearchSearchSpec.market, windows: ResearchSearchSpec.windows,
+    summary: { summary_id: SearchId, summarized_at_utc: UtcTimestampMs,
+               outcome: "completed" | "interrupted", finalists: entero ≥ 0 } | null
+  } [],                                          # cada búsqueda sale una vez
+  truncated: booleano
+}
+LaboratorySearch {                               # GET /api/v1/laboratorio/busquedas/{id} (F2.6b)
+  search_id: SearchId, registered_at_utc: UtcTimestampMs, spec: ResearchSearchSpec,
+  summary: { summary_id: SearchId, summarized_at_utc: UtcTimestampMs,
+             summary: ResearchSearchSummary } | null
+}
+LaboratoryReports {                              # GET /api/v1/laboratorio/informes (F2.6b)
+  reports: { object_sha256: Sha256Hex, stored_at_utc: UtcTimestampMs } [],   # 104 como mucho, del más nuevo al más viejo
+  truncated: booleano, too_many_objects: booleano   # con too_many_objects, reports vacía
+}
+LaboratoryReport {                               # GET /api/v1/laboratorio/informes/{id} (F2.6b)
+  object_sha256: Sha256Hex, report: ResearchWeeklyReport | null   # null: no vale
+}
 ResearchDatasets {                               # GET /api/v1/investigacion/datasets
   sequences: {                                   # por su nombre, sin repetir
     sequence: SequenceName, data: "candles" | "records" | "ticks",
@@ -1079,6 +1107,13 @@ LinkToken = 32 bytes en base64url sin relleno: 43 caracteres, con una sola escri
   - que se escriben con `READ COMMITTED`: con otro aislamiento, la instantánea de la transacción no vería la escritura de otra que acaba de terminar, y la base la rechaza (`25000`).
 
   Los motivos de cada cambio, y qué escribe cada uno, llegan con sus escritores: la congelación del motor, la revisión técnica, la promoción y el rechazo en F2.8, las pausas, las reanudaciones y las retiradas en F2.9, y la pausa por deriva en F2.10. Hasta entonces, las tablas están vacías en producción, y las rutas devuelven una lista vacía. F2.8 decide también qué pasa con la versión congelada después de su promoción, si una se puede promover dos veces y la clave de `promoted_from.evaluation_id`, cuya tabla todavía no existe. La base no comprueba que el JCS sea canónico, la versión del UUID de un evento ni que una hora con su formato exista, como `2026-13-45T99:99:99.999Z`: una fila así deja en `internal` el detalle de su versión y, si es la versión o su último evento, también la lista de la cuenta, así que cada escritor valida antes con los contratos. Tampoco compara una hora con su reloj: un evento con una hora futura deja su versión sin poder cambiar de estado hasta esa hora, así que cada escritor usa el reloj de la API. Tampoco comprueba que `registered_at_utc` crezca con el orden de escritura, que la entrada de auditoría sea solo de ese evento ni que su acción sea la del cambio (ADR-0025 §12): lo comprueba cada escritor.
+- **Las rutas del Laboratorio sobre el motor** (PR 6a de [ADR-0023](adr/0023-motor-de-investigacion.md) §14, con su §5, §7 y §10) van bajo `/api/v1/laboratorio/`, con sesión, y no aceptan la credencial del motor, como las demás de la web. Como la salud, renuevan la inactividad solo con el token CSRF. Las búsquedas son las de la credencial del motor de la cuenta de la sesión; el estado y los informes, del único motor del despliegue, los ve solo una cuenta que tuvo alguna vez esa credencial, y para otra la respuesta va vacía y un informe es `not_found` (ADR-0019 §4).
+  - `LaboratoryEngine` es la respuesta de `GET /api/v1/laboratorio/motor`: la API lista `estado/estados/` de `buoh-investigacion` con el token `api-investigacion`, 5000 objetos como mucho, y, de los nombrados por un SHA-256, toma el más nuevo por la hora en que lo guardó R2 y, con la misma hora, por su nombre, el menor, como el motor. Ese objeto decide: si no vale, `status` es `null`, sin buscar uno anterior. Vale si pesa 1 MiB como mucho, su nombre es el SHA-256 de sus bytes, sus bytes son el JCS de su documento, sin BOM, y el documento es un `ResearchEngineStatus` con sus reglas («Investigación»). `latest` es `null` sin estados, que vencen a los 8 días (ADR-0023 §7), o con más objetos que el tope (`too_many_objects`). `read_at_utc` es la hora de la API, para que la web diga desde cuándo no hay noticias comparándola con `written_at_utc` del estado, la hora del motor; `stored_at_utc` es la de R2, al segundo.
+  - `LaboratorySearches` es la respuesta de `GET /api/v1/laboratorio/busquedas`: las búsquedas registradas de la cuenta, de la más nueva a la más vieja por su hora de registro y, con la misma hora, por su identidad, 100 como mucho, con su mercado, sus ventanas y, si lo tiene, la identidad, la hora, el resultado y el número de finalistas de su resumen, y `truncated` si quedaron fuera otras más viejas.
+  - `LaboratorySearch` es la respuesta de `GET /api/v1/laboratorio/busquedas/{id}`: la búsqueda, con su especificación registrada y su resumen, si lo tiene. `search_id` es la identidad de la especificación, y `summary_id`, la del resumen, que es de la búsqueda. Una búsqueda que la cuenta no tiene es `not_found` (404).
+  - `LaboratoryReports` es la respuesta de `GET /api/v1/laboratorio/informes`: los objetos de `permanente/informes/` nombrados por un SHA-256, 5000 como mucho, por la hora en que los guardó R2, del más nuevo al más viejo y, con la misma hora, por su nombre, 104 como mucho, sin leerlos, y `truncated` si quedaron fuera otros más viejos. Con más objetos que el tope, va vacía, con `too_many_objects`.
+  - `LaboratoryReport` es la respuesta de `GET /api/v1/laboratorio/informes/{id}`, con `{id}` el nombre del informe, 64 cifras hexadecimales: el objeto de `permanente/informes/` con ese nombre, que vale como un estado, con un `ResearchWeeklyReport` y sus reglas; si no vale, `report` es `null`. Sin el objeto, `not_found` (404).
+  - Las búsquedas solo leen PostgreSQL; el estado y los informes, también R2, y sin el token `api-investigacion` responden `not_ready`. Un fallo de R2 es `storage_unavailable` (503). Una fila guardada que no cumple el esquema de su ruta es `internal`.
 - **Las rutas del motor de investigación** (PR 3b de [ADR-0023](adr/0023-motor-de-investigacion.md) §14, con su §4, §5 y §6) van bajo `/api/v1/investigacion/`, con la credencial del motor en `Authorization: Bearer` y nunca con la cookie; las demás rutas no aceptan ese token. Rechazan una petición con `Origin`, no piden las condiciones de CSRF, comprueban la credencial antes de leer el cuerpo, que tiene 64 KiB como mucho, y esperan a las migraciones como las demás.
   - `ResearchDatasets` es la respuesta de `GET /api/v1/investigacion/datasets`: de cada secuencia que puede usar una búsqueda, con datasets publicados en el entorno de la API, la clase de sus datos y sus tramos. Un tramo son datasets verificados en los dos modos, seguidos desde el segmento 0 de su primer log y en logs consecutivos; un dataset sin verificar lo corta y deja fuera el resto de su log, porque la vista de cada instante deriva cada log desde su segmento 0 (ADR-0024 §4), y un log que falta también lo corta. Sus instantes son los de la hora de la fuente de sus ticks o el fin de sus velas de 1 minuto, su apertura y un minuto (ADR-0024 §4), y van en `null` en una secuencia de registros, cuyos datasets no los tienen en `buoh_datasets`. Las secuencias son las de ticks de R_100 y del oro, en vivo y de la historia (`R_100`, `frxXAUUSD`, `lotes_historia_r_100` y `lotes_historia_frxxauusd`), las de velas (`lotes_velas` y `lotes_historia_velas`) y las de registros (`lotes_cotizaciones` y `lotes_horarios`).
   - `ResearchSearchRegistration` es la respuesta de `POST /api/v1/investigacion/busquedas`, cuyo cuerpo es un `ResearchSearchSpec` («Investigación»): 201 la primera vez y 200, con lo mismo, si la cuenta ya registró esa especificación, sin otra entrada de auditoría ni contar en el tope, aunque hayan cambiado los datasets. Lleva la identidad de la búsqueda, la hora del registro, su conjunto de datasets y, para que el motor los lea de `buoh-captura` y los compare (ADR-0023 §4), el manifiesto de cada dataset del conjunto, en su orden, de su publicación activa: su clave en el bucket y los SHA-256 de su documento canónico y de sus bytes. Desde el PR 4d2 de ADR-0023, cada manifiesto lleva también su lugar en `dataset_log_ranges`, su secuencia, que es la de su serie en el conjunto, su log y su primer y su último segmento, en orden, para que `apps/backtest` derive cada log desde su segmento 0 (ADR-0024 §4).

@@ -1,6 +1,7 @@
 import {
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -270,7 +271,90 @@ export class S3ObjectStore implements ObjectStore {
     }
   }
 
+  /**
+   * Los objetos bajo `prefix`, en el orden de sus claves, con `ListObjectsV2` por páginas: su clave
+   * sin el prefijo de la configuración, su tamaño y su hora de escritura en el almacenamiento
+   * (`LastModified`), en milisegundos UTC. Con más de `maxObjects`, `ObjectReadError` (`too_large`),
+   * para no listar sin tope. La usa la API para encontrar el último estado del motor y sus informes
+   * en `buoh-investigacion` (PR 6a de ADR-0023 §14). Con `readSignal`, cada página lleva una señal
+   * nueva, y si se aborta rechaza con su motivo. Una página sin la forma de `ListObjectsV2` rechaza
+   * con `TypeError`.
+   */
+  async list(prefix: string, maxObjects: number): Promise<readonly ListedObject[]> {
+    const listed: ListedObject[] = [];
+    let token: string | undefined;
+    do {
+      const signal = this.#readSignal?.();
+      let page: ListPage;
+      try {
+        if (signal?.aborted === true) {
+          throw abortReason(signal);
+        }
+        page = (await this.#client.send(
+          new ListObjectsV2Command({
+            Bucket: this.bucket,
+            Prefix: this.keyPrefix + prefix,
+            ...(token === undefined ? {} : { ContinuationToken: token }),
+          }),
+          signal === undefined ? undefined : { abortSignal: signal },
+        )) as ListPage;
+      } catch (error) {
+        if (signal?.aborted === true) {
+          throw abortReason(signal);
+        }
+        throw error;
+      }
+      for (const item of page.Contents ?? []) {
+        const { Key: key, LastModified: modified, Size: bytes } = item;
+        if (
+          typeof key !== 'string' ||
+          !key.startsWith(this.keyPrefix + prefix) ||
+          typeof bytes !== 'number' ||
+          !Number.isSafeInteger(bytes) ||
+          bytes < 0 ||
+          !(modified instanceof Date) ||
+          Number.isNaN(modified.getTime())
+        ) {
+          throw new TypeError('La página de ListObjectsV2 no tiene la forma esperada.');
+        }
+        listed.push({
+          key: key.slice(this.keyPrefix.length),
+          bytes,
+          modifiedMs: modified.getTime(),
+        });
+        if (listed.length > maxObjects) {
+          throw new ObjectReadError('too_large', this.keyPrefix + prefix);
+        }
+      }
+      if (page.IsTruncated === true) {
+        if (typeof page.NextContinuationToken !== 'string' || page.NextContinuationToken === '') {
+          throw new TypeError('La página de ListObjectsV2 no tiene la forma esperada.');
+        }
+        token = page.NextContinuationToken;
+      } else {
+        token = undefined;
+      }
+    } while (token !== undefined);
+    return listed;
+  }
+
   destroy(): void {
     this.#client.destroy();
   }
+}
+
+/** Un objeto de `S3ObjectStore.list`. */
+export interface ListedObject {
+  /** La clave, sin el prefijo de la configuración. */
+  readonly key: string;
+  readonly bytes: number;
+  /** La hora de escritura en el almacenamiento (`LastModified`), en milisegundos UTC. */
+  readonly modifiedMs: number;
+}
+
+/** Lo que `list` lee de cada página, sin confiar en sus tipos. */
+interface ListPage {
+  readonly Contents?: readonly { Key?: unknown; LastModified?: unknown; Size?: unknown }[];
+  readonly IsTruncated?: unknown;
+  readonly NextContinuationToken?: unknown;
 }

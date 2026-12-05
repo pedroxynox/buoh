@@ -141,6 +141,16 @@ describe('buildOpenApiDocument', () => {
       '500',
       '503',
     ]);
+    for (const url of [
+      '/api/v1/laboratorio/motor',
+      '/api/v1/laboratorio/busquedas',
+      '/api/v1/laboratorio/informes',
+    ]) {
+      expect(statuses(url, 'get'), url).toEqual(['200', '400', '401', '500', '503']);
+    }
+    for (const url of ['/api/v1/laboratorio/busquedas/{id}', '/api/v1/laboratorio/informes/{id}']) {
+      expect(statuses(url, 'get'), url).toEqual(['200', '400', '401', '404', '500', '503']);
+    }
     expect(statuses('/api/v1/investigacion/datasets', 'get')).toEqual([
       '200',
       '400',
@@ -236,6 +246,11 @@ describe('buildOpenApiDocument', () => {
       'DataHealth',
       'EmptyRequest',
       'HealthReport',
+      'LaboratoryEngine',
+      'LaboratoryReport',
+      'LaboratoryReports',
+      'LaboratorySearch',
+      'LaboratorySearches',
       'LinkSecret',
       'LinkSecretRequest',
       'LinkUse',
@@ -245,11 +260,13 @@ describe('buildOpenApiDocument', () => {
       'ResearchBacktestRegistration',
       'ResearchDatasetSet',
       'ResearchDatasets',
+      'ResearchEngineStatus',
       'ResearchSearch',
       'ResearchSearchRegistration',
       'ResearchSearchSpec',
       'ResearchSearchSummary',
       'ResearchSearchSummaryRegistration',
+      'ResearchWeeklyReport',
       'SessionInfo',
       'SessionLoginRequest',
       'SessionsClosedResult',

@@ -1,9 +1,9 @@
 """El informe semanal (`ResearchWeeklyReport`; ADR-0023 §10; PR 4d3b de su §14).
 
-Cada lunes a las 00:00 UTC, el motor escribe en `permanente/` de `buoh-investigacion` el informe de
-la semana que termina, con su SHA-256 por nombre (ADR-0023 §7). Lo arma de su registro
-(`buoh_research.journal`), como está al escribirlo, que suele ser en el primer lote después de la
-hora:
+Cada lunes a las 00:00 UTC, el motor escribe en `permanente/informes/` de `buoh-investigacion` el
+informe de la semana que termina, con su SHA-256 por nombre (ADR-0023 §7; PR 6a de su §14). Lo arma
+de su registro (`buoh_research.journal`), como está al escribirlo, que suele ser en el primer lote
+después de la hora:
 
 - las búsquedas que corrieron en la semana: las que empezaron antes de su fin y terminaron, o
   siguen, después de su principio. Una terminada lleva el SHA-256 de su resumen, sus candidatas

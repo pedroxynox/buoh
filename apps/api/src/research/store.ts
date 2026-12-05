@@ -147,6 +147,66 @@ export async function findResearchSearch(
       };
 }
 
+/** Si la cuenta tuvo alguna vez una credencial del motor, vigente o anulada. */
+export async function hasResearchCredential(
+  client: Queryable,
+  accountId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM buoh_api.research_credentials WHERE account_id = $1) AS found`,
+    [accountId],
+  );
+  return rows[0]?.found === true;
+}
+
+/** Una búsqueda de la lista del Laboratorio, con su resumen si lo tiene, en JCS. */
+export interface ResearchSearchListRow {
+  readonly searchId: string;
+  readonly specJcs: string;
+  readonly registeredAtUtc: string;
+  readonly summaryId: string | null;
+  readonly summaryJcs: string | null;
+  readonly summarizedAtUtc: string | null;
+}
+
+/**
+ * Las búsquedas de la cuenta, de la más nueva a la más vieja por su hora de registro y, con la
+ * misma hora, por su identidad, como mucho `limit`, cada una con su resumen si lo tiene (PR 6a de
+ * ADR-0023 §14).
+ */
+export async function listResearchSearches(
+  client: Queryable,
+  accountId: string,
+  limit: number,
+): Promise<readonly ResearchSearchListRow[]> {
+  const { rows } = await client.query<{
+    search_id: string;
+    spec_jcs: string;
+    registered_at_utc: string;
+    summary_id: string | null;
+    summary_jcs: string | null;
+    summarized_at_utc: string | null;
+  }>(
+    `SELECT s.search_id, s.spec_jcs, s.registered_at_utc,
+            m.summary_id, m.summary_jcs, m.summarized_at_utc
+       FROM buoh_api.research_searches s
+       LEFT JOIN buoh_api.research_search_summaries m
+         ON m.account_id = s.account_id AND m.search_id = s.search_id
+      WHERE s.account_id = $1
+      ORDER BY s.registered_at_utc DESC, s.search_id DESC
+      LIMIT $2`,
+    [accountId, limit],
+  );
+  return rows.map((row) => ({
+    searchId: row.search_id,
+    specJcs: row.spec_jcs,
+    registeredAtUtc: row.registered_at_utc,
+    summaryId: row.summary_id,
+    summaryJcs: row.summary_jcs,
+    summarizedAtUtc: row.summarized_at_utc,
+  }));
+}
+
 /** Cuántas búsquedas registró la cuenta desde `fromUtc`, incluida. */
 export async function countResearchSearchesSince(
   client: Queryable,

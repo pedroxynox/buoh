@@ -20,6 +20,7 @@ import { errorName, jsonLines } from '../log.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../postgres/pool.js';
 import { migrationState } from '../postgres/readiness.js';
 import { createReadiness } from '../readiness.js';
+import { createResearchLaboratory } from '../research/laboratory.js';
 import { createResearchRejectionBuffer } from '../research/rejections.js';
 import { createResearchService } from '../research/service.js';
 import { apiRoutes } from '../routes.js';
@@ -171,6 +172,7 @@ if (config !== undefined) {
       market,
       research,
       strategies: createStrategyRegistry({ pool }),
+      laboratory: createResearchLaboratory({ pool, objects: researchObjects, clock }),
     }),
     rateLimit: (address) => limiter.requestWait(address, clock()),
     ...(web === null ? {} : { web }),

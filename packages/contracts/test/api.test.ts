@@ -50,6 +50,15 @@ import {
   researchSearchRegistrationSchema,
   researchSearchSchema,
   researchSearchSummaryRegistrationSchema,
+  LABORATORY_REPORTS_MAX,
+  LABORATORY_SEARCHES_MAX,
+  laboratoryEngineSchema,
+  laboratoryReportParamsSchema,
+  laboratoryReportSchema,
+  laboratoryReportsSchema,
+  laboratorySearchParamsSchema,
+  laboratorySearchSchema,
+  laboratorySearchesSchema,
   type ResearchSearchSpec,
 } from '../src/index.js';
 
@@ -1648,5 +1657,170 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
       expect(parsed.success).toBe(false);
       expect((parsed.error?.issues ?? []).map((issue) => issue.code)).toEqual(['invalid_format']);
     }
+  });
+});
+
+describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
+  // Los SHA-256 de los JCS de los ejemplos se calcularon fuera de packages/contracts, con Python
+  // (`hashlib` y `json.dumps` con `sort_keys` y sin espacios), como los de research.test.ts.
+  const fixtures = researchFixtures as {
+    spec: ResearchSearchSpec;
+    status: unknown;
+    report: unknown;
+    summary: { search_id: string };
+    search_id: string;
+  };
+  const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+  const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
+  const SUMMARY_ID = 'sha256:afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1';
+  const READ = '2026-11-24T12:30:00.000Z';
+
+  it('LaboratoryEngine: el último estado con su nombre, uno ilegible o ninguno', () => {
+    const latest = {
+      object_sha256: STATUS_SHA256,
+      stored_at_utc: '2026-11-24T12:00:01.000Z',
+      status: fixtures.status,
+    };
+    const engine = { read_at_utc: READ, latest, too_many_objects: false };
+    expect(accepts(laboratoryEngineSchema, engine)).toBe(true);
+    expect(
+      accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status: null } }),
+    ).toBe(true);
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: null })).toBe(true);
+    expect(
+      accepts(laboratoryEngineSchema, { ...engine, latest: null, too_many_objects: true }),
+    ).toBe(true);
+    // El nombre es el SHA-256 del JCS del estado.
+    expect(
+      accepts(laboratoryEngineSchema, {
+        ...engine,
+        latest: { ...latest, object_sha256: 'a'.repeat(64) },
+      }),
+    ).toBe(false);
+    // Con too_many_objects no hay último estado; un estado que no cumple su contrato no entra.
+    expect(accepts(laboratoryEngineSchema, { ...engine, too_many_objects: true })).toBe(false);
+    const status = structuredClone(fixtures.status) as { disk: { used_bytes: number } };
+    status.disk.used_bytes = 10 ** 12;
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status } })).toBe(
+      false,
+    );
+    expect(accepts(laboratoryEngineSchema, { ...engine, extra: 1 })).toBe(false);
+  });
+
+  it('LaboratorySearches: de la más nueva a la más vieja, cada una una vez, con su resumen o sin él', () => {
+    const entry = (id: string, at: string, summarized: boolean) => ({
+      search_id: `sha256:${id.repeat(64)}`,
+      registered_at_utc: at,
+      market: fixtures.spec.market,
+      windows: fixtures.spec.windows,
+      summary: summarized
+        ? {
+            summary_id: SUMMARY_ID,
+            summarized_at_utc: '2026-11-25T00:00:00.000Z',
+            outcome: 'completed',
+            finalists: 3,
+          }
+        : null,
+    });
+    const newer = entry('1', '2026-11-24T00:00:00.000Z', true);
+    const older = entry('2', '2026-11-23T00:00:00.000Z', false);
+    expect(accepts(laboratorySearchesSchema, { searches: [newer, older], truncated: false })).toBe(
+      true,
+    );
+    expect(accepts(laboratorySearchesSchema, { searches: [], truncated: false })).toBe(true);
+    expect(accepts(laboratorySearchesSchema, { searches: [older, newer], truncated: false })).toBe(
+      false,
+    );
+    expect(accepts(laboratorySearchesSchema, { searches: [newer, newer], truncated: false })).toBe(
+      false,
+    );
+    expect(
+      accepts(laboratorySearchesSchema, {
+        searches: Array.from({ length: LABORATORY_SEARCHES_MAX + 1 }, () =>
+          entry('0', '2026-11-24T00:00:00.000Z', false),
+        ).map((item, index) => ({
+          ...item,
+          search_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+        })),
+        truncated: true,
+      }),
+    ).toBe(false);
+    expect(
+      accepts(laboratorySearchesSchema, {
+        searches: [{ ...newer, summary: { ...newer.summary, outcome: 'failed' } }],
+        truncated: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('LaboratorySearch: su especificación por su identidad y su resumen por la suya', () => {
+    const search = {
+      search_id: fixtures.search_id,
+      registered_at_utc: '2026-11-23T00:00:00.000Z',
+      spec: fixtures.spec,
+      summary: {
+        summary_id: SUMMARY_ID,
+        summarized_at_utc: '2026-11-25T00:00:00.000Z',
+        summary: fixtures.summary,
+      },
+    };
+    expect(accepts(laboratorySearchSchema, search)).toBe(true);
+    expect(accepts(laboratorySearchSchema, { ...search, summary: null })).toBe(true);
+    expect(
+      accepts(laboratorySearchSchema, { ...search, search_id: `sha256:${'0'.repeat(64)}` }),
+    ).toBe(false);
+    expect(
+      accepts(laboratorySearchSchema, {
+        ...search,
+        summary: { ...search.summary, summary_id: `sha256:${'0'.repeat(64)}` },
+      }),
+    ).toBe(false);
+    expect(
+      accepts(laboratorySearchSchema, {
+        ...search,
+        summary: {
+          ...search.summary,
+          summary: { ...fixtures.summary, search_id: `sha256:${'0'.repeat(64)}` },
+        },
+      }),
+    ).toBe(false);
+    expect(accepts(laboratorySearchParamsSchema, { id: fixtures.search_id })).toBe(true);
+    expect(accepts(laboratorySearchParamsSchema, { id: 'a'.repeat(64) })).toBe(false);
+  });
+
+  it('LaboratoryReports y LaboratoryReport: los nombres del más nuevo al más viejo, y un informe por el suyo', () => {
+    const item = (name: string, at: string) => ({
+      object_sha256: name.repeat(64),
+      stored_at_utc: at,
+    });
+    const reports = {
+      reports: [item('b', '2026-11-30T00:00:05.000Z'), item('a', '2026-11-23T00:00:05.000Z')],
+      truncated: false,
+      too_many_objects: false,
+    };
+    expect(accepts(laboratoryReportsSchema, reports)).toBe(true);
+    expect(
+      accepts(laboratoryReportsSchema, { ...reports, reports: [...reports.reports].reverse() }),
+    ).toBe(false);
+    expect(
+      accepts(laboratoryReportsSchema, {
+        ...reports,
+        reports: [item('a', '2026-11-30T00:00:05.000Z'), item('a', '2026-11-23T00:00:05.000Z')],
+      }),
+    ).toBe(false);
+    expect(accepts(laboratoryReportsSchema, { ...reports, too_many_objects: true })).toBe(false);
+    expect(
+      accepts(laboratoryReportsSchema, { reports: [], truncated: false, too_many_objects: true }),
+    ).toBe(true);
+    expect(LABORATORY_REPORTS_MAX).toBe(104);
+
+    const report = { object_sha256: REPORT_SHA256, report: fixtures.report };
+    expect(accepts(laboratoryReportSchema, report)).toBe(true);
+    expect(accepts(laboratoryReportSchema, { ...report, report: null })).toBe(true);
+    expect(accepts(laboratoryReportSchema, { ...report, object_sha256: 'c'.repeat(64) })).toBe(
+      false,
+    );
+    expect(accepts(laboratoryReportParamsSchema, { id: REPORT_SHA256 })).toBe(true);
+    expect(accepts(laboratoryReportParamsSchema, { id: `sha256:${REPORT_SHA256}` })).toBe(false);
   });
 });

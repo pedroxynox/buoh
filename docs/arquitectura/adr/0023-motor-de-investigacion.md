@@ -378,6 +378,12 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
 
    (Decisión del propietario del 2026-12-05.) El filtro por direcciones de §7 no se comprueba, y los tokens del VPS van sin él ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Tokens del VPS sin filtro por direcciones»).
 6. **La sección Laboratorio**: el estado del motor, las búsquedas y los informes, con sus rutas de sesión en la API.
+
+   (Precisión del PR 6a.) Llega en dos partes: el 6a, las rutas de sesión en la API, con sus contratos y su OpenAPI, y los prefijos nuevos del estado y de los informes en el motor; y el 6b, la sección Laboratorio de la web, que las usa. El 6a no cambia lo que muestra la web. Precisa también, sin cambiar ninguna decisión:
+   - el motor escribe cada estado en `estado/estados/` y cada informe semanal en `permanente/informes/`, con su SHA-256 por nombre, dentro de los prefijos de §7, con sus reglas de bloqueo y de ciclo de vida. Así la API encuentra el último estado listando unos 200 objetos, y los informes sin listar las listas y los backtests de `permanente/`, que crecen sin tope. Los puntos de control, el registro del ciclo y los diagnósticos siguen en `estado/`. Lo escrito antes sigue donde estaba, y la sección no lo muestra;
+   - la API lista esos prefijos con el token `api-investigacion`, de solo lectura, que en R2 también lista, como `agente-investigacion` lista `estado/` ([runbook del motor](../../operacion/runbook-motor-de-investigacion.md), «El diagnóstico»). De los objetos nombrados por un SHA-256, el más nuevo por la hora de R2 decide, y uno que no vale se muestra como tal, sin buscar uno anterior;
+   - el estado y los informes no son de una cuenta: los ve la que tuvo alguna vez la credencial del motor (precisión de ADR-0019 §4);
+   - las rutas, sus mensajes y lo que comprueba cada una están en los [contratos de dominio](../contratos-de-dominio.md), «Mensajes de la API».
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
 
 ### Relación con ADR anteriores

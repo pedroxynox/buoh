@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import {
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -392,6 +393,127 @@ describe('S3ObjectStore.head: solo la cabecera de un objeto (PR 3c de ADR-0023 �
     });
     await expect(aborting.head(KEY)).rejects.toMatchObject({ name: 'TimeoutError' });
     await expect(aborting.head(KEY)).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(cut.sent).toHaveLength(1);
+  });
+});
+
+describe('S3ObjectStore.list: los objetos de un prefijo, con un tope (PR 6a de ADR-0023 §14)', () => {
+  const at = (iso: string) => new Date(iso);
+
+  /** Un cliente falso que responde cada página por su ContinuationToken y anota las entradas. */
+  function pagedClient(pages: Record<string, unknown>) {
+    const inputs: unknown[] = [];
+    const client = {
+      send: (command: { input: { ContinuationToken?: string } }) => {
+        inputs.push({ type: command.constructor.name, ...command.input });
+        return Promise.resolve(pages[command.input.ContinuationToken ?? '']);
+      },
+    };
+    return { client: client as never, inputs };
+  }
+
+  it('sigue las páginas bajo el prefijo y da cada clave sin él, con su tamaño y su hora', async () => {
+    const { client, inputs } = pagedClient({
+      '': {
+        Contents: [
+          { Key: 'pruebas/estado/estados/a', Size: 10, LastModified: at('2026-12-05T10:00:00Z') },
+        ],
+        IsTruncated: true,
+        NextContinuationToken: 'siguiente',
+      },
+      siguiente: {
+        Contents: [
+          { Key: 'pruebas/estado/estados/b', Size: 0, LastModified: at('2026-12-05T11:00:00Z') },
+        ],
+        IsTruncated: false,
+      },
+    });
+    const store = new S3ObjectStore(client, 'buoh-investigacion', 'pruebas/');
+    expect(await store.list('estado/estados/', 2)).toEqual([
+      { key: 'estado/estados/a', bytes: 10, modifiedMs: Date.parse('2026-12-05T10:00:00Z') },
+      { key: 'estado/estados/b', bytes: 0, modifiedMs: Date.parse('2026-12-05T11:00:00Z') },
+    ]);
+    expect(inputs).toEqual([
+      {
+        type: ListObjectsV2Command.name,
+        Bucket: 'buoh-investigacion',
+        Prefix: 'pruebas/estado/estados/',
+      },
+      {
+        type: ListObjectsV2Command.name,
+        Bucket: 'buoh-investigacion',
+        Prefix: 'pruebas/estado/estados/',
+        ContinuationToken: 'siguiente',
+      },
+    ]);
+  });
+
+  it('un prefijo vacío da una lista vacía, y uno con más objetos que el tope es too_large', async () => {
+    const empty = pagedClient({ '': { IsTruncated: false } });
+    expect(await new S3ObjectStore(empty.client, 'b').list('estado/', 5)).toEqual([]);
+    const item = (key: string) => ({ Key: key, Size: 1, LastModified: at('2026-12-05T00:00:00Z') });
+    const full = pagedClient({ '': { Contents: [item('x/1'), item('x/2')], IsTruncated: false } });
+    expect(await new S3ObjectStore(full.client, 'b').list('x/', 2)).toHaveLength(2);
+    await expect(new S3ObjectStore(full.client, 'b').list('x/', 1)).rejects.toSatisfy(
+      (error: unknown) => error instanceof ObjectReadError && error.reason === 'too_large',
+    );
+  });
+
+  it('una página sin la forma de ListObjectsV2 rechaza con TypeError', async () => {
+    const good = { Key: 'x/1', Size: 1, LastModified: at('2026-12-05T00:00:00Z') };
+    for (const page of [
+      { Contents: [{ ...good, Key: 7 }], IsTruncated: false },
+      { Contents: [{ ...good, Key: 'y/1' }], IsTruncated: false },
+      { Contents: [{ ...good, Size: -1 }], IsTruncated: false },
+      { Contents: [{ ...good, Size: 1.5 }], IsTruncated: false },
+      { Contents: [{ ...good, LastModified: '2026-12-05' }], IsTruncated: false },
+      { Contents: [{ ...good, LastModified: new Date(Number.NaN) }], IsTruncated: false },
+      { Contents: [good], IsTruncated: true },
+      { Contents: [good], IsTruncated: true, NextContinuationToken: '' },
+    ]) {
+      const { client } = pagedClient({ '': page });
+      await expect(new S3ObjectStore(client, 'b').list('x/', 10)).rejects.toBeInstanceOf(TypeError);
+    }
+  });
+
+  it('con readSignal, cada página lleva una señal nueva; cortada, rechaza con su motivo', async () => {
+    const received: unknown[] = [];
+    const client = {
+      send: (
+        command: { input: { ContinuationToken?: string } },
+        options?: { abortSignal?: unknown },
+      ) => {
+        received.push(options?.abortSignal);
+        return Promise.resolve(
+          command.input.ContinuationToken === undefined
+            ? { IsTruncated: true, NextContinuationToken: 't' }
+            : { IsTruncated: false },
+        );
+      },
+    };
+    const made: AbortSignal[] = [];
+    const store = new S3ObjectStore(client as never, 'b', '', {
+      readSignal: () => {
+        const { signal } = new AbortController();
+        made.push(signal);
+        return signal;
+      },
+    });
+    expect(await store.list('x/', 1)).toEqual([]);
+    expect(received).toEqual(made);
+    expect(made).toHaveLength(2);
+
+    const timeout = () => Object.assign(new Error('plazo sintético'), { name: 'TimeoutError' });
+    const controller = new AbortController();
+    const cut = fakeClient(() => {
+      controller.abort(timeout());
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+    });
+    const aborting = new S3ObjectStore(cut.client, 'b', '', {
+      readSignal: () => controller.signal,
+    });
+    await expect(aborting.list('x/', 1)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(aborting.list('x/', 1)).rejects.toMatchObject({ name: 'TimeoutError' });
     expect(cut.sent).toHaveLength(1);
   });
 });

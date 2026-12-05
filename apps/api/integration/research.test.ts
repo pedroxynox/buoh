@@ -10,6 +10,12 @@ import {
   deriveBacktestResultLogicalSha256,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
+  LABORATORY_SEARCHES_MAX,
+  laboratoryEngineSchema,
+  laboratoryReportSchema,
+  laboratoryReportsSchema,
+  laboratorySearchSchema,
+  laboratorySearchesSchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -27,6 +33,7 @@ import pg, { type Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type AccountCommandError } from '../src/accounts/errors.js';
+import type { AuthenticatedSession } from '../src/accounts/sessions.js';
 import { createRateLimiter } from '../src/accounts/limits.js';
 import { createAccountService } from '../src/accounts/links.js';
 import { hotp, totpStep } from '../src/auth/totp.js';
@@ -37,6 +44,11 @@ import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import {
+  createResearchLaboratory,
+  LABORATORY_REPORT_PREFIX,
+  LABORATORY_STATUS_PREFIX,
+} from '../src/research/laboratory.js';
 import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
 import {
@@ -1640,5 +1652,152 @@ describe('las tablas del motor son append-only (ADR-0019 §7)', () => {
         [`sha256:${'0'.repeat(64)}`, '{}'],
       ),
     ).toBe('23514');
+  });
+});
+
+describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14)', () => {
+  const sessionOf = (id: string): AuthenticatedSession => ({
+    sessionId: nextUuid(),
+    sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+    accountId: id,
+    lastActivityMs: 0,
+  });
+  const laboratory = () =>
+    createResearchLaboratory({
+      pool: ready(api),
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+    });
+
+  it('las búsquedas de la cuenta, de la más nueva a la más vieja, con su resumen; otra cuenta no las ve', async () => {
+    const { command, research } = services();
+    const { token } = await command.createCredential({ username: 'pedro' });
+    const principal = await research.authenticate({
+      authorization: `Bearer ${token}`,
+      address: '192.0.2.10',
+    });
+    const at = (iso: string) => services(testClock(Date.parse(iso))).research;
+    const first = specOf(600);
+    const second = specOf(601);
+    await at('2026-12-04T08:00:00.000Z').register({
+      principal,
+      spec: first,
+      requestId: '00000000-0000-4000-8000-000000000601',
+    });
+    await at('2026-12-04T09:00:00.000Z').register({
+      principal,
+      spec: second,
+      requestId: '00000000-0000-4000-8000-000000000602',
+    });
+    const summary = await storedSummary(first, 'temporal');
+    await at('2026-12-04T10:00:00.000Z').summarize({
+      principal,
+      searchId: deriveResearchSearchId(first),
+      summary,
+      requestId: '00000000-0000-4000-8000-000000000603',
+    });
+
+    const own = sessionOf(principal.accountId);
+    const listed = laboratorySearchesSchema.parse(await laboratory().searches(own));
+    const position = (spec: ResearchSearchSpec) =>
+      listed.searches.findIndex((item) => item.search_id === deriveResearchSearchId(spec));
+    expect(position(second)).toBeGreaterThanOrEqual(0);
+    expect(position(second)).toBeLessThan(position(first));
+    const { rows } = await ready(admin).query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM buoh_api.research_searches WHERE account_id = $1',
+      [principal.accountId],
+    );
+    expect(listed.searches).toHaveLength(Math.min(rows[0]?.count ?? 0, LABORATORY_SEARCHES_MAX));
+    expect(listed.searches[position(first)]).toEqual({
+      search_id: deriveResearchSearchId(first),
+      registered_at_utc: '2026-12-04T08:00:00.000Z',
+      market: first.market,
+      windows: first.windows,
+      summary: {
+        summary_id: `sha256:${sha256(canonicalJson(summary))}`,
+        summarized_at_utc: '2026-12-04T10:00:00.000Z',
+        outcome: summary.outcome,
+        finalists: summary.finalists.length,
+      },
+    });
+    expect(listed.searches[position(second)]?.summary).toBeNull();
+
+    // Con la misma hora de registro, de la identidad mayor a la menor.
+    const twins = [specOf(602), specOf(603)];
+    for (const [index, spec] of twins.entries()) {
+      await at('2026-12-04T11:00:00.000Z').register({
+        principal,
+        spec,
+        requestId: `00000000-0000-4000-8000-00000000060${String(4 + index)}`,
+      });
+    }
+    const tied = laboratorySearchesSchema.parse(await laboratory().searches(own));
+    const twinIds = twins
+      .map((spec) => deriveResearchSearchId(spec))
+      .sort()
+      .reverse();
+    expect(tied.searches.slice(0, 2).map((item) => item.search_id)).toEqual(twinIds);
+    expect(
+      laboratorySearchSchema.parse(await laboratory().search(own, deriveResearchSearchId(first))),
+    ).toEqual({
+      search_id: deriveResearchSearchId(first),
+      registered_at_utc: '2026-12-04T08:00:00.000Z',
+      spec: first,
+      summary: {
+        summary_id: `sha256:${sha256(canonicalJson(summary))}`,
+        summarized_at_utc: '2026-12-04T10:00:00.000Z',
+        summary,
+      },
+    });
+
+    // Una cuenta sin la credencial del motor no ve las búsquedas, el estado ni los informes.
+    await enroll('lucia');
+    const stranger = sessionOf(await accountId('lucia'));
+    expect(await laboratory().searches(stranger)).toEqual({ searches: [], truncated: false });
+    expect(await laboratory().search(stranger, deriveResearchSearchId(first))).toBeNull();
+    expect((await laboratory().engine(stranger)).latest).toBeNull();
+    expect((await laboratory().reports(stranger)).reports).toEqual([]);
+  });
+
+  it('el último estado y los informes, listados y leídos del S3 local', async () => {
+    const { command } = services();
+    await command.createCredential({ username: 'pedro' });
+    const own = sessionOf(await accountId('pedro'));
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../packages/contracts/test/fixtures/research-contracts.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as {
+      status: Parameters<typeof canonicalJson>[0];
+      report: Parameters<typeof canonicalJson>[0];
+    };
+    const put = async (prefix: string, document: Parameters<typeof canonicalJson>[0]) => {
+      const text = canonicalJson(document);
+      await researchObjects.putIfAbsent(
+        prefix + sha256Hex(text),
+        new TextEncoder().encode(text),
+        'application/json',
+      );
+      return sha256Hex(text);
+    };
+    const statusName = await put(LABORATORY_STATUS_PREFIX, fixture.status);
+    const reportName = await put(LABORATORY_REPORT_PREFIX, fixture.report);
+    // Lo demás de esos prefijos no cuenta.
+    await put('estado/', { otro: 'documento' });
+    await put('permanente/', { otro: 'documento' });
+
+    const engine = laboratoryEngineSchema.parse(await laboratory().engine(own));
+    expect(engine.latest).toMatchObject({ object_sha256: statusName, status: fixture.status });
+    const reports = laboratoryReportsSchema.parse(await laboratory().reports(own));
+    expect(reports.reports.map((item) => item.object_sha256)).toEqual([reportName]);
+    expect(laboratoryReportSchema.parse(await laboratory().report(own, reportName))).toEqual({
+      object_sha256: reportName,
+      report: fixture.report,
+    });
+    expect(await laboratory().report(own, 'f'.repeat(64))).toBeNull();
   });
 });
