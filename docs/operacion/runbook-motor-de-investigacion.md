@@ -2,7 +2,7 @@
 
 Los pasos de operación del VPS del motor de investigación ([ADR-0023](../arquitectura/adr/0023-motor-de-investigacion.md) §5, §7, §8 y §9; PR 5d2 de su §14): comprarlo, crear el bucket `buoh-investigacion` y sus cuatro tokens, la credencial del motor, la alerta de presupuesto, prepararlo, el diagnóstico, y cómo parar, reconstruir, rotar y borrar. Solo el propietario entra en el VPS; el agente no recibe ningún acceso a él, y lee lo que el motor deja en `buoh-investigacion` con su token de solo lectura. Ninguna credencial pasa por el chat ni por Git.
 
-Lo que corre en el VPS está en [`infra/vps-investigacion/`](../../infra/vps-investigacion/): el script `preparar.sh`, las unidades de systemd y la regla de polkit (precisión del PR 5d1 de ADR-0023 §14). Nada de eso corrió todavía en un VPS de verdad: la primera preparación se hace con el agente, paso a paso.
+Lo que corre en el VPS está en [`infra/vps-investigacion/`](../../infra/vps-investigacion/): el script `preparar.sh`, las unidades de systemd y la regla de polkit (precisión del PR 5d1 de ADR-0023 §14). La primera preparación en un VPS de verdad se hizo con el agente, paso a paso, el 2026-12-05 («La primera preparación», en el paso 9).
 
 ## Antes de empezar
 
