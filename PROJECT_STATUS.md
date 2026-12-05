@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
-status_version: 167
-updated_at_utc: "2026-12-05T07:30:00.000Z"
+status_version: 168
+updated_at_utc: "2026-12-05T12:05:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -58,6 +58,7 @@ Quedan abiertos de las entregas hechas:
 - la velocidad del bucle compilado del evaluador, que recorre cada evento con cada candidata: en local, con ticks sintéticos de uno por segundo, una candidata que opera a menudo tarda unos 22 ms por día, unos 8 s por año, lejos del criterio de ADR-0023 §11, un millón de candidatas sobre un año, con sus dos controles, en menos de 24 horas en el VPS-2. El PR 4c lo midió con la búsqueda entera, en local, con 3 días de entrenamiento sintéticos de R_100: unas 67 000 candidatas por hora con un proceso y unas 88 000 con cuatro, que no escalan porque cada proceso arma los eventos de cada grupo. Desde el PR 4d1, la búsqueda no guarda la serie ni los eventos de un grupo y, con su carpeta de trabajo, deja sus arrays en archivos: en local, con un proceso y velas de 1 minuto, su memoria anónima queda entre unos 322 y 358 MiB con 3 y con 14 días de R_100. Lo que depende de los puntos de la serie, como los indicadores, sigue creciendo con ella, y la temporalidad `tick` no se midió. Leer la serie de la caché hace la búsqueda entre un 15 y un 19 % más lenta, y los archivos ocupan 272 bytes por evento de ticks, grupo y ventana, y 304 con `tick`: de 4 a 4,5 GiB por grupo con un año de R_100 en la de validación. Con muchos grupos no caben en los 75 GB del VPS-2, y los que se borran se vuelven a armar (PR 4a, 4c y 4d1 de ADR-0023; las cifras, en sus descripciones);
 - el paso de los lotes descarga los esquemas de la release en cada ejecución, y si la descarga falla no pide nada: así se perdieron cotizaciones el 2026-11-30 y el 2026-12-01 ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Lo capturado: los lotes»);
 - el motor compone su búsqueda aunque haya un hueco entre la historia y la captura en vivo, y la API la rechaza (`search_rejected`, con `datasets_not_covered`), en cada vuelta de la agenda, cada hora, hasta que el hueco se cierra: `_block`, en `research/python/buoh_research/agenda.py`, no comprueba que una secuencia llegue hasta la siguiente ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»);
+- la prueba «acepta la contraseña correcta y rechaza otra, con Argon2id real» (`apps/api/test/password.test.ts`), que hace cinco operaciones de Argon2id reales y queda cerca del límite de 5000 ms de Vitest: el 2026-12-05 falló una vez en CI, en el commit `f43202d` del PR #201, con 5032 ms, y pasó en los commits siguientes (dato del propietario); ese día volvió a fallar una vez dentro de `verify:pr`, en el sandbox, con 5006 ms (PR #202);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado
@@ -71,7 +72,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 **Próximos pasos, en orden** (desde el 2026-11-26: plan de Fase 2, §9; [decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Orden del código desde el 2026-11-26»). El detalle de cada incremento está en su ADR.
 
 1. **Las comprobaciones que dejó el PR 8 de ADR-0021** ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Pendiente»): después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil; hacia el 2026-12-12, que la verificación de las historias terminó sin fallos; y, sin esa verificación, que las lecturas de clase B de R2 no pasan de lo que aceptó el propietario el 2026-12-03. Un PR de documentación las registra.
-2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): el VPS está preparado, pero el motor no busca, porque `GET /api/v1/investigacion/datasets` no responde dentro de los 10 s del pool de `buoh-api`. Un PR de código, en una sesión nueva, hace que responda a tiempo. Cuando además la API vea verificada la historia de R_100 (paso 1), el agente comprueba los puntos 2 y 3 del paso 9 del runbook, y un PR de documentación lo registra.
+2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): el VPS está preparado. Desde el PR #202, la consulta de `GET /api/v1/investigacion/datasets` cabe en los 10 s del pool de `buoh-api`. Cuando además la API vea verificada la historia de R_100 (paso 1), el agente comprueba los puntos 2 y 3 del paso 9 del runbook, y un PR de documentación lo registra.
 3. **Después**, el PR 6 de ADR-0023, la sección Laboratorio del motor (ADR-0023 §14).
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
