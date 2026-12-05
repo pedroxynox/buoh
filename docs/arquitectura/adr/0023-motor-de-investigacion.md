@@ -174,7 +174,7 @@ Si el VPS se apaga, no se para nada más: la captura, la API y el motor `shadow`
 | `api-investigacion` | Object Read only | `buoh-investigacion` | `buoh-api`: lo que lee de ahí, con sus techos |
 | `agente-investigacion` | Object Read only | `buoh-investigacion` | el agente, que así ve el estado, los diagnósticos y los informes sin entrar en el VPS |
 
-  La API recibe el suyo en dos variables nuevas de `buoh-api` en `render-datos.yaml`, con `sync: false`, y el agente, en dos secretos nuevos de Kiro (ADR-0018 §12). El PR 5 comprueba si el filtro por direcciones de los tokens de Cloudflare vale para R2; si vale, los dos tokens del VPS solo funcionan desde sus direcciones.
+  La API recibe el suyo en dos variables nuevas de `buoh-api` en `render-datos.yaml`, con `sync: false`, y el agente, en dos secretos nuevos de Kiro (ADR-0018 §12). El PR 5 comprueba si el filtro por direcciones de los tokens de Cloudflare vale para R2; si vale, los dos tokens del VPS solo funcionan desde sus direcciones. (El 2026-12-05 el propietario decidió no comprobarlo, §14.)
 - **Un token del VPS filtrado** puede leer `buoh-captura` (§4) y escribir en `buoh-investigacion`, pero no reescribir ni borrar lo que ya existe. Sí podría llenarlo de objetos que se cobran: el propietario pone en Cloudflare una alerta de presupuesto (*budget alert*) un poco por encima del gasto normal de la cuenta, por ejemplo de 25 USD al mes, que avisa por correo sin parar nada.
 
 ### 8. El VPS
@@ -375,6 +375,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    - los pasos del runbook suman alrededor de hora y media, más la entrega del VPS, en lugar de la hora de §8.
 
    (Precisión de la primera preparación del VPS, el 2026-12-05.) La orden que arranca el servicio (`start.py`) tomaba como carpeta de su versión la de `research/` dentro de ella, en lugar de `versiones/<commit>`, y en el VPS no arrancaba («El motor corre desde una versión lista del actualizador»): sus pruebas le daban la carpeta hecha. Ahora la toma de la raíz del árbol, con una prueba sin esa carpeta dada. Además, una búsqueda ya resumida que repite sus finalistas (precisión del PR 5d de ADR-0024 §12) retiene su versión al arrancar, dentro de su tope de 48 horas, y la deja en uso para el actualizador, como una en curso, porque el ciclo solo la sigue con su commit. Sin cambiar ninguna decisión.
+
+   (Decisión del propietario del 2026-12-05.) El filtro por direcciones de §7 no se comprueba, y los tokens del VPS van sin él ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Tokens del VPS sin filtro por direcciones»).
 6. **La sección Laboratorio**: el estado del motor, las búsquedas y los informes, con sus rutas de sesión en la API.
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
 
