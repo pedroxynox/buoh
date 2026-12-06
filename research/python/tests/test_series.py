@@ -663,6 +663,28 @@ def _live(harness: Harness, second: float = 7, **options: Any) -> DatasetRef:
 TICK_SEQUENCES: Final = ["R_100", QUOTES, HISTORY, SCHEDULES]
 
 
+def test_una_serie_de_ticks_solo_con_la_historia_no_pide_la_vista(harness: Harness) -> None:
+    """La de una entrada de la agenda con final fijo dentro de la historia (ADR-0023 §14,
+    precisión de la búsqueda con final fijo): sin la captura en vivo, la serie son los ticks de la
+    historia y los registros de los lotes, y no hay encargo de la vista."""
+    schedules, quotes = _records(harness)
+    history = _history(harness)
+    data = harness.load(_spec([QUOTES, HISTORY, SCHEDULES]), quotes, history, schedules)
+
+    assert set(data) == {"market"}
+    market = data["market"]
+    assert market.history_profile == _profile_of(harness, history)
+    items = [item.input for item in market.items]
+    ticks = [item for item in items if isinstance(item, hs.HistoryTickInput)]
+    assert [(item.price, item.source_time_ms) for item in ticks] == [
+        ("100.10", T0),
+        ("100.50", T0 + 5 * SECOND),
+    ]
+    assert not any(isinstance(item, hs.ViewTickInput) for item in items)
+    assert [item.kind for item in market.items.records()] == ["session", "quote"]
+    assert harness.backtest.jobs == 0
+
+
 def test_lo_ya_leido_de_los_lotes_y_la_vista_sale_de_la_cache(harness: Harness) -> None:
     schedules, quotes = _records(harness)
     history, live = _history(harness), _live(harness)

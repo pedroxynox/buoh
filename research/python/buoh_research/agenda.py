@@ -25,11 +25,11 @@ serie termina ahí, y no en los datos más recientes, y va hacia atrás con sus 
 los tramos de sus secuencias de datos que tocan ese período, seguidos como arriba, tienen que
 empezar en su arranque o antes y llegar a su final; si no, la entrada espera. Las secuencias que no
 lo tocan, como la captura en vivo de una serie que termina en la historia, salen de la
-especificación. Mientras sean las mismas, la entrada da siempre la misma búsqueda, y el motor la
-corre una vez: no vuelve a correr una búsqueda que su registro tiene resumida. El registro guarda
-las de los últimos 90 días (`buoh_research.journal`), así que una entrada fija sale de la agenda
-antes; si no, su búsqueda volvería a correr entera, y la API la daría por resumida
-(`already_summarized`).
+especificación. Mientras sean las mismas, con las mismas versiones del motor y del evaluador, la
+entrada da siempre la misma búsqueda, y el motor la corre una vez: no vuelve a correr una búsqueda
+que su registro tiene resumida. El registro guarda las de los últimos 90 días
+(`buoh_research.journal`), así que una entrada fija sale de la agenda antes; si no, su búsqueda
+volvería a correr entera, y la API la daría por resumida (`already_summarized`).
 
 La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
 y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
@@ -116,9 +116,10 @@ def _days(value: Any, name: str) -> None:
 def _end(value: Any, name: str) -> None:
     try:
         ms = instant_ms(value)
+        canonical = utc_text(ms)
     except ValueError:
-        ms = None
-    if ms is None or ms % DAY_MS != 0 or utc_text(ms) != value:
+        ms, canonical = None, None
+    if ms is None or ms % DAY_MS != 0 or canonical != value:
         raise AgendaError(
             f"{name}: end_utc es el principio de un día UTC, AAAA-MM-DDT00:00:00.000Z."
         )

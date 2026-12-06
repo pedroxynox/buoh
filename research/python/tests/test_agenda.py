@@ -323,6 +323,7 @@ def test_la_historia_y_la_captura_se_siguen_si_la_captura_empieza_en_su_log_1() 
         (_agenda(_entry(end_utc="2026-01-14")), "end_utc"),
         (_agenda(_entry(end_utc="2026-01-14T01:00:00.000Z")), "end_utc"),
         (_agenda(_entry(end_utc="2026-01-14T00:00:00Z")), "end_utc"),
+        (_agenda(_entry(end_utc="1969-12-31T00:00:00.000Z")), "end_utc"),
         (_agenda(_entry(name="Prueba")), "minúsculas"),
         (_agenda(_entry(), _entry()), "se repite"),
         (_agenda(_entry(days={"train": 0, "validation": 3, "warmup": 1})), "days.train"),
