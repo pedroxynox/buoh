@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
-status_version: 177
-updated_at_utc: "2026-12-06T20:45:00.000Z"
+status_version: 178
+updated_at_utc: "2026-12-06T21:24:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -76,6 +76,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 1. **Las comprobaciones que dejó el PR 8 de ADR-0021** ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Pendiente»): después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil; hacia el 2026-12-12, que la verificación de las historias terminó sin fallos; y, sin esa verificación, que las lecturas de clase B de R2 no pasan de lo que aceptó el propietario el 2026-12-03. Un PR de documentación las registra.
 2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): corre desde el 2026-12-06, con la entrada de final fijo de la agenda, y cumple los puntos 2 y 3 del paso 9 del runbook. Termina con su resumen, como mucho, 48 horas después de empezar. Las demás entradas siguen rechazadas hasta que termine la verificación de la historia de R_100 (paso 1). La entrada de final fijo sale de la agenda con otro PR antes de 90 días desde su búsqueda ([ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) §14, precisión de la búsqueda con final fijo).
 3. **Después**, los PR 7 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) y de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la evidencia del motor y de las repeticiones en producción, que esperan las primeras búsquedas con su resumen (paso 2). F2.8 empieza con F2.7 hecho (plan de Fase 2, §9), así que hasta entonces no hay otro incremento de código autorizado.
+4. **El panel del motor** en la sección Laboratorio ([ADR-0027](docs/arquitectura/adr/0027-panel-del-motor.md)): sus cuatro PR, en el orden de su §9, después de los dos PR 7 del paso 3 y antes del primer PR de código de F2.8 ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Panel del motor»).
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
 
