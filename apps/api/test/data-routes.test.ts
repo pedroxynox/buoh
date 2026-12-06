@@ -109,6 +109,13 @@ function appWithReader(reader: Partial<DataReader> | null, ready = true) {
             calls.push('datasets');
             return reader.datasets?.() ?? Promise.reject(new Error('sin datasets en esta prueba'));
           },
+          olderDatasets: (before) => {
+            calls.push(`olderDatasets ${before}`);
+            return (
+              reader.olderDatasets?.(before) ??
+              Promise.reject(new Error('sin páginas de datasets en esta prueba'))
+            );
+          },
         };
   const built = testApp(
     apiRoutes(
@@ -521,6 +528,8 @@ describe('GET /api/v2/datos/eventos (ADR-0019 §5 y §8; ADR-0021 §5)', () => {
 });
 
 const DATASETS_URL = '/api/v2/datos/datasets';
+/** La publicación de un dataset de la lista, desde la que sigue su página. */
+const PUBLICATION = '019b76da-a800-7000-8000-000000000042';
 const DATASET: DataDataset = {
   dataset_id: `sha256:${'1'.repeat(64)}`,
   publication_id: '019b76da-a800-7000-8000-000000000042',
@@ -685,13 +694,89 @@ describe('GET /api/v2/datos/datasets (ADR-0020 §10; ADR-0021 §5)', () => {
     }
   });
 
-  it('no admite parámetros de consulta', async () => {
-    const { app, calls } = appWithReader({ datasets: () => Promise.resolve(DATASETS) });
+  it('no admite otros parámetros de consulta, ni un before que no es una publication_id o va repetido', async () => {
+    for (const query of [
+      'limit=1',
+      `before=${PUBLICATION}&limit=1`,
+      'before=',
+      'before=sha256',
+      `before=${PUBLICATION.toUpperCase()}`,
+      // Un UUID que no es de la versión 7.
+      'before=0193a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b',
+      `before=${PUBLICATION}&before=${PUBLICATION}`,
+    ]) {
+      const { app, calls } = appWithReader({
+        datasets: () => Promise.resolve(DATASETS),
+        olderDatasets: () => Promise.resolve(DATASETS),
+      });
+      expectError(
+        await app.inject({ method: 'GET', url: `${DATASETS_URL}?${query}`, headers: COOKIE }),
+        400,
+        'invalid_request',
+      );
+      // La consulta se valida antes de mirar la sesión.
+      expect(calls, query).toEqual([]);
+    }
+  });
+
+  it('con before devuelve la página siguiente de su secuencia, sin leer la primera', async () => {
+    const page: DataDatasets = {
+      sequences: [{ sequence: 'lotes_velas', datasets: [CANDLES], truncated: false }],
+    };
+    for (const older of [page, { sequences: [] }] satisfies DataDatasets[]) {
+      const { app, calls, lines } = appWithReader({
+        datasets: () => Promise.resolve(DATASETS),
+        olderDatasets: () => Promise.resolve(older),
+      });
+      const response = await app.inject({
+        method: 'GET',
+        url: `${DATASETS_URL}?before=${PUBLICATION}`,
+        headers: COOKIE,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(dataDatasetsSchema.parse(response.json())).toEqual(older);
+      expect(calls).toEqual(['authenticate', `olderDatasets ${PUBLICATION}`]);
+      // El registro nombra la ruta, sin la consulta.
+      expect(lines).toContainEqual(
+        expect.objectContaining({ event: 'api_request', route: DATASETS_URL, status: 200 }),
+      );
+    }
+  });
+
+  it('con un before que no es una publicación de este entorno responde not_found', async () => {
+    const { app, calls } = appWithReader({ olderDatasets: () => Promise.resolve(null) });
     expectError(
-      await app.inject({ method: 'GET', url: `${DATASETS_URL}?limit=1`, headers: COOKIE }),
-      400,
-      'invalid_request',
+      await app.inject({
+        method: 'GET',
+        url: `${DATASETS_URL}?before=${PUBLICATION}`,
+        headers: COOKIE,
+      }),
+      404,
+      'not_found',
     );
-    expect(calls).not.toContain('datasets');
+    expect(calls).toEqual(['authenticate', `olderDatasets ${PUBLICATION}`]);
+  });
+
+  it('con before y sin sesión responde unauthenticated sin leer nada; una página inválida es internal', async () => {
+    const { app, calls } = appWithReader({ olderDatasets: () => Promise.resolve(DATASETS) });
+    expectError(
+      await app.inject({ method: 'GET', url: `${DATASETS_URL}?before=${PUBLICATION}` }),
+      401,
+      'unauthenticated',
+    );
+    expect(calls).toEqual(['authenticate']);
+    const invalid = appWithReader({
+      olderDatasets: () =>
+        Promise.resolve({ sequences: [{ sequence: 'R_100', datasets: [], truncated: false }] }),
+    });
+    expectError(
+      await invalid.app.inject({
+        method: 'GET',
+        url: `${DATASETS_URL}?before=${PUBLICATION}`,
+        headers: COOKIE,
+      }),
+      500,
+      'internal',
+    );
   });
 });

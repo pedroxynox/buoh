@@ -182,7 +182,9 @@ export {
 // Los datasets publicados de `buoh_datasets`, para la sección Datos (ADR-0020 §10).
 export {
   DatasetIntegrityError,
+  readOlderPublishedDatasets,
   readPublishedDatasets,
+  type ReadOlderPublishedDatasetsInput,
   type ReadPublishedDatasetsInput,
   type StoredDatasetIncidentCount,
   type StoredDatasetVerification,

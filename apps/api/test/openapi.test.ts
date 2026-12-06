@@ -129,7 +129,14 @@ describe('buildOpenApiDocument', () => {
     ]);
     expect(statuses('/api/v1/datos/salud', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v2/datos/eventos', 'get')).toEqual(['200', '400', '401', '500', '503']);
-    expect(statuses('/api/v2/datos/datasets', 'get')).toEqual(['200', '400', '401', '500', '503']);
+    expect(statuses('/api/v2/datos/datasets', 'get')).toEqual([
+      '200',
+      '400',
+      '401',
+      '404',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/datos/grafico', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v2/datos/catalogo', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v1/estrategias', 'get')).toEqual(['200', '400', '401', '500', '503']);

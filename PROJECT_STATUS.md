@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
-status_version: 173
-updated_at_utc: "2026-12-05T23:00:00.000Z"
+status_version: 174
+updated_at_utc: "2026-12-06T01:00:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -61,7 +61,7 @@ Quedan abiertos de las entregas hechas:
 - la prueba «acepta la contraseña correcta y rechaza otra, con Argon2id real» (`apps/api/test/password.test.ts`), que hace cinco operaciones de Argon2id reales y queda cerca del límite de 5000 ms de Vitest: el 2026-12-05 falló una vez en CI, en el commit `f43202d` del PR #201, con 5032 ms, y pasó en los commits siguientes (dato del propietario); ese día volvió a fallar una vez dentro de `verify:pr`, en el sandbox, con 5006 ms (PR #202);
 - la prueba «escribe la vista de sus datasets y el final del log, como la vista en memoria» (`apps/backtest/test/encargo.test.ts`), que también queda cerca del límite de 5000 ms de Vitest: el 2026-12-05 falló tres veces dentro de `verify:pr`, en el sandbox, una con 5447 ms (PR #205) y dos por pasar de los 5000 ms (PR #206), y las tres veces pasó al repetir;
 - la memoria de `buoh-api` con el gráfico, que ya no es la que usan ADR-0019 §12 y ADR-0024 §9: el 2026-12-05, en el sandbox, con el gráfico de 24 horas de R_100 y el código de `main`, su máximo llegó a 236,4 MiB, por encima de los 220,1 MiB de la [evidencia de memoria de F2.4](docs/operacion/evidencia-memoria-f2-4.md) con los que el hijo de la réplica tiene 180 MiB bajo los 435 MB; desde el PR del oro en Mercados, al pasar de R_100 al oro y volver, llegó a 248,3 MiB. Con el hijo en sus 180 MiB, el servicio llegaría a unos 437 y 449 MB. Hay que volver a medirla antes de que la réplica corra en `buoh-api` (F2.8), con la decisión del plan Standard ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Ventana máxima del gráfico»; las cifras, en la descripción del PR #207);
-- los dos ganchos de React del Laboratorio, `useLoaded` y `useSelected` en `apps/web/src/components/LaboratorioReal.tsx`, sin prueba: `apps/web` prueba sin DOM (`renderToStaticMarkup`), así que ninguna prueba ejercita que la respuesta de una elección anterior no reemplace la de la última ni lo que pasa al cerrar la página (PR 6b de ADR-0023). Desde el PR 6b de ADR-0024 los usan también las repeticiones;
+- los dos ganchos de React del Laboratorio, `useLoaded` y `useSelected` en `apps/web/src/components/LaboratorioReal.tsx`, sin prueba: `apps/web` prueba sin DOM (`renderToStaticMarkup`), así que ninguna prueba ejercita que la respuesta de una elección anterior no reemplace la de la última ni lo que pasa al cerrar la página (PR 6b de ADR-0023). Desde el PR 6b de ADR-0024 los usan también las repeticiones, y desde el PR de las páginas de Datos tampoco tiene prueba el cableado de las páginas en `apps/web/src/components/DatosReal.tsx`, que guarda las leídas y pide la siguiente al pulsar (sus pasos, en `datos/paginas.ts`, sí la tienen);
 - los pendientes técnicos registrados de la Fase 1, en la [especificación de pendientes](docs/plan/especificacion-de-pendientes.md) (P-F1-07).
 
 ## Trabajo en paralelo autorizado
@@ -76,8 +76,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 
 1. **Las comprobaciones que dejó el PR 8 de ADR-0021** ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Pendiente»): después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil; hacia el 2026-12-12, que la verificación de las historias terminó sin fallos; y, sin esa verificación, que las lecturas de clase B de R2 no pasan de lo que aceptó el propietario el 2026-12-03. Un PR de documentación las registra.
 2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): el VPS está preparado. Desde el PR #202, la consulta de `GET /api/v1/investigacion/datasets` cabe en los 10 s del pool de `buoh-api`. Cuando además la API vea verificada la historia de R_100 (paso 1), el agente comprueba los puntos 2 y 3 del paso 9 del runbook, y un PR de documentación lo registra.
-3. **Las páginas de la sección Datos** ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «El oro en Mercados y las páginas de Datos»): la lista de datasets de cada secuencia por páginas, para ver también los más viejos, que hoy no se ven, porque de cada secuencia la API da los 200 más recientes. Es un PR de `apps/api` y `apps/web`, que no espera los pasos 1 y 2. El primero de los dos que pidió el propietario, el oro en Mercados, está hecho ([ADR-0019](docs/arquitectura/adr/0019-api-cuentas-y-auditoria.md) §8).
-4. **Después**, los PR 7 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) y de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la evidencia del motor y de las repeticiones en producción, que esperan las primeras búsquedas (paso 2). F2.8 empieza con F2.7 hecho (plan de Fase 2, §9), así que hasta entonces, salvo el paso 3, no hay otro incremento de código autorizado.
+3. **Después**, los PR 7 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) y de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la evidencia del motor y de las repeticiones en producción, que esperan las primeras búsquedas (paso 2). F2.8 empieza con F2.7 hecho (plan de Fase 2, §9), así que hasta entonces no hay otro incremento de código autorizado.
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
 

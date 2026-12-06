@@ -914,6 +914,19 @@ export const dataEventsSchema = z
  */
 export const DATA_DATASETS_LIMIT = 200;
 
+/**
+ * La consulta de `GET /api/v2/datos/datasets`. Sin `before`, los `DATA_DATASETS_LIMIT` más
+ * recientes de cada secuencia, la primera página de todas. Con `before`, la `publication_id` de un
+ * dataset de la lista, la página siguiente de su secuencia: los `DATA_DATASETS_LIMIT` que van
+ * detrás de él en el orden de la lista (por `published_at_utc` y, a igual hora, por
+ * `publication_id`, de mayor a menor), sin él. La respuesta tiene entonces esa secuencia sola, o
+ * ninguna si no hay otros más viejos. Un `before` que no es una publicación activa de la fuente en
+ * el entorno de la API es `not_found`.
+ */
+export const dataDatasetsQuerySchema = z.strictObject({
+  before: uuidV7Schema.optional(),
+});
+
 /** El código saneado de un fallo de `data:replay` (`ReplayErrorCode`), como lo guarda la base. */
 const replayErrorCodeSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,62}$/u);
 
@@ -1007,7 +1020,8 @@ const dataDatasetsSequenceSchema = z.strictObject({
  * de los lotes no tapen los de la captura en vivo. No vencen (ADR-0020 §6). Las secuencias van por
  * su nombre, en el orden de las unidades UTF-16 y sin repetir, solo las que tienen algún dataset, y
  * cada dataset sale una vez. Desde el PR 5e de ADR-0021 sustituye a `GET /api/v1/datos/datasets`,
- * que no nombraba la secuencia ni conocía los datasets de los lotes (ADR-0019 §6).
+ * que no nombraba la secuencia ni conocía los datasets de los lotes (ADR-0019 §6). Con `before`
+ * (`dataDatasetsQuerySchema`), la misma forma con una página de una secuencia.
  */
 export const dataDatasetsSchema = z
   .strictObject({ sequences: z.array(dataDatasetsSequenceSchema) })
@@ -1930,6 +1944,7 @@ export type DataCatalog = z.infer<typeof dataCatalogSchema>;
 export type DataEvents = z.infer<typeof dataEventsSchema>;
 export type DataEventsSequence = DataEvents['sequences'][number];
 export type DataEvent = DataEventsSequence['events'][number];
+export type DataDatasetsQuery = z.infer<typeof dataDatasetsQuerySchema>;
 export type DataDatasets = z.infer<typeof dataDatasetsSchema>;
 export type DataDatasetsSequence = DataDatasets['sequences'][number];
 export type DataDataset = DataDatasetsSequence['datasets'][number];

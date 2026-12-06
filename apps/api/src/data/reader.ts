@@ -19,6 +19,7 @@ import {
   readDatasetPublications,
   readLatestStoredHealth,
   readLogDataEvents,
+  readOlderPublishedDatasets,
   readPublishedDatasets,
   selectActiveLog,
   type CaptureLog,
@@ -62,6 +63,14 @@ export interface DataReader {
    * `DatasetIntegrityError` si una fila no pasa sus comprobaciones.
    */
   datasets(): Promise<DataDatasets>;
+  /**
+   * La página siguiente de una secuencia (`GET /api/v2/datos/datasets?before=`; ADR-0019 §8): los
+   * `DATA_DATASETS_LIMIT` de la secuencia del dataset publicado como `before` que van detrás de él
+   * en la lista de `datasets`, con lo mismo que ella, en esa secuencia sola o en ninguna si no hay
+   * otros más viejos. `null` si `before` no es una publicación activa de este entorno, o si falta el
+   * esquema. Rechaza como `datasets`.
+   */
+  olderDatasets(before: string): Promise<DataDatasets | null>;
 }
 
 export interface DataReaderDeps {
@@ -333,6 +342,21 @@ function bySequenceName<T>([a]: readonly [string, T], [b]: readonly [string, T])
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * Los datasets leídos, agrupados por secuencia y cortados en `DATA_DATASETS_LIMIT`, con
+ * `truncated` si se leyó uno más.
+ */
+function datasetsBySequence(stored: readonly StoredPublishedDataset[]): DataDatasets {
+  const groups = [...groupBy(stored, (dataset) => dataset.sequence)].sort(bySequenceName);
+  return {
+    sequences: groups.map(([sequence, datasets]) => ({
+      sequence,
+      datasets: datasets.slice(0, DATA_DATASETS_LIMIT).map(datasetOf),
+      truncated: datasets.length > DATA_DATASETS_LIMIT,
+    })),
+  };
+}
+
 export function createDataReader(deps: DataReaderDeps): DataReader {
   return {
     datasets: async () => {
@@ -342,14 +366,17 @@ export function createDataReader(deps: DataReaderDeps): DataReader {
         environment: deps.environment,
         limitPerSequence: DATA_DATASETS_LIMIT + 1,
       });
-      const groups = [...groupBy(stored, (dataset) => dataset.sequence)].sort(bySequenceName);
-      return {
-        sequences: groups.map(([sequence, datasets]) => ({
-          sequence,
-          datasets: datasets.slice(0, DATA_DATASETS_LIMIT).map(datasetOf),
-          truncated: datasets.length > DATA_DATASETS_LIMIT,
-        })),
-      };
+      return datasetsBySequence(stored);
+    },
+    olderDatasets: async (before) => {
+      // Uno más que el límite, como en la primera página.
+      const stored = await readOlderPublishedDatasets(deps.pool, {
+        source: DERIV_SOURCE,
+        environment: deps.environment,
+        limit: DATA_DATASETS_LIMIT + 1,
+        before,
+      });
+      return stored === null ? null : datasetsBySequence(stored);
     },
     events: async () => {
       // Los logs que se leen son los de R_100 (`listCaptureLogs`; ADR-0019 §8, precisión del PR 3

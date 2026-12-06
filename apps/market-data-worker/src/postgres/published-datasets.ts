@@ -78,6 +78,25 @@ export interface ReadPublishedDatasetsInput {
   readonly limitPerSequence: number;
 }
 
+export interface ReadOlderPublishedDatasetsInput {
+  readonly source: string;
+  readonly environment: DeploymentEnvironment;
+  /** Cuántos lee como mucho, todos de la secuencia de `before`. */
+  readonly limit: number;
+  /**
+   * La `publication_id` de un dataset de la lista: se leen los publicados antes que él en su
+   * secuencia, en el orden de la lista, sin él.
+   */
+  readonly before: string;
+}
+
+/** Desde dónde sigue la lista: la secuencia y el puesto, en el orden de la lista, de un dataset. */
+interface PageAnchor {
+  readonly sequence: string;
+  readonly published_at_utc: string;
+  readonly publication_id: string;
+}
+
 /**
  * Una fila de un dataset publicado que no pasa sus comprobaciones: un `manifest_core` que no es JSON,
  * que no cumple su contrato, un identificador que no es el SHA-256 del JCS de su núcleo, otra
@@ -253,10 +272,101 @@ export async function readPublishedDatasets(
   pool: Pick<Pool, 'query'>,
   input: ReadPublishedDatasetsInput,
 ): Promise<StoredPublishedDataset[]> {
-  if (!Number.isSafeInteger(input.limitPerSequence) || input.limitPerSequence < 1) {
-    throw new TypeError('El límite de datasets es un entero positivo.');
+  checkLimit(input.limitPerSequence);
+  return readDatasets(pool, input.source, input.environment, input.limitPerSequence, null);
+}
+
+/**
+ * La página siguiente de una secuencia (ADR-0019 §8, precisión del PR de las páginas de Datos): de
+ * la secuencia del dataset publicado como `before` en `environment`, con `source`, los `limit` de
+ * publicación activa que van detrás de él en la lista de `readPublishedDatasets`, por su
+ * `published_at_utc` y, a igual hora, por su `publication_id`, de la más nueva a la más vieja, sin
+ * él y con lo mismo que esa lista. Ninguno si no hay otros más viejos. `null` si `before` no es una
+ * publicación activa de `source` en `environment`, o si falta el esquema. Rechaza y lanza como
+ * `readPublishedDatasets`; un dataset sin su rango sale como allí, también el de `before`. No
+ * escribe nada.
+ */
+export async function readOlderPublishedDatasets(
+  pool: Pick<Pool, 'query'>,
+  input: ReadOlderPublishedDatasetsInput,
+): Promise<StoredPublishedDataset[] | null> {
+  checkLimit(input.limit);
+  if (!uuidV7Schema.safeParse(input.before).success) {
+    throw new TypeError('El dataset desde el que sigue la lista es una publication_id.');
   }
   const schema = pg.escapeIdentifier(DATASETS_SCHEMA);
+  let anchors: { published_at_utc: string; sequence: string | null }[];
+  try {
+    ({ rows: anchors } = await pool.query<{ published_at_utc: string; sequence: string | null }>(
+      `SELECT r.published_at_utc, g.sequence
+         FROM ${schema}.published_manifest_records r
+         JOIN ${schema}.datasets d USING (dataset_id)
+         LEFT JOIN ${schema}.dataset_log_ranges g USING (dataset_id)
+        WHERE r.publication_id = $3::uuid AND d.source = $1 AND r.deployment_environment = $2
+          AND r.state = 'active'`,
+      [input.source, input.environment, input.before],
+    ));
+  } catch (error) {
+    if (await schemaMissing(pool, error)) {
+      return null;
+    }
+    throw error;
+  }
+  const [anchor] = anchors;
+  if (anchor === undefined) {
+    return null;
+  }
+  const { published_at_utc: publishedAt, sequence } = anchor;
+  if (
+    typeof sequence !== 'string' ||
+    !SEQUENCE_NAME_PATTERN.test(sequence) ||
+    !utcTimestampMsSchema.safeParse(publishedAt).success
+  ) {
+    throw new DatasetIntegrityError();
+  }
+  return readDatasets(pool, input.source, input.environment, input.limit, {
+    publication_id: input.before,
+    published_at_utc: publishedAt,
+    sequence,
+  });
+}
+
+function checkLimit(limit: number): void {
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new TypeError('El límite de datasets es un entero positivo.');
+  }
+}
+
+/**
+ * Lo que leen las dos: de cada secuencia, los `limit` más recientes o, con `anchor`, los de su
+ * secuencia que van detrás de él.
+ */
+async function readDatasets(
+  pool: Pick<Pool, 'query'>,
+  source: string,
+  environment: DeploymentEnvironment,
+  limit: number,
+  anchor: PageAnchor | null,
+): Promise<StoredPublishedDataset[]> {
+  const schema = pg.escapeIdentifier(DATASETS_SCHEMA);
+  // Con `anchor`, solo su secuencia y los que van detrás de él, con la misma clave del orden. Los de
+  // la secuencia en null, sin su fila de rango, siguen dentro, para que no pasen sus comprobaciones.
+  const page =
+    anchor === null
+      ? ''
+      : `AND (g.sequence = $4 OR g.sequence IS NULL)
+                  AND (r.published_at_utc, r.publication_id) < ($5, $6::uuid)`;
+  const parameters: unknown[] =
+    anchor === null
+      ? [source, environment, limit]
+      : [
+          source,
+          environment,
+          limit,
+          anchor.sequence,
+          anchor.published_at_utc,
+          anchor.publication_id,
+        ];
   let datasets: DatasetRow[];
   let incidents: IncidentRow[];
   let verifications: VerificationRow[];
@@ -279,10 +389,11 @@ export async function readPublishedDatasets(
                  JOIN ${schema}.datasets d USING (dataset_id)
                  LEFT JOIN ${schema}.dataset_log_ranges g USING (dataset_id)
                 WHERE d.source = $1 AND r.deployment_environment = $2
-                  AND r.state = 'active') ranked
+                  AND r.state = 'active'
+                  ${page}) ranked
         WHERE rank <= $3
         ORDER BY sequence, rank`,
-      [input.source, input.environment, input.limitPerSequence],
+      parameters,
     ));
     const ids = datasets.map((row) => row.dataset_id);
     const publications = datasets.map((row) => row.publication_id);
