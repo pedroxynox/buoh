@@ -113,15 +113,18 @@ def _days(value: Any, name: str) -> None:
         raise AgendaError(f"{name}: la serie tiene {MAX_DAYS} días como mucho.")
 
 
-def _end(value: Any, name: str) -> None:
+def _end(value: Any, name: str, total_days: int) -> None:
     try:
         ms = instant_ms(value)
         canonical = utc_text(ms)
-    except ValueError:
+        # El principio de la serie también tiene que caber en los contratos.
+        utc_text(ms - total_days * DAY_MS)
+    except ValueError, OverflowError:
         ms, canonical = None, None
     if ms is None or ms % DAY_MS != 0 or canonical != value:
         raise AgendaError(
-            f"{name}: end_utc es el principio de un día UTC, AAAA-MM-DDT00:00:00.000Z."
+            f"{name}: end_utc es el principio de un día UTC, AAAA-MM-DDT00:00:00.000Z, y su "
+            "serie empieza en 1970 o después."
         )
 
 
@@ -191,7 +194,7 @@ def parse_agenda(document: Any) -> Agenda:
             raise AgendaError(f"{name}: el nombre se repite.")
         _days(item["days"], name)
         if _END_KEY in item:
-            _end(item[_END_KEY], name)
+            _end(item[_END_KEY], name, sum(item["days"].values()))
         entry = AgendaEntry(name, item)
         probe_end = _PROBE_END_MS if entry.end_ms is None else entry.end_ms
         probe = _spec(entry, probe_end - entry.total_days * DAY_MS, probe_end)
