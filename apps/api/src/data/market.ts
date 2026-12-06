@@ -1,10 +1,17 @@
-import { DATA_CHART_MAX_HOURS, type DataCatalog, type DataChart } from '@buoh/contracts';
+import {
+  DATA_CHART_MAX_HOURS,
+  DATA_CHART_SYMBOLS,
+  type DataCatalog,
+  type DataChart,
+  type DataChartSymbol,
+} from '@buoh/contracts';
 import {
   createDerivLogProfile,
   DERIV_SCHEMA_RELEASE,
   DERIV_SOURCE,
   failureReason,
   LiveCheckpointLookup,
+  liveSequenceOf,
   LogReadError,
   ObjectReadError,
   PostgresCatalogStore,
@@ -24,29 +31,31 @@ import {
 import type { Pool } from 'pg';
 
 import { StorageUnavailableError } from '../errors.js';
-import { activeCaptureLog } from './reader.js';
+import { activeCaptureLog, type CaptureSequence } from './reader.js';
 
 /**
  * Las lecturas de R2 del sistema de datos (ADR-0019 §8), con el pool de `buoh_api_lectura` y el
- * token `api` de R2: el catálogo de Deriv y el gráfico de R_100 del log activo. Ninguna escribe ni
- * deriva el log entero: el gráfico lee solo los segmentos de su ventana y parte de los puntos de
- * control (`readChartWindow`).
+ * token `api` de R2: el catálogo de Deriv del log activo de R_100 y el gráfico de R_100 o del oro, del
+ * log activo de su secuencia (ADR-0021 §1 y §5). Ninguna escribe ni deriva el log entero: el gráfico
+ * lee solo los segmentos de su ventana y parte de los puntos de control (`readChartWindow`).
  */
 export interface MarketDataReader {
   /**
-   * La última versión del catálogo de Deriv en el log activo (`DataCatalog`). Rechaza con el error
+   * La última versión del catálogo de Deriv en el log activo de R_100 (`DataCatalog`). Rechaza con el error
    * de PostgreSQL si no responde, con `StorageUnavailableError` si R2 no responde, con
    * `LogsUnreadableError` si hay logs y el rol no puede leer ninguno, y con el error de la lectura si
    * el documento no es el de su fila.
    */
   catalog(): Promise<DataCatalog>;
   /**
-   * El gráfico de R_100 de las últimas `hours` horas del log activo (`DataChart`), hasta la hora de
-   * la lectura. Rechaza como `catalog`, y además con `LogIntegrityError`, `LogNotDerivableError`,
+   * El gráfico de `symbol` de las últimas `hours` horas del log activo de su secuencia (`DataChart`),
+   * hasta la hora de la lectura; `hours` no pasa de la ventana más larga del símbolo
+   * (`DATA_CHART_SYMBOL_MAX_HOURS`), que comprueba la ruta. Rechaza como `catalog`, y además con
+   * `LogIntegrityError`, `LogNotDerivableError`,
    * `LogProfileUnknownError` (ADR-0020 §4) o `ChartCheckpointError` del log, y con `SourceSchemaMissingError` si el log tiene eventos y no su
    * esquema de fuente. Lee un gráfico a la vez: una petición que llega con otro en curso lo espera.
    */
-  chart(hours: number): Promise<DataChart>;
+  chart(hours: number, symbol: DataChartSymbol): Promise<DataChart>;
 }
 
 export interface MarketDataReaderDeps {
@@ -64,10 +73,20 @@ export interface MarketDataReaderDeps {
 }
 
 /**
- * El símbolo del gráfico, R_100. Desde el PR 3 de ADR-0021 §9, `ingest` captura también el oro, que
- * la API no muestra todavía (ADR-0021 §5; ADR-0019 §8).
+ * La secuencia de logs de cada símbolo del gráfico (ADR-0021 §1): la de R_100 y la del oro, en las
+ * que escribe `ingest`.
  */
-export const CHART_SYMBOL = 'R_100';
+export const CHART_SEQUENCES: Readonly<Record<DataChartSymbol, CaptureSequence>> = Object.freeze(
+  Object.fromEntries(
+    DATA_CHART_SYMBOLS.map((symbol) => {
+      const sequence = liveSequenceOf(symbol);
+      if (sequence === null) {
+        throw new TypeError(`El símbolo ${symbol} del gráfico no tiene secuencia de logs.`);
+      }
+      return [symbol, sequence];
+    }),
+  ) as Record<DataChartSymbol, CaptureSequence>,
+);
 
 /**
  * El plazo de cada lectura de un objeto de R2, con su `HeadObject`, su `GetObject` y su cuerpo
@@ -94,10 +113,13 @@ export function storageObjects(
 const HOUR_MS = 3_600_000;
 
 /**
- * Los segmentos cerrados cuyo gráfico guarda la API, entre todos los logs: los de la ventana más
- * larga, en segmentos de 5 minutos, y dos horas más.
+ * Lo que guarda la API de los segmentos cerrados del gráfico, entre todos los logs y los dos
+ * símbolos, en elementos (`ChartItem`, casi todos ticks): los de la ventana más larga de R_100, con
+ * un tick cada 2 s, y dos horas más, los 312 segmentos de 5 minutos que guardaba con un solo símbolo.
+ * Se cuenta en elementos y no en segmentos porque un segmento del oro, con hasta un tick por segundo,
+ * lleva hasta el doble: así la caché no pasa de la memoria medida (`evidencia-memoria-f2-4.md`).
  */
-export const CHART_CACHE_SEGMENTS = DATA_CHART_MAX_HOURS * 12 + 24;
+export const CHART_CACHE_ITEMS = (DATA_CHART_MAX_HOURS + 2) * 1800;
 
 /**
  * Los objetos pequeños que guarda la API, hasta 2 MiB entre todos: los source events del segmento
@@ -124,17 +146,28 @@ export class SourceSchemaMismatchError extends Error {
   }
 }
 
-/** Un mapa con un tope de entradas: al pasarlo, sale la que hace más que no se usa. */
+/**
+ * Un mapa con un tope del peso de sus entradas, por defecto 1 cada una: al pasarlo, salen las que hace
+ * más que no se usan. Una entrada que pesa más que el tope no se guarda.
+ */
 export class LruCache<V> {
   readonly #entries = new Map<string, V>();
   readonly #limit: number;
+  readonly #weightOf: (value: V) => number;
+  #weight = 0;
 
-  constructor(limit: number) {
+  constructor(limit: number, weightOf: (value: V) => number = () => 1) {
     this.#limit = limit;
+    this.#weightOf = weightOf;
   }
 
   get size(): number {
     return this.#entries.size;
+  }
+
+  /** La suma del peso de las entradas guardadas. */
+  get weight(): number {
+    return this.#weight;
   }
 
   get(key: string): V | undefined {
@@ -147,13 +180,26 @@ export class LruCache<V> {
   }
 
   set(key: string, value: V): void {
-    this.#entries.delete(key);
+    this.#remove(key);
+    const weight = this.#weightOf(value);
+    if (weight > this.#limit) {
+      return;
+    }
     this.#entries.set(key, value);
+    this.#weight += weight;
     for (const oldest of this.#entries.keys()) {
-      if (this.#entries.size <= this.#limit) {
+      if (this.#weight <= this.#limit) {
         break;
       }
-      this.#entries.delete(oldest);
+      this.#remove(oldest);
+    }
+  }
+
+  #remove(key: string): void {
+    const value = this.#entries.get(key);
+    if (value !== undefined) {
+      this.#entries.delete(key);
+      this.#weight -= this.#weightOf(value);
     }
   }
 }
@@ -201,6 +247,16 @@ export class ObjectBytesCache {
       this.#bytes -= bytes.byteLength;
     }
   }
+}
+
+/**
+ * La caché de los segmentos cerrados del gráfico, entre los dos símbolos: cada segmento pesa sus
+ * elementos, y uno sin ninguno, 1, con `CHART_CACHE_ITEMS` de tope.
+ */
+export function createChartSegmentsCache(): LruCache<readonly ChartItem[]> {
+  return new LruCache<readonly ChartItem[]>(CHART_CACHE_ITEMS, (items) =>
+    Math.max(1, items.length),
+  );
 }
 
 /** Una escritura que estas lecturas nunca hacen: si un error de programación la pidiera, falla. */
@@ -288,23 +344,27 @@ type LogProfile = ReturnType<typeof createDerivLogProfile>;
 export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataReader {
   const release = deps.schemaRelease ?? DERIV_SCHEMA_RELEASE;
   const objectsCache = new ObjectBytesCache(OBJECT_CACHE_BYTES, OBJECT_CACHE_MAX_OBJECT_BYTES);
-  const segments = new LruCache<readonly ChartItem[]>(CHART_CACHE_SEGMENTS);
+  const segments = createChartSegmentsCache();
   /**
-   * El perfil del último log en el que se armó (ADR-0020 §4): sale de su fila de
+   * El perfil del último log de cada símbolo en el que se armó (ADR-0020 §4): sale de su fila de
    * `log_quality_profile` y del esquema fijado en la release, que `ingest` guardó en él. Se vuelve a
    * armar en cada log nuevo, que puede tener otro perfil.
    */
-  let profiled: { readonly log: number; readonly profile: LogProfile } | null = null;
+  const profiled = new Map<
+    DataChartSymbol,
+    { readonly schema: string; readonly profile: LogProfile }
+  >();
   /** La cola de los gráficos: uno a la vez. */
   let queue: Promise<unknown> = Promise.resolve();
 
   const objectsOf = (log: LogLocation) =>
     readOnlyObjects(deps.objects(log), objectsCache, log.prefix);
 
+  // El prefijo separa los logs de las dos secuencias, que cuentan cada una desde 1.
   const segmentCache = (log: LogLocation): ChartSegmentCache => ({
-    get: (key) => segments.get(`${String(log.number)}:${key}`),
+    get: (key) => segments.get(`${log.prefix}:${key}`),
     set: (key, items) => {
-      segments.set(`${String(log.number)}:${key}`, items);
+      segments.set(`${log.prefix}:${key}`, items);
     },
   });
 
@@ -315,9 +375,14 @@ export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataRe
    * otra release no tiene ese esquema, y uno preparado después del PR 5 tiene su fila. Un perfil que
    * el código no conoce rechaza con `LogProfileUnknownError`.
    */
-  const profileOf = async (log: LogLocation, objects: ObjectStore): Promise<LogProfile | null> => {
-    if (profiled?.log === log.number) {
-      return profiled.profile;
+  const profileOf = async (
+    log: LogLocation,
+    objects: ObjectStore,
+    symbol: DataChartSymbol,
+  ): Promise<LogProfile | null> => {
+    const known = profiled.get(symbol);
+    if (known?.schema === log.schema) {
+      return known.profile;
     }
     const stored = await readStoredSourceSchema(objects, release);
     switch (stored.status) {
@@ -330,20 +395,20 @@ export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataRe
           row: await readLogQualityProfile(deps.pool, log.schema),
           source_schema_bytes: stored.bytes,
           source_schema_release: release.release,
-          symbol: CHART_SYMBOL,
+          symbol,
         });
-        profiled = { log: log.number, profile };
+        profiled.set(symbol, { schema: log.schema, profile });
         return profile;
       }
     }
   };
 
-  const readChart = async (hours: number): Promise<DataChart> => {
-    const { log, now } = await activeCaptureLog(deps);
+  const readChart = async (hours: number, symbol: DataChartSymbol): Promise<DataChart> => {
+    const { log, now } = await activeCaptureLog(deps, CHART_SEQUENCES[symbol]);
     const from = now - hours * HOUR_MS;
     const base = {
       source: DERIV_SOURCE,
-      symbol: CHART_SYMBOL,
+      symbol,
       from_utc: new Date(from).toISOString(),
       to_utc: new Date(now).toISOString(),
     };
@@ -365,7 +430,7 @@ export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataRe
     if (started === null) {
       return { ...base, log: log.number, log_started_at_utc: null, ticks: empty, gaps: [] };
     }
-    const profile = await profileOf(log, objects);
+    const profile = await profileOf(log, objects, symbol);
     if (profile === null) {
       throw new SourceSchemaMissingError();
     }
@@ -378,7 +443,7 @@ export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataRe
           // Un punto de control rechazado lo avisa `data:health` (`checkpoint_rejected`).
           alert: () => undefined,
           profile,
-          symbol: CHART_SYMBOL,
+          symbol,
         }),
         segments: store,
         toUtc: base.to_utc,
@@ -439,8 +504,8 @@ export function createMarketDataReader(deps: MarketDataReaderDeps): MarketDataRe
         },
       };
     },
-    chart: (hours) => {
-      const result = queue.then(() => readChart(hours));
+    chart: (hours, symbol) => {
+      const result = queue.then(() => readChart(hours, symbol));
       queue = result.catch(() => undefined);
       return result;
     },

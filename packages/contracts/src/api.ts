@@ -517,10 +517,49 @@ export const DATA_CHART_MAX_HOURS = 24;
 /** Las horas de una ventana, de 1 a `DATA_CHART_MAX_HOURS`, como llegan en la consulta: texto. */
 const HOURS_PATTERN = /^(?:[1-9]|1[0-9]|2[0-4])$/u;
 
-/** `GET /api/v1/datos/grafico?hours=<n>`: las últimas `n` horas, de 1 a `DATA_CHART_MAX_HOURS`. */
-export const dataChartQuerySchema = z.strictObject({
-  hours: z.string().regex(HOURS_PATTERN),
-});
+/**
+ * Los símbolos del gráfico (ADR-0019 §8): R_100 y el oro, los dos que captura `ingest` (ADR-0021
+ * §5). Sin `symbol` en la consulta, el gráfico es el de R_100, como antes de que hubiera elección.
+ */
+export const DATA_CHART_SYMBOLS = ['R_100', 'frxXAUUSD'] as const;
+export type DataChartSymbol = (typeof DATA_CHART_SYMBOLS)[number];
+
+/**
+ * La ventana más larga de cada símbolo, en horas. R_100 manda un tick cada 2 s y llega a
+ * `DATA_CHART_MAX_HOURS`, la medida (`docs/operacion/evidencia-memoria-f2-4.md`). El oro manda como
+ * mucho uno por segundo mientras cotiza (ADR-0021 §6), así que sus 12 horas traen como mucho los
+ * mismos ticks que las 24 de R_100, y la memoria del gráfico no pasa de la medida.
+ */
+export const DATA_CHART_SYMBOL_MAX_HOURS: Readonly<Record<DataChartSymbol, number>> = {
+  R_100: DATA_CHART_MAX_HOURS,
+  frxXAUUSD: 12,
+};
+
+/**
+ * `GET /api/v1/datos/grafico?hours=<n>&symbol=<s>`: las últimas `n` horas de `s`, de 1 a la ventana
+ * más larga del símbolo (`DATA_CHART_SYMBOL_MAX_HOURS`). Sin `symbol`, R_100.
+ */
+export const dataChartQuerySchema = z
+  .strictObject({
+    hours: z.string().regex(HOURS_PATTERN),
+    symbol: z.enum(DATA_CHART_SYMBOLS).default('R_100'),
+  })
+  .superRefine((value, context) => {
+    if (Number(value.hours) > DATA_CHART_SYMBOL_MAX_HOURS[value.symbol]) {
+      context.addIssue({
+        code: 'custom',
+        message: 'La ventana pasa de la más larga de su símbolo.',
+        path: ['hours'],
+      });
+    }
+  });
+
+/** La ventana más larga del gráfico de `symbol`, o la de todos si no es uno del gráfico. */
+export function dataChartMaxHours(symbol: string): number {
+  return Object.hasOwn(DATA_CHART_SYMBOL_MAX_HOURS, symbol)
+    ? DATA_CHART_SYMBOL_MAX_HOURS[symbol as DataChartSymbol]
+    : DATA_CHART_MAX_HOURS;
+}
 
 const HOUR_MS = 3_600_000;
 
@@ -573,8 +612,10 @@ const chartGapSchema = z
 
 /**
  * La respuesta de `GET /api/v1/datos/grafico` (ADR-0019 §8): el gráfico de `symbol` en las últimas
- * horas del log activo, de `from_utc` a `to_utc`, la hora de la lectura.
- * - `log`: el número del log activo, o `null` si no hay ninguno; entonces no hay ticks ni huecos.
+ * horas del log activo de su secuencia (ADR-0021 §1), de `from_utc` a `to_utc`, la hora de la
+ * lectura, como mucho la ventana más larga del símbolo (`dataChartMaxHours`).
+ * - `log`: el número del log activo de la secuencia, o `null` si no hay ninguno; entonces no hay
+ *   ticks ni huecos. Cada secuencia cuenta sus logs desde 1.
  * - `log_started_at_utc`: la hora del primer evento del log, o `null` si está vacío: antes de ella la
  *   ventana no tiene datos, como justo después del corte semanal.
  * - `ticks`: un tick por instante, en orden, cada uno a `offsets_ms` milisegundos de `from_utc`, con
@@ -606,8 +647,9 @@ export const dataChartSchema = z
       context.addIssue({ code: 'custom', message, path: [...path] });
     };
     const length = Date.parse(value.to_utc) - Date.parse(value.from_utc);
-    if (length <= 0 || length % HOUR_MS !== 0 || length > DATA_CHART_MAX_HOURS * HOUR_MS) {
-      issue('La ventana dura horas enteras, de 1 a la máxima.', ['to_utc']);
+    const maximum = dataChartMaxHours(value.symbol) * HOUR_MS;
+    if (length <= 0 || length % HOUR_MS !== 0 || length > maximum) {
+      issue('La ventana dura horas enteras, de 1 a la máxima de su símbolo.', ['to_utc']);
     }
     const { offsets_ms: offsets, quotes } = value.ticks;
     if (offsets.length !== quotes.length) {

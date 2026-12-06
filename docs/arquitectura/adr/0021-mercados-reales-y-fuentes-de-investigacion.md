@@ -97,7 +97,7 @@ Así, para R_100 y el oro, el backtest y el motor `shadow` usan los mismos datos
 
 ### 5. Las pantallas y la Auditoría
 
-- La API y la web siguen mostrando R_100. Mostrar el oro es un PR pequeño de `apps/api` y `apps/web`, que no pide `F2-MARKET-001`.
+- La API y la web siguen mostrando R_100. Mostrar el oro es un PR pequeño de `apps/api` y `apps/web`, que no pide `F2-MARKET-001`. (Precisión del PR del oro en Mercados: desde ese PR, Mercados dibuja el gráfico de R_100 o el del oro, el que se elige, con la ventana del oro hasta 12 horas; la salud, el catálogo y los eventos de datos siguen siendo los de R_100. El detalle está en [ADR-0019](0019-api-cuentas-y-auditoria.md) §8, y lo pidió el propietario el 2026-12-05 ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «El oro en Mercados y las páginas de Datos»).)
 - La Auditoría y la sección Datos leen los datasets de la fuente `deriv_options` (ADR-0019 §8), y la Auditoría muestra los 200 eventos de datos más recientes. Los datasets de los lotes, unos 2600 con la historia, taparían los de la captura en vivo, y los contratos de la API identifican un log solo por su número. El PR 5, el primero que publica datasets de los lotes, hace que las dos secciones los agrupen por secuencia y que los contratos de la API nombren la secuencia, con una precisión de ADR-0019 §8 y del [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §12 y §14.
 
 ### 6. Espacio, retención y costo

@@ -1,28 +1,50 @@
 /**
- * La lectura de Mercados con datos reales (concepto de interfaz §11): el gráfico de R_100 de la
- * ventana elegida, `GET /api/v1/datos/grafico?hours=<n>`, y el catálogo de Deriv, `GET
+ * La lectura de Mercados con datos reales (concepto de interfaz §11): el gráfico de R_100 o del oro
+ * en la ventana elegida, `GET /api/v1/datos/grafico?hours=<n>&symbol=<s>`, y el catálogo de Deriv, `GET
  * /api/v2/datos/catalogo` (ADR-0019 §8). Como la salud, las lecturas van sin el token CSRF, así que no
  * renuevan la inactividad de la sesión (ADR-0019 §2), y con la pestaña oculta no lee. Solo lo importan
  * componentes de `out-api` (`F2-UI-001`).
  */
 import { useSyncExternalStore } from 'react';
-import type { DataCatalog, DataChart } from '@buoh/contracts';
+import type { DataCatalog, DataChart, DataChartSymbol } from '@buoh/contracts';
 import { api, ApiCallError, type ApiFailure } from '../auth/api';
 
-/** Las ventanas que se pueden elegir, en horas: la máxima es la de los contratos. */
-export const CHART_HOURS = [1, 6, 24] as const;
-export type ChartHours = (typeof CHART_HOURS)[number];
+/** Los símbolos del gráfico, en el orden en que se eligen (`DATA_CHART_SYMBOLS`). */
+export const CHART_SYMBOLS = ['R_100', 'frxXAUUSD'] as const satisfies readonly DataChartSymbol[];
+
+/** El símbolo al abrir la página. */
+export const DEFAULT_SYMBOL: DataChartSymbol = 'R_100';
+
+/** Las ventanas que se pueden elegir, en horas. */
+export type ChartHours = 1 | 6 | 12 | 24;
+
+/**
+ * Las ventanas de cada símbolo: la más larga es la del símbolo en los contratos
+ * (`DATA_CHART_SYMBOL_MAX_HOURS`), 24 horas en R_100 y 12 en el oro.
+ */
+export const CHART_HOURS: Readonly<Record<DataChartSymbol, readonly ChartHours[]>> = {
+  R_100: [1, 6, 24],
+  frxXAUUSD: [1, 6, 12],
+};
 
 /** La ventana al abrir la página. */
 export const DEFAULT_HOURS: ChartHours = 1;
 
+/** La ventana de `symbol` al elegirlo: la de antes si la tiene, o si no su más larga. */
+export function hoursFor(symbol: DataChartSymbol, hours: ChartHours): ChartHours {
+  const options = CHART_HOURS[symbol];
+  return options.includes(hours) ? hours : (options.at(-1) ?? DEFAULT_HOURS);
+}
+
 /**
- * Cada cuánto se vuelve a leer el gráfico, según la ventana: la respuesta de 1 hora pesa unos 32 KB,
- * y la de 24, unos 0,8 MB, sin comprimir (evidencia de F2.4).
+ * Cada cuánto se vuelve a leer el gráfico, según la ventana: la respuesta de 1 hora de R_100 pesa
+ * unos 32 KB, y la de 24, unos 0,8 MB, sin comprimir (evidencia de F2.4). Las 12 horas del oro traen
+ * como mucho los ticks de las 24 de R_100.
  */
 export const CHART_REFRESH_MS: Readonly<Record<ChartHours, number>> = {
   1: 60_000,
   6: 5 * 60_000,
+  12: 5 * 60_000,
   24: 5 * 60_000,
 };
 
@@ -47,13 +69,21 @@ export type Load<T> =
 export const LOADING = { kind: 'loading' } as const;
 
 export interface MercadosState {
+  readonly symbol: DataChartSymbol;
   readonly hours: ChartHours;
   readonly chart: Load<DataChart>;
   readonly catalog: Load<DataCatalog>;
 }
 
+const INITIAL_STATE: MercadosState = {
+  catalog: LOADING,
+  chart: LOADING,
+  hours: DEFAULT_HOURS,
+  symbol: DEFAULT_SYMBOL,
+};
+
 export interface MercadosStoreDeps {
-  readonly fetchChart: (hours: ChartHours) => Promise<DataChart>;
+  readonly fetchChart: (hours: ChartHours, symbol: DataChartSymbol) => Promise<DataChart>;
   readonly fetchCatalog: () => Promise<DataCatalog>;
   /** Milisegundos de pared del navegador. */
   readonly now: () => number;
@@ -70,6 +100,11 @@ export interface MercadosStore {
   readonly snapshot: () => MercadosState;
   /** Cambia la ventana: la de antes deja de mostrarse y se lee la nueva en el acto. */
   readonly setHours: (hours: ChartHours) => void;
+  /**
+   * Cambia el símbolo, con la misma ventana si la tiene, o si no con su más larga (`hoursFor`): el
+   * gráfico de antes deja de mostrarse y se lee el nuevo en el acto.
+   */
+  readonly setSymbol: (symbol: DataChartSymbol) => void;
 }
 
 function failureOf(caught: unknown): ApiFailure {
@@ -81,12 +116,13 @@ function failureOf(caught: unknown): ApiFailure {
  * lee el gráfico y el catálogo; después vuelve a leer el gráfico `CHART_REFRESH_MS` después de
  * terminar cada lectura, y al volver a la pestaña; con ella oculta, o sin suscriptores, no lee. El
  * catálogo se vuelve a leer con el gráfico cuando pasaron `CATALOG_REFRESH_MS`, cuando falló o cuando
- * el gráfico llega de otro log, como tras el corte semanal. Un fallo después de una lectura buena la
- * conserva y lo anota, salvo sin sesión, que la quita, también la del catálogo. Una respuesta de una
- * ventana que ya no está elegida no se muestra.
+ * el gráfico de R_100 llega de otro log, como tras el corte semanal: el catálogo es el del log activo
+ * de R_100, y el oro cuenta sus logs aparte. Un fallo después de una lectura buena la conserva y lo
+ * anota, salvo sin sesión, que la quita, también la del catálogo. Una respuesta de una ventana o de un
+ * símbolo que ya no está elegido no se muestra.
  */
 export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
-  let state: MercadosState = { catalog: LOADING, chart: LOADING, hours: DEFAULT_HOURS };
+  let state: MercadosState = INITIAL_STATE;
   const listeners = new Set<() => void>();
   let timer: number | null = null;
   /** La lectura del gráfico en curso, o 0 si no hay ninguna. */
@@ -155,18 +191,23 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     lastId += 1;
     const id = lastId;
     reading = id;
-    const { hours } = state;
+    const { hours, symbol } = state;
     try {
-      const data = await deps.fetchChart(hours);
+      const data = await deps.fetchChart(hours, symbol);
       if (reading === id) {
         const now = deps.now();
         publish({
           ...state,
           chart: { checkedAtMs: now, data, kind: 'ready', receivedAtMs: now, refreshFailure: null },
         });
-        // El catálogo es el del log activo: si el gráfico ya es de otro log, se vuelve a leer.
+        // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer.
         const { catalog } = state;
-        if (!catalogReading && catalog.kind === 'ready' && catalog.data.log !== data.log) {
+        if (
+          !catalogReading &&
+          catalog.kind === 'ready' &&
+          data.symbol === 'R_100' &&
+          catalog.data.log !== data.log
+        ) {
           void refreshCatalog();
         }
       }
@@ -195,14 +236,27 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     }
   }
 
+  function choose(symbol: DataChartSymbol, hours: ChartHours) {
+    if (timer !== null) {
+      deps.clearTimer(timer);
+      timer = null;
+    }
+    // La lectura del gráfico anterior, si sigue en curso, ya no se muestra.
+    reading = 0;
+    publish({ ...state, chart: LOADING, hours, symbol });
+    if (listeners.size > 0 && deps.visible()) {
+      void refresh();
+    }
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
-        // Al volver a la página sin recargar, se abre otra vez con la última hora.
-        if (state.hours !== DEFAULT_HOURS) {
+        // Al volver a la página sin recargar, se abre otra vez con R_100 y la última hora.
+        if (state.hours !== DEFAULT_HOURS || state.symbol !== DEFAULT_SYMBOL) {
           reading = 0;
-          state = { ...state, chart: LOADING, hours: DEFAULT_HOURS };
+          state = { ...state, chart: LOADING, hours: DEFAULT_HOURS, symbol: DEFAULT_SYMBOL };
         }
         stopWatching = deps.watchVisibility(onVisible);
         if (deps.visible()) {
@@ -224,18 +278,13 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     },
     snapshot: () => state,
     setHours(hours) {
-      if (hours === state.hours) {
-        return;
+      if (hours !== state.hours && CHART_HOURS[state.symbol].includes(hours)) {
+        choose(state.symbol, hours);
       }
-      if (timer !== null) {
-        deps.clearTimer(timer);
-        timer = null;
-      }
-      // La lectura de la ventana anterior, si sigue en curso, ya no se muestra.
-      reading = 0;
-      publish({ ...state, chart: LOADING, hours });
-      if (listeners.size > 0 && deps.visible()) {
-        void refresh();
+    },
+    setSymbol(symbol) {
+      if (symbol !== state.symbol) {
+        choose(symbol, hoursFor(symbol, state.hours));
       }
     },
   };
@@ -272,13 +321,26 @@ function sharedStore(): MercadosStore {
 // Funciones estables: con otras en cada render, React volvería a suscribirse cada vez.
 const subscribeShared = (listener: () => void) => sharedStore().subscribe(listener);
 const snapshotShared = () => sharedStore().snapshot();
-const SERVER_STATE: MercadosState = { catalog: LOADING, chart: LOADING, hours: DEFAULT_HOURS };
-const serverSnapshot = () => SERVER_STATE;
+const serverSnapshot = () => INITIAL_STATE;
 const setHoursShared = (hours: ChartHours) => {
   sharedStore().setHours(hours);
 };
+const setSymbolShared = (symbol: DataChartSymbol) => {
+  sharedStore().setSymbol(symbol);
+};
 
-/** Mercados para un componente de `out-api`, y cómo cambiar la ventana. En la exportación, leyendo. */
-export function useMercados(): readonly [MercadosState, (hours: ChartHours) => void] {
-  return [useSyncExternalStore(subscribeShared, snapshotShared, serverSnapshot), setHoursShared];
+/**
+ * Mercados para un componente de `out-api`, y cómo cambiar la ventana y el símbolo. En la exportación,
+ * leyendo.
+ */
+export function useMercados(): readonly [
+  MercadosState,
+  (hours: ChartHours) => void,
+  (symbol: DataChartSymbol) => void,
+] {
+  return [
+    useSyncExternalStore(subscribeShared, snapshotShared, serverSnapshot),
+    setHoursShared,
+    setSymbolShared,
+  ];
 }

@@ -4,14 +4,25 @@
  * §8; CONTRIBUTING, «Reglas de implementación»). Como la de la salud (`salud/respuesta.ts`), no usa
  * los esquemas de `@buoh/contracts`, cuya entrada principal carga módulos de Node, y repite sus
  * reglas: objetos estrictos, los valores y formatos de cada campo, y las reglas entre campos (las
- * horas enteras de la ventana, los ticks en orden y dentro de ella, lo que lleva cada clase de hueco,
+ * horas enteras de la ventana, como mucho la de su símbolo, los ticks en orden y dentro de ella, lo que lleva cada clase de hueco,
  * que sin log no hay datos y las entradas del catálogo en orden). Lo que no pasa es una respuesta
  * inesperada, nunca un gráfico inventado. `test/mercados.test.tsx` las contrasta con los esquemas.
  */
-import type { DataCatalog, DataChart, DataChartGap } from '@buoh/contracts';
+import type { DataCatalog, DataChart, DataChartGap, DataChartSymbol } from '@buoh/contracts';
 
 /** La ventana más larga del gráfico, en horas (`DATA_CHART_MAX_HOURS` de los contratos). */
 export const CHART_MAX_HOURS = 24;
+
+/** La ventana más larga de cada símbolo del gráfico (`DATA_CHART_SYMBOL_MAX_HOURS`). */
+export const CHART_SYMBOL_MAX_HOURS = {
+  R_100: CHART_MAX_HOURS,
+  frxXAUUSD: 12,
+} as const satisfies Record<DataChartSymbol, number>;
+
+/** La ventana más larga de `symbol`, o la de todos si no es uno del gráfico (`dataChartMaxHours`). */
+function maxHoursOf(symbol: string): number {
+  return isKeyOf(CHART_SYMBOL_MAX_HOURS, symbol) ? CHART_SYMBOL_MAX_HOURS[symbol] : CHART_MAX_HOURS;
+}
 
 const HOUR_MS = 3_600_000;
 
@@ -153,9 +164,13 @@ function isGap(value: unknown): value is DataChartGap {
 
 /**
  * La respuesta como `DataChart` si cumple el contrato, o `null`. Con `hours`, además, la ventana
- * tiene que ser la pedida.
+ * tiene que ser la pedida, y con `wanted`, el símbolo.
  */
-export function readDataChart(value: unknown, hours?: number): DataChart | null {
+export function readDataChart(
+  value: unknown,
+  hours?: number,
+  wanted?: DataChartSymbol,
+): DataChart | null {
   if (!isRecord(value) || !hasExactly(value, CHART_KEYS)) {
     return null;
   }
@@ -173,6 +188,7 @@ export function readDataChart(value: unknown, hours?: number): DataChart | null 
     !isLog(log) ||
     !isNonEmpty(source) ||
     !isNonEmpty(symbol) ||
+    (wanted !== undefined && symbol !== wanted) ||
     !isUtc(from) ||
     !isUtc(to) ||
     !(started === null || isUtc(started)) ||
@@ -199,7 +215,7 @@ export function readDataChart(value: unknown, hours?: number): DataChart | null 
   if (
     length <= 0 ||
     length % HOUR_MS !== 0 ||
-    length > maxOffset ||
+    length > maxHoursOf(symbol) * HOUR_MS ||
     (hours !== undefined && length !== hours * HOUR_MS) ||
     ordered.length !== quotes.length ||
     ordered.some((offset, index) => index > 0 && offset <= (ordered[index - 1] ?? -1)) ||

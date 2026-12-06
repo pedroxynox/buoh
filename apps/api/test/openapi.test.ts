@@ -477,7 +477,7 @@ describe('buildOpenApiDocument', () => {
     );
   });
 
-  it('el gráfico declara sus horas como un parámetro de consulta obligatorio, de 1 a la ventana máxima', () => {
+  it('el gráfico declara sus horas como un parámetro de consulta obligatorio, de 1 a la ventana máxima, y su símbolo, por defecto R_100', () => {
     const chart = operation('/api/v1/datos/grafico', 'get') as OpenApiOperation & {
       readonly parameters: readonly unknown[];
     };
@@ -487,6 +487,12 @@ describe('buildOpenApiDocument', () => {
         in: 'query',
         required: true,
         schema: { type: 'string', pattern: '^(?:[1-9]|1[0-9]|2[0-4])$' },
+      },
+      {
+        name: 'symbol',
+        in: 'query',
+        required: false,
+        schema: { default: 'R_100', type: 'string', enum: ['R_100', 'frxXAUUSD'] },
       },
     ]);
     const catalog = operation('/api/v2/datos/catalogo', 'get') as OpenApiOperation & {

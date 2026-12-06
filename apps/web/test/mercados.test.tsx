@@ -7,10 +7,13 @@
  * mercado.
  */
 import {
+  DATA_CHART_SYMBOL_MAX_HOURS,
+  DATA_CHART_SYMBOLS,
   dataCatalogSchema,
   dataChartSchema,
   type DataCatalog,
   type DataChart,
+  type DataChartSymbol,
 } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -34,11 +37,17 @@ import {
   type ChartGapRange,
   type ChartTick,
 } from '../src/components/mercados/grafico';
-import { readDataCatalog, readDataChart } from '../src/components/mercados/respuesta';
+import {
+  CHART_SYMBOL_MAX_HOURS,
+  readDataCatalog,
+  readDataChart,
+} from '../src/components/mercados/respuesta';
 import {
   CATALOG_REFRESH_MS,
+  CHART_HOURS,
   CHART_REFRESH_MS,
   createMercadosStore,
+  hoursFor,
   LOADING,
   type ChartHours,
   type Load,
@@ -162,6 +171,13 @@ describe('la forma de las respuestas, como los esquemas de @buoh/contracts', () 
       from_utc: '2026-11-07T12:00:00.000Z',
       ticks: { offsets_ms: [24 * HOUR_MS], quotes: ['-1.5'] },
     },
+    // El oro, con su ventana más larga, de 12 horas.
+    {
+      ...CHART,
+      symbol: 'frxXAUUSD',
+      from_utc: '2026-11-08T00:00:00.000Z',
+      ticks: { offsets_ms: [12 * HOUR_MS], quotes: ['4213.45'] },
+    },
     {
       ...EMPTY,
       log: 1,
@@ -224,6 +240,8 @@ describe('la forma de las respuestas, como los esquemas de @buoh/contracts', () 
       { ...CHART, to_utc: '2026-11-08T12:30:00.000Z' },
       { ...CHART, from_utc: '2026-11-07T11:00:00.000Z' },
       { ...CHART, from_utc: TO },
+      { ...CHART, symbol: 'frxXAUUSD', from_utc: '2026-11-07T23:00:00.000Z' },
+      { ...CHART, symbol: 'frxXAUUSD', from_utc: '2026-11-07T12:00:00.000Z' },
       { ...CHART, ticks: { offsets_ms: [0, 0], quotes: ['1', '2'] } },
       { ...CHART, ticks: { offsets_ms: [2000, 0], quotes: ['1', '2'] } },
       { ...CHART, ticks: { offsets_ms: [0], quotes: [] } },
@@ -408,9 +426,13 @@ describe('la forma de las respuestas, como los esquemas de @buoh/contracts', () 
     expect(accepted).toBeGreaterThan(100);
   });
 
-  it('con las horas pedidas, rechaza una ventana de otro largo', () => {
+  it('con las horas pedidas, rechaza una ventana de otro largo, y con el símbolo pedido, otro', () => {
     expect(readDataChart(CHART, 1)).toEqual(CHART);
     expect(readDataChart(CHART, 6)).toBeNull();
+    expect(readDataChart(CHART, 1, 'R_100')).toEqual(CHART);
+    expect(readDataChart(CHART, 1, 'frxXAUUSD')).toBeNull();
+    const gold = { ...CHART, symbol: 'frxXAUUSD' };
+    expect(readDataChart(gold, 1, 'frxXAUUSD')).toEqual(gold);
   });
 });
 
@@ -652,10 +674,17 @@ function render(
   catalog: Load<DataCatalog> = LOADING,
   kind: ChartKind = 'ticks',
   hours: ChartHours = 1,
+  symbol: DataChartSymbol = 'R_100',
 ): string {
-  const state: MercadosState = { catalog, chart, hours };
+  const state: MercadosState = { catalog, chart, hours, symbol };
   return renderToStaticMarkup(
-    <MercadosView state={state} kind={kind} onHours={() => undefined} onKind={() => undefined} />,
+    <MercadosView
+      state={state}
+      kind={kind}
+      onHours={() => undefined}
+      onSymbol={() => undefined}
+      onKind={() => undefined}
+    />,
   );
 }
 
@@ -677,6 +706,40 @@ describe('la vista de Mercados', () => {
     expect(text(render(LOADING, LOADING, 'ticks', 24))).toContain(
       'Últimas 24 horas · se actualiza sola cada 5 minutos',
     );
+  });
+
+  it('el símbolo elegido: R_100 o el oro, con sus ventanas, la del oro hasta 12 horas (ADR-0021 §5)', () => {
+    const r100 = render(LOADING);
+    expect(r100).toMatch(/aria-label="Símbolo"/u);
+    expect(r100).toMatch(/aria-pressed="true"[^>]*>R_100</u);
+    expect(r100).toMatch(/aria-pressed="false"[^>]*>Oro</u);
+    expect(r100).toMatch(/>24\u00a0h</u);
+    expect(r100).not.toMatch(/>12\u00a0h</u);
+    expect(text(r100)).toContain('Volatility 100 Index');
+    const gold = render(LOADING, LOADING, 'ticks', 12, 'frxXAUUSD');
+    expect(gold).toMatch(/aria-pressed="true"[^>]*>Oro</u);
+    expect(gold).toMatch(/aria-pressed="true"[^>]*>12\u00a0h</u);
+    expect(gold).not.toMatch(/>24\u00a0h</u);
+    expect(text(gold)).toContain('Gold/USD');
+    expect(text(gold)).toContain('Cargando el gráfico de frxXAUUSD');
+    expect(text(gold)).toContain('Últimas 12 horas · se actualiza sola cada 5 minutos');
+    const chart: DataChart = { ...CHART, symbol: 'frxXAUUSD' };
+    const html = render(ready(chart), LOADING, 'ticks', 1, 'frxXAUUSD');
+    expect(html).toContain('aria-label="Precio del oro (frxXAUUSD)');
+    expect(text(html)).toContain('El oro no cotiza los fines de semana');
+    expect(text(html)).toContain('lo normal es que la captura las marque como un hueco');
+    expect(text(render(ready(CHART)))).not.toContain('El oro no cotiza');
+  });
+
+  it('las ventanas de cada símbolo terminan en la más larga de los contratos', () => {
+    expect(DATA_CHART_SYMBOLS).toEqual(['R_100', 'frxXAUUSD']);
+    expect(CHART_SYMBOL_MAX_HOURS).toEqual(DATA_CHART_SYMBOL_MAX_HOURS);
+    for (const symbol of DATA_CHART_SYMBOLS) {
+      expect(CHART_HOURS[symbol].at(-1)).toBe(DATA_CHART_SYMBOL_MAX_HOURS[symbol]);
+    }
+    expect(hoursFor('frxXAUUSD', 24)).toBe(12);
+    expect(hoursFor('frxXAUUSD', 6)).toBe(6);
+    expect(hoursFor('R_100', 12)).toBe(24);
   });
 
   it('sin sesión: el error con su texto fijo y el enlace para entrar', () => {
@@ -774,6 +837,7 @@ describe('la vista de Mercados', () => {
     expect(plain).not.toContain('frxEURUSD Se captura');
     expect(plain).not.toContain('1HZ100V Se captura');
     expect(plain).toContain('En la Fase 2, buoh captura R_100 y el oro (frxXAUUSD) de Deriv');
+    expect(plain).toContain('esta página muestra los dos');
     expect(plain).not.toContain('solo captura R_100');
     expect(plain).toContain('EUR/USD');
     expect(plain).toContain('Cerrado');
@@ -797,6 +861,7 @@ function fakeStore() {
   let onVisible: (() => void) | null = null;
   const charts: {
     readonly hours: ChartHours;
+    readonly symbol: DataChartSymbol;
     readonly settle: (value: DataChart | Error) => void;
   }[] = [];
   const catalogs: ((value: DataCatalog | Error) => void)[] = [];
@@ -812,9 +877,9 @@ function fakeStore() {
       });
     });
   const deps: MercadosStoreDeps = {
-    fetchChart: (hours) =>
+    fetchChart: (hours, symbol) =>
       pending<DataChart>((settle) => {
-        charts.push({ hours, settle });
+        charts.push({ hours, settle, symbol });
       }),
     fetchCatalog: () =>
       pending<DataCatalog>((settle) => {
@@ -985,7 +1050,7 @@ describe('el almacén de Mercados', () => {
     expect(fake.catalogs).toHaveLength(2);
   });
 
-  it('al volver a la página sin recargar, se abre otra vez con la última hora', async () => {
+  it('al volver a la página sin recargar, se abre otra vez con R_100 y la última hora', async () => {
     const fake = fakeStore();
     const stop = fake.store.subscribe(() => undefined);
     fake.store.setHours(24);
@@ -993,8 +1058,48 @@ describe('el almacén de Mercados', () => {
     await flush();
     stop();
     fake.store.subscribe(() => undefined);
-    expect(fake.store.snapshot()).toMatchObject({ chart: LOADING, hours: 1 });
-    expect(fake.charts.at(-1)?.hours).toBe(1);
+    expect(fake.store.snapshot()).toMatchObject({ chart: LOADING, hours: 1, symbol: 'R_100' });
+    expect(fake.charts.at(-1)).toMatchObject({ hours: 1, symbol: 'R_100' });
+    fake.store.setSymbol('frxXAUUSD');
+    fake.charts.at(-1)?.settle({ ...CHART, symbol: 'frxXAUUSD' });
+    await flush();
+    fake.store.subscribe(() => undefined)();
+    expect(fake.store.snapshot()).toMatchObject({ hours: 1, symbol: 'frxXAUUSD' });
+  });
+
+  it('al elegir el oro lee su gráfico en el acto, con la misma ventana o, si no la tiene, su más larga', async () => {
+    const fake = fakeStore();
+    fake.store.subscribe(() => undefined);
+    fake.charts[0]?.settle(CHART);
+    fake.catalogs[0]?.(CATALOG);
+    await flush();
+    fake.store.setHours(24);
+    fake.store.setSymbol('frxXAUUSD');
+    expect(fake.store.snapshot()).toMatchObject({ chart: LOADING, hours: 12, symbol: 'frxXAUUSD' });
+    expect(fake.charts.map(({ hours, symbol }) => `${String(hours)}:${symbol}`)).toEqual([
+      '1:R_100',
+      '24:R_100',
+      '12:frxXAUUSD',
+    ]);
+    // La respuesta de R_100, que sigue en curso, ya no se muestra.
+    fake.charts[1]?.settle(CHART);
+    await flush();
+    expect(fake.store.snapshot().chart).toEqual(LOADING);
+    // El oro cuenta sus logs aparte: un log de otro número no vuelve a leer el catálogo, que es el de
+    // R_100.
+    const gold = { ...CHART, log: 7, symbol: 'frxXAUUSD', from_utc: '2026-11-08T00:00:00.000Z' };
+    fake.charts[2]?.settle(gold);
+    await flush();
+    expect(fake.store.snapshot().chart).toMatchObject({ data: gold, kind: 'ready' });
+    expect(fake.catalogs).toHaveLength(1);
+    // Una ventana que el oro no tiene no se elige.
+    fake.store.setHours(24);
+    expect(fake.store.snapshot()).toMatchObject({ hours: 12, symbol: 'frxXAUUSD' });
+    expect(fake.charts).toHaveLength(3);
+    fake.store.setHours(6);
+    expect(fake.charts.at(-1)).toMatchObject({ hours: 6, symbol: 'frxXAUUSD' });
+    fake.store.setSymbol('R_100');
+    expect(fake.charts.at(-1)).toMatchObject({ hours: 6, symbol: 'R_100' });
   });
 });
 
@@ -1017,18 +1122,26 @@ describe('las lecturas de la API, sin el token CSRF', () => {
     return requests;
   }
 
-  it('el gráfico: GET con las horas, mismo origen, sin cuerpo ni token', async () => {
+  it('el gráfico: GET con las horas y el símbolo, mismo origen, sin cuerpo ni token', async () => {
     const requests = stubFetch(200, CHART);
-    await expect(api.dataChart(1)).resolves.toEqual(CHART);
-    expect(requests[0]?.path).toBe('/api/v1/datos/grafico?hours=1');
+    await expect(api.dataChart(1, 'R_100')).resolves.toEqual(CHART);
+    expect(requests[0]?.path).toBe('/api/v1/datos/grafico?hours=1&symbol=R_100');
     expect(requests[0]?.init?.method).toBe('GET');
     expect(requests[0]?.init?.credentials).toBe('same-origin');
     expect(JSON.stringify(requests[0]?.init?.headers ?? {})).not.toMatch(/csrf/iu);
     expect(requests[0]?.init?.body).toBeUndefined();
-    // La respuesta de otra ventana, o sin la forma del contrato, es «unexpected».
-    await expect(api.dataChart(6)).rejects.toMatchObject({ failure: { code: 'unexpected' } });
+    // La respuesta de otra ventana o de otro símbolo, o sin la forma del contrato, es «unexpected».
+    await expect(api.dataChart(6, 'R_100')).rejects.toMatchObject({
+      failure: { code: 'unexpected' },
+    });
+    await expect(api.dataChart(1, 'frxXAUUSD')).rejects.toMatchObject({
+      failure: { code: 'unexpected' },
+    });
+    expect(requests[2]?.path).toBe('/api/v1/datos/grafico?hours=1&symbol=frxXAUUSD');
     stubFetch(200, { ...CHART, log: 'dos' });
-    await expect(api.dataChart(1)).rejects.toMatchObject({ failure: { code: 'unexpected' } });
+    await expect(api.dataChart(1, 'R_100')).rejects.toMatchObject({
+      failure: { code: 'unexpected' },
+    });
   });
 
   it('el catálogo: GET sin token, y un error con su código', async () => {

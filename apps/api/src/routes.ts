@@ -589,11 +589,11 @@ const DATOS_GRAFICO = {
   url: '/api/v1/datos/grafico',
   operationId: 'getDatosGrafico',
   summary:
-    'El gráfico de R_100 de las últimas horas del log activo: sus ticks y los huecos que marca el log, con su motivo, leídos de R2 (ADR-0019 §8).',
+    'El gráfico de R_100 o del oro (symbol, por defecto R_100) de las últimas horas del log activo de su secuencia: sus ticks y los huecos que marca el log, con su motivo, leídos de R2 (ADR-0019 §8).',
   querystring: dataChartQuerySchema,
   responses: { 200: dataChartSchema },
   errors: {
-    400: 'La petición no cumple su contrato: las horas faltan o no son un entero de 1 a la ventana máxima (invalid_request).',
+    400: 'La petición no cumple su contrato: las horas faltan o no son un entero de 1 a la ventana máxima de su símbolo, 24 en R_100 y 12 en frxXAUUSD, o el símbolo no es uno de los dos (invalid_request).',
     401: UNAUTHENTICATED,
     503: R2_NOT_READY,
   },
@@ -1023,8 +1023,8 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
         if (deps.market === null) {
           throw new ApiRequestError(NOT_READY_FAILURE);
         }
-        const { hours } = request.query as DataChartQuery;
-        return { status: 200, body: await deps.market.chart(Number(hours)) };
+        const { hours, symbol } = request.query as DataChartQuery;
+        return { status: 200, body: await deps.market.chart(Number(hours), symbol) };
       },
     },
     {

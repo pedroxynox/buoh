@@ -112,9 +112,9 @@ function appWith(reader: Partial<MarketDataReader> | null, ready = true) {
     reader === null
       ? null
       : {
-          chart: (hours) => {
-            calls.push(`chart:${String(hours)}`);
-            return reader.chart?.(hours) ?? Promise.reject(new Error('sin gráfico'));
+          chart: (hours, symbol) => {
+            calls.push(`chart:${String(hours)}:${symbol}`);
+            return reader.chart?.(hours, symbol) ?? Promise.reject(new Error('sin gráfico'));
           },
           catalog: () => {
             calls.push('catalog');
@@ -157,7 +157,7 @@ describe('GET /api/v1/datos/grafico (ADR-0019 §8)', () => {
     for (const [name, value] of Object.entries(EXPECTED_JSON_HEADERS)) {
       expect(response.headers[name], name).toBe(value);
     }
-    expect(calls).toEqual(['authenticate', 'chart:6']);
+    expect(calls).toEqual(['authenticate', 'chart:6:R_100']);
     expect(lines).toEqual([
       {
         event: 'api_request',
@@ -199,14 +199,49 @@ describe('GET /api/v1/datos/grafico (ADR-0019 §8)', () => {
         url: `${CHART_URL}?hours=${String(hours)}`,
         headers: COOKIE,
       });
-      expect(calls).toEqual(['authenticate', `chart:${String(hours)}`]);
+      expect(calls).toEqual(['authenticate', `chart:${String(hours)}:R_100`]);
+    }
+  });
+
+  it('el símbolo es R_100 o el oro, por defecto R_100, y el oro llega a 12 horas (ADR-0021 §5)', async () => {
+    for (const query of [
+      '?hours=13&symbol=frxXAUUSD',
+      '?hours=24&symbol=frxXAUUSD',
+      '?hours=6&symbol=R_10',
+      '?hours=6&symbol=frxxauusd',
+      '?hours=6&symbol=',
+      '?hours=6&symbol=R_100&symbol=frxXAUUSD',
+      '?symbol=frxXAUUSD',
+    ]) {
+      const { app, calls } = appWith({ chart: () => Promise.resolve(CHART) });
+      expectError(
+        await app.inject({ method: 'GET', url: `${CHART_URL}${query}`, headers: COOKIE }),
+        400,
+        'invalid_request',
+      );
+      expect(calls, query).toEqual([]);
+    }
+    for (const [query, call] of [
+      ['?hours=1&symbol=frxXAUUSD', 'chart:1:frxXAUUSD'],
+      ['?hours=12&symbol=frxXAUUSD', 'chart:12:frxXAUUSD'],
+      ['?hours=24&symbol=R_100', 'chart:24:R_100'],
+      ['?symbol=R_100&hours=6', 'chart:6:R_100'],
+    ] as const) {
+      const { app, calls } = appWith({ chart: () => Promise.resolve(CHART) });
+      const response = await app.inject({
+        method: 'GET',
+        url: `${CHART_URL}${query}`,
+        headers: COOKIE,
+      });
+      expect(response.statusCode, query).toBe(200);
+      expect(calls, query).toEqual(['authenticate', call]);
     }
   });
 
   it('renueva la inactividad solo con el token CSRF: una actualización automática no', async () => {
     const plain = appWith({ chart: () => Promise.resolve(CHART) });
     await plain.app.inject({ method: 'GET', url: `${CHART_URL}?hours=6`, headers: COOKIE });
-    expect(plain.calls).toEqual(['authenticate', 'chart:6']);
+    expect(plain.calls).toEqual(['authenticate', 'chart:6:R_100']);
 
     const owner = appWith({ chart: () => Promise.resolve(CHART) });
     await owner.app.inject({
@@ -214,7 +249,7 @@ describe('GET /api/v1/datos/grafico (ADR-0019 §8)', () => {
       url: `${CHART_URL}?hours=6`,
       headers: { ...COOKIE, 'x-csrf-token': CSRF },
     });
-    expect(owner.calls).toEqual(['authenticate', 'renewActivity', 'chart:6']);
+    expect(owner.calls).toEqual(['authenticate', 'renewActivity', 'chart:6:R_100']);
   });
 
   it('sin sesión responde unauthenticated sin leer nada, también sin el token api', async () => {
@@ -225,7 +260,7 @@ describe('GET /api/v1/datos/grafico (ADR-0019 §8)', () => {
         401,
         'unauthenticated',
       );
-      expect(calls).not.toContain('chart:6');
+      expect(calls).not.toContain('chart:6:R_100');
     }
   });
 
