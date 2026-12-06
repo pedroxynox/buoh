@@ -291,6 +291,8 @@ describe('createPasswordHasher: verify (ADR-0019 §1)', () => {
   const PEPPER = Buffer.alloc(32, 0x70);
   const SALT = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
 
+  // Cinco Argon2id reales de 64 MiB, uno tras otro: unos 0,7 s en el sandbox, pero en CI, con las
+  // demás suites en paralelo, pasó de los 5 s de Vitest, así que tiene 30 s (ADR-0019 §13).
   it('acepta la contraseña correcta y rechaza otra, con Argon2id real', async () => {
     const hasher = createPasswordHasher({ pepper: PEPPER, maxWaiting: 4, randomBytes: () => SALT });
     const hash = await hasher.hash('una contraseña larga de prueba');
@@ -305,7 +307,7 @@ describe('createPasswordHasher: verify (ADR-0019 §1)', () => {
       randomBytes: () => SALT,
     });
     expect(await other.verify(hash, 'una contraseña larga de prueba')).toBe(false);
-  });
+  }, 30_000);
 
   it('el hash de ejemplo de un nombre que no existe da false pero calcula igual', async () => {
     let calls = 0;
