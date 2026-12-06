@@ -391,7 +391,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    - las rutas, sus mensajes y lo que comprueba cada una están en los [contratos de dominio](../contratos-de-dominio.md), «Mensajes de la API».
 
    (Precisión del PR 6b.) El 2026-12-05, con `b643fee` desplegado, el propietario abrió en su sesión `GET /api/v1/laboratorio/motor` y `GET /api/v1/laboratorio/informes` y pegó sus respuestas (dato del propietario): la primera, leída a las 17:04:21 UTC, con un estado válido escrito a las 16:54:32 UTC (`written_at_utc`), y la segunda, con la lista vacía. Las dos son respuestas correctas, no errores: el token `api-investigacion` lista en R2, como suponía el 6a. La hora de R2 (`stored_at_utc`) llegó con milisegundos, no al segundo. La sección dice «En marcha» si el último estado tiene como mucho 2 horas en la lectura de la API, y si no, «Sin noticias desde» su hora; el resto de lo que muestra, y cómo comprueba cada respuesta, está en el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §16. Sin cambiar ninguna decisión.
-   (Precisión de [ADR-0027](0027-panel-del-motor.md) §6.) Desde su PR 2, la sección muestra la nota más nueva de la carpeta de la última hora de `estado/notas/`, con la hora de R2 dentro de ella, y el estado de cada hora solo si no hay notas.
+
+   (Precisión de [ADR-0027](0027-panel-del-motor.md) §6.) Desde su PR 2, la sección muestra la nota más nueva de la carpeta de la última hora de `estado/notas/`, con la hora de R2 dentro de ella, y el estado de cada hora si no hay notas o si es más nuevo que una nota de más de 5 minutos.
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
 
 ### Relación con ADR anteriores
