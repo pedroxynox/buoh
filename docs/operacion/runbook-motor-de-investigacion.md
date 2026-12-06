@@ -131,6 +131,8 @@ El agente leyó el diagnóstico de las 06:23 UTC: cumple el punto 1. Los puntos 
 
 Con la lista, la API rechazaría además la búsqueda que compone el motor hasta que termine la verificación de la historia de R_100 ([evidencia de F2.5b](evidencia-mercados-f2-5b.md), «Pendiente»): en `buoh_datasets` está verificada hasta el 2026-05-25, y las búsquedas de la agenda piden 122 días seguidos hasta la captura en vivo. Las cifras están en la descripción del PR que registra esta preparación.
 
+Por eso la agenda empieza desde el 2026-12-06 con una búsqueda de final fijo, del 2026-02-13 al 2026-06-15, dentro de la historia ya verificada, que no espera a que termine su verificación ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Primera búsqueda del motor con final fijo»). Ese día, leídos con `buoh_agente`, los datasets de producción daban esa serie con las reglas de la API (las cifras, en la descripción del PR que la añade). Las demás entradas siguen rechazadas hasta que la historia esté verificada entera.
+
 ## El diagnóstico
 
 Cuando el agente te lo pida, en el VPS:
