@@ -326,3 +326,32 @@ export function readDataDatasets(value: unknown): DataDatasets | null {
     isSortedUnique(sequences.map((group) => group.sequence)) && new Set(ids).size === ids.length;
   return valid ? (value as unknown as DataDatasets) : null;
 }
+
+/**
+ * La respuesta de `GET /api/v2/datos/datasets?before=` (ADR-0019 §8) como la página siguiente de la
+ * secuencia de `before`, si cumple el contrato y es esa página: la secuencia de `before` sola, sin
+ * él y con todos sus datasets publicados a su hora o antes; o `null` en la página, si la API no tiene
+ * otros más viejos. Lo que no pasa es `undefined`, una respuesta inesperada.
+ */
+export function readDatasetsPage(
+  value: unknown,
+  sequence: string,
+  before: DataDataset,
+): { readonly page: DataDatasetsSequence | null } | undefined {
+  const data = readDataDatasets(value);
+  if (data === null || data.sequences.length > 1) {
+    return undefined;
+  }
+  const [group] = data.sequences;
+  if (group === undefined) {
+    return { page: null };
+  }
+  const follows =
+    group.sequence === sequence &&
+    group.datasets.every(
+      (dataset) =>
+        dataset.dataset_id !== before.dataset_id &&
+        dataset.published_at_utc <= before.published_at_utc,
+    );
+  return follows ? { page: group } : undefined;
+}

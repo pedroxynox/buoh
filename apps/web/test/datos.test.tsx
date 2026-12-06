@@ -28,7 +28,23 @@ import {
   sequenceTitle,
   verificationText,
 } from '../src/components/datos/datasets';
-import { DATA_DATASETS_LIMIT, readDataDatasets } from '../src/components/datos/respuesta';
+import {
+  canShowNewer,
+  canShowOlder,
+  currentPage,
+  firstPage,
+  olderFailed,
+  olderReceived,
+  pageNote,
+  showNewer,
+  showOlder,
+  type SequencePages,
+} from '../src/components/datos/paginas';
+import {
+  DATA_DATASETS_LIMIT,
+  readDataDatasets,
+  readDatasetsPage,
+} from '../src/components/datos/respuesta';
 
 const hex = (digit: string) => digit.repeat(64);
 
@@ -554,17 +570,24 @@ describe('la vista de los datasets publicados', () => {
     expect(html).not.toContain('Datos ficticios');
   });
 
-  it('con la lista cortada, lo dice', () => {
+  it('con la lista cortada, dice su página y tiene sus botones, solo en esa secuencia', () => {
     const html = render({
       kind: 'ready',
       data: { sequences: [FULL, group('lotes_velas', [CANDLES])] },
       readAtUtc: READ_AT,
     });
-    // Solo en la secuencia cortada.
-    expect(html.match(/más recientes: hay otros más viejos/gu)?.length).toBe(1);
-    expect(
-      html.indexOf(`Se muestran los ${String(DATA_DATASETS_LIMIT)} más recientes`),
-    ).toBeLessThan(html.indexOf('<h3>Lotes: velas de 1 minuto</h3>'));
+    expect(html.match(/Página 1/gu)?.length).toBe(1);
+    expect(html).toContain(
+      `Página 1: del 1 al ${String(DATA_DATASETS_LIMIT)}, los más recientes. Hay otros más viejos.`,
+    );
+    expect(html.indexOf('Página 1')).toBeLessThan(
+      html.indexOf('<h3>Lotes: velas de 1 minuto</h3>'),
+    );
+    // Los botones de R_100: en la primera página no hay más recientes.
+    expect(html.match(/<button/gu)?.length).toBe(2);
+    expect(html).toContain('aria-label="Páginas de R_100 en vivo"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Más recientes<\/button>/u);
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Más viejos<\/button>/u);
   });
 
   it('cargando, vacío y con un error, con el enlace para iniciar sesión si falta', () => {
@@ -650,5 +673,231 @@ describe('la lectura de los datasets, sin el token CSRF', () => {
     await expect(api.dataDatasets()).rejects.toMatchObject({
       failure: { code: 'unauthenticated' },
     });
+  });
+});
+
+/** `count` datasets de R_100 desde el puesto `from` de la lista, del más nuevo al más viejo. */
+function rank(from: number, count: number): DataDataset[] {
+  return Array.from({ length: count }, (_, offset) => {
+    const index = from + offset;
+    return {
+      ...CLEAN,
+      dataset_id: `sha256:${(index + 1).toString(16).padStart(64, '0')}`,
+      publication_id: `019b76da-a800-7000-8000-${(100_000 - index).toString(16).padStart(12, '0')}`,
+      published_at_utc: new Date(
+        Date.parse('2026-11-14T12:00:00.000Z') - index * 60_000,
+      ).toISOString(),
+    };
+  });
+}
+
+/** El dataset del puesto `index` de la lista. */
+function ranked(index: number): DataDataset {
+  const [dataset] = rank(index, 1);
+  if (dataset === undefined) {
+    throw new RangeError('Sin dataset.');
+  }
+  return dataset;
+}
+
+const page = (from: number, count: number, truncated: boolean): DataDatasetsSequence => ({
+  sequence: 'R_100',
+  datasets: rank(from, count),
+  truncated,
+});
+
+const FIRST_AT = '2026-11-14T15:50:12.345Z';
+const SECOND_AT = '2026-11-14T16:01:00.000Z';
+const formatted = (iso: string) => `[${iso}]`;
+
+describe('las páginas de una secuencia (ADR-0019 §8)', () => {
+  const first = firstPage(page(0, DATA_DATASETS_LIMIT, true), FIRST_AT);
+
+  it('desde la primera, cortada, pide la siguiente desde su último dataset y no deja pedir otra mientras lee', () => {
+    expect(canShowNewer(first)).toBe(false);
+    expect(canShowOlder(first)).toBe(true);
+    const { state: loading, before } = showOlder(first);
+    expect(before).toEqual(currentPage(first).group.datasets.at(-1));
+    expect(loading.next).toEqual({ kind: 'loading' });
+    expect(loading.current).toBe(0);
+    expect(canShowOlder(loading)).toBe(false);
+    expect(canShowNewer(loading)).toBe(false);
+    // Otra pulsación mientras lee no pide nada.
+    expect(showOlder(loading)).toEqual({ state: loading, before: null });
+    const second = olderReceived(loading, page(DATA_DATASETS_LIMIT, 3, false), SECOND_AT);
+    expect(second.current).toBe(1);
+    expect(second.next).toEqual({ kind: 'idle' });
+    expect(currentPage(second).readAtUtc).toBe(SECOND_AT);
+    expect(canShowOlder(second)).toBe(false);
+    expect(canShowNewer(second)).toBe(true);
+    // Una respuesta que llega sin leer no cambia nada.
+    expect(olderReceived(second, page(0, 1, false), SECOND_AT)).toBe(second);
+  });
+
+  it('vuelve a las más recientes y otra vez a las leídas sin pedir nada', () => {
+    const second = olderReceived(
+      showOlder(first).state,
+      page(DATA_DATASETS_LIMIT, 3, false),
+      SECOND_AT,
+    );
+    const back = showNewer(second);
+    expect(back.current).toBe(0);
+    expect(back.pages).toBe(second.pages);
+    expect(showNewer(back)).toBe(back);
+    const again = showOlder(back);
+    expect(again.before).toBeNull();
+    expect(again.state.current).toBe(1);
+  });
+
+  it('sin otros más viejos, o con un fallo, sigue en la misma página y lo dice', () => {
+    const loading = showOlder(first).state;
+    const end = olderReceived(loading, null, SECOND_AT);
+    expect(end.current).toBe(0);
+    expect(end.next).toEqual({ kind: 'end' });
+    expect(canShowOlder(end)).toBe(false);
+    expect(pageNote(end, formatted)).toBe(
+      `Página 1: del 1 al ${String(DATA_DATASETS_LIMIT)}, los más recientes. No hay otros más viejos.`,
+    );
+    const failed = olderFailed(loading, 'Ocurrió un error inesperado.', false);
+    expect(failed.current).toBe(0);
+    expect(failed.next).toEqual({
+      kind: 'error',
+      message: 'Ocurrió un error inesperado.',
+      unauthenticated: false,
+    });
+    // Se puede volver a intentar.
+    expect(canShowOlder(failed)).toBe(true);
+    expect(showOlder(failed).before).toEqual(currentPage(first).group.datasets.at(-1));
+    expect(olderFailed(first, 'x', false)).toBe(first);
+  });
+
+  it('el texto de cada página: su número, sus puestos, si hay más y, desde la segunda, cuándo se leyó', () => {
+    expect(pageNote(firstPage(page(0, 3, false), FIRST_AT), formatted)).toBe('');
+    expect(pageNote(first, formatted)).toBe(
+      `Página 1: del 1 al ${String(DATA_DATASETS_LIMIT)}, los más recientes. Hay otros más viejos.`,
+    );
+    const second = olderReceived(
+      showOlder(first).state,
+      page(DATA_DATASETS_LIMIT, DATA_DATASETS_LIMIT, true),
+      SECOND_AT,
+    );
+    expect(pageNote(second, formatted)).toBe(
+      `Página 2: del ${String(DATA_DATASETS_LIMIT + 1)} al ${String(2 * DATA_DATASETS_LIMIT)}. Hay otros más viejos. Leída el [${SECOND_AT}].`,
+    );
+    const third = olderReceived(
+      showOlder(second).state,
+      page(2 * DATA_DATASETS_LIMIT, 1, false),
+      SECOND_AT,
+    );
+    expect(pageNote(third, formatted)).toBe(
+      `Página 3: del ${String(2 * DATA_DATASETS_LIMIT + 1)} al ${String(2 * DATA_DATASETS_LIMIT + 1)}. No hay otros más viejos. Leída el [${SECOND_AT}].`,
+    );
+  });
+
+  it('la vista muestra la página que se ve, con su texto, sus botones y lo que pasa con la siguiente', () => {
+    const render = (pages: SequencePages) =>
+      renderToStaticMarkup(
+        <DatasetsPublicadosView
+          state={{
+            kind: 'ready',
+            data: { sequences: [currentPage(first).group] },
+            readAtUtc: FIRST_AT,
+          }}
+          pages={new Map([['R_100', pages]])}
+        />,
+      );
+    const second = olderReceived(
+      showOlder(first).state,
+      page(DATA_DATASETS_LIMIT, 2, false),
+      SECOND_AT,
+    );
+    const html = render(second);
+    expect(html).toContain(
+      `Página 2: del ${String(DATA_DATASETS_LIMIT + 1)} al ${String(DATA_DATASETS_LIMIT + 2)}.`,
+    );
+    expect(html).toContain('Leída el 14 nov 2026, 16:01:00 UTC.');
+    // Solo las filas de la segunda página.
+    expect(html.match(/<tr>/gu)?.length).toBe(1 + 2);
+    expect(html).toContain(
+      `sha256:${(DATA_DATASETS_LIMIT + 1).toString(16).padStart(64, '0').slice(0, 12)}`,
+    );
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Más recientes<\/button>/u);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Más viejos<\/button>/u);
+    const loading = render(showOlder(first).state);
+    expect(loading).toContain('Cargando los datasets más viejos…');
+    expect(loading.match(/disabled=""/gu)?.length).toBe(2);
+    const failed = render(
+      olderFailed(showOlder(first).state, 'Tu sesión no es válida. Vuelve a iniciar sesión.', true),
+    );
+    expect(failed).toContain('No se pudieron cargar los más viejos');
+    expect(failed).toContain('href="/acceso"');
+    expect(failed).toContain('Página 1');
+  });
+});
+
+describe('la página siguiente de una secuencia, comprobada en el navegador', () => {
+  const before = ranked(DATA_DATASETS_LIMIT - 1);
+  const next = page(DATA_DATASETS_LIMIT, 2, false);
+
+  it('acepta la página de su secuencia, detrás de before, o ninguna secuencia', () => {
+    expect(readDatasetsPage({ sequences: [next] }, 'R_100', before)).toEqual({ page: next });
+    expect(readDatasetsPage({ sequences: [] }, 'R_100', before)).toEqual({ page: null });
+    // A la misma hora que before, con otro dataset: va detrás por su publication_id.
+    const tie = {
+      ...next,
+      datasets: [{ ...ranked(DATA_DATASETS_LIMIT), published_at_utc: before.published_at_utc }],
+    };
+    expect(readDatasetsPage({ sequences: [tie] }, 'R_100', before)).toEqual({ page: tie });
+  });
+
+  it('rechaza otra secuencia, dos, el propio before, uno más nuevo o lo que no cumple el contrato', () => {
+    const newer = {
+      ...next,
+      datasets: [{ ...ranked(DATA_DATASETS_LIMIT), published_at_utc: '2026-11-14T12:00:00.000Z' }],
+    };
+    for (const value of [
+      { sequences: [{ ...next, sequence: 'frxXAUUSD' }] },
+      { sequences: [next, { ...group('lotes_velas', [CANDLES]) }] },
+      { sequences: [{ ...next, datasets: [before] }] },
+      { sequences: [newer] },
+      { sequences: [{ ...next, datasets: [] }] },
+      { sequences: [next], extra: true },
+      null,
+    ]) {
+      expect(
+        readDatasetsPage(value, 'R_100', before),
+        JSON.stringify(value).slice(0, 80),
+      ).toBeUndefined();
+    }
+  });
+
+  it('la pide sin el token CSRF, con before en la consulta; otra página es «unexpected»', async () => {
+    const requests: { readonly path: string; readonly init: RequestInit | undefined }[] = [];
+    const stub = (body: unknown) => {
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        requests.push({ path, init });
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      });
+    };
+    try {
+      stub({ sequences: [next] });
+      await expect(api.dataDatasetsBefore('R_100', before)).resolves.toEqual(next);
+      expect(requests[0]?.path).toBe(`/api/v2/datos/datasets?before=${before.publication_id}`);
+      expect(requests[0]?.init?.method).toBe('GET');
+      expect(JSON.stringify(requests[0]?.init?.headers ?? {})).not.toMatch(/csrf/iu);
+      stub({ sequences: [] });
+      await expect(api.dataDatasetsBefore('R_100', before)).resolves.toBeNull();
+      stub({ sequences: [{ ...next, sequence: 'frxXAUUSD' }] });
+      await expect(api.dataDatasetsBefore('R_100', before)).rejects.toMatchObject({
+        failure: { code: 'unexpected' },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

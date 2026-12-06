@@ -16,7 +16,9 @@ import type {
   DataCatalog,
   DataChart,
   DataChartSymbol,
+  DataDataset,
   DataDatasets,
+  DataDatasetsSequence,
   DataEvents,
   DataHealth,
   LaboratoryBacktest,
@@ -37,7 +39,7 @@ import type {
   Theme,
 } from '@buoh/contracts';
 import { readDataEvents } from '../auditoria/respuesta';
-import { readDataDatasets } from '../datos/respuesta';
+import { readDataDatasets, readDatasetsPage } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
 import {
   readLaboratoryBacktest,
@@ -224,6 +226,28 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return datasets;
+  },
+  /**
+   * La página siguiente de la secuencia `sequence`, los datasets que van detrás de `before` en su
+   * lista (ADR-0019 §8), sin el token CSRF, como la primera; `null` si no hay otros más viejos. Una
+   * respuesta que no es esa página es `unexpected`.
+   */
+  dataDatasetsBefore: async (
+    sequence: string,
+    before: DataDataset,
+  ): Promise<DataDatasetsSequence | null> => {
+    const read = readDatasetsPage(
+      await request<unknown>(
+        'GET',
+        `/api/v2/datos/datasets?before=${encodeURIComponent(before.publication_id)}`,
+      ),
+      sequence,
+      before,
+    );
+    if (read === undefined) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return read.page;
   },
   /**
    * Las versiones de estrategia de la cuenta (ADR-0022 §10), para el Laboratorio, sin el token CSRF,

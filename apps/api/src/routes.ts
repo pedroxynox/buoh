@@ -4,6 +4,7 @@ import {
   auditEventsResponseSchema,
   dataCatalogSchema,
   dataChartQuerySchema,
+  dataDatasetsQuerySchema,
   dataChartSchema,
   dataDatasetsSchema,
   dataEventsSchema,
@@ -40,6 +41,7 @@ import {
   strategyVersionSchema,
   strategyVersionsSchema,
   type DataChartQuery,
+  type DataDatasetsQuery,
   type LaboratoryBacktestParams,
   type LaboratoryReportParams,
   type LaboratorySearchParams,
@@ -75,7 +77,12 @@ import { PasswordHasherBusyError } from './auth/password-hash.js';
 import { buildSessionCookie, clearSessionCookie, readSessionCookie } from './auth/session-token.js';
 import type { MarketDataReader } from './data/market.js';
 import type { DataReader } from './data/reader.js';
-import { ApiRequestError, CSRF_REJECTED_FAILURE, NOT_READY_FAILURE } from './errors.js';
+import {
+  ApiRequestError,
+  CSRF_REJECTED_FAILURE,
+  NOT_FOUND_FAILURE,
+  NOT_READY_FAILURE,
+} from './errors.js';
 import type { Readiness } from './readiness.js';
 import { ResearchBacktestRejectedError } from './research/backtests.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
@@ -320,11 +327,12 @@ const DATOS_DATASETS = {
   url: '/api/v2/datos/datasets',
   operationId: 'getDatosDatasets',
   summary:
-    'Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5).',
-  querystring: NO_QUERY,
+    'Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5). Con before, la publication_id de un dataset de la lista, la página siguiente de su secuencia: los publicados antes que él (ADR-0019 §8).',
+  querystring: dataDatasetsQuerySchema,
   responses: { 200: dataDatasetsSchema },
   errors: {
     401: UNAUTHENTICATED,
+    404: 'before no es una publicación activa de este entorno (not_found).',
     503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
   },
 } as const satisfies ApiRouteSpec;
@@ -1011,7 +1019,15 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
         if (deps.data === null) {
           throw new ApiRequestError(NOT_READY_FAILURE);
         }
-        return { status: 200, body: await deps.data.datasets() };
+        const { before } = request.query as DataDatasetsQuery;
+        if (before === undefined) {
+          return { status: 200, body: await deps.data.datasets() };
+        }
+        const page = await deps.data.olderDatasets(before);
+        if (page === null) {
+          throw new ApiRequestError(NOT_FOUND_FAILURE);
+        }
+        return { status: 200, body: page };
       },
     },
     {

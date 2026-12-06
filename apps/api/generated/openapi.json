@@ -2215,8 +2215,18 @@
     "/api/v2/datos/datasets": {
       "get": {
         "operationId": "getDatosDatasets",
-        "summary": "Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5).",
-        "parameters": [],
+        "summary": "Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5). Con before, la publication_id de un dataset de la lista, la página siguiente de su secuencia: los publicados antes que él (ADR-0019 §8).",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Respuesta correcta.",
@@ -2240,6 +2250,16 @@
           },
           "401": {
             "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "before no es una publicación activa de este entorno (not_found).",
             "content": {
               "application/json": {
                 "schema": {

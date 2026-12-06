@@ -1,4 +1,4 @@
-import type { DataDataset, DataDatasets, DataDatasetsSequence } from '@buoh/contracts';
+import type { DataDataset, DataDatasets } from '@buoh/contracts';
 import { Badge, Callout, Card } from '@buoh/design-system/react';
 import type { IconName, Tone } from '@buoh/design-system';
 import { formatUtc } from '@buoh/prototype-data';
@@ -12,7 +12,14 @@ import {
   sequenceTitle,
   verificationText,
 } from './datasets';
-import { DATA_DATASETS_LIMIT } from './respuesta';
+import {
+  canShowNewer,
+  canShowOlder,
+  currentPage,
+  firstPage,
+  pageNote,
+  type SequencePages,
+} from './paginas';
 
 /**
  * Lo que se sabe de los datasets: leyendo, un fallo con su texto fijo, o la respuesta, con la hora
@@ -67,6 +74,7 @@ function VerificationResult({
  * van debajo de la tabla de cada secuencia.
  */
 function metadataNote(data: DataDatasets, readAtUtc: string | null): string {
+  // Los de las páginas que se ven.
   const datasets = data.sequences.flatMap((group) => group.datasets);
   const symbols = [...new Set(datasets.flatMap((dataset) => dataset.symbols))].sort();
   const rules = [...new Set(datasets.map((dataset) => dataset.quality_rule_version))].sort();
@@ -80,18 +88,81 @@ function metadataNote(data: DataDatasets, readAtUtc: string | null): string {
   return `${base}${of}${kept}${read}`;
 }
 
-/** Debajo de la tabla de una secuencia: cuánto cubre cada dataset y si la lista está cortada. */
-function sequenceNote(group: DataDatasetsSequence): string {
-  const interval = sequenceInterval(group.sequence) ?? '';
-  const cut = group.truncated
-    ? ` Se muestran los ${String(DATA_DATASETS_LIMIT)} más recientes: hay otros más viejos.`
-    : '';
-  return `${interval}${cut}`.trim();
+/** Debajo de la tabla de una secuencia: cuánto cubre cada dataset y qué página se ve. */
+function sequenceNote(pages: SequencePages): string {
+  const interval = sequenceInterval(currentPage(pages).group.sequence) ?? '';
+  return `${interval} ${pageNote(pages, formatUtc)}`.trim();
 }
 
-/** La tabla de los datasets de una secuencia, del más nuevo al más viejo. */
-function SequenceTable({ group }: { readonly group: DataDatasetsSequence }) {
-  const note = sequenceNote(group);
+/** Lo que pasa con la página siguiente, en texto a la vista y anunciado al cambiar. */
+function NextPageStatus({ pages }: { readonly pages: SequencePages }) {
+  const { next } = pages;
+  return (
+    <div aria-live="polite">
+      {next.kind === 'loading' ? (
+        <p className="b-secondary w-small">Cargando los datasets más viejos…</p>
+      ) : next.kind === 'error' ? (
+        <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar los más viejos">
+          {next.message}
+          {next.unauthenticated ? (
+            <p>
+              <Link className="w-link" href="/acceso">
+                Iniciar sesión
+              </Link>
+            </p>
+          ) : null}
+        </Callout>
+      ) : null}
+    </div>
+  );
+}
+
+/** Los botones de las páginas de una secuencia, si tiene más de una. */
+function PageButtons({
+  pages,
+  onNewer,
+  onOlder,
+}: {
+  readonly pages: SequencePages;
+  readonly onNewer?: (() => void) | undefined;
+  readonly onOlder?: (() => void) | undefined;
+}) {
+  const title = sequenceTitle(currentPage(pages).group.sequence);
+  return (
+    <div className="w-row" role="group" aria-label={`Páginas de ${title}`}>
+      <button
+        type="button"
+        className="b-button b-button--secondary"
+        disabled={!canShowNewer(pages)}
+        onClick={onNewer}
+      >
+        Más recientes
+      </button>
+      <button
+        type="button"
+        className="b-button b-button--secondary"
+        disabled={!canShowOlder(pages)}
+        onClick={onOlder}
+      >
+        Más viejos
+      </button>
+    </div>
+  );
+}
+
+/** La tabla de los datasets de la página que se ve de una secuencia, del más nuevo al más viejo. */
+function SequenceTable({
+  pages,
+  onNewer,
+  onOlder,
+}: {
+  readonly pages: SequencePages;
+  readonly onNewer?: (() => void) | undefined;
+  readonly onOlder?: (() => void) | undefined;
+}) {
+  const { group } = currentPage(pages);
+  const note = sequenceNote(pages);
+  const paged = pages.pages.length > 1 || group.truncated;
   return (
     <section className="w-stack">
       <h3>{sequenceTitle(group.sequence)}</h3>
@@ -146,6 +217,8 @@ function SequenceTable({ group }: { readonly group: DataDatasetsSequence }) {
         </table>
       </div>
       {note === '' ? null : <p className="b-secondary w-small">{note}</p>}
+      {paged ? <PageButtons pages={pages} onNewer={onNewer} onOlder={onOlder} /> : null}
+      {paged ? <NextPageStatus pages={pages} /> : null}
     </section>
   );
 }
@@ -155,9 +228,27 @@ function SequenceTable({ group }: { readonly group: DataDatasetsSequence }) {
  * una tabla por secuencia, para que los de los lotes no tapen los de la captura en vivo, y en cada
  * una un dataset por fila, del más nuevo al más viejo, con su publicación, su período, su log y sus
  * segmentos, sus registros, sus incidencias, cómo terminó y la última verificación de cada modo, sin
- * controles para cambiar nada. Recibe el estado y no pide nada.
+ * controles para cambiar nada. Una secuencia con más de una página tiene sus botones para ir a los
+ * más recientes y a los más viejos (ADR-0019 §8). Recibe el estado, las páginas de cada secuencia
+ * (sin ellas, la primera) y qué hacer con cada botón, y no pide nada.
  */
-export function DatasetsPublicadosView({ state }: { readonly state: DatasetsState }) {
+export function DatasetsPublicadosView({
+  state,
+  pages,
+  onNewer,
+  onOlder,
+}: {
+  readonly state: DatasetsState;
+  readonly pages?: ReadonlyMap<string, SequencePages> | undefined;
+  readonly onNewer?: ((sequence: string) => void) | undefined;
+  readonly onOlder?: ((sequence: string) => void) | undefined;
+}) {
+  const shown =
+    state.kind === 'ready'
+      ? state.data.sequences.map(
+          (group) => pages?.get(group.sequence) ?? firstPage(group, state.readAtUtc),
+        )
+      : [];
   return (
     <Card title="Datasets publicados" subtitle="Inmutables y reproducibles" headingLevel={2}>
       {state.kind === 'loading' ? (
@@ -179,11 +270,36 @@ export function DatasetsPublicadosView({ state }: { readonly state: DatasetsStat
           abrir la página más tarde.
         </p>
       ) : (
-        state.data.sequences.map((group) => <SequenceTable key={group.sequence} group={group} />)
+        shown.map((sequencePages) => {
+          const { sequence } = currentPage(sequencePages).group;
+          return (
+            <SequenceTable
+              key={sequence}
+              pages={sequencePages}
+              onNewer={
+                onNewer === undefined
+                  ? undefined
+                  : () => {
+                      onNewer(sequence);
+                    }
+              }
+              onOlder={
+                onOlder === undefined
+                  ? undefined
+                  : () => {
+                      onOlder(sequence);
+                    }
+              }
+            />
+          );
+        })
       )}
       <p className="b-secondary w-small">
         {state.kind === 'ready'
-          ? metadataNote(state.data, state.readAtUtc)
+          ? metadataNote(
+              { sequences: shown.map((sequencePages) => currentPage(sequencePages).group) },
+              state.readAtUtc,
+            )
           : metadataNote({ sequences: [] }, null)}
       </p>
     </Card>

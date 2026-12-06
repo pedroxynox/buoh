@@ -78,7 +78,7 @@ const sessions: SessionService = {
 };
 
 /** `GET /api/v2/datos/datasets` con sesión y el pool de lectura `pool`. */
-async function getDatasets(pool: Pool = ready(reader)) {
+async function getDatasets(pool: Pool = ready(reader), query = '') {
   const lines: ApiLogLine[] = [];
   let n = 0;
   const app = buildApp({
@@ -107,7 +107,7 @@ async function getDatasets(pool: Pool = ready(reader)) {
   try {
     const response = await app.inject({
       method: 'GET',
-      url: '/api/v2/datos/datasets',
+      url: `/api/v2/datos/datasets${query}`,
       headers: { cookie: `${SESSION_COOKIE_NAME}=${SID}` },
     });
     return { body: response.json<unknown>(), lines, status: response.statusCode };
@@ -571,6 +571,139 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
     expect(batch?.datasets).toHaveLength(DATA_DATASETS_LIMIT);
     expect(batch?.datasets[0]?.published_at_utc).toBe(published(DATA_DATASETS_LIMIT + 1));
     expect(batch?.datasets.at(-1)?.published_at_utc).toBe(published(2));
+    await resetDatasets();
+  });
+
+  it('con before, las páginas siguientes de su secuencia, sin repetir ni saltar ninguno, también con dos a la misma hora en el corte (ADR-0019 §8)', async () => {
+    // Dos a la misma hora, los índices 200 y 201: el 201, con la publication_id mayor, cierra la
+    // primera página, y el 200 abre la segunda.
+    const published = (index: number) =>
+      new Date(
+        Date.parse('2026-11-20T00:00:00.000Z') + (index === 201 ? 200 : index) * 1000,
+      ).toISOString();
+    const quotes = { candles: 0, offers: 0, quotes: 763, sessions: 0 };
+    // R_100, uno más viejo y otro más nuevo que todos los de las cotizaciones: no salen en sus páginas.
+    await publishDataset({ log: 3, published: published(-1), segments: 72 });
+    const total = 2 * DATA_DATASETS_LIMIT + 1;
+    const ids: string[] = [];
+    // El índice 5 se publica el último, con la publication_id mayor de todas: el orden es por la
+    // hora, no por la publication_id.
+    const order = [...Array.from({ length: total }, (_, index) => index).filter((i) => i !== 5), 5];
+    for (const index of order) {
+      const { datasetId } = await publishDataset({
+        batch: quotes,
+        log: 1,
+        published: published(index),
+        segments: 1,
+        sequence: 'lotes_cotizaciones',
+      });
+      ids[index] = datasetId;
+    }
+    await publishDataset({ log: 3, published: published(total), segments: 72 });
+    // Uno de otro entorno, más viejo que todos: tampoco sale.
+    const other = await publishDataset({
+      batch: quotes,
+      environment: 'development',
+      log: 1,
+      published: published(-2),
+      segments: 1,
+      sequence: 'lotes_cotizaciones',
+    });
+
+    const first = dataDatasetsSchema.parse((await getDatasets()).body);
+    const pages = [first.sequences.find((group) => group.sequence === 'lotes_cotizaciones')];
+    for (;;) {
+      const last = pages.at(-1);
+      if (!last?.truncated) {
+        break;
+      }
+      const before = last.datasets.at(-1)?.publication_id ?? '';
+      const response = await getDatasets(ready(reader), `?before=${before}`);
+      expect(response.status).toBe(200);
+      const page = dataDatasetsSchema.parse(response.body);
+      expect(page.sequences.map((group) => group.sequence)).toEqual(['lotes_cotizaciones']);
+      pages.push(page.sequences[0]);
+    }
+    expect(pages.map((page) => [page?.datasets.length, page?.truncated])).toEqual([
+      [DATA_DATASETS_LIMIT, true],
+      [DATA_DATASETS_LIMIT, true],
+      [1, false],
+    ]);
+    const seen = pages.flatMap((page) => page?.datasets.map((dataset) => dataset.dataset_id));
+    // Todos, del más nuevo al más viejo, una vez cada uno.
+    expect(seen).toEqual([...ids].reverse());
+    expect(seen).not.toContain(other.datasetId);
+    expect(pages[1]?.datasets[0]?.published_at_utc).toBe(
+      pages[0]?.datasets.at(-1)?.published_at_utc,
+    );
+
+    // Desde el más viejo, ninguna secuencia.
+    const oldest = pages[2]?.datasets[0]?.publication_id ?? '';
+    const empty = await getDatasets(ready(reader), `?before=${oldest}`);
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual({ sequences: [] });
+    await resetDatasets();
+  });
+
+  it('con before, una publicación que no existe, que es de otro entorno o sin el esquema es not_found; un dataset sin su rango detrás de él es internal', async () => {
+    const expectNotFound = async (before: string) => {
+      const response = await getDatasets(ready(reader), `?before=${before}`);
+      expect(response.status).toBe(404);
+      expect((response.body as { error: { code: string } }).error.code).toBe('not_found');
+    };
+    await expectNotFound('01900000-0000-7000-8000-ffffffffffff');
+    const other = await publishDataset({
+      environment: 'development',
+      log: 5,
+      published: '2026-11-14T12:00:00.000Z',
+    });
+    await expectNotFound(other.publicationId);
+    const older = await publishDataset({ log: 5, published: '2026-11-14T06:00:00.000Z' });
+    const newer = await publishDataset({ log: 5, published: '2026-11-14T12:00:00.000Z' });
+    const page = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
+    expect(
+      dataDatasetsSchema
+        .parse(page.body)
+        .sequences.map((group) => [group.sequence, group.datasets.map((d) => d.dataset_id)]),
+    ).toEqual([['R_100', [older.datasetId]]]);
+    // Sin el rango del más viejo: no se omite.
+    await ready(admin).query(
+      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges DISABLE TRIGGER USER`,
+    );
+    await ready(admin).query(
+      `DELETE FROM ${DATASETS_SCHEMA}.dataset_log_ranges WHERE dataset_id = $1`,
+      [older.datasetId],
+    );
+    await ready(admin).query(
+      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges ENABLE TRIGGER USER`,
+    );
+    const broken = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
+    expect(broken.status).toBe(500);
+    expect(broken.lines).toContainEqual({
+      event: 'api_error',
+      request_id: '00000000-0000-4000-8000-000000000000',
+      error: 'DatasetIntegrityError',
+    });
+    // Sin el rango del propio before, tampoco.
+    await ready(admin).query(
+      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges DISABLE TRIGGER USER`,
+    );
+    await ready(admin).query(
+      `DELETE FROM ${DATASETS_SCHEMA}.dataset_log_ranges WHERE dataset_id = $1`,
+      [newer.datasetId],
+    );
+    await ready(admin).query(
+      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges ENABLE TRIGGER USER`,
+    );
+    const anchorless = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
+    expect(anchorless.status).toBe(500);
+    expect(anchorless.lines).toContainEqual({
+      event: 'api_error',
+      request_id: '00000000-0000-4000-8000-000000000000',
+      error: 'DatasetIntegrityError',
+    });
+    await resetDatasets({ migrated: false });
+    await expectNotFound(newer.publicationId);
     await resetDatasets();
   });
 
