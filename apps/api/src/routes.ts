@@ -327,12 +327,12 @@ const DATOS_DATASETS = {
   url: '/api/v2/datos/datasets',
   operationId: 'getDatosDatasets',
   summary:
-    'Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5). Con before, la publication_id de un dataset de la lista, la página siguiente de su secuencia: los publicados antes que él (ADR-0019 §8).',
+    'Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5). Con before, la publication_id de un dataset de la lista, la página siguiente de su secuencia: los que van detrás de él en la lista, por published_at_utc y, a igual hora, por publication_id, sin él (ADR-0019 §8).',
   querystring: dataDatasetsQuerySchema,
   responses: { 200: dataDatasetsSchema },
   errors: {
     401: UNAUTHENTICATED,
-    404: 'before no es una publicación activa de este entorno (not_found).',
+    404: 'before no es una publicación activa de Deriv en este entorno (not_found).',
     503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
   },
 } as const satisfies ApiRouteSpec;

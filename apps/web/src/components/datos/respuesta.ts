@@ -329,9 +329,10 @@ export function readDataDatasets(value: unknown): DataDatasets | null {
 
 /**
  * La respuesta de `GET /api/v2/datos/datasets?before=` (ADR-0019 §8) como la página siguiente de la
- * secuencia de `before`, si cumple el contrato y es esa página: la secuencia de `before` sola, sin
- * él y con todos sus datasets publicados a su hora o antes; o `null` en la página, si la API no tiene
- * otros más viejos. Lo que no pasa es `undefined`, una respuesta inesperada.
+ * secuencia de `before`, si cumple el contrato y es esa página: la secuencia de `before` sola, con
+ * todos sus datasets detrás de él en el orden de la lista, publicados antes que él o, a su misma
+ * hora, con una `publication_id` menor; o `null` en la página, si la API no tiene otros más viejos.
+ * Lo que no pasa es `undefined`, una respuesta inesperada.
  */
 export function readDatasetsPage(
   value: unknown,
@@ -351,7 +352,10 @@ export function readDatasetsPage(
     group.datasets.every(
       (dataset) =>
         dataset.dataset_id !== before.dataset_id &&
-        dataset.published_at_utc <= before.published_at_utc,
+        // Las publication_id son UUIDv7 en minúsculas: su orden de texto es el de la base.
+        (dataset.published_at_utc < before.published_at_utc ||
+          (dataset.published_at_utc === before.published_at_utc &&
+            dataset.publication_id < before.publication_id)),
     );
   return follows ? { page: group } : undefined;
 }

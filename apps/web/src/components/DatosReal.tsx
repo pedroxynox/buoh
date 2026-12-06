@@ -30,6 +30,8 @@ export function DatosReal() {
   // Las páginas de ahora, para pedir desde la última que se ve, y si la página sigue abierta.
   const latest = useRef<Pages>(pages);
   const mounted = useRef(true);
+  // Las secuencias con una página siguiente en camino: una sola a la vez.
+  const reading = useRef(new Set<string>());
 
   useEffect(() => {
     latest.current = pages;
@@ -87,19 +89,22 @@ export function DatosReal() {
   const onOlder = useCallback(
     (sequence: string) => {
       const current = latest.current.get(sequence);
-      if (current === undefined) return;
-      const { state: moved, before } = showOlder(current);
-      update(sequence, () => moved);
+      if (current === undefined || reading.current.has(sequence)) return;
+      const { before } = showOlder(current);
+      update(sequence, (now) => showOlder(now).state);
       if (before === null) return;
       // Mientras se lee, los botones de la secuencia no responden: la respuesta es de esta página.
+      reading.current.add(sequence);
       api
         .dataDatasetsBefore(sequence, before)
         .then((group) => {
+          reading.current.delete(sequence);
           if (!mounted.current) return;
           const readAtUtc = new Date().toISOString();
           update(sequence, (now) => olderReceived(now, group, readAtUtc));
         })
         .catch((caught: unknown) => {
+          reading.current.delete(sequence);
           if (!mounted.current) return;
           update(sequence, (now) =>
             olderFailed(

@@ -117,7 +117,11 @@ function NextPageStatus({ pages }: { readonly pages: SequencePages }) {
   );
 }
 
-/** Los botones de las páginas de una secuencia, si tiene más de una. */
+/**
+ * Los botones de las páginas de una secuencia, si tiene más de una. Uno sin a dónde ir lleva
+ * `aria-disabled` en lugar de `disabled`, para que el que se acaba de pulsar no pierda el foco del
+ * teclado; pulsarlo no hace nada.
+ */
 function PageButtons({
   pages,
   onNewer,
@@ -133,16 +137,16 @@ function PageButtons({
       <button
         type="button"
         className="b-button b-button--secondary"
-        disabled={!canShowNewer(pages)}
-        onClick={onNewer}
+        aria-disabled={!canShowNewer(pages)}
+        onClick={canShowNewer(pages) ? onNewer : undefined}
       >
         Más recientes
       </button>
       <button
         type="button"
         className="b-button b-button--secondary"
-        disabled={!canShowOlder(pages)}
-        onClick={onOlder}
+        aria-disabled={!canShowOlder(pages)}
+        onClick={canShowOlder(pages) ? onOlder : undefined}
       >
         Más viejos
       </button>
@@ -216,7 +220,12 @@ function SequenceTable({
           </tbody>
         </table>
       </div>
-      {note === '' ? null : <p className="b-secondary w-small">{note}</p>}
+      {note === '' ? null : (
+        // Con páginas, el cambio de página se anuncia al lector de pantalla.
+        <p className="b-secondary w-small" aria-live={paged ? 'polite' : undefined}>
+          {note}
+        </p>
+      )}
       {paged ? <PageButtons pages={pages} onNewer={onNewer} onOlder={onOlder} /> : null}
       {paged ? <NextPageStatus pages={pages} /> : null}
     </section>

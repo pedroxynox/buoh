@@ -586,8 +586,12 @@ describe('la vista de los datasets publicados', () => {
     // Los botones de R_100: en la primera página no hay más recientes.
     expect(html.match(/<button/gu)?.length).toBe(2);
     expect(html).toContain('aria-label="Páginas de R_100 en vivo"');
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Más recientes<\/button>/u);
-    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Más viejos<\/button>/u);
+    // Sin a dónde ir, aria-disabled: el botón conserva el foco del teclado.
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Más recientes<\/button>/u);
+    expect(html).toMatch(/<button[^>]*aria-disabled="false"[^>]*>Más viejos<\/button>/u);
+    expect(html).not.toMatch(/ disabled=""/u);
+    // El texto de la página se anuncia al cambiar.
+    expect(html).toMatch(/<p[^>]*aria-live="polite"[^>]*>[^<]*Página 1/u);
   });
 
   it('cargando, vacío y con un error, con el enlace para iniciar sesión si falta', () => {
@@ -821,11 +825,11 @@ describe('las páginas de una secuencia (ADR-0019 §8)', () => {
     expect(html).toContain(
       `sha256:${(DATA_DATASETS_LIMIT + 1).toString(16).padStart(64, '0').slice(0, 12)}`,
     );
-    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Más recientes<\/button>/u);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Más viejos<\/button>/u);
+    expect(html).toMatch(/<button[^>]*aria-disabled="false"[^>]*>Más recientes<\/button>/u);
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Más viejos<\/button>/u);
     const loading = render(showOlder(first).state);
     expect(loading).toContain('Cargando los datasets más viejos…');
-    expect(loading.match(/disabled=""/gu)?.length).toBe(2);
+    expect(loading.match(/aria-disabled="true"/gu)?.length).toBe(2);
     const failed = render(
       olderFailed(showOlder(first).state, 'Tu sesión no es válida. Vuelve a iniciar sesión.', true),
     );
@@ -851,6 +855,17 @@ describe('la página siguiente de una secuencia, comprobada en el navegador', ()
   });
 
   it('rechaza otra secuencia, dos, el propio before, uno más nuevo o lo que no cumple el contrato', () => {
+    // A la misma hora que before y con una publication_id mayor: es de la página de antes.
+    const sameTimeBefore = {
+      ...next,
+      datasets: [
+        {
+          ...ranked(DATA_DATASETS_LIMIT),
+          published_at_utc: before.published_at_utc,
+          publication_id: ranked(0).publication_id,
+        },
+      ],
+    };
     const newer = {
       ...next,
       datasets: [{ ...ranked(DATA_DATASETS_LIMIT), published_at_utc: '2026-11-14T12:00:00.000Z' }],
@@ -860,6 +875,7 @@ describe('la página siguiente de una secuencia, comprobada en el navegador', ()
       { sequences: [next, { ...group('lotes_velas', [CANDLES]) }] },
       { sequences: [{ ...next, datasets: [before] }] },
       { sequences: [newer] },
+      { sequences: [sameTimeBefore] },
       { sequences: [{ ...next, datasets: [] }] },
       { sequences: [next], extra: true },
       null,

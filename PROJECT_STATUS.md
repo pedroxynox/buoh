@@ -1,7 +1,7 @@
 ---
 schema_version: "1.0.0"
 status_version: 174
-updated_at_utc: "2026-12-06T02:00:00.000Z"
+updated_at_utc: "2026-12-06T01:00:00.000Z"
 current_phase: "Fase 2 — Laboratorio y bot shadow para uso propio"
 phase_status: "active"
 active_work: null
@@ -76,7 +76,7 @@ Cerrar V1, con su prototipo de escritorio, no autoriza la app real de Windows: l
 
 1. **Las comprobaciones que dejó el PR 8 de ADR-0021** ([evidencia de F2.5b](docs/operacion/evidencia-mercados-f2-5b.md), «Pendiente»): después del corte del 2026-12-07, que el log 4 del oro tiene la fila de su perfil; hacia el 2026-12-12, que la verificación de las historias terminó sin fallos; y, sin esa verificación, que las lecturas de clase B de R2 no pasan de lo que aceptó el propietario el 2026-12-03. Un PR de documentación las registra.
 2. **La primera búsqueda del motor** ([runbook del motor](docs/operacion/runbook-motor-de-investigacion.md), «La primera preparación»): el VPS está preparado. Desde el PR #202, la consulta de `GET /api/v1/investigacion/datasets` cabe en los 10 s del pool de `buoh-api`. Cuando además la API vea verificada la historia de R_100 (paso 1), el agente comprueba los puntos 2 y 3 del paso 9 del runbook, y un PR de documentación lo registra.
-3. **Después**, los PR 7 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) y de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la evidencia del motor y de las repeticiones en producción, que esperan las primeras búsquedas (paso 2). F2.8 empieza con F2.7 hecho (plan de Fase 2, §9), así que hasta entonces no hay otro incremento de código autorizado. Los dos PR que pidió el propietario el 2026-12-05 ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «El oro en Mercados y las páginas de Datos»), el oro en Mercados y las páginas de la sección Datos, están hechos ([ADR-0019](docs/arquitectura/adr/0019-api-cuentas-y-auditoria.md) §8).
+3. **Después**, los PR 7 de [ADR-0023](docs/arquitectura/adr/0023-motor-de-investigacion.md) y de [ADR-0024](docs/arquitectura/adr/0024-semantica-del-backtest.md), la evidencia del motor y de las repeticiones en producción, que esperan las primeras búsquedas (paso 2). F2.8 empieza con F2.7 hecho (plan de Fase 2, §9), así que hasta entonces no hay otro incremento de código autorizado.
 
 Cada vez que lee producción, el agente mira también la memoria de `buoh-operaciones` que guarda el paso `memory`, y se la presenta al propietario cuando lo dicen las decisiones vigentes («Memoria medida de `buoh-operaciones`»).
 

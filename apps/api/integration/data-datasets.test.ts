@@ -160,6 +160,8 @@ interface DatasetInput {
   readonly log: number;
   readonly published: string;
   readonly environment?: string;
+  /** La fuente del dataset; sin ella, la de Deriv. */
+  readonly source?: string;
   readonly segments?: number;
   /** El período, o `null` sin ticks. */
   readonly period?: readonly [string, string] | null;
@@ -181,6 +183,7 @@ function manifestCore(input: {
   readonly ticks: number;
   readonly incidents: number;
   readonly batch?: BatchCounts | undefined;
+  readonly source?: string | undefined;
 }): JsonValue {
   const { batch } = input;
   // Los roles en su orden canónico; los de los lotes, solo en un core 1.1.0.
@@ -217,7 +220,7 @@ function manifestCore(input: {
     ...batchFields,
     schema_version: batch === undefined ? '1.0.0' : '1.1.0',
     canonicalization_version: 'RFC8785',
-    source: SOURCE,
+    source: input.source ?? SOURCE,
     source_schema_release: 'synthetic-deriv-1',
     source_schema_sha256: sha256('esquema'),
     connector_version: batch === undefined ? 'deriv-options-ws-1.1.0' : 'deriv-options-lotes-1.0.0',
@@ -264,6 +267,7 @@ async function publishDataset(input: DatasetInput) {
   const core = manifestCore({
     batch,
     id,
+    source: input.source,
     incidents: incidents.length,
     period:
       input.period === undefined
@@ -290,7 +294,7 @@ async function publishDataset(input: DatasetInput) {
     await client.query(
       `INSERT INTO ${DATASETS_SCHEMA}.datasets (dataset_id, state, source, manifest_core_jcs)
        VALUES ($1, 'published', $2, $3)`,
-      [datasetId, SOURCE, text],
+      [datasetId, input.source ?? SOURCE, text],
     );
     await client.query(
       `INSERT INTO ${DATASETS_SCHEMA}.published_manifest_records
@@ -645,7 +649,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
     await resetDatasets();
   });
 
-  it('con before, una publicación que no existe, que es de otro entorno o sin el esquema es not_found; un dataset sin su rango detrás de él es internal', async () => {
+  it('con before, una publicación que no existe, de otro entorno, de otra fuente, sustituida o sin el esquema es not_found; un dataset sin su rango, detrás de él o el suyo, es internal', async () => {
     const expectNotFound = async (before: string) => {
       const response = await getDatasets(ready(reader), `?before=${before}`);
       expect(response.status).toBe(404);
@@ -658,8 +662,27 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       published: '2026-11-14T12:00:00.000Z',
     });
     await expectNotFound(other.publicationId);
+    // De otra fuente, en este entorno.
+    const foreign = await publishDataset({
+      log: 7,
+      published: '2026-11-14T12:00:00.000Z',
+      source: 'otra_fuente',
+    });
+    await expectNotFound(foreign.publicationId);
     const older = await publishDataset({ log: 5, published: '2026-11-14T06:00:00.000Z' });
     const newer = await publishDataset({ log: 5, published: '2026-11-14T12:00:00.000Z' });
+    // Una publicación sustituida del más nuevo, que la lista no muestra.
+    const superseded = nextUuid();
+    await ready(admin).query(
+      `INSERT INTO ${DATASETS_SCHEMA}.published_manifest_records
+         (publication_id, deployment_environment, dataset_id, schema_version,
+          manifest_document_sha256, manifest_object_uri, manifest_object_bytes_sha256,
+          published_at_utc, state)
+       VALUES ($1, 'test', $2, '1.0.0', $3, 's3://buoh-captura/datasets/manifests/y.json', $3,
+               '2026-11-14T12:40:00.000Z', 'superseded')`,
+      [superseded, newer.datasetId, sha256('sustituida')],
+    );
+    await expectNotFound(superseded);
     const page = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
     expect(
       dataDatasetsSchema
