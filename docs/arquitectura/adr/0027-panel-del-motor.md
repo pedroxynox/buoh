@@ -4,7 +4,7 @@
 - **Fecha:** 2026-12-06
 - **Ámbito:** Fase 2, después de los PR 7 de [ADR-0023](0023-motor-de-investigacion.md) y de [ADR-0024](0024-semantica-del-backtest.md): amplía la sección Laboratorio de F2.6b (`F2-RESEARCH-001`, en lo que la sección muestra del motor, `F2-UI-001` y `F2-CHART-001`) del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md), §8, punto 11. No crea directorios ni dependencias.
 - **Decisores:** Propietario de buoh (un panel solo para mirar, con monitoreo en vivo, la opción B; los 11 puntos de §1; y hacerlo después de los PR 7, decididos el 2026-12-06; plan §12), a propuesta de la dirección técnica (lo demás).
-- **Complementa:** [ADR-0023](0023-motor-de-investigacion.md) §7, §10, §12 y el PR 6 de §14, con la nota de cada minuto, dónde se guarda, cómo la lee la API y lo que cuesta; y el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §9 y §16, que cambian con el PR 3 (§9).
+- **Complementa:** [ADR-0023](0023-motor-de-investigacion.md) §7, §10, §12 y el PR 6 de §14, con la nota de cada minuto, dónde se guarda, cómo la lee la API y lo que cuesta; y el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §9 y §16, que cambian con los PR 2 y 3 (§9).
 
 ## Resumen para el propietario
 
@@ -48,9 +48,9 @@ Los 11 puntos que aceptó el propietario, con lo que fija la dirección técnica
 ### 2. La nota de cada minuto
 
 - **Qué es.** Una versión nueva de `ResearchEngineStatus`, la nota, que el motor escribe cada minuto. Suma lo que piden los puntos 2, 3, 5, 6 y 7: la fase actual de cada serie y la hora en que empezó cada fase, el presupuesto de la búsqueda, cada entrada de la agenda con su estado (corriendo, siguiente o esperando) y su motivo por código, y las muestras de cada hora de las últimas 48 de la velocidad, la memoria anónima y el disco. Sus errores son los de la última hora, con su cuenta y su última vez, no solo los del último minuto: hoy el motor vacía la lista cada vez que escribe el estado (`status.py`). El PR 1 fija los nombres y si la versión es menor o mayor, con la regla de los [contratos de dominio](../contratos-de-dominio.md), «Versionado y compatibilidad».
-- **Cada minuto, en todas las fases.** También en medio de un lote y mientras el proceso principal lee los datos, hace el estudio o compila, que hoy no esperan a nadie (`cycle.py` y `search.py`). El PR 1 elige cómo, sin un hilo, que no convive con `fork` (`status.py`): por ejemplo, un proceso pequeño que solo escribe la nota con lo que le pasa el principal. Si un tramo no puede, el PR 1 lo dice, y la nota anterior dice hasta cuándo puede tardar la siguiente, para que la regla 2 de §5 no diga «Sin noticias» con el motor sano. La nota lleva también la hora del último aviso del proceso principal, para que un proceso que escribe notas no esconda uno principal colgado. Las muestras de cada hora van con el registro del ciclo que el motor ya guarda en el disco, así que sobreviven a un reinicio. El PR 1 mide lo que la nota le quita a la velocidad de la búsqueda.
+- **Cada minuto, en todas las fases.** También en medio de un lote y mientras el proceso principal lee los datos, hace el estudio o compila, que hoy no esperan a nadie (`cycle.py` y `search.py`). El PR 1 elige cómo, sin un hilo, que no convive con `fork` (`status.py`): por ejemplo, un proceso pequeño que solo escribe la nota con lo que le pasa el principal. La nota lleva también la hora del último aviso del proceso principal, para que un proceso que escribe notas no esconda uno principal colgado. Si un tramo del proceso principal no puede avisar cada minuto, el PR 1 lo dice, y su último aviso anuncia hasta cuándo puede tardar el siguiente, para que la regla 2 de §5 no diga «Sin noticias» con el motor sano. Las muestras de cada hora van con el registro del ciclo que el motor ya guarda en el disco, así que sobreviven a un reinicio. El PR 1 mide lo que la nota le quita a la velocidad de la búsqueda.
 - **Lo que no lleva.** Lo mismo que el estado de hoy: campos de una lista cerrada y códigos, nunca un mensaje de la API, una variable del entorno, una dirección ni una credencial. El motor la valida con su contrato antes de escribirla, como el estado (ADR-0023 §14, PR 4d3b).
-- **Lo que no cambia.** El estado de cada hora sigue en la 1.0.0, en `estado/estados/`, como hoy, para el agente y para la web hasta el PR 2. Los puntos de control, el registro del ciclo, los diagnósticos y los informes semanales siguen como fija ADR-0023. Como el registro del ciclo, los puntos de control y el diagnóstico del runbook buscan entre los objetos más nuevos de todo `estado/`, el PR 1 hace que listen solo la raíz de `estado/`, con un delimitador, para que las notas no entren en sus búsquedas.
+- **Lo que no cambia.** El estado de cada hora sigue en la 1.0.0, en `estado/estados/`, como hoy, para el agente, para la web hasta el PR 2 y para la API cuando es más nuevo que las notas (§6). Los puntos de control, el registro del ciclo, los diagnósticos y los informes semanales siguen como fija ADR-0023. Como el registro del ciclo, los puntos de control y el diagnóstico del runbook buscan entre los objetos más nuevos de todo `estado/`, el PR 1 hace que listen solo la raíz de `estado/`, con un delimitador, para que las notas no entren en sus búsquedas.
 
 ### 3. Dónde se guarda
 
@@ -72,13 +72,13 @@ Sale de reglas fijas, con lo que trae la nota:
 La primera regla que se cumple decide la frase, con su motivo debajo:
 
 1. No hay nota, o la última no vale: «No puedo leer el estado del motor», y por qué.
-2. La última nota tiene más de 5 minutos, o más del plazo que anunció la anterior (§2), contados desde el último aviso del proceso principal: «Sin noticias desde hace …». A partir de 2 horas suma que el agente puede pedirte el diagnóstico (runbook del motor, «El diagnóstico»).
+2. La última nota tiene más de 5 minutos, o el último aviso del proceso principal tiene más de 5 minutos o, si anunció un plazo más largo (§2), más de ese plazo: «Sin noticias desde hace …». A partir de 2 horas suma que el agente puede pedirte el diagnóstico (runbook del motor, «El diagnóstico»).
 3. El actualizador rechazó un commit (`rejected`): «El actualizador está detenido: hace falta volver a correr `preparar.sh` con el commit que revises con el agente» (runbook del motor, «Parar y volver a arrancar»).
 4. Un error se repitió en la última hora: «Con problemas», con el error en palabras.
 5. Hay una búsqueda en curso: «Sano y buscando», con su fase y su avance.
 6. No hay búsqueda: «Esperando», con el motivo de la primera entrada de la agenda, por ejemplo, que la historia todavía no está verificada.
 
-Los umbrales los fija la dirección técnica: 5 minutos son unas cinco notas sin llegar, y 2 horas es el umbral de hoy.
+Si lo más nuevo que entrega la API es un estado de cada hora (§6), valen las reglas de hoy: «En marcha» hasta 2 horas (`ENGINE_STALE_MS`), y si no, «Sin noticias desde» su hora. Los umbrales los fija la dirección técnica: 5 minutos son unas cinco notas sin llegar, y 2 horas es el umbral de hoy.
 
 ### 6. La API y la pantalla
 
@@ -96,16 +96,16 @@ Los umbrales los fija la dirección técnica: 5 minutos son unas cinco notas sin
 
 ### 8. Pruebas
 
-- **El motor** (PR 1): que escribe la nota cada minuto también en medio de un lote y mientras lee los datos, con el reloj inyectado; que los errores de la nota son los de la última hora; que las notas no entran en la búsqueda del registro del ciclo ni de los puntos de control; que cada nota valida con su contrato, con las fases en su orden; y el presupuesto de vectores de especificaciones conocidas.
+- **El motor** (PR 1): que escribe la nota cada minuto también en medio de un lote y mientras lee los datos, con el reloj inyectado; que el proceso principal avisa cada minuto o anuncia su plazo; que los errores de la nota son los de la última hora; que las notas no entran en la búsqueda del registro del ciclo ni de los puntos de control; que cada nota valida con su contrato, con las fases en su orden; y el presupuesto de vectores de especificaciones conocidas.
 - **La API** (PR 2): cuántas peticiones hace a R2 por respuesta, con un almacenamiento falso; la nota más nueva entre dos horas; una carpeta con una hora futura; una nota vieja y un estado de cada hora más nuevo; una nota que no vale; y la caché de 20 segundos.
-- **La web** (PR 2 a PR 4): el lector de la respuesta nueva desde el PR 2; cada regla de §4 y §5 con sus bordes, como 5 minutos justos, el plazo anunciado por la nota anterior o el tope de 48 horas exacto, con vectores escritos desde esta ADR; que la actualización se para con la página oculta; y los textos de cada estado del concepto de interfaz §5. `apps/web` prueba sin DOM, así que la pausa y el cálculo de las frases van en funciones puras.
+- **La web** (PR 2 a PR 4): el lector de la respuesta nueva desde el PR 2; cada regla de §4 y §5 con sus bordes, como 5 minutos justos, el plazo que anunció el proceso principal, un estado de cada hora más nuevo que las notas o el tope de 48 horas exacto, con vectores escritos desde esta ADR; que la actualización se para con la página oculta; y los textos de cada estado del concepto de interfaz §5. `apps/web` prueba sin DOM, así que la pausa y el cálculo de las frases van en funciones puras.
 
 ### 9. Secuencia de entrega
 
 Después de los PR 7 de ADR-0023 y de ADR-0024, y antes del primer PR de código de F2.8:
 
 1. **El motor escribe la nota cada minuto**, con la fase, el pronóstico y la cola de la agenda (§2 y §3), con su contrato en `packages/contracts`, los contratos de dominio y el runbook del motor.
-2. **La API la entrega** (§6), con los datos que usa el punto 10 y el lector de la web, que todavía muestra lo de hoy.
+2. **La API la entrega** (§6), con los datos que usa el punto 10 y el lector de la web, que todavía muestra lo de hoy, y el concepto de interfaz §16 en lo que cambia ese lector.
 3. **La pantalla con la salud y el monitoreo**: los puntos 1 a 7 y el 10, y el concepto de interfaz §9 y §16.
 4. **El historial, el informe explicado y la ayuda**: los puntos 8, 9 y 11, con la medición del costo (§7).
 
@@ -116,7 +116,7 @@ Un PR que crece se parte, como los demás (3a y 3b). Cada uno lleva su revisión
 - El propietario ve qué hace el motor sin pedírselo al agente, y el agente lee lo mismo con su token.
 - El motor escribe 60 notas por hora además del estado de cada hora, que siguen siendo pocas para R2.
 - El panel no cambia ninguna búsqueda: cambiar lo que busca el motor sigue siendo un PR de la agenda.
-- Hasta el PR 3, la web muestra lo mismo que hoy: del estado de cada hora hasta el PR 2, y desde el PR 2, de la nota.
+- Hasta el PR 3, la web muestra lo mismo que hoy: del estado de cada hora hasta el PR 2, y desde el PR 2, de la nota, o del estado de cada hora cuando es más nuevo.
 
 ## Alternativas descartadas
 
