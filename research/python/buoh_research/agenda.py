@@ -20,6 +20,17 @@ datos que hay (`compose_spec`):
 - la semilla sale del SHA-256 del JCS de la entrada y del período, así que los mismos datos dan la
   misma especificación, con la misma identidad, y el motor no la vuelve a correr si ya la resumió.
 
+Una entrada puede llevar además un final fijo (`end_utc`, el principio de un día UTC): entonces la
+serie termina ahí, y no en los datos más recientes, y va hacia atrás con sus días. En cada serie,
+los tramos de sus secuencias de datos que tocan ese período, seguidos como arriba, tienen que
+empezar en su arranque o antes y llegar a su final; si no, la entrada espera. Las secuencias que no
+lo tocan, como la captura en vivo de una serie que termina en la historia, salen de la
+especificación. Mientras sean las mismas, con las mismas versiones del motor y del evaluador, la
+entrada da siempre la misma búsqueda, y el motor la corre una vez: no vuelve a correr una búsqueda
+que su registro tiene resumida. El registro guarda las de los últimos 90 días
+(`buoh_research.journal`), así que una entrada fija sale de la agenda antes; si no, su búsqueda
+volvería a correr entera, y la API la daría por resumida (`already_summarized`).
+
 La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
 y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
 entradas: ADR-0023 §1 lo permite, según lo visto en entrenamiento, y llegará con un PR propio si
@@ -54,6 +65,8 @@ EVALUATOR_VERSION: Final = STRATEGY_EVALUATOR_VERSION.removeprefix("strategy-eva
 _ENTRY_KEYS: Final = frozenset(
     {"days", "grammar", "latency_ms", "market", "methods", "name", "series"}
 )
+#: La clave que puede llevar una entrada, además de las de `_ENTRY_KEYS`.
+_END_KEY: Final = "end_utc"
 _DAYS_KEYS: Final = frozenset({"train", "validation", "warmup"})
 _NAME: Final = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z", re.ASCII)
 _DATA_KINDS: Final = frozenset({"candles", "ticks"})
@@ -76,6 +89,12 @@ class AgendaEntry:
         days = self.document["days"]
         return int(days["warmup"]) + int(days["train"]) + int(days["validation"])
 
+    @property
+    def end_ms(self) -> int | None:
+        """El final fijo de su serie, o `None` si termina en los datos más recientes."""
+        end = self.document.get(_END_KEY)
+        return None if end is None else instant_ms(end)
+
 
 @dataclass(frozen=True, slots=True)
 class Agenda:
@@ -92,6 +111,21 @@ def _days(value: Any, name: str) -> None:
             raise AgendaError(f"{name}: days.{key} es un entero de {low} a {MAX_DAYS}.")
     if sum(value.values()) > MAX_DAYS:
         raise AgendaError(f"{name}: la serie tiene {MAX_DAYS} días como mucho.")
+
+
+def _end(value: Any, name: str, total_days: int) -> None:
+    try:
+        ms = instant_ms(value)
+        canonical = utc_text(ms)
+        # El principio de la serie también tiene que caber en los contratos.
+        utc_text(ms - total_days * DAY_MS)
+    except ValueError, OverflowError:
+        ms, canonical = None, None
+    if ms is None or ms % DAY_MS != 0 or canonical != value:
+        raise AgendaError(
+            f"{name}: end_utc es el principio de un día UTC, AAAA-MM-DDT00:00:00.000Z, y su "
+            "serie empieza en 1970 o después."
+        )
 
 
 def _spec(
@@ -148,16 +182,22 @@ def parse_agenda(document: Any) -> Agenda:
         raise AgendaError(f"La agenda tiene de 1 a {MAX_ENTRIES} entradas.")
     entries: list[AgendaEntry] = []
     for index, item in enumerate(raw):
-        if not isinstance(item, dict) or set(item) != _ENTRY_KEYS:
-            raise AgendaError(f"La entrada {index} tiene solo {', '.join(sorted(_ENTRY_KEYS))}.")
+        if not isinstance(item, dict) or not _ENTRY_KEYS <= set(item) <= _ENTRY_KEYS | {_END_KEY}:
+            raise AgendaError(
+                f"La entrada {index} tiene solo {', '.join(sorted(_ENTRY_KEYS))} y, si quiere, "
+                f"{_END_KEY}."
+            )
         name = item["name"]
         if not isinstance(name, str) or len(name) > 64 or _NAME.match(name) is None:
             raise AgendaError(f"La entrada {index} tiene un nombre en minúsculas, con guiones.")
         if any(entry.name == name for entry in entries):
             raise AgendaError(f"{name}: el nombre se repite.")
         _days(item["days"], name)
+        if _END_KEY in item:
+            _end(item[_END_KEY], name, sum(item["days"].values()))
         entry = AgendaEntry(name, item)
-        probe = _spec(entry, _PROBE_END_MS - entry.total_days * DAY_MS, _PROBE_END_MS)
+        probe_end = _PROBE_END_MS if entry.end_ms is None else entry.end_ms
+        probe = _spec(entry, probe_end - entry.total_days * DAY_MS, probe_end)
         errors = spec_errors(probe)
         if errors:
             raise AgendaError(f"{name}: no da una especificación válida: {', '.join(errors)}.")
@@ -198,8 +238,14 @@ def _intervals(item: Mapping[str, Any]) -> list[_Interval]:
     return sorted(found, key=lambda interval: (interval.from_ms, interval.to_ms))
 
 
-def _block(sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]]) -> _Interval | None:
-    """El tramo de las secuencias de datos de una serie que llega al dataset más reciente."""
+def _block(
+    sequences: Sequence[str],
+    coverage: Mapping[str, Mapping[str, Any]],
+    period: tuple[int, int] | None = None,
+) -> _Interval | None:
+    """El tramo de las secuencias de datos de una serie que llega al dataset más reciente o, con un
+    período fijo (`period`), el de los tramos que lo tocan: una secuencia sin ninguno no entra en la
+    serie."""
     chains: list[list[_Interval]] = []
     for name in sequences:
         item = coverage.get(name)
@@ -208,6 +254,12 @@ def _block(sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]]) 
         if item["data"] not in _DATA_KINDS:
             continue
         intervals = _intervals(item)
+        if period is not None:
+            intervals = [
+                interval for interval in intervals if _overlaps(interval, period[0], period[1])
+            ]
+            if not intervals:
+                continue
         if not intervals:
             return None
         chains.append(intervals)
@@ -232,23 +284,33 @@ def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
     """Si una secuencia toca el período: una de registros, siempre, porque va entera."""
     if item["data"] not in _DATA_KINDS:
         return True
-    # Con los extremos incluidos, como `dataSelection` de la API.
-    return any(
-        interval.from_ms <= to_ms and interval.to_ms >= from_ms for interval in _intervals(item)
-    )
+    return any(_overlaps(interval, from_ms, to_ms) for interval in _intervals(item))
+
+
+def _overlaps(interval: _Interval, from_ms: int, to_ms: int) -> bool:
+    """Si un tramo toca el período, con los extremos incluidos, como `dataSelection` de la API."""
+    return interval.from_ms <= to_ms and interval.to_ms >= from_ms
 
 
 def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> dict[str, Any] | None:
     """La especificación de `entry` con los datos de `coverage_document` (lo que da
-    `GET /api/v1/investigacion/datasets`), o `None` si no hay datos suficientes."""
+    `GET /api/v1/investigacion/datasets`), hasta su final fijo si lo tiene, o `None` si no hay datos
+    suficientes."""
     coverage = {item["sequence"]: item for item in coverage_document["sequences"]}
+    fixed_ms = entry.end_ms
+    period = None if fixed_ms is None else (fixed_ms - entry.total_days * DAY_MS, fixed_ms)
     blocks = []
     for series in entry.document["series"]:
-        block = _block(series["sequences"], coverage)
+        block = _block(series["sequences"], coverage, period)
         if block is None:
             return None
         blocks.append(block)
-    end_ms = min(block.to_ms for block in blocks) // DAY_MS * DAY_MS
+    if fixed_ms is None:
+        end_ms = min(block.to_ms for block in blocks) // DAY_MS * DAY_MS
+    elif any(block.to_ms < fixed_ms for block in blocks):
+        return None
+    else:
+        end_ms = fixed_ms
     from_ms = end_ms - entry.total_days * DAY_MS
     if any(block.from_ms > from_ms for block in blocks):
         return None
