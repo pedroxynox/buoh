@@ -41,7 +41,7 @@ La CPU estuvo casi al máximo: según systemd, el servicio consumió 6 d 9 h 36 
 
 - **La memoria anónima** del servicio llegó como mucho a 3 560 316 928 bytes, en el estado de las 12:46:47 UTC del 2026-12-08, por debajo de los 5 GiB (5 368 709 120 bytes) de §11 y de `MemoryMax=6G` (6 442 450 944). El diagnóstico de las 14:12 UTC daba 3 932 028 928 bytes en `buoh-motor.service`, que cuentan también la caché de páginas (`MemoryCurrent`).
 - **El máximo con la caché de páginas** llegó a `MemoryMax`: systemd lo resumió a las 06:45:18 UTC como «6G memory peak». La caché de los arrays cuenta en el cgroup, y el kernel la libera antes de matar un proceso.
-- **Ningún proceso murió por memoria**: ningún estado trae el error `out_of_memory`, que el motor cuenta cuando sube `oom_kill` en `memory.events` del cgroup (`buoh_research/status.py`); `journalctl -k` no trae `oom-kill` alrededor del fallo; y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`.
+- **Ningún proceso murió por memoria**: ningún estado trae el error `out_of_memory`, que el motor cuenta cuando sube `oom_kill` en `memory.events` del cgroup (`buoh_research/status.py`); `journalctl -k` no trae `oom-kill` alrededor del fallo; y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`. Los estados no ven un `oom_kill` anterior al primer estado de cada arranque, porque el motor guarda la cuenta anterior en memoria.
 
 ## El espacio
 

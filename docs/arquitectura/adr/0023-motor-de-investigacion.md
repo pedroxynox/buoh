@@ -397,7 +397,7 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
    (Precisión de [ADR-0027](0027-panel-del-motor.md) §6.) Desde su PR 2, la sección muestra la nota más nueva de la carpeta de la última hora de `estado/notas/`, con la hora de R2 dentro de ella, y el estado de cada hora si no hay notas o si es más nuevo que una nota de más de 5 minutos.
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
 
-   (Precisión del PR 7.) La [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md) trae todo eso, salvo el criterio de §11, que no se cumple (precisión del PR 7 en §11). F2.6b está hecho cuando otra medición en el VPS lo cumpla, después de acelerar el código. El resumen de la primera búsqueda lo comprueba el PR 7 de ADR-0024, porque a las 15:15 UTC del 2026-12-08 todavía no existía.
+   (Precisión del PR 7.) La [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md) trae todo eso, y el criterio de §11, medido, no se cumple (precisión del PR 7 en §11). F2.6b está hecho cuando otra medición en el VPS lo cumpla, después de acelerar el código. El resumen de la primera búsqueda lo comprueba el PR 7 de ADR-0024, porque a las 15:15 UTC del 2026-12-08 todavía no existía.
 
 ### Relación con ADR anteriores
 
