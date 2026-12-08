@@ -401,6 +401,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
 
    (Precisión del PR del `errno`.) La línea con que terminan por un fallo la orden del servicio (`start.py`) y el diagnóstico (`diagnostic.py`) lleva, además de la clase del error y su código, el `errno` de un `OSError` con su nombre, o `sin errno`, y nunca su mensaje (`buoh_research.retry.failure_text`). El propietario pidió el 2026-12-08 guardar el `errno`, sin el mensaje ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «El `errno` de los errores del motor»); ponerlo en esa línea, que guarda el journal, es la lectura del agente. El estado de cada hora no cambia: sigue contando el fallo como `internal`.
 
+   (Precisión del PR de la medición de tiempos.) `scripts/medir_tiempos.py` mide en local dónde va el tiempo de la búsqueda de la primera entrada de la agenda, con una serie sintética como la de R_100 en producción. No cambia el motor ni sus decisiones. Su resultado está en la [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md), «Pendiente», y guía los PR que aceleran la búsqueda.
+
 ### Relación con ADR anteriores
 
 - **ADR-0003:** suma la sección de las bibliotecas del motor, con los motivos de §2.
