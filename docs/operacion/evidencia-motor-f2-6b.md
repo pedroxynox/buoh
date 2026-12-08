@@ -14,18 +14,18 @@ Este documento no trae secretos, direcciones del VPS ni resultados de las candid
 La de final fijo de la agenda ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Primera búsqueda del motor con final fijo»): R_100, con ticks, del 2026-02-13 al 2026-06-15, `search_id` `sha256:383cdaa5d1859ee980ce848bc74d6961dca11dea3ce2eba6b9b906415318d424`, con el motor de `5ced25d`. Empezó el 2026-12-06 a las 13:29:30.307 UTC, y su tope de 48 horas llegó el 2026-12-08 a las 13:29:30.307 UTC.
 
 - **La serie `market`** terminó con su punto de control de las 05:24:54.682 UTC del 2026-12-08: 213 991 filas, 50 finalistas de validación y `pbo_micros` 976 845. Con una PBO mayor que 0,5 no se congela ninguna ([ADR-0025](../arquitectura/adr/0025-protocolo-estadistico.md) §4). Su etapa al azar llegó a 200 000 a las 02:47:53 UTC, la evolutiva empezó antes de las 03:50:38 UTC y la de Optuna, antes de las 04:50:39 UTC.
-- **El control `shuffled`** empezó después del reinicio de las 06:45 UTC («El fallo del motor») y llevaba 20 480 filas en su punto de control de las 12:46:47.474 UTC, el último antes del tope. No termina, así que su resultado queda sin calcular (`not_computed`), y con un control sin pasar el motor no propone nada (ADR-0023 §6).
+- **El control `shuffled`** empezó después del reinicio de las 06:45 UTC («El fallo del motor») y llevaba 20 480 filas en su punto de control de las 12:46:47.474 UTC, el último antes del tope. No termina. Su resultado va como `not_computed`, como el de todo control hasta el PR 6 de ADR-0025, y un `not_computed` no cuenta entre los últimos 20 controles que deciden si los controles fallan (ADR-0023 §6; `buoh_research/report.py`). Esta búsqueda no propone nada por su PBO, y porque los filtros de ADR-0025 §4 todavía no existen.
 - **El resumen**: a las 15:15 UTC todavía no estaba en `estado/` ni en el registro del ciclo («Pendiente»). La búsqueda solo mira su tope entre lotes, y antes del resumen calcula en Python las decisiones de sus finalistas, para su repetición ([ADR-0024](../arquitectura/adr/0024-semantica-del-backtest.md) §12, PR 5c y 5d), con la serie armada otra vez: el disco del VPS bajó de 45 176 864 768 bytes a las 12:46 UTC a 7 594 176 512 a las 14:12 UTC. La repetición de las 50 finalistas es la evidencia del PR 7 de ADR-0024.
 
 ## El fallo del motor
 
 Del `journalctl` del VPS que leyó el propietario: a las 06:45:16 UTC del 2026-12-08, `buoh-motor: OSError`, una excepción sin código que salió de `Engine.run`, y el estado de esa hora lleva `internal` ×1. A las 06:45:18 UTC, «Main process exited, code=exited, status=1/FAILURE» y «Failed with result 'exit-code'»; a las 06:45:48 UTC, «restart counter is at 1»; y a las 06:45:51 UTC, el arranque con `5ced25d`. `journalctl -k` de las 06:30 a las 06:50 UTC solo trae bloqueos `[UFW BLOCK]` del cortafuegos, sin ningún `oom-kill` ni error de disco.
 
-Pasó al armar la serie barajada por primera vez en producción. La búsqueda siguió a las 06:59 UTC desde el punto de control de las 05:24 UTC, sin perder nada calculado, y perdió cerca de 1 h 20 min. La causa no se puede saber: el motor guarda solo el código `internal`, y `OSError` no dice cuál de sus errores fue. Lo resuelve un PR pequeño que guarde el `errno` del error, sin su mensaje («Pendiente»).
+Por la hora, pasó al armar la serie barajada por primera vez en producción. La búsqueda siguió a las 06:59 UTC desde el punto de control de las 05:24 UTC, sin perder nada calculado, y perdió cerca de 1 h 20 min. La causa no se puede saber: el motor guarda solo el código `internal`, y `OSError` no dice cuál de sus errores fue. Lo resuelve un PR pequeño que guarde el `errno` del error, sin su mensaje («Pendiente»).
 
 ## La velocidad: el criterio de §11
 
-ADR-0023 §11 pide, en el VPS-2, un millón de candidatas con sus dos controles en menos de 24 horas, unas 41 700 por hora. Contado de un estado a otro:
+ADR-0023 §11 pide, en el VPS-2, una búsqueda de un millón de candidatas con sus dos controles en menos de 24 horas. Si el millón cuenta también los controles, son unas 41 700 candidatas por hora; si cada control tiene el mismo presupuesto que el mercado, como dice §6, son 3 millones, unas 125 000 por hora. Contado de un estado a otro:
 
 | Tramo | Candidatas | Tiempo | Por hora |
 |---|---|---|---|
@@ -33,28 +33,28 @@ ADR-0023 §11 pide, en el VPS-2, un millón de candidatas con sus dos controles 
 | `market` entera, del principio a su punto de control de las 05:24:54 UTC, con armar la serie | 213 991 | 39,9 h | unas 5400 |
 | `shuffled`, del estado de las 09:01:02 UTC al de las 12:46:47 UTC del 2026-12-08 | 16 384 | 3,8 h | unas 4400 |
 
-Son unas 7 veces menos de lo que pide §11 con `market`, y unas 10 con `shuffled`. `candidates_per_hour` del estado decía 8192: cuenta por lotes de 4096 lo medido desde la muestra de hace una hora o más, así que un lote de 1 h 25 min cuenta dos. La búsqueda medida no es la de §11: es R_100 con ticks, en 122 días, y §11 pide un año del oro en velas de 1 minuto, con más eventos.
+Con `market`, son unas 7 veces menos de lo que pide §11 en la primera lectura y unas 22 en la segunda; con `shuffled`, unas 10 y unas 29. `candidates_per_hour` del estado decía 8192: cuenta por lotes de 4096 lo medido desde la muestra de hace una hora o más, así que un lote de 1 h 25 min cuenta dos. La búsqueda medida no es la de §11: es R_100 con ticks, en 122 días, y §11 pide un año del oro en velas de 1 minuto, con más eventos.
 
 La CPU estuvo casi al máximo: según systemd, el servicio consumió 6 d 9 h 36 min 58,682 s de CPU en 1 d 17 h 16 min 22,234 s, unos 3,72 de sus 4 vCores de media. Más núcleos ayudarían poco: en el PR 4c, en local, la búsqueda pasó de unas 67 000 candidatas por hora con un proceso a unas 88 000 con cuatro (`PROJECT_STATUS.md`, «Quedan abiertos de las entregas hechas»).
 
 ## La memoria
 
-- **La memoria anónima** del servicio llegó como mucho a 3 560 316 928 bytes, en el estado de las 12:46:47 UTC del 2026-12-08, por debajo de los 5 GiB (5 368 709 120 bytes) de §11 y de `MemoryMax=6G` (6 442 450 944). El diagnóstico de las 14:12 UTC daba 3 932 028 928 bytes en `buoh-motor.service`.
+- **La memoria anónima** del servicio llegó como mucho a 3 560 316 928 bytes, en el estado de las 12:46:47 UTC del 2026-12-08, por debajo de los 5 GiB (5 368 709 120 bytes) de §11 y de `MemoryMax=6G` (6 442 450 944). El diagnóstico de las 14:12 UTC daba 3 932 028 928 bytes en `buoh-motor.service`, que cuentan también la caché de páginas (`MemoryCurrent`).
 - **El máximo con la caché de páginas** llegó a `MemoryMax`: systemd lo resumió a las 06:45:18 UTC como «6G memory peak». La caché de los arrays cuenta en el cgroup, y el kernel la libera antes de matar un proceso.
-- **Ningún proceso murió por memoria**, por deducción: `journalctl -k` no trae `oom-kill` alrededor del fallo, y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`. El contador `oom_kill` de `memory.events` no está en el diagnóstico.
+- **Ningún proceso murió por memoria**: ningún estado trae el error `out_of_memory`, que el motor cuenta cuando sube `oom_kill` en `memory.events` del cgroup (`buoh_research/status.py`); `journalctl -k` no trae `oom-kill` alrededor del fallo; y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`.
 
 ## El espacio
 
-- **El disco del VPS**: como mucho 47 329 415 168 bytes de 76 878 503 936, en el estado de las 21:00:12 UTC del 2026-12-07. Son los archivos de los grupos en la carpeta de trabajo, que la búsqueda recorta a 32 GiB entre lotes.
-- **`buoh-investigacion`**: 34,02 MB de media en las 24 horas de la captura, con un máximo de unos 45 MB en su gráfico. A las 13:53 UTC tenía 150 objetos en `estado/`, 5 en `temporal/` (las partes de la lista de `market`, de unos 8,8 MB) y 1 en `permanente/` (el primer informe semanal, del 2026-12-07).
+- **El disco del VPS**: como mucho 47 329 415 168 bytes de 76 878 503 936, en el estado de las 21:00:12 UTC del 2026-12-07. Son sobre todo los archivos de los grupos en la carpeta de trabajo, que la búsqueda recorta a 32 GiB entre lotes.
+- **`buoh-investigacion`**: 34,02 MB de media en las unas 22 horas de la captura, con un máximo de unos 45 MB en su gráfico. A las 13:53 UTC tenía 150 objetos en `estado/`, 5 en `temporal/` (las partes de la lista de `market`, de unos 8,8 MB) y 1 en `permanente/` (el primer informe semanal, del 2026-12-07).
 
 ## El costo
 
 | Recurso | Lo medido | Al mes (cálculo) | Estimación de ADR-0023 §12 |
 |---|---|---|---|
 | El VPS-2 | R$ 54,30 al mes, que OVHcloud cobra en euros ([runbook del motor](runbook-motor-de-investigacion.md), «La primera preparación») | el mismo | 10 USD, unos R$ 59 a 63 |
-| R2, clase A, en `buoh-investigacion` | 76 en las 24 horas de la captura | unas 2300, dentro de los millones que ya se cobran | unas 10 000 |
-| R2, clase B, en `buoh-investigacion` | 481 en esas 24 horas, unas 360 en su última hora, casi todas lecturas del agente para esta evidencia | unas 15 000, dentro de los 10 millones gratuitos | menos de 0,1 millones |
+| R2, clase A, en `buoh-investigacion` | 76 en las unas 22 horas de la captura | unas 2500, dentro de los millones que ya se cobran | unas 10 000 |
+| R2, clase B, en `buoh-investigacion` | 481 en esas horas, unas 360 en su última hora, casi todas lecturas del agente para esta evidencia | unas 16 000 más, que se cobran porque la cuenta ya pasa de los 10 millones gratuitos ([evidencia de F2.5b](evidencia-mercados-f2-5b.md), «El costo»): menos de 0,01 USD | menos de 0,1 millones |
 | R2, espacio | 34,02 MB de media | dentro de los 10 GB gratuitos, 0 USD | de 3 a 9 GB de listas |
 
 Las listas ocupan mucho menos de lo estimado porque la búsqueda probó unas 234 000 candidatas en dos días, no de 1 a 3 millones al día. Con el código acelerado, el espacio crecerá con las candidatas.
@@ -77,11 +77,11 @@ El de las 14:12:31.820 UTC del 2026-12-08, válido con su contrato y sus reglas:
 ## Pendiente
 
 - **El resumen de la búsqueda**: que exista, con su `outcome` `interrupted`, la serie `market` con sus 50 finalistas y su PBO, y el control `shuffled` sin calcular. Lo comprueba el agente con su token, en el registro del ciclo, y lo registra el PR 7 de ADR-0024, con la repetición de sus finalistas.
-- **El `errno` del error**: un PR pequeño que lo guarde, sin su mensaje, para que un fallo como el de las 06:45 UTC diga su causa.
+- **El `errno` del error**: un PR pequeño, que pidió el propietario el 2026-12-08, que lo guarde, sin su mensaje, para que un fallo como el de las 06:45 UTC diga su causa.
 - **Acelerar el código**, como eligió el propietario: un PR que mide en local dónde va el tiempo con una serie como la de producción, y uno o dos que lo aceleran sin cambiar ninguna decisión (los vectores de `strategy-evaluator/v1` y la paridad con `packages/strategy-sdk`). Después, otra medición en el VPS con el criterio de §11, y con ella F2.6b está hecho. Si queda cerca y no llega, el agente vuelve a proponer el VPS-3.
 
 ## Límites
 
-- **Las capturas** se leyeron a ojo, y la de las métricas cubre unas 24 horas, del 2026-12-07 hacia las 12:00 hora de Brasil al 2026-12-08 hacia las 10:00, no el mes. Las cifras al mes son cálculos con ese día.
+- **Las capturas** se leyeron a ojo, y la de las métricas cubre unas 22 horas, del 2026-12-07 hacia las 12:00 hora de Brasil al 2026-12-08 hacia las 10:00, no el mes. Las cifras al mes son cálculos con esas horas.
 - **La velocidad** se cuenta con las horas de los estados, que se escriben entre lotes, cada 1 a 2 horas.
 - **La memoria y el disco** se leen solo en los estados y en el diagnóstico. Lo que pasa entre dos de ellos no queda.
