@@ -15,9 +15,10 @@ disco con espacio, no en un `tmpfs` pequeño.
 Cada función que mide envuelve la de `buoh_research` sin cambiarla, y cuenta su tiempo propio:
 el de sus llamadas menos el de las otras funciones medidas que llama. Con varios procesos, suma
 el de cada uno, así que las fases suman más que el tiempo de la búsqueda. «resto» es lo que
-queda del tiempo de cada proceso fuera de las fases medidas: los muestreadores, las listas y el
-reparto del trabajo. Con varios procesos, lo que el que reparte el trabajo espera a los demás
-(«repartir_y_esperar») va aparte y no cuenta en el porcentaje. Envolver cada evento al armar un
+queda del tiempo de cada proceso fuera de las fases medidas: los muestreadores y las listas. El
+reparto del trabajo es «repartir_y_esperar»: con varios procesos, casi todo es lo que el que
+reparte espera a los demás, con algo de trabajo suyo (agrupar las tareas y pasarlas a los otros
+procesos), y va aparte, sin contar en el porcentaje. Envolver cada evento al armar un
 grupo le suma algo de tiempo, así que esa fase sale algo más lenta que sin medir. Todo cuenta
 desde que el bucle ya está compilado.
 
@@ -80,7 +81,9 @@ class _Clock:
 
 
 CLOCK = _Clock()
-#: Los grupos armados en este proceso, y lo que ocupa cada uno de `market` en entrenamiento.
+#: Los grupos armados en este proceso, y lo que ocupa cada uno de `market` en entrenamiento. Solo
+#: se lee en el proceso que reparte el trabajo: con varios procesos, es lo que ocupa el que arma
+#: antes de crearlos, que tiene casi los mismos eventos que los demás de su ventana.
 BUILT: set[str] = set()
 GROUP_BYTES: list[int] = []
 
