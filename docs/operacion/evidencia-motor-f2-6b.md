@@ -41,7 +41,7 @@ La CPU estuvo casi al máximo: según systemd, el servicio consumió 6 d 9 h 36 
 
 - **La memoria anónima** del servicio llegó como mucho a 3 560 316 928 bytes, en el estado de las 12:46:47 UTC del 2026-12-08, por debajo de los 5 GiB (5 368 709 120 bytes) de §11 y de `MemoryMax=6G` (6 442 450 944). El diagnóstico de las 14:12 UTC daba 3 932 028 928 bytes en `buoh-motor.service`, que cuentan también la caché de páginas (`MemoryCurrent`).
 - **El máximo con la caché de páginas** llegó a `MemoryMax`: systemd lo resumió a las 06:45:18 UTC como «6G memory peak». La caché de los arrays cuenta en el cgroup, y el kernel la libera antes de matar un proceso.
-- **Ningún proceso murió por memoria**: ningún estado trae el error `out_of_memory`, que el motor cuenta cuando sube `oom_kill` en `memory.events` del cgroup (`buoh_research/status.py`); `journalctl -k` no trae `oom-kill` alrededor del fallo; y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`. Los estados no ven un `oom_kill` anterior al primer estado de cada arranque, porque el motor guarda la cuenta anterior en memoria.
+- **Ningún proceso murió por memoria**: ningún estado trae el error `out_of_memory`, que el motor cuenta cuando sube `oom_kill` en `memory.events` del cgroup (`buoh_research/status.py`); `journalctl -k` no trae `oom-kill` alrededor del fallo; y en toda la búsqueda el servicio solo se reinició una vez, por el `OSError`. Los estados no ven un `oom_kill` anterior al primer estado de cada arranque, porque el motor guarda la cuenta anterior en memoria, y `journalctl -k` solo se leyó de las 06:30 a las 06:50 UTC.
 
 ## El espacio
 
@@ -77,7 +77,7 @@ El de las 14:12:31.820 UTC del 2026-12-08, válido con su contrato y sus reglas:
 ## Pendiente
 
 - **El resumen de la búsqueda**: que exista, con su `outcome` `interrupted`, la serie `market` con sus 50 finalistas y su PBO, y el control `shuffled` sin calcular. Lo comprueba el agente con su token, en el registro del ciclo, y lo registra el PR 7 de ADR-0024, con la repetición de sus finalistas.
-- **El `errno` del error**: un PR pequeño, que pidió el propietario el 2026-12-08, que lo guarde, sin su mensaje, para que un fallo como el de las 06:45 UTC diga su causa.
+- **El `errno` del error**: un PR pequeño, que pidió el propietario el 2026-12-08 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «El `errno` de los errores del motor»), que lo guarde, sin su mensaje, para que un fallo como el de las 06:45 UTC diga su causa.
 - **Acelerar el código**, como eligió el propietario: un PR que mide en local dónde va el tiempo con una serie como la de producción, y uno o dos que lo aceleran sin cambiar ninguna decisión (los vectores de `strategy-evaluator/v1` y la paridad con `packages/strategy-sdk`). Después, otra medición en el VPS con el criterio de §11, y con ella F2.6b está hecho. Si queda cerca y no llega, el agente vuelve a proponer el VPS-3.
 
 ## Límites
