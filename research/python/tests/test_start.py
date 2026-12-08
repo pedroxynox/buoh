@@ -4,6 +4,7 @@ instalada, deja las versiones en uso para el actualizador, lee las credenciales 
 systemd y arma el ciclo con la caché, la carpeta de los encargos y el commit de su versión."""
 
 import dataclasses
+import errno
 import json
 import shutil
 from pathlib import Path
@@ -236,6 +237,28 @@ def test_un_fallo_no_muestra_su_mensaje(layout: Layout, capsys: pytest.CaptureFi
     error = capsys.readouterr().err
     assert "RuntimeError" in error
     assert "cuenta" not in error
+
+
+def test_un_oserror_muestra_su_errno_sin_su_mensaje(
+    layout: Layout, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Como el fallo del 2026-12-08 a las 06:45:16 UTC, que solo dejó `buoh-motor: OSError`.
+    def broken(_engine: Engine) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device", "/srv/cuenta.r2")
+
+    code = st.main(
+        ["--config", str(layout.config)],
+        code_root=layout.code(C1),
+        environ={"CREDENTIALS_DIRECTORY": str(layout.credentials)},
+        make_clients=lambda *_args: cf.EngineClients(
+            api=object(),  # type: ignore[arg-type]
+            capture=Bucket(),  # type: ignore[arg-type]
+            research=Bucket(),  # type: ignore[arg-type]
+        ),
+        run=broken,
+    )
+    assert code == 1
+    assert capsys.readouterr().err.endswith(f"buoh-motor: OSError (errno {errno.ENOSPC} ENOSPC)\n")
 
 
 def test_una_busqueda_que_paso_su_tope_no_retiene_su_version(layout: Layout) -> None:

@@ -22,7 +22,8 @@ usuario, lo toma solo si cumple sus reglas, como el estado (`buoh_research.statu
 Usa solo los tokens `motor-lectura`, para su sonda, y `motor-investigacion`, para la suya y el
 informe: su unidad no tiene la credencial del motor, así que no llama a la API
 (`config.load_diagnostic_keys`). Termina con 0 si dejó el informe, y con 1 si no, sin el mensaje de
-su error: solo su clase y su código, o el texto fijo de un `DiagnosticError`.
+su error: solo su clase, su código y, en un `OSError`, su `errno`
+(`buoh_research.retry.failure_text`), o el texto fijo de un `DiagnosticError`.
 """
 
 import argparse
@@ -51,7 +52,7 @@ from buoh_research.config import (
     load_diagnostic_keys,
 )
 from buoh_research.contracts import canonical_json, load_validator
-from buoh_research.retry import error_code
+from buoh_research.retry import failure_text
 from buoh_research.service import SystemClock, utc_text
 from buoh_research.start import IN_USE_FILE
 from buoh_research.status import PREFIX, SystemProbe, update_errors
@@ -423,11 +424,6 @@ def write(research_client: Any, data: bytes) -> str:
     return key
 
 
-def _failure(error: BaseException) -> str:
-    code = error_code(error)
-    return type(error).__name__ + ("" if code is None else f" ({code})")
-
-
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -455,7 +451,7 @@ def main(
         print(f"buoh-motor-diagnostico: {error}", file=sys.stderr)
         return 1
     except Exception as error:
-        print(f"buoh-motor-diagnostico: {_failure(error)}", file=sys.stderr)
+        print(f"buoh-motor-diagnostico: {failure_text(error)}", file=sys.stderr)
         return 1
     print(f"buoh-motor-diagnostico: {written}")
     return 0

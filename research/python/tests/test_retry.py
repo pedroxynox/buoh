@@ -2,6 +2,7 @@
 de 30 s a 1 hora o la que pide la API, sin rendirse; lo demás sale tal cual, y cada fallo se cuenta
 por su código."""
 
+import errno
 from collections.abc import Callable
 from typing import Any
 
@@ -79,3 +80,34 @@ def test_lo_demas_sale_sin_reintentar(error: Exception, code: str | None) -> Non
     assert raised.value is error
     assert sleeps == []
     assert codes == ([] if code is None else [code])
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        # Como el fallo de la primera búsqueda, el 2026-12-08 a las 06:45:16 UTC, que solo dejó
+        # `OSError` (evidencia de F2.6b, «El fallo del motor»).
+        (
+            OSError(errno.ENOSPC, "No space left on device", "/srv/https-cuenta"),
+            f"OSError (errno {errno.ENOSPC} ENOSPC)",
+        ),
+        (OSError(errno.ENOMEM, "Cannot allocate memory"), f"OSError (errno {errno.ENOMEM} ENOMEM)"),
+        (
+            FileNotFoundError(errno.ENOENT, "No such file", "/srv/https-cuenta"),
+            f"FileNotFoundError (errno {errno.ENOENT} ENOENT)",
+        ),
+        (OSError(99999, "https-cuenta"), "OSError (errno 99999)"),
+        (OSError("https-cuenta"), "OSError (sin errno)"),
+        # Con dos argumentos, `errno` es el primero, aunque sea texto del mensaje.
+        (OSError("https-cuenta", "https-cuenta"), "OSError (sin errno)"),
+        (StorageRejectedError("put"), "StorageRejectedError (storage_rejected)"),
+        (ApiUnavailableError("network"), "ApiUnavailableError (api_unavailable)"),
+        (RuntimeError("https-cuenta"), "RuntimeError"),
+    ],
+)
+def test_un_fallo_se_muestra_con_su_clase_su_codigo_y_su_errno(
+    error: BaseException, text: str
+) -> None:
+    shown = rt.failure_text(error)
+    assert shown == text
+    assert "cuenta" not in shown
