@@ -17,10 +17,10 @@ el de sus llamadas menos el de las otras funciones medidas que llama. Con varios
 el de cada uno, así que las fases suman más que el tiempo de la búsqueda. «resto» es lo que
 queda del tiempo de cada proceso fuera de las fases medidas: los muestreadores y las listas. El
 reparto del trabajo es «repartir_y_esperar»: con varios procesos, casi todo es lo que el que
-reparte espera a los demás, con algo de trabajo suyo (agrupar las tareas y pasarlas a los otros
-procesos), y va aparte, sin contar en el porcentaje. Envolver cada evento al armar un
-grupo le suma algo de tiempo, así que esa fase sale algo más lenta que sin medir. Todo cuenta
-desde que el bucle ya está compilado.
+reparte espera a los demás, con algo de trabajo suyo (agrupar las tareas, pasarlas a los otros
+procesos y reunir sus respuestas), y va aparte, sin contar en el porcentaje. Envolver cada
+evento al armar un grupo le suma algo de tiempo, así que esa fase sale algo más lenta que sin
+medir. Todo cuenta desde que el bucle ya está compilado.
 
 Desde `research/python`:
 `uv run --no-sync python -m scripts.medir_tiempos [días de entrenamiento] [días de validación]
@@ -81,9 +81,10 @@ class _Clock:
 
 
 CLOCK = _Clock()
-#: Los grupos armados en este proceso, y lo que ocupa cada uno de `market` en entrenamiento. Solo
-#: se lee en el proceso que reparte el trabajo: con varios procesos, es lo que ocupa el que arma
-#: antes de crearlos, que tiene casi los mismos eventos que los demás de su ventana.
+#: Los grupos armados en este proceso, y lo que ocupa cada uno de `market` en entrenamiento.
+#: `GROUP_BYTES` solo se lee en el proceso que reparte el trabajo: con varios procesos, es lo que
+#: ocupa el grupo que arma antes de crear los otros procesos, con casi los mismos eventos que los
+#: demás de su ventana.
 BUILT: set[str] = set()
 GROUP_BYTES: list[int] = []
 
