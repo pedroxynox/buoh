@@ -399,6 +399,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
 
    (Precisión del PR 7.) La [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md) trae todo eso, y el criterio de §11, medido, no se cumple (precisión del PR 7 en §11). F2.6b está hecho cuando otra medición en el VPS lo cumpla, después de acelerar el código. El resumen de la primera búsqueda lo comprueba el PR 7 de ADR-0024, porque a las 15:15 UTC del 2026-12-08 todavía no existía.
 
+   (Precisión del PR del `errno`.) La línea con que terminan por un fallo la orden del servicio (`start.py`) y el diagnóstico (`diagnostic.py`) lleva, además de la clase del error y su código, el `errno` de un `OSError` con su nombre, o `sin errno`, y nunca su mensaje (`buoh_research.retry.failure_text`), como pidió el propietario el 2026-12-08 ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «El `errno` de los errores del motor»). El estado de cada hora no cambia: sigue contando el fallo como `internal`.
+
 ### Relación con ADR anteriores
 
 - **ADR-0003:** suma la sección de las bibliotecas del motor, con los motivos de §2.
