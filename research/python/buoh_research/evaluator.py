@@ -17,6 +17,7 @@ política de datos, el horario y las señales, es Python; el bucle compilado de 
 (`buoh_research.compiled_loop`, PR 4a de ADR-0023) da las mismas decisiones, con este de referencia.
 """
 
+import bisect
 import dataclasses
 import functools
 import re
@@ -508,6 +509,11 @@ def _day_of(instant_ms: int) -> int:
     return instant_ms // _DAY_MS
 
 
+#: Los días más recientes de `_date_of`: al armar un grupo, cada evento pide los mismos pocos.
+DATE_CACHE: Final = 1024
+
+
+@functools.lru_cache(maxsize=DATE_CACHE, typed=True)
 def _date_of(day: int) -> str:
     """El día UTC como `new Date(día·86 400 000).toISOString().slice(0, 10)` en ECMAScript."""
     if abs(day) > _MAX_DATE_DAY:
@@ -722,6 +728,54 @@ def _reopen_at(schedules: Sequence[DaySchedule], instant_ms: int) -> int | None:
     return interval[0] if _status_at(schedules, interval[0] - 1) == "closed" else None
 
 
+class DeadlinePlan:
+    """Lo que `policy_deadline` saca de unos horarios, para no recorrerlos en cada plazo: el
+    anfitrión pide uno con cada evento y sus horarios cambian pocas veces al día. Los horarios no
+    cambian mientras se usa."""
+
+    __slots__ = ("_boundaries", "_by_date")
+
+    def __init__(self, schedules: Sequence[DaySchedule]) -> None:
+        boundaries: set[int] = set()
+        for schedule in schedules:
+            for start, end in schedule.intervals:
+                boundaries.update((start, end))
+        self._boundaries = sorted(boundaries)
+        # El primero de cada día, como `_schedule_of`.
+        self._by_date: dict[str, tuple[tuple[int, int], ...]] = {}
+        for schedule in schedules:
+            self._by_date.setdefault(schedule.date, tuple(schedule.intervals))
+
+    def _open_interval(self, instant_ms: int) -> tuple[int, int] | Literal[False] | None:
+        """El intervalo abierto en `instant_ms`, `None` si el horario de su día lo da cerrado y
+        `False` si no hay horario de su día."""
+        intervals = self._by_date.get(_date_of(_day_of(instant_ms)))
+        if intervals is None:
+            return False
+        return next(((start, end) for start, end in intervals if start <= instant_ms < end), None)
+
+    def deadline(self, now_ms: int, last_data_ms: int | None, max_age_ms: int) -> int:
+        best = (_day_of(now_ms) + 1) * _DAY_MS
+        boundaries = self._boundaries
+        index = bisect.bisect_right(boundaries, now_ms)
+        if index < len(boundaries) and boundaries[index] < best:
+            best = boundaries[index]
+        interval = self._open_interval(now_ms)
+        if interval:
+            # `_reopen_at`: el inicio del intervalo, si el milisegundo anterior estaba cerrado.
+            reopen = interval[0] if self._open_interval(interval[0] - 1) is None else None
+            bases = [value for value in (last_data_ms, reopen) if value is not None]
+            extra = []
+            if bases:
+                extra.append(max(bases) + max_age_ms + 1)
+            if reopen is not None:
+                extra.append(reopen + max_age_ms + 1)
+            for value in extra:
+                if now_ms < value < best:
+                    best = value
+        return best
+
+
 def policy_deadline(
     schedules: Sequence[DaySchedule], now_ms: int, last_data_ms: int | None, max_age_ms: int
 ) -> int | None:
@@ -729,20 +783,9 @@ def policy_deadline(
     UTC, el siguiente cambio del horario guardado, el primer milisegundo con los datos más viejos
     que su máximo y el fin de la gracia de una reapertura. Depende de los horarios, del último dato
     usado y de la antigüedad máxima, no de las reglas ni de la posición, así que el anfitrión lo
-    calcula sin evaluar la estrategia (PR 4b de ADR-0023 §14)."""
-    candidates = [(_day_of(now_ms) + 1) * _DAY_MS]
-    for schedule in schedules:
-        for start, end in schedule.intervals:
-            candidates.extend((start, end))
-    if _status_at(schedules, now_ms) == "open":
-        reopen = _reopen_at(schedules, now_ms)
-        bases = [value for value in (last_data_ms, reopen) if value is not None]
-        if bases:
-            candidates.append(max(bases) + max_age_ms + 1)
-        if reopen is not None:
-            candidates.append(reopen + max_age_ms + 1)
-    future = [value for value in candidates if value > now_ms]
-    return min(future) if future else None
+    calcula sin evaluar la estrategia (PR 4b de ADR-0023 §14), con un `DeadlinePlan` por horarios.
+    El siguiente día UTC siempre es futuro, así que siempre hay un plazo."""
+    return DeadlinePlan(schedules).deadline(now_ms, last_data_ms, max_age_ms)
 
 
 def _place_of(ref: ObservationRef, source_time_ms: int) -> EvaluatorPlace:

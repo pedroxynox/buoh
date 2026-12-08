@@ -403,6 +403,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
 
    (Precisión del PR de la medición de tiempos.) `scripts/medir_tiempos.py` mide en local dónde va el tiempo de la búsqueda de la primera entrada de la agenda, con una serie sintética como la de R_100 en producción. No cambia el motor ni sus decisiones. Su resultado está en la [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md), «Pendiente», y guía los PR que aceleran la búsqueda.
 
+   (Precisión del primer PR que acelera la búsqueda.) Armar un grupo cuesta menos por evento, sin cambiar ningún evento ni ninguna decisión: `parse_fixed`, `decimal_to_binary64`, la fecha de un día (`evaluator._date_of`) y el día de una fecha (`host.day_of_date`) guardan sus últimos resultados en una caché acotada (4096 textos y 1024 días por proceso), porque al armar un grupo cada evento lee varias veces el mismo precio y el mismo día; el próximo plazo sale de un `DeadlinePlan` por lista de horarios, que `policy_deadline` usa también, en lugar de recorrer los horarios con cada evento (así, el anfitrión ya no llama a `policy_deadline`, como decía la precisión del PR 4b, sino a su `DeadlinePlan`); y el anfitrión une sus fuentes y alarga sus velas sin tuplas ni copias intermedias. Los vectores de `strategy-evaluator/v1` y de `strategy-host/v1` pasan sin cambios, y `packages/strategy-sdk` no cambia. La medición, antes y después, está en la [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md), «Pendiente».
+
 ### Relación con ADR anteriores
 
 - **ADR-0003:** suma la sección de las bibliotecas del motor, con los motivos de §2.

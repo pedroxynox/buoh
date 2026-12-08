@@ -18,6 +18,7 @@ punto; `zscore` y `bollinger_pct` comparan los valores en binario64; y `hour_utc
 cuentan desde 1970 los milisegundos del instante.
 """
 
+import functools
 import math
 import re
 import struct
@@ -28,6 +29,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from buoh_research.amounts import TEXT_CACHE
 from buoh_research.jit import compiled
 
 INDICATOR_LIBRARY_VERSION: Final = "1.0.0"
@@ -65,6 +67,19 @@ def decimal_to_binary64(value: str) -> float:
 
     Rechaza lo que no es un decimal canónico, lo que no cabe en binario64 y `-0`.
     """
+    # Como `parse_fixed`: un `str` exacto pasa por la caché, con el mismo resultado y el mismo
+    # error.
+    if type(value) is str:
+        return _binary64_text(value)
+    return _decimal_to_binary64(value)
+
+
+@functools.lru_cache(maxsize=TEXT_CACHE)
+def _binary64_text(value: str) -> float:
+    return _decimal_to_binary64(value)
+
+
+def _decimal_to_binary64(value: str) -> float:
     if not isinstance(value, str) or _DECIMAL.fullmatch(value) is None:
         raise ValueError("El valor no es un decimal canónico.")
     number = float(value)

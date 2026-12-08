@@ -14,18 +14,19 @@ A diferencia de TypeScript, no evalúa la estrategia: da los eventos, y el evalu
 evalúan después, con la ventana entera, porque calculan los indicadores sobre la serie (ADR-0023
 §3). Lo único que el anfitrión necesita del evaluador es el próximo plazo, que depende del instante
 del último evento, de los horarios, del último dato usado y de la antigüedad máxima, no de las
-reglas ni de la posición: lo calcula con `evaluator.policy_deadline`, la misma función del
-evaluador, con los horarios como los guarda el evaluador, sin los días desde la entrada de una
-posición, que no cambian el plazo. Por eso los eventos no
-dependen de los supuestos de ejecución, y unos mismos eventos sirven para las variantes de latencia
-y de costos de ADR-0024 §6 y para cada candidata con el mismo mercado, la misma política de datos,
-el mismo contrato y la misma apuesta.
+reglas ni de la posición: lo calcula con `evaluator.DeadlinePlan`, que usa también
+`evaluator.policy_deadline`, la misma función del evaluador, con los horarios como los guarda el
+evaluador, sin los días desde la entrada de una posición, que no cambian el plazo. Por eso los
+eventos no dependen de los supuestos de ejecución, y unos mismos eventos sirven para las variantes
+de latencia y de costos de ADR-0024 §6 y para cada candidata con el mismo mercado, la misma
+política de datos, el mismo contrato y la misma apuesta.
 
 No lee el reloj, la red, el azar ni ningún archivo salvo el JSON Schema de `packages/contracts`:
 quien lee los datasets le da sus registros, con la forma de `HostInput`.
 """
 
 import dataclasses
+import functools
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -232,6 +233,18 @@ def _date_of(day: int) -> str:
 def day_of_date(text: str) -> int:
     """El día UTC de `AAAA-MM-DD` desde 1970 (`days_from_civil` de Howard Hinnant), como
     `Date.parse` de ECMAScript entre 86 400 000. Rechaza un día que no es del calendario."""
+    # Un `str` exacto pasa por la caché, con el mismo resultado y el mismo error.
+    if type(text) is str:
+        return _day_of_text(text)
+    return _day_of_date(text)
+
+
+@functools.lru_cache(maxsize=ev.DATE_CACHE)
+def _day_of_text(text: str) -> int:
+    return _day_of_date(text)
+
+
+def _day_of_date(text: str) -> int:
     match = _DATE.fullmatch(text) if isinstance(text, str) else None
     if match is None:
         raise ValueError("El día del horario es AAAA-MM-DD.")
@@ -295,12 +308,17 @@ def merge_host_inputs(sources: Sequence[Iterable[HostInput]]) -> Iterator[HostIt
 
     heads = [advance(index) for index in range(len(iterators))]
     while True:
+        # El primero por su instante y su lugar; con los dos iguales, el de la primera fuente.
         best = -1
+        chosen: tuple[int, int, HostInput] | None = None
         for index, head in enumerate(heads):
-            current = heads[best] if best != -1 else None
-            if head is not None and (current is None or head[:2] < current[:2]):
+            if head is not None and (
+                chosen is None
+                or head[0] < chosen[0]
+                or (head[0] == chosen[0] and head[1] < chosen[1])
+            ):
                 best = index
-        chosen = heads[best] if best != -1 else None
+                chosen = head
         if chosen is None:
             return
         yield HostItem(input=chosen[2], instant_ms=chosen[0])
@@ -609,6 +627,9 @@ class StrategyHost:
         # de cada evento, a diferencia de `schedules`, que se poda con el del registro que llega.
         self._event_ms: int | None = None
         self._evaluator_schedules: list[DaySession] = []
+        # El plan del próximo plazo y la lista de horarios de la que sale (`_deadline`).
+        self._plan_schedules: list[DaySession] | None = None
+        self._plan: ev.DeadlinePlan | None = None
         self._last_data_ms: int | None = None
         self._evaluator_closed = False
         self._out: list[ev.EvaluatorEvent] = []
@@ -618,9 +639,15 @@ class StrategyHost:
     def _deadline(self) -> int | None:
         if self._event_ms is None or self._evaluator_closed:
             return None
-        return ev.policy_deadline(
-            self._evaluator_schedules, self._event_ms, self._last_data_ms, self._max_age
-        )
+        # `evaluator.policy_deadline`, con un plan por lista de horarios: `_with_schedule` da otra
+        # lista solo cuando cambian, y ninguna se cambia en su sitio.
+        schedules = self._evaluator_schedules
+        if self._plan_schedules is not schedules:
+            # El plan antes que su lista: si el plan falla, el siguiente plazo lo vuelve a intentar.
+            self._plan = ev.DeadlinePlan(schedules)
+            self._plan_schedules = schedules
+        assert self._plan is not None
+        return self._plan.deadline(self._event_ms, self._last_data_ms, self._max_age)
 
     def _pass(self, event: ev.EvaluatorEvent) -> None:
         """Pasa un evento, después del paso del tiempo de cada plazo anterior a su instante (§3):
@@ -1092,7 +1119,8 @@ def _with_schedule(
         schedules = [item for item in schedules if item.date != event.date]
         schedules.append(DaySession(date=event.date, intervals=tuple(event.intervals)))
         schedules.sort(key=lambda item: item.date)
-    if keep_from is not None:
+    # La misma lista si no cambia, para que el plan del próximo plazo siga sirviendo.
+    if keep_from is not None and any(item.date < keep_from for item in schedules):
         schedules = [item for item in schedules if item.date >= keep_from]
     return schedules
 
@@ -1106,8 +1134,15 @@ def _lower(left: str, right: str) -> str:
 
 
 def _extend(candle: ev.EvaluatorCandle, high: str, low: str, close: str) -> ev.EvaluatorCandle:
-    return dataclasses.replace(
-        candle, close=close, high=_higher(candle.high, high), low=_lower(candle.low, low)
+    # Como `dataclasses.replace`, sin su costo por campo: se llama con cada tick.
+    return ev.EvaluatorCandle(
+        start_ms=candle.start_ms,
+        end_ms=candle.end_ms,
+        open=candle.open,
+        high=_higher(candle.high, high),
+        low=_lower(candle.low, low),
+        close=close,
+        incomplete=candle.incomplete,
     )
 
 
