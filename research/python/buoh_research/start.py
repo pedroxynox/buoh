@@ -25,7 +25,8 @@ nueva del actualizador (`<versions_dir>/actual`, `buoh_research.updater`). La or
 El ciclo sale sin fallo cuando hay otra versión lista y ninguna búsqueda en curso de la suya sigue
 dentro de su tope de 48 horas: la orden termina con 0 y systemd la vuelve a arrancar, desde la
 nueva. Un fallo termina con 1, sin el mensaje de su error, que puede llevar un servidor o un
-endpoint: solo su clase y su código.
+endpoint: solo su clase, su código y, en un `OSError`, su `errno`
+(`buoh_research.retry.failure_text`).
 """
 
 import argparse
@@ -50,7 +51,7 @@ from buoh_research.config import (
 from buoh_research.cycle import CycleContext, Engine
 from buoh_research.datasets import ObjectCache
 from buoh_research.journal import Journal, JournalError, parse_journal
-from buoh_research.retry import error_code
+from buoh_research.retry import failure_text
 from buoh_research.search import MAX_SEARCH_MS
 from buoh_research.series import SeriesLoader
 from buoh_research.service import SystemClock, engine_environment
@@ -178,12 +179,6 @@ def build_engine(
     return Engine(load_agenda(agenda_path), context)
 
 
-def _failure(error: BaseException) -> str:
-    """Lo que se muestra de un fallo: su clase y su código, nunca su mensaje."""
-    code = error_code(error)
-    return type(error).__name__ + ("" if code is None else f" ({code})")
-
-
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -246,7 +241,7 @@ def main(
         print(f"buoh-motor: {error}", file=sys.stderr)
         return 1
     except Exception as error:
-        print(f"buoh-motor: {_failure(error)}", file=sys.stderr)
+        print(f"buoh-motor: {failure_text(error)}", file=sys.stderr)
         return 1
     return 0
 

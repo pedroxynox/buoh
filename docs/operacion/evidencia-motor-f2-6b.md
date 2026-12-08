@@ -21,7 +21,7 @@ La de final fijo de la agenda ([decisiones vigentes](../gobierno/decisiones-vige
 
 Del `journalctl` del VPS que leyó el propietario: a las 06:45:16 UTC del 2026-12-08, `buoh-motor: OSError`, una excepción sin código que salió de `Engine.run`, y el estado de esa hora lleva `internal` ×1. A las 06:45:18 UTC, «Main process exited, code=exited, status=1/FAILURE» y «Failed with result 'exit-code'»; a las 06:45:48 UTC, «restart counter is at 1»; y a las 06:45:51 UTC, el arranque con `5ced25d`. `journalctl -k` de las 06:30 a las 06:50 UTC solo trae bloqueos `[UFW BLOCK]` del cortafuegos, sin ningún `oom-kill` ni error de disco.
 
-Por la hora, pasó al armar la serie barajada por primera vez en producción. La búsqueda siguió a las 06:59 UTC desde el punto de control de las 05:24 UTC, sin perder nada calculado, y perdió cerca de 1 h 20 min. La causa no se puede saber: el motor guarda solo el código `internal`, y `OSError` no dice cuál de sus errores fue. Lo resuelve un PR pequeño que guarde el `errno` del error, sin su mensaje («Pendiente»).
+Por la hora, pasó al armar la serie barajada por primera vez en producción. La búsqueda siguió a las 06:59 UTC desde el punto de control de las 05:24 UTC, sin perder nada calculado, y perdió cerca de 1 h 20 min. La causa no se puede saber: el motor guarda solo el código `internal`, y `OSError` no dice cuál de sus errores fue. El propietario pidió guardar el `errno` del error, sin su mensaje ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «El `errno` de los errores del motor»). Desde el PR del `errno`, el agente lo pone en la línea del fallo, con su nombre ([runbook del motor](runbook-motor-de-investigacion.md), «Parar y volver a arrancar»): desde que el VPS tome esa versión, un `OSError` como este dirá su `errno`, si lo trae. Un error de otra clase que viene de un `OSError` sigue sin él.
 
 ## La velocidad: el criterio de §11
 
@@ -77,7 +77,6 @@ El de las 14:12:31.820 UTC del 2026-12-08, válido con su contrato y sus reglas:
 ## Pendiente
 
 - **El resumen de la búsqueda**: que exista, con su `outcome` `interrupted`, la serie `market` con sus 50 finalistas y su PBO, y el control `shuffled` sin calcular. Lo comprueba el agente con su token, en el registro del ciclo, y lo registra el PR 7 de ADR-0024, con la repetición de sus finalistas.
-- **El `errno` del error**: un PR pequeño, que pidió el propietario el 2026-12-08 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «El `errno` de los errores del motor»), que lo guarde, sin su mensaje, para que un fallo como el de las 06:45 UTC diga su causa.
 - **Acelerar el código**, como eligió el propietario: un PR que mide en local dónde va el tiempo con una serie como la de producción, y uno o dos que lo aceleran sin cambiar ninguna decisión (los vectores de `strategy-evaluator/v1` y la paridad con `packages/strategy-sdk`). Después, otra medición en el VPS con el criterio de §11, y con ella F2.6b está hecho. Si queda cerca y no llega, el agente vuelve a proponer el VPS-3.
 
 ## Límites

@@ -15,6 +15,7 @@ tal cual, para quien llamó. Cada fallo, reintentado o no, se cuenta por su cód
 (`RESEARCH_ENGINE_ERRORS`) para el estado del motor.
 """
 
+import errno
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -41,6 +42,27 @@ def error_code(error: BaseException) -> str | None:
     if isinstance(error, ApiRejectedError | ApiUnavailableError | StorageUnavailableError):
         return error.code
     return None
+
+
+def failure_text(error: BaseException) -> str:
+    """Lo que las órdenes del motor muestran de un fallo, nunca su mensaje, que puede llevar un
+    servidor o un endpoint: su clase, su código de `error_code` si lo tiene y, en un `OSError`, su
+    `errno` con su nombre, como `OSError (errno 28 ENOSPC)`, o `sin errno` si no lo trae. Un
+    `errno` que no es un entero, como el primer argumento de `OSError("a", "b")`, es texto del
+    mensaje y no se muestra (decisión del propietario del 2026-12-08, «El `errno` de los errores
+    del motor»)."""
+    parts: list[str] = []
+    code = error_code(error)
+    if code is not None:
+        parts.append(code)
+    if isinstance(error, OSError):
+        number = error.errno
+        if isinstance(number, int):
+            name = errno.errorcode.get(number)
+            parts.append(f"errno {number}" + ("" if name is None else f" {name}"))
+        else:
+            parts.append("sin errno")
+    return type(error).__name__ + ("" if not parts else f" ({', '.join(parts)})")
 
 
 def is_transient(error: BaseException) -> bool:

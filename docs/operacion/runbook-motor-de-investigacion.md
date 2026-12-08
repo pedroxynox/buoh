@@ -193,6 +193,8 @@ sudo systemctl start buoh-motor-actualizar.timer buoh-motor
 
 La búsqueda en curso sigue desde su último punto de control (ADR-0023 §6). Reiniciar el VPS también: el motor arranca solo, y las actualizaciones de seguridad lo reinician a las 04:00 UTC cuando hace falta (ADR-0023 §8).
 
+**Si el motor se reinició por un fallo**, `journalctl -u buoh-motor -n 50` lo muestra en una línea que empieza por `buoh-motor:`. Un error de la configuración o de la agenda trae un texto fijo que dice qué falta. Cualquier otro trae la clase del error, su código si lo tiene y, en un error del sistema (`OSError`), su `errno` con su nombre, como `buoh-motor: OSError (errno 28 ENOSPC)`, o `sin errno` si no lo trae; nunca su mensaje, que puede llevar un servidor o un endpoint. La línea de `buoh-motor-diagnostico:` sigue la misma regla. Pásasela al agente.
+
 **Si el estado dice que el actualizador rechazó un commit** (`rejected`), el VPS sigue con su versión y no vuelve a actualizarse solo (ADR-0023 §9). Lo destrabas con el commit que revises con el agente: en el VPS, `cd ~/buoh && git fetch && git checkout <commit>` y `sudo infra/vps-investigacion/preparar.sh`.
 
 ## Reconstruir el VPS o pasar a otro
