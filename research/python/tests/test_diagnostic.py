@@ -2,6 +2,7 @@
 systemd solo toma valores de su lista, sus dos sondas, que solo usa los tokens `motor-lectura` y
 `motor-investigacion` y que nunca escribe un mensaje, una credencial ni una dirección."""
 
+import errno
 import hashlib
 import json
 import subprocess
@@ -466,6 +467,29 @@ def test_un_fallo_de_r2_sale_con_1_y_solo_su_codigo(
     assert code == 1
     captured = capsys.readouterr()
     assert captured.err == "buoh-motor-diagnostico: StorageRejectedError (storage_rejected)\n"
+    assert captured.out == ""
+
+
+def test_un_oserror_sale_con_1_y_su_errno_sin_su_mensaje(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _config(tmp_path)
+    _versions(config, UPDATE)
+
+    def make_clients(*_args: Any) -> Any:
+        raise OSError(errno.ENOSPC, "No space left on device", "/srv/cuenta.r2")
+
+    code = dg.main(
+        ["--config", str(_config_file(tmp_path, config))],
+        environ={"CREDENTIALS_DIRECTORY": str(_credentials(tmp_path))},
+        clock=lambda: NOW,
+        systemctl=Systemctl(_output()),
+        proc=_proc(tmp_path),
+        make_clients=make_clients,
+    )
+    assert code == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"buoh-motor-diagnostico: OSError (errno {errno.ENOSPC} ENOSPC)\n"
     assert captured.out == ""
 
 
