@@ -8,6 +8,7 @@ binario64, está en `buoh_research.position_kernels`, y se repite con este cuand
 umbral o de un medio centavo (ADR-0023 §3).
 """
 
+import functools
 import re
 from typing import Final
 
@@ -23,12 +24,30 @@ MAX_SAFE_INTEGER: Final = 2**53 - 1
 _DECIMAL: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", re.ASCII)
 
 
+#: Los textos leídos más recientes de `parse_fixed` y `decimal_to_binary64`: un precio se lee
+#: varias veces por evento al armar un grupo, y la caché acota su memoria.
+TEXT_CACHE: Final = 4096
+
+
 def parse_fixed(value: str) -> int:
     """Un decimal canónico en punto fijo, exacto.
 
     Rechaza lo que no es un decimal de los contratos y lo que tiene más de 18 decimales, que no
     cabría sin redondear.
     """
+    # Un `str` exacto pasa por la caché, con el mismo resultado y el mismo error; lo demás, como
+    # una subclase de `str`, se lee sin ella.
+    if type(value) is str:
+        return _parse_text(value)
+    return _parse_fixed(value)
+
+
+@functools.lru_cache(maxsize=TEXT_CACHE)
+def _parse_text(value: str) -> int:
+    return _parse_fixed(value)
+
+
+def _parse_fixed(value: str) -> int:
     if not isinstance(value, str) or _DECIMAL.fullmatch(value) is None:
         raise ValueError("El importe no es un decimal canónico.")
     negative = value.startswith("-")
