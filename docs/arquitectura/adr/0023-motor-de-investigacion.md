@@ -221,6 +221,8 @@ Quien puede fusionar en `main` decide el código del VPS, como ya decide el de R
 
 `F2-RESEARCH-001` pide medir cuántas estrategias prueba el motor por hora en el VPS y decidir con eso si el plan alcanza. Criterio, que mide el PR 7: en el VPS-2, una búsqueda de un millón de candidatas sobre un año del oro, en velas de 1 minuto armadas con sus ticks, con sus dos controles, termina en menos de 24 horas; la memoria anónima del servicio (`anon` en el `memory.stat` de su cgroup), sin la caché de páginas de los arrays, no pasa de 5 GiB, por debajo de `MemoryMax=6G`; y ningún proceso muere por memoria (`oom_kill` sigue en 0 en su `memory.events`). Si todavía no hay un año publicado, se mide con lo que haya y se escala. Si no se cumple, el agente le propone al propietario el VPS-3, 4,50 USD más al mes sin compromiso, que se sube en el panel sin migrar si hay recursos en el datacenter; si no, es un VPS nuevo con los mismos pasos (§8).
 
+(Precisión del PR 7.) La primera búsqueda en producción no lo cumple: probó unas 5700 candidatas por hora, de 7 a 22 veces menos según el millón cuente o no los controles, con la CPU casi al máximo. El 2026-12-08 el propietario eligió acelerar el código antes que el VPS-3, y el criterio se vuelve a medir después ([evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md); [decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Velocidad del motor»).
+
 ### 12. Costo
 
 Estimaciones del 2026-11-16, que mide el PR 7:
@@ -394,6 +396,8 @@ El código de F2.6b empieza cuando está fusionado lo que necesita de F2.5b y de
 
    (Precisión de [ADR-0027](0027-panel-del-motor.md) §6.) Desde su PR 2, la sección muestra la nota más nueva de la carpeta de la última hora de `estado/notas/`, con la hora de R2 dentro de ella, y el estado de cada hora si no hay notas o si es más nuevo que una nota de más de 5 minutos.
 7. **La evidencia**: las primeras búsquedas en producción, con sus controles; el criterio de §11; la memoria, el espacio y el costo medidos; las comprobaciones de §13; y un diagnóstico leído por el agente. Con ella, F2.6b está hecho.
+
+   (Precisión del PR 7.) La [evidencia de F2.6b](../../operacion/evidencia-motor-f2-6b.md) trae todo eso, y el criterio de §11, medido, no se cumple (precisión del PR 7 en §11). F2.6b está hecho cuando otra medición en el VPS lo cumpla, después de acelerar el código. El resumen de la primera búsqueda lo comprueba el PR 7 de ADR-0024, porque a las 15:15 UTC del 2026-12-08 todavía no existía.
 
 ### Relación con ADR anteriores
 
