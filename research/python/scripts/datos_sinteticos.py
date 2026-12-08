@@ -3,7 +3,9 @@
 No son datos de Deriv: un paseo al azar con su semilla, sin red ni reloj, con lo que el anfitrión
 necesita de los lotes (el horario de cada día, la oferta y las cotizaciones). Con `pattern`, el
 precio sube de 08:00 a 16:00 UTC y baja el resto del día lo mismo, así que el día no tiene
-tendencia y el patrón solo está en el orden: barajar sus diferencias lo destruye.
+tendencia y el patrón solo está en el orden: barajar sus diferencias lo destruye. Cada tick se
+mueve al azar hasta `noise` centavos arriba o abajo: 40 por omisión, y unos 436 con un tick cada
+2 segundos para la volatilidad de R_100 (`R100_NOISE`).
 
 La misma serie se puede dar en memoria (`series`) o como la vista de un dataset en la caché del
 motor (`cached_series`, PR 4d1 de ADR-0023 §14), escrita de parte en parte como la escribe
@@ -29,6 +31,10 @@ HOUR: Final = 3_600_000
 # 2026-01-05 00:00 UTC, un lunes.
 START: Final = 1_767_571_200_000
 PROFILE_SHA: Final = "0123456789abcdef" * 4
+#: El movimiento de cada tick, en centavos, que da a un tick cada 2 segundos desde 10 000 la
+#: volatilidad de R_100, el 100 % al año: con ticks uniformes de -a a a, su desviación es a/√3, y
+#: 10 000 · 1 / √(365 · 43 200) · √3 ≈ 4,36 unidades.
+R100_NOISE: Final = 436
 MULTIPLIERS: Final = {"R_100": (40, 100, 200, 300, 400), "frxXAUUSD": (50, 100, 150, 250, 500)}
 
 
@@ -106,13 +112,20 @@ def _records(symbol: str, days: int) -> list[hs.HostInput]:
 
 
 def _data(
-    symbol: str, days: int, *, seed: int, step_ms: int, pattern: bool, profile: ev.EvaluatorProfile
+    symbol: str,
+    days: int,
+    *,
+    seed: int,
+    step_ms: int,
+    pattern: bool,
+    profile: ev.EvaluatorProfile,
+    noise: int = 40,
 ) -> Iterator[hs.HostInput]:
     """La salud al principio y un tick cada `step_ms`, de uno en uno."""
     rng = np.random.default_rng(seed)
     yield hs.HealthInput(START, ev.EvaluatorHealth("healthy", (), False, None))
     steps = days * DAY // step_ms
-    noise = rng.integers(-40, 41, size=steps)
+    moves = rng.integers(-noise, noise + 1, size=steps)
     price = 1_000_000
     for index in range(steps):
         instant = START + index * step_ms
@@ -120,7 +133,7 @@ def _data(
         if pattern:
             hour = instant % DAY // HOUR
             drift = 12 if 8 <= hour < 16 else -6
-        price = max(1000, price + int(noise[index]) + drift)
+        price = max(1000, price + int(moves[index]) + drift)
         yield hs.ViewTickInput(
             instant_ms=instant + 40,
             symbol=symbol,
@@ -145,10 +158,13 @@ def series(
     step_ms: int = 30_000,
     pattern: bool = False,
     profile_id: str | None = None,
+    noise: int = 40,
 ) -> SeriesData:
     """`days` días desde `START` de ticks de `symbol`, uno cada `step_ms`, en memoria."""
     profile = _profile(symbol, profile_id)
-    data = _data(symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile)
+    data = _data(
+        symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile, noise=noise
+    )
     items = tuple(hs.merge_host_inputs([list(data), _records(symbol, days)]))
     return SeriesData(
         symbol=symbol,
@@ -250,11 +266,14 @@ def cached_series(
     pattern: bool = False,
     profile_id: str | None = None,
     rows: int = 50_000,
+    noise: int = 40,
 ) -> SeriesData:
     """La serie de `series`, como la vista de un dataset en `cache`: escribe sus partes de una en
     una, y la serie se lee de ahí."""
     profile = _profile(symbol, profile_id)
-    data = _data(symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile)
+    data = _data(
+        symbol, days, seed=seed, step_ms=step_ms, pattern=pattern, profile=profile, noise=noise
+    )
     parts = []
     for content, ref in view_parts(view_events(data), rows):
         cache.add_view_part(content, ref)
