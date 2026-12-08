@@ -14,7 +14,7 @@ A diferencia de TypeScript, no evalúa la estrategia: da los eventos, y el evalu
 evalúan después, con la ventana entera, porque calculan los indicadores sobre la serie (ADR-0023
 §3). Lo único que el anfitrión necesita del evaluador es el próximo plazo, que depende del instante
 del último evento, de los horarios, del último dato usado y de la antigüedad máxima, no de las
-reglas ni de la posición: lo calcula con `evaluator.DeadlinePlan`, el de
+reglas ni de la posición: lo calcula con `evaluator.DeadlinePlan`, que usa también
 `evaluator.policy_deadline`, la misma función del evaluador, con los horarios como los guarda el
 evaluador, sin los días desde la entrada de una posición, que no cambian el plazo. Por eso los
 eventos no dependen de los supuestos de ejecución, y unos mismos eventos sirven para las variantes
@@ -239,7 +239,7 @@ def day_of_date(text: str) -> int:
     return _day_of_date(text)
 
 
-@functools.lru_cache(maxsize=ev._DATE_CACHE)
+@functools.lru_cache(maxsize=ev.DATE_CACHE)
 def _day_of_text(text: str) -> int:
     return _day_of_date(text)
 
@@ -643,8 +643,9 @@ class StrategyHost:
         # lista solo cuando cambian, y ninguna se cambia en su sitio.
         schedules = self._evaluator_schedules
         if self._plan_schedules is not schedules:
-            self._plan_schedules = schedules
+            # El plan antes que su lista: si el plan falla, el siguiente plazo lo vuelve a intentar.
             self._plan = ev.DeadlinePlan(schedules)
+            self._plan_schedules = schedules
         assert self._plan is not None
         return self._plan.deadline(self._event_ms, self._last_data_ms, self._max_age)
 

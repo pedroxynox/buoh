@@ -510,10 +510,10 @@ def _day_of(instant_ms: int) -> int:
 
 
 #: Los días más recientes de `_date_of`: al armar un grupo, cada evento pide los mismos pocos.
-_DATE_CACHE: Final = 1024
+DATE_CACHE: Final = 1024
 
 
-@functools.lru_cache(maxsize=_DATE_CACHE, typed=True)
+@functools.lru_cache(maxsize=DATE_CACHE, typed=True)
 def _date_of(day: int) -> str:
     """El día UTC como `new Date(día·86 400 000).toISOString().slice(0, 10)` en ECMAScript."""
     if abs(day) > _MAX_DATE_DAY:
