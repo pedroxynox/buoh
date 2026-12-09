@@ -1,6 +1,6 @@
 # ADR-0006: Alojamiento productivo en Render
 
-- **Estado:** Aceptada; complementada por [ADR-0013](0013-publicacion-del-sitio-en-render.md) (publicación del sitio oficial), por [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) (alojamiento del worker y almacenamiento de objetos), por [ADR-0018](0018-sistema-de-datos-en-produccion.md) (región y despliegue del sistema de datos) y por [ADR-0019](0019-api-cuentas-y-auditoria.md) (el servicio web de la API y la web); sustituida por [ADR-0028](0028-produccion-en-un-vps-de-ovhcloud.md) desde la mudanza de producción a un VPS de OVHcloud, que empieza el 2026-12-09 (ADR-0028 §1)
+- **Estado:** Aceptada; complementada por [ADR-0013](0013-publicacion-del-sitio-en-render.md) (publicación del sitio oficial), por [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) (alojamiento del worker y almacenamiento de objetos), por [ADR-0018](0018-sistema-de-datos-en-produccion.md) (región y despliegue del sistema de datos) y por [ADR-0019](0019-api-cuentas-y-auditoria.md) (el servicio web de la API y la web); sustituida por [ADR-0028](0028-produccion-en-un-vps-de-ovhcloud.md) desde el día de la mudanza de producción a un VPS de OVHcloud (ADR-0028 §12), cuyos PR empiezan el 2026-12-09 (ADR-0028 §1)
 - **Fecha:** 2026-10-23
 - **Ámbito:** Despliegue posterior a Fase 1
 - **Decisores:** Propietario de buoh

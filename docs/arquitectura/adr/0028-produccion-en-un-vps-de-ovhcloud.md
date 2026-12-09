@@ -8,7 +8,7 @@
 ## Resumen para el propietario
 
 - **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga. (Desde el 2026-12-09, por tu decisión de ese día, la mudanza empieza ya: §1.)
-- **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más.
+- **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más. (Desde el 2026-12-09, el VPS se paga desde que lo compras, unos 10,50 USD al mes con sus copias, además de Render hasta el día 8: §1.)
 - **Sin perder datos.** Primero se hace un ensayo completo. El día de la mudanza, la captura solo para durante el traspaso, que debe durar menos de 60 segundos y queda registrado como en cada despliegue. No se pierde ninguna vuelta de los lotes, y un cerrojo impide que Render y el VPS escriban a la vez.
 - **Sin perder llaves ni conexiones.** Tu contraseña y tu código siguen sirviendo, y el motor conserva su credencial. Guardas fuera del VPS una copia de las tres claves de la API y de la clave de las copias.
 - **Copias y avisos.** La copia de la base es continua y cifrada, en un cajón de R2 que ni su llave ni el administrador del VPS pueden borrar antes de 7 días: como mucho se pierden unos minutos. Healthchecks.io te escribe si falla la web, la captura, las operaciones o las copias, y cada vez que el agente entra.
