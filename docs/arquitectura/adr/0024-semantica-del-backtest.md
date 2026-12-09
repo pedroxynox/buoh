@@ -301,6 +301,8 @@ El código de F2.7 empieza cuando están fusionadas las cinco ADR del laboratori
    (Precisión del PR 6b.) La sección Laboratorio muestra la lista sin cifras de desempeño, porque la API no lee los resultados para darla, y cada cifra del detalle con el bloque de contexto de §10, sin cambiar ninguna decisión. Lo que muestra, lo que comprueba el navegador y sus estados están en el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §17.
 7. **La evidencia**: las primeras repeticiones en producción, la paridad en datos reales, la memoria y la duración en el VPS y las comprobaciones de §11. Con ella, F2.7 está hecho.
 
+   (Precisión del PR 7.) La [evidencia de F2.7](../../operacion/evidencia-backtest-f2-7.md) trae la repetición de las 50 finalistas de la primera búsqueda: 300 backtests `completed`, en seis encargos de 2 h 22 min a 2 h 31 min, sin diferencias de paridad. `RuntimeMaxSec=12h` se queda (§9): el encargo más largo usó un 21 % del plazo.
+
 ### Relación con ADR anteriores
 
 - **ADR-0017:** la vista de §2 extiende el pliegue de su §10.
