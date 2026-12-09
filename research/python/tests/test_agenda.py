@@ -10,6 +10,7 @@ import pytest
 from buoh_research import agenda as ag
 from buoh_research import grammar as gr
 from scripts import datos_sinteticos as ds
+from scripts import medir_tiempos as mt
 
 DAY: Final = ds.DAY
 HOUR: Final = ds.HOUR
@@ -84,6 +85,15 @@ def test_la_agenda_ya_no_lleva_la_busqueda_de_final_fijo() -> None:
     for entry in ag.load_agenda().entries:
         assert entry.end_ms is None
         assert "end_utc" not in entry.document
+
+
+def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
+    """`scripts/medir_tiempos.py` rehace la entrada que salió de la agenda desde
+    `r100-ticks-multiplicadores`: con la misma semilla que antes de salir, sus mediciones se
+    comparan con las anteriores. Si cambia esa entrada, la semilla cambia y esta prueba falla."""
+    spec = mt._spec(5, 3, 64)
+    assert spec["seed"] == "8792832688788997842"
+    assert spec["methods"]["random"] == {"candidates": 64}
 
 
 def test_un_final_fijo_termina_la_serie_ahi_y_no_en_los_datos_mas_recientes() -> None:
