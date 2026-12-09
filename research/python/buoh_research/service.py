@@ -356,7 +356,12 @@ def _make_plan(
     context: ServiceContext,
 ) -> rp.ReplayPlan:
     plan = rp.replay_plan(
-        spec, data, result, responsible=context.responsible, work_dir=context.work_dir
+        spec,
+        data,
+        result,
+        responsible=context.responsible,
+        processes=context.processes,
+        work_dir=context.work_dir,
     )
     _save_plan(context, plan)
     return plan

@@ -263,15 +263,17 @@ def replay_plan(
     result: se.SearchResult,
     *,
     responsible: str,
+    processes: int = 1,
     work_dir: Path | None = None,
 ) -> ReplayPlan:
     """Las finalistas del mercado de `result`, con su definición y el hash lógico de sus
-    decisiones en Python, con los datos de la búsqueda (`search.finalist_decisions`)."""
+    decisiones en Python, con los datos de la búsqueda (`search.finalist_decisions`), en
+    `processes` procesos."""
     if not result.finalists:
         return ReplayPlan(result.search_id, ())
     definitions = se.finalist_definitions(spec, result, responsible=responsible)
     decisions = se.finalist_decisions(
-        spec, data, result, responsible=responsible, work_dir=work_dir
+        spec, data, result, responsible=responsible, processes=processes, work_dir=work_dir
     )
     hashes = {(item.candidate_number, item.window): item.logical_sha256 for item in decisions}
     return ReplayPlan(

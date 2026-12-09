@@ -493,7 +493,7 @@ def test_las_mismas_decisiones_con_la_referencia_y_con_los_grupos_en_archivos(
 ) -> None:
     expected = se.finalist_decisions(spec, {"market": patterned}, result, responsible=RESPONSIBLE)
     for work_bytes in (se.WORK_BYTES, 0):
-        # Sin espacio, los grupos se borran después de cada finalista y se vuelven a armar.
+        # Cada grupo se borra cuando terminan sus finalistas, con espacio o sin él.
         in_files = se.finalist_decisions(
             spec,
             {"market": patterned},
@@ -509,6 +509,49 @@ def test_las_mismas_decisiones_con_la_referencia_y_con_los_grupos_en_archivos(
         spec, {"market": patterned}, result, responsible=RESPONSIBLE
     )
     assert by_reference == tuple(dataclasses.replace(item, compiled=False) for item in expected)
+
+
+def test_las_mismas_decisiones_con_varios_procesos_y_una_pasada_por_finalista(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spec: dict[str, Any],
+    patterned: se.SeriesData,
+    result: se.SearchResult,
+) -> None:
+    data = {"market": patterned}
+    expected = se.finalist_decisions(spec, data, result, responsible=RESPONSIBLE)
+    for work_dir in (None, tmp_path):
+        found = se.finalist_decisions(
+            spec, data, result, responsible=RESPONSIBLE, processes=2, work_dir=work_dir
+        )
+        assert found == expected
+    assert list(tmp_path.iterdir()) == []
+    passes: list[int] = []
+    event_refs = dec.event_refs
+
+    def counted(*args: Any) -> dec.EventRefs:
+        passes.append(1)
+        return event_refs(*args)
+
+    monkeypatch.setattr(dec, "event_refs", counted)
+    assert se.finalist_decisions(spec, data, result, responsible=RESPONSIBLE) == expected
+    compiled = sum(item.compiled for item in expected)
+    assert compiled > len({item.window for item in expected})
+    # Una pasada por grupo y ventana; sin sitio para los eventos de dos, una por finalista.
+    assert len(passes) == len({item.window for item in expected})
+    passes.clear()
+    monkeypatch.setattr(se, "FINALIST_REFS", 0)
+    assert se.finalist_decisions(spec, data, result, responsible=RESPONSIBLE) == expected
+    assert len(passes) == compiled
+    for processes in (0, True, 1.0):
+        with pytest.raises(ValueError, match="processes"):
+            se.finalist_decisions(
+                spec,
+                data,
+                result,
+                responsible=RESPONSIBLE,
+                processes=processes,  # type: ignore[arg-type]
+            )
 
 
 def test_una_finalista_con_demasiadas_filas_no_tiene_hash(
