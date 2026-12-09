@@ -7,7 +7,7 @@
 
 ## Resumen para el propietario
 
-- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga.
+- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga. (Desde el 2026-12-09, por tu decisión de ese día, la mudanza empieza ya: §1.)
 - **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más.
 - **Sin perder datos.** Primero se hace un ensayo completo. El día de la mudanza, la captura solo para durante el traspaso, que debe durar menos de 60 segundos y queda registrado como en cada despliegue. No se pierde ninguna vuelta de los lotes, y un cerrojo impide que Render y el VPS escriban a la vez.
 - **Sin perder llaves ni conexiones.** Tu contraseña y tu código siguen sirviendo, y el motor conserva su credencial. Guardas fuera del VPS una copia de las tres claves de la API y de la clave de las copias.
@@ -63,6 +63,8 @@
 
 - **Al terminar la Fase 2.** Los PR de §15 empiezan cuando F2.11 está hecho, como primer incremento del plan que sigue a la Fase 2. Ese plan los autoriza, con su directorio `infra/vps-produccion/` ([AGENTS.md](../../../AGENTS.md), «Desarrollo por fases»). Hasta entonces, la Fase 2 sigue en Render con su presupuesto (plan §11). Si llega F2.9, su worker se compra en Render y se muda con lo demás.
 - **Antes, solo si la medición lo obliga.** Antes de que la réplica corra en `buoh-api` (F2.8), se vuelve a medir la memoria de la API (`PROJECT_STATUS.md`, «Quedan abiertos de las entregas hechas»). Si con la réplica no cabe en el Starter, el agente le presenta al propietario dos opciones con sus números: mudarse antes, como prefirió el 2026-12-09, o el plan Standard de Render, que tenía previsto el 2026-11-05 (decisiones vigentes, «Ventana máxima del gráfico»). Si elige mudarse, los PR de §15 se adelantan, y el primero cambia el plan de Fase 2 (§6 y §9) para autorizarlos.
+
+(Precisión del PR que adelanta la mudanza.) El 2026-12-09, el propietario adelantó la mudanza: los PR de §15 empiezan ya, en su orden, antes de los del panel del motor ([ADR-0027](0027-panel-del-motor.md)), sin esperar a F2.11 ni a la medición de antes de F2.8 ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Mudanza adelantada»). Los autoriza el plan de Fase 2 (§6 y §9), no el plan que sigue, y el directorio `infra/vps-produccion/` se crea con el PR 1. Lo demás de esta ADR sigue igual. El VPS se cobra desde que el propietario lo compra para el PR 1, y Render, hasta el día 8 (§13). Esas semanas, el gasto pasa un poco de los unos 59,60 USD al mes del plan, y el propietario lo aprobó ese día (§14). Si F2.9 llega después de la mudanza, el motor `shadow` corre en el VPS desde el principio, con su unidad (§3), y su worker no se compra en Render. Con la mudanza, la medición de memoria de antes de F2.8 sigue: la unidad de `buoh-api` tiene el mismo techo de 512 MB (§4).
 
 ### 2. El VPS
 
@@ -252,7 +254,7 @@ Empiezan al terminar la Fase 2, o antes por §1:
 
 | Alternativa | Motivo |
 |---|---|
-| Mudarse entre F2.6b y F2.8, la recomendación del agente | El propietario eligió después de la Fase 2. |
+| Mudarse entre F2.6b y F2.8, la recomendación del agente | El propietario eligió después de la Fase 2. Desde el 2026-12-09, la mudanza empieza ya (§1, precisión del PR que la adelanta). |
 | VPS-3 o VPS-4 | El VPS-3 cuesta 4,50 USD más al mes pagado mes a mes (ADR-0023 §11), y el VPS-4, con compromiso, 14,87 más. Pasar a uno superior es un clic, y a uno inferior obliga a mudarse otra vez. |
 | Producción en el VPS del motor | Juntaría investigación y datos, y el propietario decidió que el agente no entre en ese VPS (plan §4, puntos 5 y 10). |
 | Acceso del agente solo para mirar, o con una lista cerrada de acciones | El propietario eligió el acceso completo. |
