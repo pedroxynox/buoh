@@ -1,6 +1,6 @@
 # ADR-0026: Motor de señales `shadow` (F2.9 y F2.10)
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada; desde la mudanza de producción a un VPS de OVHcloud, después de la Fase 2, su servicio corre en ese VPS en lugar de en un worker de Render ([ADR-0028](0028-produccion-en-un-vps-de-ovhcloud.md) §3 y §12), y lo demás sigue
 - **Fecha:** 2026-11-24
 - **Ámbito:** Fase 2, incrementos F2.9 (`F2-SHADOW-001`, `F2-SIGNAL-001`, `F2-STOP-001`, `F2-AUDIT-001` en lo de las activaciones, detenciones y reanudaciones, y `F2-GOV-001` para `apps/signal-engine`) y F2.10 (`F2-POSITION-001` y `F2-REPLAY-001`) del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md), §8, punto 8. Cambia el [protocolo de validación](../../gobierno/protocolo-de-validacion-de-estrategias.md) §5 y el [catálogo de funciones](../../producto/funciones-y-disponibilidad.md) («Volver a encender») (§8), y fija los ensayos de la puerta de salida (§11).
 - **Decisores:** Propietario de buoh (el servidor del motor, decidido el 2026-10-29; la vuelta sola tras datos degradados, el 2026-11-16; y las lecturas de R2 del motor, el 2026-11-24; plan §12), a propuesta de la dirección técnica (lo demás).
