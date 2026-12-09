@@ -26,8 +26,10 @@ No calcula el próximo plazo (`next_deadline`): lo usa el anfitrión para pasar 
 solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
 """
 
+import hashlib
 import json
 import re
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -578,6 +580,17 @@ def _apply_policy(
             _omit_pending(out, state, event, after, instant, place)
     elif after < 0 and before >= 0:
         _emit(out, state, event, D_RESUME, resume_cause, instant, place)
+
+
+@compiled_inline
+def _policy_changes(state: NDArray[np.int64], data: int) -> bool:
+    """Si `_apply_policy` cambiaría algo con la causa de datos `data` de este evento: con la misma
+    causa de detención que antes, no escribe ninguna fila ni cambia el estado.
+
+    Llamar siempre a `_apply_policy`, insertada con sus arrays, costaba en el bucle más de la
+    mitad del tiempo de cada dato sin posición (medido en el PR que la añadió).
+    """
+    return bool(_primary(data, state[_S_MANUAL]) != state[_S_STOP])
 
 
 @compiled_inline
@@ -1636,7 +1649,10 @@ def _run(
                 _mark_drawdown(state, candidate)
             else:
                 place = state[_S_LAST]
-            _apply_policy(out, state, data, event, instant, place, C_POLICY_MET)
+            # Casi siempre la causa de detención no cambia, y entonces `_apply_policy` no hace
+            # nada: así no se ejecuta en cada dato (ver `_policy_changes`).
+            if _policy_changes(state, data[event]):
+                _apply_policy(out, state, data, event, instant, place, C_POLICY_MET)
             if state[_S_PENDING] == 1:
                 if kind == K_TICK:
                     if events[event, E_ORIGIN] != 1:
@@ -1669,7 +1685,8 @@ def _run(
                         )
                 if state[_S_FAIL] != 0:
                     return _stopped(state), event
-            _apply_policy(out, state, data, event, instant, place, C_POLICY_MET)
+            if _policy_changes(state, data[event]):
+                _apply_policy(out, state, data, event, instant, place, C_POLICY_MET)
             if kind == K_TICK:
                 has_point = interval == 0 or events[event, E_HAS_CLOSED] == 1
             elif interval == _MINUTE_MS:
@@ -2671,6 +2688,48 @@ def group_contract(contract: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# Las definiciones que ya pasaron `ev._check_definition` en este proceso, por el SHA-256 de su
+# `repr` (`_check_once`), con tope: unos 0,6 MiB llena. Se hereda con `fork` y cada proceso sigue
+# con la suya.
+_CHECKED: Final[OrderedDict[bytes, None]] = OrderedDict()
+_CHECKED_SIZE: Final = 4096
+
+
+def _plain(value: object) -> bool:
+    """Si `value` es JSON con los tipos exactos de Python (`dict` con claves `str`, `list`,
+    `str`, `int`, `bool`, `float` o `None`): entonces su `repr` lo identifica, con sus tipos."""
+    kind = type(value)
+    if kind is dict:
+        return all(type(key) is str and _plain(item) for key, item in value.items())  # type: ignore[attr-defined]
+    if kind is list:
+        return all(_plain(item) for item in value)  # type: ignore[attr-defined]
+    return value is None or kind in (str, int, bool, float)
+
+
+def _check_once(definition: Mapping[str, Any]) -> None:
+    """`ev._check_definition`, con el mismo resultado y el mismo error, sin repetirla con una
+    definición igual que ya la pasó en este proceso: la búsqueda pasa la misma candidata por el
+    bucle con el mercado y con el control barajado, y en entrenamiento y validación. La validación
+    es una función pura del contenido, y la clave lo distingue con sus tipos (`_plain`); lo que no
+    es JSON con tipos exactos, como una subclase, se valida siempre, y también lo que anida tanto
+    que recorrerlo pasaría del límite de recursión. Los errores no se guardan."""
+    try:
+        plain = _plain(definition)
+    except RecursionError:
+        plain = False
+    if not plain:
+        ev._check_definition(definition)
+        return
+    key = hashlib.sha256(repr(definition).encode()).digest()
+    if key in _CHECKED:
+        _CHECKED.move_to_end(key)
+        return
+    ev._check_definition(definition)
+    _CHECKED[key] = None
+    if len(_CHECKED) > _CHECKED_SIZE:
+        _CHECKED.popitem(last=False)
+
+
 def run_candidate(
     series: CompiledSeries, definition: Mapping[str, Any], rules: RuleSeries
 ) -> NDArray[np.int64] | None:
@@ -2682,7 +2741,7 @@ def run_candidate(
     definición ya válida, así que, si se calculan antes sin validarla, el error de una definición
     inválida puede ser el de las reglas.
     """
-    ev._check_definition(definition)
+    _check_once(definition)
     if (
         definition["market"] != series.market
         or definition["data_policy"] != series.data_policy
