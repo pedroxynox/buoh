@@ -2,12 +2,12 @@
 
 - **Estado:** Aceptada
 - **Fecha:** 2026-12-09
-- **Ámbito:** el alojamiento de producción después de la Fase 2: la captura (`buoh-ingesta`), `buoh-operaciones`, la API con la web (`buoh-api`), PostgreSQL (`buoh-postgres`) y, si ya existe, el motor `shadow` de F2.9 ([ADR-0026](0026-motor-de-senales-shadow.md)). Desde el día de la mudanza (§12), sustituye lo que depende de Render en [ADR-0006](0006-alojamiento-en-render.md), en [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2, en [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render»), §9 y §11 a §14, en [ADR-0019](0019-api-cuentas-y-auditoria.md) §3 (la orden `cuenta`) y §10, y en [ADR-0026](0026-motor-de-senales-shadow.md) (su servicio); lo demás de esas secciones sigue. Revisa [ADR-0013](0013-publicacion-del-sitio-en-render.md), cuyo sitio sigue en Render, y [ADR-0023](0023-motor-de-investigacion.md), cuyo VPS no cambia. Hasta la mudanza, todo sigue como dicen esas ADR.
+- **Ámbito:** el alojamiento de producción después de la Fase 2: la captura (`buoh-ingesta`), `buoh-operaciones`, la API con la web (`buoh-api`), PostgreSQL (`buoh-postgres`) y, si ya existe, el motor `shadow` de F2.9 ([ADR-0026](0026-motor-de-senales-shadow.md)). Desde el día de la mudanza (§12), sustituye lo que depende de Render en [ADR-0006](0006-alojamiento-en-render.md), en [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2, en [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14, en [ADR-0019](0019-api-cuentas-y-auditoria.md) §3 (la orden `cuenta`) y §10, y en [ADR-0026](0026-motor-de-senales-shadow.md) (su servicio); lo demás de esas secciones sigue. Revisa [ADR-0013](0013-publicacion-del-sitio-en-render.md), cuyo sitio sigue en Render, y [ADR-0023](0023-motor-de-investigacion.md), cuyo VPS no cambia. Hasta la mudanza, todo sigue como dicen esas ADR.
 - **Decisores:** Propietario de buoh (mudar producción de Render a un VPS de OVHcloud con acceso del agente, el momento, el VPS-2 pagado mes a mes, el agente como administrador completo, su llave permanente, las copias continuas, Healthchecks.io, la dirección sin dominio y los 7 días para volver atrás, decididos el 2026-12-08 y el 2026-12-09), a propuesta de la dirección técnica (lo demás).
 
 ## Resumen para el propietario
 
-- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API y la base de datos pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga.
+- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga.
 - **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más.
 - **Sin perder datos.** Primero se hace un ensayo completo. El día de la mudanza, la captura solo para durante el traspaso, que debe durar menos de 60 segundos y queda registrado como en cada despliegue. No se pierde ninguna vuelta de los lotes, y un cerrojo impide que Render y el VPS escriban a la vez.
 - **Sin perder llaves ni conexiones.** Tu contraseña y tu código siguen sirviendo, y el motor conserva su credencial. Guardas fuera del VPS una copia de las tres claves de la API y de la clave de las copias.
@@ -52,6 +52,7 @@
 
 - **Dirección del cliente.** `clientAddress` (`apps/api/src/routes.ts`) toma la dirección del cliente de `CF-Connecting-IP`, la cabecera que pone Cloudflare delante de Render. Con esa dirección funcionan los límites del inicio de sesión y la lista `BUOH_API_MOTOR_IPS` de la credencial del motor.
 - **El commit en ejecución.** `buoh-operaciones` lo lee de `RENDER_GIT_COMMIT`.
+- **Dónde escucha la API.** En `production`, en `0.0.0.0` (ADR-0019 §10).
 - **Orígenes.** El origen de la API (`BUOH_API_ORIGIN`) y el del cliente del motor (`check_origin`, `research/python/buoh_research/api_client.py`) aceptan una IPv4 literal.
 - **Un solo escritor.** En cada log, `buoh_ingesta` solo puede leer e insertar (ADR-0018 §8). El bloqueo de la fuente es un *advisory lock* de PostgreSQL, que solo vale dentro de una base. Un dataset es un rango contiguo de segmentos de un solo log ([ADR-0020](0020-datasets-vivos.md)), así que dos logs que capturan a la vez los mismos ticks no están previstos.
 - **Los lotes.** Las cotizaciones se piden en vueltas de media hora, y lo que queda pendiente al cambiar de vuelta no se pide nunca. Los horarios y las velas se piden una vez al día ([runbook de ingesta](../../operacion/runbook-ingesta-de-datos.md), «Los lotes»).
@@ -117,7 +118,7 @@ La cuenta de Render se queda solo con el sitio y con `render.yaml`. `render-dato
 
 - **SSH.** Solo con llaves Ed25519, sin contraseñas ni `root` por SSH, y solo para dos usuarios: el del propietario y `agente`. El puerto 22 queda abierto a internet, porque la IP de salida del sandbox de Kiro no es fija (ADR-0018, «Contexto»). Lo protegen las llaves y las penalizaciones por origen de OpenSSH (`PerSourcePenalties`), que frenan los intentos repetidos y que el PR 1 comprueba.
 - **Los dos son administradores.** El propietario entra con la llave con frase de paso que ya usa en el VPS del motor. `agente` está en `sudo` sin contraseña, porque el agente no puede escribirla, así que su llave equivale a `root`. Es lo que decidió el propietario el 2026-12-09. El agente lee su «si es necesario» con la regla del 2026-10-31, el mínimo que cada tarea necesita (decisiones vigentes, «Acceso del agente a producción»): mira sin `sudo` (los registros, la memoria, el disco y la salud) y usa `sudo` solo cuando la tarea lo pide, por ejemplo la mudanza, un incidente o una actualización.
-- **La orden `cuenta`.** El propietario la ejecuta por SSH en el VPS, con su usuario y el entorno de `buoh-api`, en lugar de en la consola de Render (ADR-0019 §3). El agente no la ejecuta ni lee su salida, y sigue sin recibir ningún enlace. La raíz de la recuperación pasa de la cuenta de Render a la cuenta de OVHcloud y a la llave del propietario, junto con la de GitHub, que decide qué se despliega (§11).
+- **La orden `cuenta`.** El propietario la ejecuta por SSH en el VPS, con su usuario y el entorno de `buoh-api`, en lugar de en la consola de Render (ADR-0019 §3). El agente no la ejecuta ni lee su salida, y sigue sin recibir ningún enlace. La raíz de la recuperación pasa de la cuenta de Render a la cuenta de OVHcloud y a las llaves SSH del propietario y del agente, que equivale a `root`, junto con la cuenta de GitHub, que decide qué se despliega (§11).
 - **La llave del agente.** La crea el propietario en su PC, sin frase de paso, y pone la parte pública en el VPS con el script de preparación. La privada la guarda en Kiro (*Settings → Sandbox → Secrets*) y después borra el archivo de su PC.
   - **Los secretos.** Son `BUOH_AGENTE_VPS_LLAVE`, la llave privada; `BUOH_AGENTE_VPS_HOST`, la IP; y `BUOH_AGENTE_VPS_HUELLA`, la línea de la llave del servidor, para que SSH verifique que habla con el VPS de verdad.
   - **Cómo la usa el agente.** La carga en `ssh-agent` desde la variable, por la entrada estándar (`ssh-add -t <plazo> -`) y sin pasarla como argumento ni escribirla en un archivo, porque Kiro muestra al propietario lo que hay en `/projects/sandbox/`. Abre una sola conexión por tarea. Sigue las reglas de «Secretos en el sandbox» del steering.
@@ -140,6 +141,7 @@ La cuenta de Render se queda solo con el sitio y con `render.yaml`. `render-dato
 | clave de cifrado de las copias | nueva, que genera el script |
 | las señales de Healthchecks.io | nuevas (§10) |
 | la credencial dueña de Render | temporal, solo para copiar la base (§12); se borra el día 8 |
+| token `ensayo` | temporal, Object Read & Write solo sobre `buoh-ensayo`; se borra con el bucket al terminar el ensayo (§12) |
 
 - **Cómo llegan.** El script de preparación (PR 1) pide cada secreto en la terminal del propietario, sin mostrarlo ni pasarlo como argumento, y lo guarda cifrado con `systemd-creds`, como en el VPS del motor (ADR-0023 §8). Los valores de Render los copia el propietario de la página **Environment** de cada servicio. Nunca pasan por el chat ni por Git.
 - **Copia fuera del VPS.** Las tres claves de la API y la clave de las copias no se pueden volver a generar sin perder algo: la credencial del propietario, la del motor o las copias. Por eso el propietario guarda una copia fuera del VPS, en el mismo lugar que la frase de paso de su llave SSH.
@@ -152,10 +154,10 @@ La cuenta de Render se queda solo con el sitio y con `render.yaml`. `render-dato
 - **Calendario.** Una copia completa cada semana y una diferencial cada día. Se conservan dos completas, así que se puede volver a cualquier momento de los últimos 7 días, los que aprobó el propietario. Por cómo se borran las completas, a veces se guardan hasta 14, sin otro costo: es una precisión de la dirección técnica, que el propietario aprueba al fusionar.
 - **Lo de Deriv en las copias.** Un log borrado por la retención sigue en las copias hasta 14 días más. Así, producción guarda datos de Deriv como mucho unos 52 días, en lugar de los unos 41 de ADR-0018 §7, con las copias de Render. La sección «Borrar» del runbook suma quitar la regla de `buoh-copias`, vaciarlo y borrar el VPS con su copia de OVHcloud (PR 3).
 - **Nadie las borra antes de tiempo.** `buoh-copias` lleva una regla de bloqueo de 7 días sobre los prefijos que pgBackRest escribe una sola vez: el WAL y los archivos de cada copia, no sus índices, que reescribe. Así ni el token `copias` ni `root` pueden borrar una copia más nueva. Solo el propietario puede quitar la regla, en el panel de Cloudflare. pgBackRest solo borra lo que tiene más de 7 días: al terminar la tercera copia completa, la primera y lo que va hasta la segunda. Los prefijos los fija el PR 1 con la comprobación de abajo. Si pgBackRest no funciona con la regla, el agente se lo presenta al propietario antes de seguir, porque sin ella un `root` comprometido podría borrar las copias.
-- **Prueba.** Antes de la mudanza, una restauración completa en el ensayo (§12), y después, una cada mes, en una base aparte del mismo VPS, comparada tabla por tabla. El agente registra su resultado.
+- **Prueba.** Las restauraciones completas se hacen en una base aparte del mismo VPS, comparada tabla por tabla, y el agente registra su resultado. La primera es la del ensayo, desde `buoh-ensayo` (§12). La segunda se hace desde `buoh-copias` entre la mudanza y el día 8 (§13). Después, una cada mes.
 - **La copia de OVHcloud.** Sigue la copia diaria del disco que incluye el VPS, la del día anterior, como segunda línea. Una copia del disco con la base en marcha no basta para restaurarla.
 - **Costo.** Con la base de hoy, unos pocos GB en R2 y unas decenas de miles de escrituras al mes, que caben en los millones de clase A que ya se pagan: menos de 0,50 USD al mes (estimación).
-- **El bucket y el token** los crea el propietario con los pasos del runbook. Antes de usarlos, un script comprueba contra `buoh-prueba` que pgBackRest funciona con R2 y con su regla de bloqueo, como se hizo para la captura (ADR-0016 §4).
+- **El bucket y el token** los crea el propietario con los pasos del runbook. Antes de usarlos, un script comprueba contra `buoh-ensayo` que pgBackRest funciona con R2 y con su regla de bloqueo, como se hizo para la captura con `buoh-prueba` (ADR-0016 §4 y ADR-0018 §10).
 
 ### 10. La vigilancia
 
@@ -167,7 +169,7 @@ Healthchecks.io, con una cuenta del propietario con verificación en dos pasos, 
 | salud | el paso de la salud, con el resultado de `data:health` de R_100 y del oro | un símbolo con el mercado abierto no da `healthy` |
 | web | un temporizador que pide `/api/salud` a la dirección pública cada 5 minutos | no responde, o el certificado no vale |
 | copias | pgBackRest, después de cada copia y de cada WAL guardado | una copia o el WAL fallan, o no llegan en 30 minutos |
-| sistema | un temporizador cada hora | el disco pasa del 70 %, la hora no está sincronizada o hay un reinicio pendiente |
+| sistema | un temporizador cada hora | el disco pasa del 70 %, la hora no está sincronizada, hay un reinicio pendiente o, hasta el día 8, el cerrojo no retiene sus bloqueos (§12) |
 | actualizador | cada vuelta del actualizador (§11) | un commit no pasa sus comprobaciones, o no hay vuelta en una hora |
 | entrada del agente | PAM, al entrar `agente` (§7) | cada entrada |
 
@@ -185,8 +187,8 @@ Si el VPS se apaga, dejan de llegar todas las señales, y llegan los correos. Lo
 
 1. copia la base de Render entera a una base de ensayo del VPS, con la credencial dueña;
 2. compara cada tabla, por número de filas y por hash;
-3. arranca los servicios contra esa base. Ningún proceso del ensayo tiene un token que escriba en `buoh-captura`: la captura, los lotes, la publicación y las copias escriben en `buoh-prueba` con el token `prueba`, y los demás reciben tokens de solo lectura. Así ni la retención puede borrar un objeto de producción;
-4. hace una restauración completa desde `buoh-copias`;
+3. arranca los servicios contra esa base. Ningún proceso del ensayo tiene un token que escriba en `buoh-captura`. La captura, los lotes, la publicación y las copias escriben en `buoh-ensayo`, un bucket que el propietario crea para el ensayo y borra al terminarlo, con su token `ensayo` (§8). Los demás reciben tokens de solo lectura. La base de ensayo no lleva los logs activos, así que la captura empieza allí un log nuevo. La retención queda apagada, para que no pueda borrar un objeto de producción. El PR 3 fija qué hace cada paso en el ensayo;
+4. hace una restauración completa desde `buoh-ensayo`;
 5. mide cuánto tarda cada paso de la ventana.
 
 Una evidencia registra el resultado. Desde el ensayo hasta el día 8, ningún PR trae una migración de PostgreSQL, para que las dos bases puedan volver a la otra.
@@ -223,8 +225,8 @@ Lo que se muda costaría en Render unos 32 USD al mes con el worker del motor `s
 
 Empiezan al terminar la Fase 2, o antes por §1:
 
-1. **PR 1, `infra/vps-produccion/`.** El script de preparación, las unidades, PostgreSQL, Caddy, pgBackRest, las vigilancias, SSH y su aviso de entrada, con las pruebas de las unidades. También `BUOH_GIT_COMMIT` y el runbook de producción en el VPS.
-2. **PR 2, el actualizador.** Con el despliegue de `ingest` sin corte (§4 y §11).
+1. **PR 1, `infra/vps-produccion/`.** El script de preparación, las unidades, PostgreSQL, Caddy, pgBackRest, las vigilancias, SSH y su aviso de entrada, con las pruebas de las unidades. También `BUOH_GIT_COMMIT`, la variable que pone la API en `127.0.0.1` (§6) y el runbook de producción en el VPS.
+2. **PR 2, el actualizador.** Con el despliegue sin corte de `ingest` y, si existe, del motor `shadow` (§4 y §11).
 3. **PR 3, la mudanza.** La herramienta que copia, compara y retiene el cerrojo (§12), el origen de la API que pide el script del VPS del motor, y en el runbook los pasos de la mudanza, de la vuelta atrás, del acceso del agente por SSH, de la orden `cuenta` y de «Borrar».
 4. **PR 4, el ensayo.** Su evidencia.
 5. **PR 5, la mudanza.** Su evidencia y la actualización de `PROJECT_STATUS.md`.
@@ -232,7 +234,7 @@ Empiezan al terminar la Fase 2, o antes por §1:
 
 ### Relación con ADR anteriores
 
-- **[ADR-0006](0006-alojamiento-en-render.md), [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2 y [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render»), §9 y §11 a §14.** Desde la mudanza, Render deja de alojar la base, la captura y las operaciones. Las reglas que no dependen de Render siguen iguales: los logs sucesivos, la retención (salvo su máximo con las copias, §9), los roles, R2 y los pasos de las operaciones.
+- **[ADR-0006](0006-alojamiento-en-render.md), [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2 y [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14.** Desde la mudanza, Render deja de alojar la base, la captura y las operaciones. Las reglas que no dependen de Render siguen iguales: los logs sucesivos, la retención (salvo su máximo con las copias, §9), los roles, R2 y los pasos de las operaciones.
 - **[ADR-0019](0019-api-cuentas-y-auditoria.md) §3 y §10.** La API corre en el VPS (§4 y §6), con el mismo techo de memoria, y la orden `cuenta` se ejecuta allí (§7).
 - **[ADR-0026](0026-motor-de-senales-shadow.md).** Si el motor `shadow` ya existe, corre en el VPS (§3 y §12), con su bloqueo, su esquema y su token.
 - **[ADR-0013](0013-publicacion-del-sitio-en-render.md).** El sitio sigue en Render, sin cambios.
