@@ -13,7 +13,7 @@
 - **Sin perder llaves ni conexiones.** Tu contraseña y tu código siguen sirviendo, y el motor conserva su credencial. Guardas fuera del VPS una copia de las tres claves de la API y de la clave de las copias.
 - **Copias y avisos.** La copia de la base es continua y cifrada, en un cajón de R2 que ni su llave ni el administrador del VPS pueden borrar antes de 7 días: como mucho se pierden unos minutos. Healthchecks.io te escribe si falla la web, la captura, las operaciones o las copias, y cada vez que el agente entra.
 - **Riesgo.** Tú y el agente son administradores, cada uno con su llave, y la base deja de estar abierta a internet. Si la llave del agente se filtra, quien la tenga controla toda la producción: los datos, la web y las llaves de R2. No hay llaves de Deriv ni dinero. Si alguien ajeno entró, el VPS se reconstruye desde las copias.
-- **Tu parte.** Comprar el VPS y crear la cuenta de Healthchecks.io, los dos cajones de R2 (el de las copias y el del ensayo) con sus llaves, y la llave del agente. Copiar las claves de Render al VPS y pulsar «Suspend» en Render el día de la mudanza. Lo demás lo hace el agente contigo.
+- **Tu parte.** Comprar el VPS y crear la cuenta de Healthchecks.io, los dos cajones de R2 (el de las copias y el del ensayo), las llaves de R2 y la llave del agente. Copiar las claves de Render al VPS y pulsar «Suspend» en Render el día de la mudanza. Lo demás lo hace el agente contigo.
 - **Qué apruebas al fusionarla.** Todo lo de arriba, las propuestas de la dirección técnica de cada sección y el orden de sus PR (§15), que empiezan al terminar la Fase 2.
 
 ## Contexto
@@ -187,7 +187,7 @@ Si el VPS se apaga, dejan de llegar todas las señales, y llegan los correos. Lo
 
 1. copia la base de Render entera a una base de ensayo del VPS, con la credencial dueña, y mide cuánto tarda la copia de los logs activos en vivo;
 2. compara cada tabla, por número de filas y por hash;
-3. arranca los servicios contra esa base. Ningún proceso del ensayo tiene un token que escriba en `buoh-captura`. La captura, los lotes, la publicación y las copias escriben en `buoh-ensayo`, un bucket que el propietario crea con el PR 1, con una regla de bloqueo de un día para comprobar pgBackRest (§9), y que vacía y borra al terminar el ensayo, después de quitar la regla. Lo usan con su token `ensayo` (§8). Los demás reciben tokens de solo lectura. Antes de arrancar, el PR 3 quita de la base de ensayo los logs activos copiados, así que la captura empieza allí un log nuevo y no sigue los de producción. La retención queda apagada, para que no pueda borrar un objeto de producción. El PR 3 fija qué hace cada paso en el ensayo;
+3. arranca los servicios contra esa base. Ningún proceso del ensayo tiene un token que escriba en `buoh-captura`. La captura, los lotes, la publicación y las copias escriben en `buoh-ensayo`, un bucket que el propietario crea con el PR 1, con una regla de bloqueo de un día para comprobar pgBackRest (§9), y que vacía y borra al terminar el ensayo, después de quitar la regla. Lo usan con su token `ensayo` (§8). Los demás reciben tokens de solo lectura. La captura del ensayo no sigue los logs activos copiados: antes de arrancarla, el PR 3 da al log preparado siguiente de cada secuencia una primera escritura del ensayo, por ejemplo un latido, para que sea el activo (ADR-0018 §6), y la captura escribe en él. La retención queda apagada, para que no pueda borrar un objeto de producción. El PR 3 fija qué hace cada paso en el ensayo;
 4. hace una restauración completa desde `buoh-ensayo`;
 5. mide cuánto tarda cada paso de la ventana.
 
@@ -225,9 +225,9 @@ Lo que se muda costaría en Render unos 32 USD al mes con el worker del motor `s
 
 Empiezan al terminar la Fase 2, o antes por §1:
 
-1. **PR 1, `infra/vps-produccion/`.** El script de preparación, las unidades, PostgreSQL, Caddy, pgBackRest, las vigilancias, SSH y su aviso de entrada, con las pruebas de las unidades. También `BUOH_GIT_COMMIT`, la variable que pone la API en `127.0.0.1` (§6) y el runbook de producción en el VPS.
+1. **PR 1, `infra/vps-produccion/`.** El script de preparación, las unidades, PostgreSQL, Caddy, pgBackRest, las vigilancias, SSH y su aviso de entrada, con las pruebas de las unidades. También `BUOH_GIT_COMMIT`, la variable que pone la API en `127.0.0.1` (§6) y el runbook de producción en el VPS, con los pasos para crear `buoh-ensayo`, su regla y su token.
 2. **PR 2, el actualizador.** Con el despliegue sin corte de `ingest` y, si existe, del motor `shadow` (§3, §4 y §11).
-3. **PR 3, la mudanza.** La herramienta que copia, compara y retiene el cerrojo (§12), el origen de la API que pide el script del VPS del motor, qué hace cada paso de las operaciones en el ensayo, y en el runbook los pasos de `buoh-ensayo`, de la mudanza, de la vuelta atrás, del acceso del agente por SSH, de la orden `cuenta` y de «Borrar».
+3. **PR 3, la mudanza.** La herramienta que copia, compara y retiene el cerrojo (§12), el origen de la API que pide el script del VPS del motor, qué hace cada paso de las operaciones en el ensayo, y en el runbook los pasos para quitar la regla de `buoh-ensayo`, vaciarlo y borrarlo, los de la mudanza, de la vuelta atrás, del acceso del agente por SSH, de la orden `cuenta` y de «Borrar».
 4. **PR 4, el ensayo.** Su evidencia.
 5. **PR 5, la mudanza.** Su evidencia y la actualización de `PROJECT_STATUS.md`.
 6. **PR 6, el día 8.** Quita `render-datos.yaml` y su prueba, y cambia los runbooks y las precisiones de las ADR sustituidas.
