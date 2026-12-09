@@ -342,29 +342,31 @@ def _merged(rows: NDArray[np.int64]) -> NDArray[np.bool_]:
     return merged
 
 
-def compiled_decisions(
-    rows: NDArray[np.int64],
-    definition: Mapping[str, Any],
-    events: Callable[[], Iterable[ev.EvaluatorEvent]],
-) -> Iterator[ev.EvaluatorDecision]:
-    """Las decisiones de las filas de `run_candidate`, como las de `compiled_loop.decode`, sin
-    guardar los eventos ni armar las posiciones, que las filas no usan: el lugar y el perfil de
-    cada una salen de una pasada por `events`, que da los mismos eventos que recibió la serie, en
-    su orden, solo hasta el último que hace falta.
+type EventRefs = dict[int, tuple[ev.EvaluatorPlace | None, ev.EvaluatorProfile | None]]
 
-    Una omisión que se agrupa con la anterior solo suma su número y su último instante, así que no
-    lleva su lugar; `DecisionRows.add` comprueba que la agrupa (`compiled_parts`).
-    """
-    merged = _merged(rows)
-    kept = rows[~merged]
-    needed = {int(index) for index in kept[:, loop.O_PLACE] if index >= 0} | {
+
+def needed_events(rows: NDArray[np.int64]) -> set[int]:
+    """Los índices de los eventos de la serie cuyo lugar o perfil llevan las filas de
+    `run_candidate` (`compiled_decisions`)."""
+    kept = rows[~_merged(rows)]
+    return {int(index) for index in kept[:, loop.O_PLACE] if index >= 0} | {
         int(index) for index in kept[:, loop.O_PROFILE] if index >= 0
     }
-    refs: dict[int, tuple[ev.EvaluatorPlace | None, ev.EvaluatorProfile | None]] = {}
-    last = max(needed, default=-1)
+
+
+def event_refs(
+    needed: Iterable[int], events: Callable[[], Iterable[ev.EvaluatorEvent]]
+) -> EventRefs:
+    """El lugar y el perfil de cada evento de `needed`, de una pasada por `events`, que da los
+    eventos de la serie en su orden, solo hasta el último que hace falta. Con los índices de las
+    filas de varias candidatas del mismo grupo, una sola pasada sirve para todas
+    (`compiled_decisions`)."""
+    wanted = set(needed)
+    refs: EventRefs = {}
+    last = max(wanted, default=-1)
     if last >= 0:
         for index, event in enumerate(events()):
-            if index in needed:
+            if index in wanted:
                 if isinstance(event, ev.TickEvent | ev.DerivCandleEvent):
                     profile = ev.EvaluatorProfile(id=event.profile.id, sha256=event.profile.sha256)
                     try:
@@ -376,7 +378,29 @@ def compiled_decisions(
                     refs[index] = (None, None)
             if index >= last:
                 break
-    if len(refs) != len(needed):
+    return refs
+
+
+def compiled_decisions(
+    rows: NDArray[np.int64],
+    definition: Mapping[str, Any],
+    events: Callable[[], Iterable[ev.EvaluatorEvent]],
+    refs: EventRefs | None = None,
+) -> Iterator[ev.EvaluatorDecision]:
+    """Las decisiones de las filas de `run_candidate`, como las de `compiled_loop.decode`, sin
+    guardar los eventos ni armar las posiciones, que las filas no usan: el lugar y el perfil de
+    cada una salen de una pasada por `events`, que da los mismos eventos que recibió la serie, en
+    su orden, solo hasta el último que hace falta (`event_refs`). Con `refs`, los de esa pasada,
+    hecha ya para varias candidatas del grupo, no recorre `events`.
+
+    Una omisión que se agrupa con la anterior solo suma su número y su último instante, así que no
+    lleva su lugar; `DecisionRows.add` comprueba que la agrupa (`compiled_parts`).
+    """
+    merged = _merged(rows)
+    needed = needed_events(rows)
+    if refs is None:
+        refs = event_refs(needed, events)
+    if not needed <= refs.keys():
         raise ValueError("Las filas nombran eventos que no son de la serie.")
     market = definition["market"]
     declared = ev.EvaluatorProfile(
@@ -431,12 +455,13 @@ def compiled_parts(
     rows: NDArray[np.int64],
     definition: Mapping[str, Any],
     events: Callable[[], Iterable[ev.EvaluatorEvent]],
+    refs: EventRefs | None = None,
 ) -> tuple[DecisionPart, ...]:
     """Las partes de las decisiones de las filas de `run_candidate` (`compiled_decisions`)."""
     writer = DecisionRows(definition["position"]["stake"])
     merged = _merged(rows)
     for decision, expected in zip(
-        compiled_decisions(rows, definition, events), merged, strict=True
+        compiled_decisions(rows, definition, events, refs), merged, strict=True
     ):
         if writer.add(decision) != bool(expected):
             raise ValueError("Las omisiones agrupadas no son las de DecisionRows.")

@@ -30,6 +30,7 @@ proceso arma los suyos en memoria, para las pruebas y las series cortas.
 
 import dataclasses
 import fcntl
+import functools
 import gzip
 import hashlib
 import itertools
@@ -47,6 +48,7 @@ from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 import optuna
+from numpy.typing import NDArray
 
 from buoh_research import compiled_loop as loop
 from buoh_research import decisions as dec
@@ -90,6 +92,13 @@ INDICATOR_BYTES: Final = 64 * 1024 * 1024
 # dos lotes de mediciones. Un proceso puede tener abiertos todavía los que se borran, hasta
 # `GROUP_CACHE`, y el disco no los libera hasta que los cierra.
 WORK_BYTES: Final = 32 * 1024**3
+# Los eventos de los que una pasada guarda el lugar y el perfil para las decisiones de las
+# finalistas de un grupo (`_finalist_group`): con más, la pasada siguiente sigue con las demás. Es
+# `decisions.MAX_ROWS`, las filas de un resultado: una pasada guarda como mucho esos eventos, o los
+# de una sola finalista si ella sola tiene más, como la pasada de una finalista antes del PR que
+# las agrupa.
+FINALIST_REFS: Final = dec.MAX_ROWS
+_FINALIST_WINDOWS: Final[tuple[WindowName, WindowName]] = ("train", "validation")
 
 # Las corrientes de azar de la semilla registrada (`SeedSequence.spawn_key`).
 _STREAM_RANDOM: Final = 0
@@ -568,36 +577,120 @@ def _settlements(
     return out
 
 
-def _decision_parts(
-    role: str,
+@dataclass(frozen=True, slots=True)
+class _FinalistTask:
+    """Las finalistas de un grupo en una ventana: el índice de cada una en las finalistas del
+    resultado, su número y su genoma."""
+
+    window: WindowName
+    items: tuple[tuple[int, int, tuple[int, ...]], ...]
+
+
+# El índice de la finalista, la ventana, las partes de sus decisiones y si las dio el bucle
+# compilado.
+type _FinalistAnswer = tuple[int, WindowName, tuple[dec.DecisionPart, ...] | None, bool]
+
+
+def _finalist_rows(group: _Group, definition: Mapping[str, Any]) -> NDArray[np.int64] | None:
+    """Las filas de `run_candidate` de una finalista, como en `_settlements`, o `None` si decide
+    la referencia."""
+    if group.compiled is None:
+        return None
+    indicators = [_indicator(group, item) for item in definition["indicators"]]
+    rules = compute_rules(definition, indicators, group.points.instant_ms)
+    return loop.run_candidate(group.compiled, definition, rules)
+
+
+def _finalist_batch(
     window: WindowName,
-    definition: Mapping[str, Any],
-    execution: ev.EvaluatorExecution,
-) -> tuple[tuple[dec.DecisionPart, ...] | None, bool]:
-    """Las partes de las decisiones de una candidata en una ventana, o `None` si pasan de los
-    límites del resultado, y si las dio el bucle compilado. Deciden como en `_settlements`: el
-    bucle compilado, si cubre la candidata, y si no, la referencia."""
-    group = _group(role, window, definition)
-    rows = None
-    if group.compiled is not None:
-        indicators = [_indicator(group, item) for item in definition["indicators"]]
-        rules = compute_rules(definition, indicators, group.points.instant_ms)
-        rows = loop.run_candidate(group.compiled, definition, rules)
-    try:
-        if rows is not None:
-            return (
-                dec.compiled_parts(
-                    rows, definition, lambda: _group_events(role, window, definition)
-                ),
-                True,
+    group: _Group,
+    batch: Sequence[tuple[int, Mapping[str, Any]]],
+    needed: set[int],
+) -> list[_FinalistAnswer]:
+    """Las decisiones de las finalistas de `batch`, que decide el bucle compilado, con el lugar y
+    el perfil de sus filas de una sola pasada por los eventos del grupo (`decisions.event_refs`).
+    Las candidatas de un grupo comparten sus arrays, así que comparten también sus eventos: los
+    del anfitrión dependen solo de lo que define el grupo. Las filas se vuelven a calcular, que
+    cuesta poco, para no guardar las de todas a la vez."""
+    first = batch[0][1]
+
+    def events() -> Iterator[ev.EvaluatorEvent]:
+        return _group_events("market", window, first)
+
+    refs = dec.event_refs(needed, events)
+    out: list[_FinalistAnswer] = []
+    for index, definition in batch:
+        rows = _finalist_rows(group, definition)
+        if rows is None:
+            raise RuntimeError("El bucle compilado dejó de cubrir una finalista.")
+        try:
+            parts: tuple[dec.DecisionPart, ...] | None = dec.compiled_parts(
+                rows, definition, events, refs
             )
-        steps = ev.evaluate_stream(
-            definition, execution, lambda: _group_events(role, window, definition)
+        except dec.ResultTooLargeError:
+            parts = None
+        out.append((index, window, parts, True))
+    return out
+
+
+def _finalist_group(task: _FinalistTask) -> list[_FinalistAnswer]:
+    """Las decisiones de las finalistas de un grupo en una ventana, o `None` si pasan de los
+    límites del resultado, y si las dio el bucle compilado. Deciden como en `_settlements`: el
+    bucle compilado, si cubre la finalista, y si no, la referencia. El grupo se arma una vez, el
+    lugar y el perfil de las filas de sus finalistas salen de una sola pasada por sus eventos,
+    mientras sus índices no pasan de `FINALIST_REFS`, y al terminar el grupo se borra, porque
+    ninguna otra tarea lo usa."""
+    context = _context()
+    role = context.series["market"].role
+    definitions = [
+        (
+            index,
+            context.grammar.definition(
+                gr.from_genome(genome),
+                role,
+                search_id=context.search_id,
+                candidate_number=number,
+                responsible=context.responsible,
+            ),
         )
-        decisions = (decision for step in steps for decision in step.decisions)
-        return dec.decision_parts(definition["position"]["stake"], decisions), False
-    except dec.ResultTooLargeError:
-        return None, rows is not None
+        for index, number, genome in task.items
+    ]
+    window = task.window
+    key = ("market", window, _group_key(definitions[0][1]))
+    out: list[_FinalistAnswer] = []
+    try:
+        group = _group("market", window, definitions[0][1])
+        batch: list[tuple[int, Mapping[str, Any]]] = []
+        needed: set[int] = set()
+        for index, definition in definitions:
+            rows = _finalist_rows(group, definition)
+            if rows is None:
+                steps = ev.evaluate_stream(
+                    definition,
+                    context.execution,
+                    functools.partial(_group_events, "market", window, definition),
+                )
+                decisions = (decision for step in steps for decision in step.decisions)
+                try:
+                    parts = dec.decision_parts(definition["position"]["stake"], decisions)
+                except dec.ResultTooLargeError:
+                    parts = None
+                out.append((index, window, parts, False))
+                continue
+            more = dec.needed_events(rows)
+            del rows
+            if batch and len(needed) + len(more - needed) > FINALIST_REFS:
+                out.extend(_finalist_batch(window, group, batch, needed))
+                batch, needed = [], set()
+            batch.append((index, definition))
+            needed |= more
+        if batch:
+            out.extend(_finalist_batch(window, group, batch, needed))
+    finally:
+        _GROUPS.pop(key, None)
+        if context.work_dir is not None:
+            shutil.rmtree(context.work_dir / _store_name(key), ignore_errors=True)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -1568,6 +1661,7 @@ def finalist_decisions(
     result: SearchResult,
     *,
     responsible: str,
+    processes: int = 1,
     work_dir: Path | None = None,
     work_bytes: int = WORK_BYTES,
 ) -> tuple[FinalistDecisions, ...]:
@@ -1575,13 +1669,20 @@ def finalist_decisions(
     y en la validación, con los datos, la ventana y los supuestos con que la midió la búsqueda:
     sin variantes, con `cost_scale` 1 y la latencia de `spec`, y con el mismo evaluador, el bucle
     compilado o la referencia (`_settlements`). Vale también para el resultado de una búsqueda
-    cortada (`result_from_record`). `work_dir` y `work_bytes` son los de `run_search`; la carpeta de
-    los grupos se vacía al empezar y se borra al terminar. `data` son los datos de `run_search`,
-    con los de R_100 en una búsqueda del oro, aunque solo usa los del mercado. No corre a la vez que
-    una búsqueda."""
+    cortada (`result_from_record`). `data` son los datos de `run_search`, con los de R_100 en una
+    búsqueda del oro, aunque solo usa los del mercado. No corre a la vez que una búsqueda.
+
+    Las finalistas van por grupo y ventana (`_finalist_group`), en `processes` procesos, como en
+    `run_search`: cada grupo se arma una vez, y una sola pasada por sus eventos da el lugar y el
+    perfil de las decisiones de todas sus finalistas. Con uno o con varios procesos, las decisiones
+    salen iguales. `work_dir` es el de `run_search`; la carpeta de los grupos se vacía al empezar y
+    se borra al terminar, y cada grupo se borra cuando terminan sus finalistas, así que guarda como
+    mucho uno por proceso. `work_bytes` se comprueba como en `run_search`, y no hace falta."""
     _check_spec(spec, data)
     if _STATE.context is not None:
         raise RuntimeError("Hay una búsqueda en curso.")
+    if not isinstance(processes, int) or isinstance(processes, bool) or processes < 1:
+        raise ValueError("processes es un entero positivo.")
     if not isinstance(work_bytes, int) or work_bytes < 0:
         raise ValueError("work_bytes es un entero no negativo.")
     grammar = gr.Grammar(spec)
@@ -1618,32 +1719,49 @@ def finalist_decisions(
     _STATE.context = context
     _GROUPS.clear()
     _RECENT.clear()
-    out: list[FinalistDecisions] = []
+    # Una tarea por grupo y ventana, en el orden en que aparecen.
+    tasks: dict[tuple[WindowName, str], list[tuple[int, int, tuple[int, ...]]]] = {}
+    for index, (number, _version) in enumerate(result.finalists):
+        genome = result.series[0].rows[number].genome
+        definition = grammar.definition(
+            gr.from_genome(genome),
+            series["market"].role,
+            search_id=result.search_id,
+            candidate_number=number,
+            responsible=responsible,
+        )
+        for window in _FINALIST_WINDOWS:
+            tasks.setdefault((window, _group_key(definition)), []).append((index, number, genome))
+    work = [_FinalistTask(window, tuple(items)) for (window, _key), items in tasks.items()]
+    answers: dict[tuple[int, WindowName], tuple[tuple[dec.DecisionPart, ...] | None, bool]] = {}
+    pool: Any = None
     try:
-        for number, version in result.finalists:
-            definition = grammar.definition(
-                gr.from_genome(result.series[0].rows[number].genome),
-                series["market"].role,
-                search_id=result.search_id,
-                candidate_number=number,
-                responsible=responsible,
-            )
-            window: WindowName
-            for window in ("train", "validation"):
-                parts, compiled = _decision_parts("market", window, definition, context.execution)
-                out.append(FinalistDecisions(number, version, window, parts, compiled))
-                if groups_dir is not None:
-                    name = _store_name(("market", window, _group_key(definition)))
-                    _RECENT.pop(name, None)
-                    _RECENT[name] = None
-            _evict(context)
+        if work:
+            # La primera tarea, aquí, para que los procesos hereden el bucle ya compilado.
+            found: Iterable[list[_FinalistAnswer]] = [_finalist_group(work[0])]
+            rest = work[1:]
+            if rest and processes > 1:
+                pool = multiprocessing.get_context("fork").Pool(min(processes, len(rest)))
+                found = itertools.chain(found, pool.imap_unordered(_finalist_group, rest))
+            else:
+                found = itertools.chain(found, map(_finalist_group, rest))
+            for answers_of_task in found:
+                for index, window, parts, compiled in answers_of_task:
+                    answers[index, window] = (parts, compiled)
     finally:
+        if pool is not None:
+            pool.terminate()
+            pool.join()
         _STATE.context = None
         _GROUPS.clear()
         _RECENT.clear()
         if groups_dir is not None:
             shutil.rmtree(groups_dir, ignore_errors=True)
-    return tuple(out)
+    return tuple(
+        FinalistDecisions(number, version, window, *answers[index, window])
+        for index, (number, version) in enumerate(result.finalists)
+        for window in _FINALIST_WINDOWS
+    )
 
 
 def finalist_definitions(
