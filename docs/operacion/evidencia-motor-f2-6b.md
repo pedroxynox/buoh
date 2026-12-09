@@ -85,7 +85,7 @@ El de las 14:12:31.820 UTC del 2026-12-08, válido con su contrato y sus reglas:
 
   El segundo PR que acelera la búsqueda reparte esas decisiones entre los procesos, por grupo y ventana, con una sola pasada por los eventos de cada grupo para todas sus finalistas ([ADR-0023](../arquitectura/adr/0023-motor-de-investigacion.md) §14, precisión de ese PR). En el sandbox, el 2026-12-08, con una búsqueda de 4 días, 512 candidatas al azar y 50 finalistas por serie, y 4 procesos: con el código de `main`, 396,6 s para las decisiones de las 50 finalistas en sus dos ventanas; con el del PR, 93,0 s, un 77 % menos, y 326,4 s con un solo proceso. Las decisiones salieron iguales, con sus partes y su hash lógico, con los dos códigos y con 1 y 4 procesos, y también las de una búsqueda con 64 candidatas al azar y 5 finalistas por serie. La búsqueda no cambia: con `scripts/medir_tiempos.py 1 1 8192 4`, 376,2 s y unas 156 800 candidatas por hora con `main`, y 352,4 s y unas 167 400 con el PR, con los mismos 229 grupos armados; la diferencia es ruido de la medición.
 
-  Quedan los grupos que el tope borra y se vuelven a armar y el bucle compilado.
+  Quedan los grupos que el tope borra y se vuelven a armar y el bucle compilado. La medición en el VPS mira también la memoria de esas decisiones, que ahora calculan varios procesos: cada uno guarda como mucho la pasada de un lote, y no se midió su pico.
 
   Después, otra medición en el VPS con el criterio de §11, y con ella F2.6b está hecho. Si queda cerca y no llega, el agente vuelve a proponer el VPS-3.
 

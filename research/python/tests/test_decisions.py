@@ -526,9 +526,23 @@ def test_las_mismas_decisiones_con_varios_procesos_y_una_pasada_por_finalista(
         )
         assert found == expected
     assert list(tmp_path.iterdir()) == []
-    # Sin sitio para los eventos de dos finalistas, cada una tiene su pasada.
+    passes: list[int] = []
+    event_refs = dec.event_refs
+
+    def counted(*args: Any) -> dec.EventRefs:
+        passes.append(1)
+        return event_refs(*args)
+
+    monkeypatch.setattr(dec, "event_refs", counted)
+    assert se.finalist_decisions(spec, data, result, responsible=RESPONSIBLE) == expected
+    compiled = sum(item.compiled for item in expected)
+    assert compiled > len({item.window for item in expected})
+    # Una pasada por grupo y ventana; sin sitio para los eventos de dos, una por finalista.
+    assert len(passes) == len({item.window for item in expected})
+    passes.clear()
     monkeypatch.setattr(se, "FINALIST_REFS", 0)
     assert se.finalist_decisions(spec, data, result, responsible=RESPONSIBLE) == expected
+    assert len(passes) == compiled
     for processes in (0, True, 1.0):
         with pytest.raises(ValueError, match="processes"):
             se.finalist_decisions(

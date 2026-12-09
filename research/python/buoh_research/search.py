@@ -610,8 +610,9 @@ def _finalist_batch(
     """Las decisiones de las finalistas de `batch`, que decide el bucle compilado, con el lugar y
     el perfil de sus filas de una sola pasada por los eventos del grupo (`decisions.event_refs`).
     Las candidatas de un grupo comparten sus arrays, así que comparten también sus eventos: los
-    del anfitrión dependen solo de lo que define el grupo. Las filas se vuelven a calcular, que
-    cuesta poco, para no guardar las de todas a la vez."""
+    del anfitrión dependen solo de lo que define el grupo y de la apuesta, que `run_candidate`
+    exige que sea la de la serie. Las filas se vuelven a calcular, que cuesta poco, para no guardar
+    las de todas a la vez."""
     first = batch[0][1]
 
     def events() -> Iterator[ev.EvaluatorEvent]:
