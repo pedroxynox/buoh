@@ -1,8 +1,8 @@
-"""Mide en local dónde va el tiempo de la búsqueda (paso 3 de «Siguiente tarea autorizada» de
+"""Mide en local dónde va el tiempo de la búsqueda (paso 2 de «Siguiente tarea autorizada» de
 `PROJECT_STATUS.md`; evidencia de F2.6b, «Pendiente»).
 
-La búsqueda es la de la primera entrada de la agenda, la que corrió en producción: su gramática,
-sus métodos, su latencia, sus series y sus finalistas, con menos días y menos candidatas al azar,
+La búsqueda es la de la entrada de final fijo, la que corrió en producción: su gramática, sus
+métodos, su latencia, sus series y sus finalistas, con menos días y menos candidatas al azar,
 sin las etapas evolutiva y de Optuna. La serie es sintética, como en `medir_busqueda`, pero como
 la de producción: R_100 con un tick cada 2 segundos, con su volatilidad (`R100_NOISE`), sin
 patrón, desde la caché del motor y con los grupos en archivos (`work_dir`), como en el VPS. El
@@ -46,8 +46,12 @@ from buoh_research.cache import SeriesCache
 from scripts import datos_sinteticos as ds
 
 RESPONSIBLE = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
-#: La entrada de la agenda de la primera búsqueda en producción.
+#: La entrada de la agenda de la primera búsqueda en producción. Salió de la agenda después de
+#: correr (ADR-0023 §14, precisión de la búsqueda con final fijo), y era `BASE_ENTRY` con otro
+#: nombre y con `END_UTC`: así se rehace, con la misma semilla que en las mediciones anteriores.
 ENTRY = "r100-ticks-multiplicadores-hasta-2026-06-15"
+BASE_ENTRY = "r100-ticks-multiplicadores"
+END_UTC = "2026-06-15T00:00:00.000Z"
 WARMUP_DAYS = 2
 #: Los días de la serie de la primera búsqueda en producción: del 2026-02-13 al 2026-06-15.
 PRODUCTION_DAYS = 122
@@ -187,8 +191,8 @@ def _install(folder: Path, parent: int) -> None:
 
 
 def _spec(train: int, validation: int, random: int) -> dict[str, Any]:
-    entry = next(item for item in ag.load_agenda().entries if item.name == ENTRY)
-    document = dict(entry.document)
+    base = next(item for item in ag.load_agenda().entries if item.name == BASE_ENTRY)
+    document = {**base.document, "name": ENTRY, "end_utc": END_UTC}
     document["days"] = {"warmup": WARMUP_DAYS, "train": train, "validation": validation}
     document["market"] = {
         **document["market"],
@@ -202,7 +206,7 @@ def _spec(train: int, validation: int, random: int) -> dict[str, Any]:
         "optuna": {**methods["optuna"], "structures": 0},
     }
     days = WARMUP_DAYS + train + validation
-    return ag._spec(ag.AgendaEntry(entry.name, document), ds.START, ds.START + days * ds.DAY)
+    return ag._spec(ag.AgendaEntry(ENTRY, document), ds.START, ds.START + days * ds.DAY)
 
 
 def _add(total: dict[str, Any], part: dict[str, Any]) -> None:

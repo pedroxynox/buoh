@@ -9,8 +9,8 @@ import pytest
 
 from buoh_research import agenda as ag
 from buoh_research import grammar as gr
-from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
+from scripts import medir_tiempos as mt
 
 DAY: Final = ds.DAY
 HOUR: Final = ds.HOUR
@@ -61,7 +61,6 @@ def _coverage(*sequences: tuple[str, str, list[dict[str, Any]]]) -> dict[str, An
 def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     agenda = ag.load_agenda()
     assert [entry.name for entry in agenda.entries] == [
-        "r100-ticks-multiplicadores-hasta-2026-06-15",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
     ]
@@ -79,59 +78,22 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
         assert spec["period"]["to_utc"] == ds.iso(expected)
 
 
-def test_la_busqueda_fija_de_la_agenda_es_la_que_decidio_el_propietario() -> None:
-    """La opción A del 2026-12-06: 122 días, del 2026-02-13 al 2026-06-15, con 2 de arranque, 90 de
-    entrenamiento y 30 de validación, dentro de la historia de R_100 verificada, con la captura en
-    vivo desde el 2026-11-01. Las otras entradas no cambian."""
-    entries = {entry.name: entry for entry in ag.load_agenda().entries}
-    fixed = entries["r100-ticks-multiplicadores-hasta-2026-06-15"]
-    moving = entries["r100-ticks-multiplicadores"]
-    assert fixed.document["end_utc"] == "2026-06-15T00:00:00.000Z"
-    assert {**fixed.document, "name": moving.name, "end_utc": None} == {
-        **moving.document,
-        "end_utc": None,
-    }
-    assert "end_utc" not in moving.document
-    assert "end_utc" not in entries["r100-ticks-sube-baja"].document
-    coverage = _coverage(
-        (
-            "R_100",
-            "ticks",
-            [_interval(instant_ms("2026-11-01T00:06:08.000Z"), ds.START + 335 * DAY, 1)],
-        ),
-        (
-            "lotes_historia_r_100",
-            "ticks",
-            [
-                _interval(
-                    instant_ms("2025-11-28T00:00:00.000Z"),
-                    instant_ms("2026-06-15T05:59:58.000Z"),
-                )
-            ],
-        ),
-    )
-    spec = ag.compose_spec(fixed, coverage)
-    assert spec is not None
-    assert spec["period"] == {
-        "from_utc": "2026-02-13T00:00:00.000Z",
-        "to_utc": "2026-06-15T00:00:00.000Z",
-    }
-    assert spec["windows"] == {
-        "train": {"from_utc": "2026-02-15T00:00:00.000Z", "to_utc": "2026-05-16T00:00:00.000Z"},
-        "validation": {
-            "from_utc": "2026-05-16T00:00:00.000Z",
-            "to_utc": "2026-06-15T00:00:00.000Z",
-        },
-    }
-    for item in spec["series"]:
-        assert item["sequences"] == ["lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"]
-    assert ag.spec_errors(spec) == []
-    # Con toda la historia verificada hasta la captura en vivo, es la misma búsqueda.
-    verified = copy.deepcopy(coverage)
-    verified["sequences"][1]["intervals"][0]["to_utc"] = "2026-11-01T00:06:06.000Z"
-    later = ag.compose_spec(fixed, verified)
-    assert later is not None
-    assert ag.search_id_of(later) == ag.search_id_of(spec)
+def test_la_agenda_ya_no_lleva_la_busqueda_de_final_fijo() -> None:
+    """La búsqueda de final fijo del 2026-12-06 corrió una vez y está resumida: su entrada sale de
+    la agenda antes de los 90 días del registro (ADR-0023 §14, precisión de la búsqueda con final
+    fijo), y ninguna de las que quedan tiene final fijo."""
+    for entry in ag.load_agenda().entries:
+        assert entry.end_ms is None
+        assert "end_utc" not in entry.document
+
+
+def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
+    """`scripts/medir_tiempos.py` rehace la entrada que salió de la agenda desde
+    `r100-ticks-multiplicadores`: con la misma semilla que antes de salir, sus mediciones se
+    comparan con las anteriores. Si cambia esa entrada, la semilla cambia y esta prueba falla."""
+    spec = mt._spec(5, 3, 64)
+    assert spec["seed"] == "8792832688788997842"
+    assert spec["methods"]["random"] == {"candidates": 64}
 
 
 def test_un_final_fijo_termina_la_serie_ahi_y_no_en_los_datos_mas_recientes() -> None:
