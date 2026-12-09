@@ -623,6 +623,8 @@ def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
         spec, {"market": cached}, responsible=RESPONSIBLE, work_dir=work_dir, work_bytes=0
     )
     assert squeezed == result
+    keys = [key for _batch, key in built]
+    assert len(keys) > len(set(keys))
     assert any(batches[index] & batches[index + 1] for index in range(len(batches) - 1))
     assert all(key not in batches[batch - 1] for batch, key in built if batch > 0)
 

@@ -1479,8 +1479,8 @@ def run_search(
     `responsible` es la cuenta de la credencial del motor, el responsable de sus candidatas
     (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
     el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho al
-    empezar cada lote, sin contar los grupos de ese lote que ya están (`WORK_BYTES`); sin él, en
-    la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
+    empezar cada lote, salvo si los grupos de ese lote que ya están ocupan más (`WORK_BYTES`); sin
+    él, en la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
     vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó.
 
     Con `recorded`, lo que guardó un punto de control, la búsqueda sigue desde él (PR 4d3 de
