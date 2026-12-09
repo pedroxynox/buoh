@@ -2,19 +2,19 @@
 
 - **Estado:** Aceptada
 - **Fecha:** 2026-12-09
-- **Ámbito:** el alojamiento de producción después de la Fase 2: la captura (`buoh-ingesta`), `buoh-operaciones`, la API con la web (`buoh-api`), PostgreSQL (`buoh-postgres`) y, si ya existe, el motor `shadow` de F2.9 ([ADR-0026](0026-motor-de-senales-shadow.md)). Desde el día de la mudanza (§12), sustituye lo que depende de Render en [ADR-0006](0006-alojamiento-en-render.md), en [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2, en [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14, en [ADR-0019](0019-api-cuentas-y-auditoria.md) §3 (la orden `cuenta`) y §10, y en [ADR-0026](0026-motor-de-senales-shadow.md) (su servicio); lo demás de esas secciones sigue. Revisa [ADR-0013](0013-publicacion-del-sitio-en-render.md), cuyo sitio sigue en Render, y [ADR-0023](0023-motor-de-investigacion.md), cuyo VPS no cambia. Hasta la mudanza, todo sigue como dicen esas ADR.
+- **Ámbito:** el alojamiento de producción desde la mudanza, que empieza el 2026-12-09 (§1): la captura (`buoh-ingesta`), `buoh-operaciones`, la API con la web (`buoh-api`), PostgreSQL (`buoh-postgres`) y, si ya existe, el motor `shadow` de F2.9 ([ADR-0026](0026-motor-de-senales-shadow.md)). Desde el día de la mudanza (§12), sustituye lo que depende de Render en [ADR-0006](0006-alojamiento-en-render.md), en [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2, en [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14, en [ADR-0019](0019-api-cuentas-y-auditoria.md) §3 (la orden `cuenta`) y §10, y en [ADR-0026](0026-motor-de-senales-shadow.md) (su servicio); lo demás de esas secciones sigue. Revisa [ADR-0013](0013-publicacion-del-sitio-en-render.md), cuyo sitio sigue en Render, y [ADR-0023](0023-motor-de-investigacion.md), cuyo VPS no cambia. Hasta la mudanza, todo sigue como dicen esas ADR.
 - **Decisores:** Propietario de buoh (mudar producción de Render a un VPS de OVHcloud con acceso del agente, el momento, el VPS-2 pagado mes a mes, el agente como administrador completo, su llave permanente, las copias continuas, Healthchecks.io, la dirección sin dominio y los 7 días para volver atrás, decididos el 2026-12-08 y el 2026-12-09), a propuesta de la dirección técnica (lo demás).
 
 ## Resumen para el propietario
 
-- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga.
-- **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más.
+- **Qué decide.** Al terminar la Fase 2, la captura, las operaciones, la web con su API, la base de datos y, si ya existe, el bot *shadow* pasan de Render a un VPS-2 de OVHcloud, pagado mes a mes y separado del VPS del motor. R2 y el sitio oficial no se mueven. Antes de eso, solo si la medición de memoria de F2.8 lo obliga. (Desde el 2026-12-09, por tu decisión de ese día, la mudanza empieza ya: §1.)
+- **Costo.** Unos 38 USD al mes en lugar de unos 60, y una sola vez unos 13 USD como mucho: el VPS durante el ensayo y Render 7 días más. (Desde el 2026-12-09, el VPS se paga desde que lo compras, unos 10,50 USD al mes con sus copias, además de Render hasta el día 8: §1.)
 - **Sin perder datos.** Primero se hace un ensayo completo. El día de la mudanza, la captura solo para durante el traspaso, que debe durar menos de 60 segundos y queda registrado como en cada despliegue. No se pierde ninguna vuelta de los lotes, y un cerrojo impide que Render y el VPS escriban a la vez.
 - **Sin perder llaves ni conexiones.** Tu contraseña y tu código siguen sirviendo, y el motor conserva su credencial. Guardas fuera del VPS una copia de las tres claves de la API y de la clave de las copias.
 - **Copias y avisos.** La copia de la base es continua y cifrada, en un cajón de R2 que ni su llave ni el administrador del VPS pueden borrar antes de 7 días: como mucho se pierden unos minutos. Healthchecks.io te escribe si falla la web, la captura, las operaciones o las copias, y cada vez que el agente entra.
 - **Riesgo.** Tú y el agente son administradores, cada uno con su llave, y la base deja de estar abierta a internet. Si la llave del agente se filtra, quien la tenga controla toda la producción: los datos, la web y las llaves de R2. No hay llaves de Deriv ni dinero. Si alguien ajeno entró, el VPS se reconstruye desde las copias.
 - **Tu parte.** Comprar el VPS y crear la cuenta de Healthchecks.io, los dos cajones de R2 (el de las copias y el del ensayo), las llaves de R2 y la llave del agente. Copiar las claves de Render al VPS y pulsar «Suspend» en Render el día de la mudanza. Lo demás lo hace el agente contigo.
-- **Qué apruebas al fusionarla.** Todo lo de arriba, las propuestas de la dirección técnica de cada sección y el orden de sus PR (§15), que empiezan al terminar la Fase 2.
+- **Qué apruebas al fusionarla.** Todo lo de arriba, las propuestas de la dirección técnica de cada sección y el orden de sus PR (§15), que empezaban al terminar la Fase 2 y, desde el 2026-12-09, empiezan ya (§1).
 
 ## Contexto
 
@@ -63,6 +63,8 @@
 
 - **Al terminar la Fase 2.** Los PR de §15 empiezan cuando F2.11 está hecho, como primer incremento del plan que sigue a la Fase 2. Ese plan los autoriza, con su directorio `infra/vps-produccion/` ([AGENTS.md](../../../AGENTS.md), «Desarrollo por fases»). Hasta entonces, la Fase 2 sigue en Render con su presupuesto (plan §11). Si llega F2.9, su worker se compra en Render y se muda con lo demás.
 - **Antes, solo si la medición lo obliga.** Antes de que la réplica corra en `buoh-api` (F2.8), se vuelve a medir la memoria de la API (`PROJECT_STATUS.md`, «Quedan abiertos de las entregas hechas»). Si con la réplica no cabe en el Starter, el agente le presenta al propietario dos opciones con sus números: mudarse antes, como prefirió el 2026-12-09, o el plan Standard de Render, que tenía previsto el 2026-11-05 (decisiones vigentes, «Ventana máxima del gráfico»). Si elige mudarse, los PR de §15 se adelantan, y el primero cambia el plan de Fase 2 (§6 y §9) para autorizarlos.
+
+(Precisión del PR que adelanta la mudanza.) El 2026-12-09, el propietario adelantó la mudanza: los PR de §15 empiezan ya, en su orden, antes de los del panel del motor ([ADR-0027](0027-panel-del-motor.md)), sin esperar a F2.11 ni a la medición de antes de F2.8 ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Mudanza adelantada»). Los autoriza el plan de Fase 2 (§6 y §9), no el plan que sigue, y el directorio `infra/vps-produccion/` se crea con el PR 1. Lo demás de esta ADR sigue igual. El VPS se cobra desde que el propietario lo compra, con los pasos del runbook del PR 1, y Render, hasta el día 8 (§13). Los unos 13 USD de §14 contaban solo dos semanas de VPS: desde la compra hasta el día 8 se pagan a la vez Render y los unos 10,50 USD al mes del VPS y sus copias, unos 70 USD al mes en lugar de unos 59,60, y el propietario aprobó ese día pagar el VPS y lo que quede de Render (plan de Fase 2, §11). Si F2.9 llega después de la mudanza, el motor `shadow` corre en el VPS desde el principio, con su unidad (§3), y su worker no se compra en Render. Con la mudanza, la medición de memoria de antes de F2.8 sigue: la unidad de `buoh-api` tiene `MemoryMax` de 512 MB, como el Starter, y el techo de `F2-API-001` sigue en 435 MB (§4).
 
 ### 2. El VPS
 
@@ -235,7 +237,7 @@ Empiezan al terminar la Fase 2, o antes por §1:
 ### Relación con ADR anteriores
 
 - **[ADR-0006](0006-alojamiento-en-render.md), [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2 y [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14.** Desde la mudanza, Render deja de alojar la base, la captura y las operaciones. Las reglas que no dependen de Render siguen iguales: los logs sucesivos, la retención (salvo su máximo con las copias, §9), los roles, R2 y los pasos de las operaciones.
-- **[ADR-0019](0019-api-cuentas-y-auditoria.md) §3 y §10.** La API corre en el VPS (§4 y §6), con el mismo techo de memoria, y la orden `cuenta` se ejecuta allí (§7).
+- **[ADR-0019](0019-api-cuentas-y-auditoria.md) §3 y §10.** La API corre en el VPS (§4 y §6), con el mismo techo de memoria, y la orden `cuenta` se ejecuta allí (§7). Si la réplica no cabe, en lugar del plan Standard de ADR-0019 §12 y de [ADR-0024](0024-semantica-del-backtest.md) §9 se suben su `MemoryMax` y sus techos con su medición (§4; precisión del PR que adelanta la mudanza).
 - **[ADR-0026](0026-motor-de-senales-shadow.md).** Si el motor `shadow` ya existe, corre en el VPS (§3 y §12), con su bloqueo, su esquema y su token.
 - **[ADR-0013](0013-publicacion-del-sitio-en-render.md).** El sitio sigue en Render, sin cambios.
 - **[ADR-0023](0023-motor-de-investigacion.md).** Su VPS no cambia, y solo su propietario lo administra. Cambia el origen de la API en su configuración (§12).
@@ -252,7 +254,7 @@ Empiezan al terminar la Fase 2, o antes por §1:
 
 | Alternativa | Motivo |
 |---|---|
-| Mudarse entre F2.6b y F2.8, la recomendación del agente | El propietario eligió después de la Fase 2. |
+| Mudarse entre F2.6b y F2.8, la recomendación del agente | El propietario eligió después de la Fase 2. Desde el 2026-12-09, la mudanza empieza ya (§1, precisión del PR que la adelanta). |
 | VPS-3 o VPS-4 | El VPS-3 cuesta 4,50 USD más al mes pagado mes a mes (ADR-0023 §11), y el VPS-4, con compromiso, 14,87 más. Pasar a uno superior es un clic, y a uno inferior obliga a mudarse otra vez. |
 | Producción en el VPS del motor | Juntaría investigación y datos, y el propietario decidió que el agente no entre en ese VPS (plan §4, puntos 5 y 10). |
 | Acceso del agente solo para mirar, o con una lista cerrada de acciones | El propietario eligió el acceso completo. |
