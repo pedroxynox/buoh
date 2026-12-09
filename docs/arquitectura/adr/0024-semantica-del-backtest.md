@@ -322,7 +322,7 @@ El código de F2.7 empieza cuando están fusionadas las cinco ADR del laboratori
 - Antes del paso de los lotes, los horarios valen desde el principio de su día, y el del día siguiente desde el principio del anterior (precisión del PR 3c de ADR-0022 §13), y los contratos que se ofrecen salen del primer `ContractOffer` guardado y, los multiplicadores, de la primera cotización o el primer rechazo de cada uno (precisión del PR 4b de ADR-0021); en la historia descargada, además, no hay retraso de entrega en el instante. Son supuestos declarados en cada resultado. Los resultados con velas de Deriv son aproximaciones optimistas.
 - Python no reimplementa las reglas de calidad: depende de la vista que calcula TypeScript en el VPS, que necesita Node, instalado y actualizado solo.
 - La réplica de un año en la API tarda: ADR-0016 estimó unos 2 minutos de un núcleo por mes de datos solo para derivarlos, y el Starter tiene 0,5 CPU, así que puede pasar de una hora (estimación). Un despliegue la corta y la obliga a empezar de nuevo. F2.8 lo tiene en cuenta.
-- Si la réplica no cabe en 180 MiB, la API necesita el plan Standard, unos 18 USD más al mes, con el visto bueno del propietario.
+- Si la réplica no cabe en 180 MiB, la API necesita el plan Standard, unos 18 USD más al mes, con el visto bueno del propietario, o, si ya está en el VPS de producción, subir su `MemoryMax` y sus techos ([ADR-0028](0028-produccion-en-un-vps-de-ovhcloud.md) §4).
 - Un resultado del VPS no es evidencia: lo es la réplica en la API.
 
 ## Alternativas descartadas

@@ -237,7 +237,7 @@ Empiezan al terminar la Fase 2, o antes por §1:
 ### Relación con ADR anteriores
 
 - **[ADR-0006](0006-alojamiento-en-render.md), [ADR-0016](0016-alojamiento-del-sistema-de-datos.md) §1 y §2 y [ADR-0018](0018-sistema-de-datos-en-produccion.md) §1 a §3, §5, §7 («Copias de Render» y «Si Deriv termina la relación»), §9 y §11 a §14.** Desde la mudanza, Render deja de alojar la base, la captura y las operaciones. Las reglas que no dependen de Render siguen iguales: los logs sucesivos, la retención (salvo su máximo con las copias, §9), los roles, R2 y los pasos de las operaciones.
-- **[ADR-0019](0019-api-cuentas-y-auditoria.md) §3 y §10.** La API corre en el VPS (§4 y §6), con el mismo techo de memoria, y la orden `cuenta` se ejecuta allí (§7).
+- **[ADR-0019](0019-api-cuentas-y-auditoria.md) §3 y §10.** La API corre en el VPS (§4 y §6), con el mismo techo de memoria, y la orden `cuenta` se ejecuta allí (§7). Si la réplica no cabe, en lugar del plan Standard de ADR-0019 §12 y de [ADR-0024](0024-semantica-del-backtest.md) §9 se sube su `MemoryMax` con su medición (§4; precisión del PR que adelanta la mudanza).
 - **[ADR-0026](0026-motor-de-senales-shadow.md).** Si el motor `shadow` ya existe, corre en el VPS (§3 y §12), con su bloqueo, su esquema y su token.
 - **[ADR-0013](0013-publicacion-del-sitio-en-render.md).** El sitio sigue en Render, sin cambios.
 - **[ADR-0023](0023-motor-de-investigacion.md).** Su VPS no cambia, y solo su propietario lo administra. Cambia el origen de la API en su configuración (§12).
