@@ -10,6 +10,7 @@ import tracemalloc
 from collections import Counter, OrderedDict
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 import numpy as np
@@ -587,20 +588,72 @@ def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
         assert again == result
         # La carpeta de la búsqueda se borra al terminar.
         assert list(work_dir.iterdir()) == []
-    # Sin espacio para los grupos, se borran después de cada lote y se vuelven a armar.
-    built: list[str] = []
-    original = se._build_group
+    # Sin espacio para los grupos, al empezar cada lote se borran los que no usa, y si otro lote
+    # los usa después se vuelven a armar (`test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_
+    # que_empieza`). Los que usa y siguen en `work_dir` no se borran: ningún grupo se arma en un
+    # lote si lo usó también el anterior, y hay grupos que usan dos lotes seguidos.
+    built: list[tuple[int, tuple[str, str, str]]] = []
+    batches: list[set[tuple[str, str, str]]] = []
+    build, run = se._build_group, se._Runner.run
 
-    def counted(*args: Any) -> se._Group:
-        built.append(args[0])
-        return original(*args)
+    def counted(role: str, window: Any, definition: Any, directory: Any) -> se._Group:
+        built.append((len(batches) - 1, (role, window, se._group_key(definition))))
+        return build(role, window, definition, directory)
+
+    def recorded(self: se._Runner, tasks: Any) -> dict[int, Any]:
+        keys = set()
+        for task in tasks:
+            definition = se._context().grammar.definition(
+                gr.from_genome(task.genome),
+                se._context().series[task.role].role,
+                search_id=se._context().search_id,
+                candidate_number=0,
+                responsible=RESPONSIBLE,
+            )
+            keys.add((task.role, task.window, se._group_key(definition)))
+        if keys:
+            batches.append(keys)
+        return run(self, tasks)
 
     monkeypatch.setattr(se, "_build_group", counted)
+    monkeypatch.setattr(se._Runner, "run", recorded)
+    # Sin grupos abiertos en el proceso, cada uno sale de `work_dir` o se arma.
+    monkeypatch.setattr(se, "GROUP_CACHE", 0)
     squeezed = se.run_search(
         spec, {"market": cached}, responsible=RESPONSIBLE, work_dir=work_dir, work_bytes=0
     )
     assert squeezed == result
-    assert len(built) > len(set(built))
+    assert any(batches[index] & batches[index + 1] for index in range(len(batches) - 1))
+    assert all(key not in batches[batch - 1] for batch, key in built if batch > 0)
+
+
+def test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_que_empieza(tmp_path: Path) -> None:
+    """Los grupos del lote cuentan en el tope pero no se borran; los demás se borran del menos
+    al más usado hasta caber, y los que no están en `_RECENT`, primero."""
+    for name, size in (("a", 30), ("b", 20), ("c", 10), ("d", 40), ("e", 5), ("f", 5)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / se._GROUP_FILE).write_text(json.dumps({"bytes": size}), "utf-8")
+    (tmp_path / "x.candado").write_text("", "utf-8")
+    se._RECENT.clear()
+    se._RECENT.update(dict.fromkeys(["b", "c", "a", "d"]))
+
+    def left() -> list[str]:
+        return sorted(path.name for path in tmp_path.iterdir())
+
+    try:
+        # De 110 bytes a 85: «e», que no está en `_RECENT`, sale antes que «b», el menos usado;
+        # «f», que tampoco está, y «a», menos usado que «c», se quedan porque son del lote.
+        se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=85), {"a", "f"})  # type: ignore[arg-type]
+        assert left() == ["a", "c", "d", "f", "x.candado"]
+        assert list(se._RECENT) == ["c", "a", "d"]
+        # Los del lote se quedan aunque solos pasan del tope.
+        se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=45), {"a", "d", "f"})  # type: ignore[arg-type]
+        assert left() == ["a", "d", "f", "x.candado"]
+        # Sin grupos del lote, se borran por orden hasta caber en el tope.
+        se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=45), frozenset())  # type: ignore[arg-type]
+        assert left() == ["d", "x.candado"]
+    finally:
+        se._RECENT.clear()
 
 
 def test_un_grupo_en_archivos_se_abre_de_solo_lectura_sin_sus_eventos(

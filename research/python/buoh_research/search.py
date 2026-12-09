@@ -41,6 +41,7 @@ import shutil
 from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -88,9 +89,11 @@ GROUP_CACHE: Final = 8
 # Los bytes de los indicadores ya calculados que guarda cada grupo abierto: uno más grande no se
 # guarda.
 INDICATOR_BYTES: Final = 64 * 1024 * 1024
-# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, entre
-# dos lotes de mediciones. Un proceso puede tener abiertos todavía los que se borran, hasta
-# `GROUP_CACHE`, y el disco no los libera hasta que los cierra.
+# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, al
+# empezar cada lote de mediciones, salvo los que usa ese lote (`_evict`): así, al empezar un lote,
+# `work_dir` ocupa como mucho este tope o, si ocupan más, los grupos del lote que ya estaban, y
+# dentro del lote crece con los que arma. Un proceso puede tener abiertos todavía los que se
+# borran, hasta `GROUP_CACHE`, y el disco no los libera hasta que los cierra.
 WORK_BYTES: Final = 32 * 1024**3
 # Los eventos de los que una pasada guarda el lugar y el perfil para las decisiones de las
 # finalistas de un grupo (`_finalist_group`): con más, la pasada siguiente sigue con las demás. Es
@@ -500,9 +503,11 @@ def _group(role: str, window: WindowName, definition: Mapping[str, Any]) -> _Gro
     return group
 
 
-def _evict(context: _Context) -> None:
-    """Borra de `work_dir` los grupos menos usados hasta que quedan `work_bytes` o menos. Solo lo
-    llama el proceso que reparte el trabajo, entre dos lotes, cuando ningún otro arma un grupo."""
+def _evict(context: _Context, needed: AbstractSet[str] = frozenset()) -> None:
+    """Borra de `work_dir` los grupos menos usados hasta que quedan `work_bytes` o menos, sin
+    borrar los de `needed`, que cuentan en el tope: son los del lote que empieza, que si no los
+    volvería a armar, y ocuparían lo mismo. Solo lo llama el proceso que reparte el trabajo, al
+    empezar un lote, cuando ningún otro arma un grupo."""
     if context.work_dir is None:
         return
     sizes: dict[str, int] = {}
@@ -511,8 +516,8 @@ def _evict(context: _Context) -> None:
         if path.is_dir() and layout.is_file():
             sizes[path.name] = int(json.loads(layout.read_text(encoding="utf-8"))["bytes"])
     total = sum(sizes.values())
-    order = [name for name in sizes if name not in _RECENT] + [
-        name for name in _RECENT if name in sizes
+    order = [name for name in sizes if name not in _RECENT and name not in needed] + [
+        name for name in _RECENT if name in sizes and name not in needed
     ]
     for name in order:
         if total <= context.work_bytes:
@@ -779,6 +784,10 @@ class _Runner:
             )
             key: tuple[str, str, str] = (task.role, task.window, _group_key(definition))
             by_group.setdefault(key, []).append(task)
+        if context.work_dir is not None:
+            # El tope se aplica al empezar el lote, cuando ya se sabe qué grupos usa: los que
+            # siguen en `work_dir` no se borran para volver a armarlos.
+            _evict(context, {_store_name(key) for key in by_group})
         answers: dict[int, _Answer] = {}
         if self.pool is None:
             answers = {answer[0]: answer for answer in _measure_chunk(tasks)}
@@ -797,7 +806,6 @@ class _Runner:
                 name = _store_name(key)
                 _RECENT.pop(name, None)
                 _RECENT[name] = None
-            _evict(context)
         return answers
 
 
@@ -1470,8 +1478,9 @@ def run_search(
 
     `responsible` es la cuenta de la credencial del motor, el responsable de sus candidatas
     (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
-    el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho entre dos
-    lotes; sin él, en la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
+    el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho al
+    empezar cada lote, sin contar los grupos de ese lote que ya están (`WORK_BYTES`); sin él, en
+    la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
     vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó.
 
     Con `recorded`, lo que guardó un punto de control, la búsqueda sigue desde él (PR 4d3 de

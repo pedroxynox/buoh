@@ -6,11 +6,11 @@ sus métodos, su latencia, sus series y sus finalistas, con menos días y menos 
 sin las etapas evolutiva y de Optuna. La serie es sintética, como en `medir_busqueda`, pero como
 la de producción: R_100 con un tick cada 2 segundos, con su volatilidad (`R100_NOISE`), sin
 patrón, desde la caché del motor y con los grupos en archivos (`work_dir`), como en el VPS. El
-tope de `work_dir` entre lotes es, por omisión, el de producción (`WORK_BYTES`) a la escala de
-los días de la serie: con menos días cada grupo ocupa menos, y así caben los mismos grupos que en
-producción, con sus `PRODUCTION_DAYS` días. Dentro de un lote, `work_dir` crece sin tope, unos
-272 bytes por evento de cada grupo, así que la carpeta temporal (`TMPDIR`) tiene que estar en un
-disco con espacio, no en un `tmpfs` pequeño.
+tope de `work_dir` al empezar cada lote es, por omisión, el de producción (`WORK_BYTES`) a la
+escala de los días de la serie: con menos días cada grupo ocupa menos, y así caben los mismos
+grupos que en producción, con sus `PRODUCTION_DAYS` días. Dentro de un lote, `work_dir` crece sin
+tope, unos 272 bytes por evento de cada grupo, así que la carpeta temporal (`TMPDIR`) tiene que
+estar en un disco con espacio, no en un `tmpfs` pequeño.
 
 Cada función que mide envuelve la de `buoh_research` sin cambiarla, y cuenta su tiempo propio:
 el de sus llamadas menos el de las otras funciones medidas que llama. Con varios procesos, suma
