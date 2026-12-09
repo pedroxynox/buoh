@@ -14,7 +14,7 @@
 - **Supuestos.** Cada backtest declara 1 segundo entre decidir y abrir, y lo que cobraba Deriv en cada momento. Para el tiempo anterior a que buoh guardara esos precios, usa el primero que guardó. También se repite con costos peores y con otros retrasos, para ver si la estrategia aguanta.
 - **Resultados.** Ganancia o pérdida, peor caída, número de operaciones y tiempo parada, con los resultados aproximados contados aparte.
 - **Dónde corre.** En el VPS, para repetir con la calculadora de buoh lo que encontró el motor. Eso es investigación: lo que vale como evidencia es la repetición que hace la API, en F2.8.
-- **Costo y riesgo.** No cuesta nada nuevo. Si la repetición no cabe en el servidor de 7 USD de la API, te pediré pasarla al de 25 USD, que dijiste que contratarías cuando hiciera falta. Nada de esto opera ni toca dinero.
+- **Costo y riesgo.** No cuesta nada nuevo. Si la repetición no cabe en el servidor de 7 USD de la API, te pediré pasarla al de 25 USD, que dijiste que contratarías cuando hiciera falta. (Si para entonces la API ya está en el VPS de producción, te propondré darle más memoria allí, con un PR con su medición: §9.) Nada de esto opera ni toca dinero.
 - **Qué apruebas al fusionarla.** Todas las reglas de esta ADR, que son propuestas de la dirección técnica, y el orden de siete PR de §12.
 
 ## Contexto
