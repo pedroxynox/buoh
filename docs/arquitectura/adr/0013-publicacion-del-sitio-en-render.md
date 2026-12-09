@@ -1,6 +1,6 @@
 # ADR-0013: Publicación del sitio oficial en Render
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada; revisada por [ADR-0028](0028-produccion-en-un-vps-de-ovhcloud.md): el sitio sigue en Render después de la mudanza de producción a un VPS de OVHcloud, y la cuenta de Render se queda solo con él
 - **Fecha:** 2026-10-26
 - **Ámbito:** sitio oficial (`apps/site`, `V1-SITE-001`). Complementa [ADR-0006](0006-alojamiento-en-render.md) y [ADR-0008](0008-linea-visual-marca-y-clientes-web.md) §3.
 - **Decisores:** Propietario de buoh (publicar, dirección, indexación y revisión legal), a propuesta de la dirección técnica (forma del despliegue y cabeceras).
