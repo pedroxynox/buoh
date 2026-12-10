@@ -26,6 +26,7 @@ export {
   dataHealthSchema,
   emptyRequestSchema,
   LABORATORY_BACKTESTS_MAX,
+  LABORATORY_DATASETS_SEQUENCES_MAX,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestParamsSchema,

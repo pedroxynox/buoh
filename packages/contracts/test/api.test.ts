@@ -56,6 +56,7 @@ import {
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   LABORATORY_BACKTESTS_MAX,
+  LABORATORY_DATASETS_SEQUENCES_MAX,
   laboratoryBacktestParamsSchema,
   laboratoryBacktestSchema,
   laboratoryBacktestsSchema,
@@ -1728,7 +1729,13 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
       stored_at_utc: '2026-11-24T12:00:01.000Z',
       status: fixtures.status,
     };
-    const engine = { read_at_utc: READ, latest, too_many_objects: false, future_notes: false };
+    const engine = {
+      read_at_utc: READ,
+      latest,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: null,
+    };
     expect(accepts(laboratoryEngineSchema, engine)).toBe(true);
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status: null } }),
@@ -1797,6 +1804,107 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
     const withoutFuture: Partial<typeof engine> = { ...engine };
     delete withoutFuture.future_notes;
     expect(accepts(laboratoryEngineSchema, withoutFuture)).toBe(false);
+  });
+
+  it('LaboratoryEngine: los datos del motor, por secuencia, con lo publicado y sus tramos verificados (PR 2b de ADR-0027)', () => {
+    const tramo = (
+      first_log: number,
+      last_log: number,
+      dataset_count: number,
+      from_utc: string | null,
+      to_utc: string | null,
+    ) => ({ first_log, last_log, dataset_count, from_utc, to_utc });
+    const FROM = '2025-11-01T00:00:00.000Z';
+    const TO = '2026-11-01T00:06:08.000Z';
+    const history = {
+      sequence: 'lotes_historia_r_100',
+      data: 'ticks',
+      dataset_count: 4,
+      from_utc: FROM,
+      to_utc: TO,
+      intervals: [
+        tramo(1, 1, 2, FROM, '2026-05-25T00:00:00.000Z'),
+        tramo(2, 3, 1, '2026-06-01T00:00:00.000Z', TO),
+      ],
+    };
+    const records = {
+      sequence: 'lotes_horarios',
+      data: 'records',
+      dataset_count: 1,
+      from_utc: null,
+      to_utc: null,
+      intervals: [tramo(1, 1, 1, null, null)],
+    };
+    const empty = {
+      sequence: 'lotes_velas',
+      data: 'candles',
+      dataset_count: 0,
+      from_utc: null,
+      to_utc: null,
+      intervals: [],
+    };
+    const withDatasets = (sequences: unknown[]) => ({
+      read_at_utc: READ,
+      latest: null,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: { read_at_utc: READ, sequences },
+    });
+    const withIntervals = (intervals: unknown[]) => withDatasets([{ ...history, intervals }]);
+    expect(accepts(laboratoryEngineSchema, withDatasets([history, records, empty]))).toBe(true);
+    expect(accepts(laboratoryEngineSchema, withDatasets([]))).toBe(true);
+    // Sin tramos verificados; uno sin instantes en una secuencia que los tiene; todo verificado.
+    for (const intervals of [[], [tramo(1, 1, 1, null, null)], [tramo(1, 3, 4, FROM, TO)]]) {
+      expect(accepts(laboratoryEngineSchema, withIntervals(intervals))).toBe(true);
+    }
+    const rejected: unknown[][] = [
+      // Por su nombre, sin repetir.
+      [records, history],
+      [history, history],
+      // Los instantes, los dos o ninguno, en orden; sin ellos en los registros o sin datasets.
+      [{ ...history, to_utc: null, intervals: [] }],
+      [{ ...history, to_utc: '2025-10-31T00:00:00.000Z', intervals: [] }],
+      [{ ...records, from_utc: FROM, to_utc: TO }],
+      [{ ...empty, from_utc: FROM, to_utc: TO }],
+      // Lo verificado no pasa de lo publicado, y cada tramo cae dentro de la secuencia.
+      [{ ...history, intervals: [tramo(1, 3, 5, FROM, TO)] }],
+      [{ ...empty, intervals: [tramo(1, 1, 1, null, null)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, FROM, '2026-11-02T00:00:00.000Z')] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, '2025-10-31T00:00:00.000Z', TO)] }],
+      [{ ...records, intervals: [tramo(1, 1, 1, FROM, TO)] }],
+      [{ ...history, from_utc: null, to_utc: null }],
+      // Los tramos, por sus logs y sin solaparse, con sus instantes los dos o ninguno y en orden.
+      [{ ...history, intervals: [...history.intervals].reverse() }],
+      [{ ...history, intervals: [tramo(1, 2, 1, FROM, FROM), tramo(2, 3, 1, TO, TO)] }],
+      [{ ...history, intervals: [tramo(2, 1, 1, FROM, TO)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, FROM, null)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, TO, FROM)] }],
+      // Formas.
+      [{ ...history, data: 'velas' }],
+      [{ ...history, sequence: 'lotes historia' }],
+      [{ ...history, dataset_count: -1 }],
+      [{ ...history, extra: 1 }],
+      [{ ...history, intervals: [{ ...tramo(1, 1, 1, null, null), extra: 1 }] }],
+      [{ ...history, intervals: [tramo(1, 1, 0, null, null)] }],
+      [{ ...history, intervals: [tramo(0, 1, 1, null, null)] }],
+      Array.from({ length: LABORATORY_DATASETS_SEQUENCES_MAX + 1 }, (_, index) => ({
+        ...empty,
+        sequence: `s${String(index).padStart(3, '0')}`,
+      })),
+    ];
+    for (const sequences of rejected) {
+      expect(
+        accepts(laboratoryEngineSchema, withDatasets(sequences)),
+        JSON.stringify(sequences),
+      ).toBe(false);
+    }
+    const engine = withDatasets([history]);
+    expect(accepts(laboratoryEngineSchema, { ...engine, datasets: { sequences: [history] } })).toBe(
+      false,
+    );
+    const withoutDatasets: Partial<typeof engine> = { ...engine };
+    delete withoutDatasets.datasets;
+    expect(accepts(laboratoryEngineSchema, withoutDatasets)).toBe(false);
   });
 
   it('LaboratorySearches: de la más nueva a la más vieja, cada una una vez, con su resumen o sin él', () => {

@@ -30,6 +30,7 @@ import type { AuthenticatedSession, SessionService } from '../src/accounts/sessi
 import { SESSION_COOKIE_NAME } from '../src/auth/session-token.js';
 import {
   createResearchLaboratory,
+  LABORATORY_DATASETS_CACHE_MS,
   LABORATORY_ENGINE_CACHE_MS,
   LABORATORY_LIST_MAX_OBJECTS,
   LABORATORY_NOTE_FRESH_MS,
@@ -99,6 +100,8 @@ const SESSION: AuthenticatedSession = {
 };
 const COOKIE = { cookie: `${SESSION_COOKIE_NAME}=${SID}` };
 const NOW = Date.parse('2026-12-05T15:00:00.000Z');
+/** Sin el pool de `buoh_api_lectura`: sin los datos del motor (PR 2b de ADR-0027 §9). */
+const NO_READER = { reader: null, environment: 'test' } as const;
 const encode = (text: string) => new TextEncoder().encode(text);
 
 /** Las sesiones falsas: solo vale la cookie `SID` y el token `CSRF`; anotan cada llamada. */
@@ -343,6 +346,7 @@ function appWith(
   const laboratory =
     options.laboratory === undefined
       ? createResearchLaboratory({
+          ...NO_READER,
           pool: pool.pool,
           objects: bucket === null ? null : bucket.store,
           clock: () => NOW,
@@ -552,6 +556,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         },
         too_many_objects: false,
         future_notes: false,
+        datasets: null,
       });
       expect(bucket.reads).toEqual([
         FOLDERS,
@@ -574,6 +579,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       const edge = memoryBucket();
       const at = (ms: number) =>
         createResearchLaboratory({
+          ...NO_READER,
           pool: fakePool({ credential: true }).pool,
           objects: edge.store,
           clock: () => ms,
@@ -683,6 +689,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       bucket.put(noteKey('2026-12-05T14', NOTE_SHA256), statusBytes(FIXTURE.note), NOW);
       let now = NOW;
       const laboratory = createResearchLaboratory({
+        ...NO_READER,
         pool: fakePool({ credential: true }).pool,
         objects: bucket.store,
         clock: () => now,
@@ -691,10 +698,10 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         laboratory.engine(SESSION),
         laboratory.engine(SESSION),
       ]);
-      expect(second).toBe(first);
+      expect(second).toEqual(first);
       expect(bucket.reads).toHaveLength(3);
       now = NOW + LABORATORY_ENGINE_CACHE_MS - 1;
-      expect(await laboratory.engine(SESSION)).toBe(first);
+      expect(await laboratory.engine(SESSION)).toEqual(first);
       expect(bucket.reads).toHaveLength(3);
       now = NOW + LABORATORY_ENGINE_CACHE_MS;
       const third = await laboratory.engine(SESSION);
@@ -720,6 +727,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       const ordered = memoryBucket();
       ordered.put(noteKey('2026-12-05T14', NOTE_SHA256), statusBytes(FIXTURE.note), NOW);
       const crossed = createResearchLaboratory({
+        ...NO_READER,
         pool: slowPool as never,
         objects: ordered.store,
         clock: () => (tick += 1),
@@ -729,7 +737,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       answers[1]?.();
       const lateResult = await late;
       answers[0]?.();
-      expect(await early).toBe(lateResult);
+      expect(await early).toEqual(lateResult);
       expect(ordered.reads).toHaveLength(3);
 
       // La guardada no se la lleva una cuenta sin la credencial: la regla de cuenta va antes.
@@ -739,12 +747,14 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         latest: null,
         too_many_objects: false,
         future_notes: false,
+        datasets: null,
       });
       expect(bucket.reads).toHaveLength(9);
 
       const failing = memoryBucket();
       failing.fail(Object.assign(new Error('sin respuesta'), { name: 'TimeoutError' }));
       const flaky = createResearchLaboratory({
+        ...NO_READER,
         pool: fakePool({ credential: true }).pool,
         objects: failing.store,
         clock: () => NOW,
@@ -780,6 +790,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         },
         too_many_objects: false,
         future_notes: false,
+        datasets: null,
       });
       expect(bucket.reads).toEqual([
         FOLDERS,
@@ -843,6 +854,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         latest: null,
         too_many_objects: false,
         future_notes: false,
+        datasets: null,
       });
       const full = memoryBucket();
       for (let index = 0; index <= LABORATORY_LIST_MAX_OBJECTS; index += 1) {
@@ -863,6 +875,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         latest: null,
         too_many_objects: false,
         future_notes: false,
+        datasets: null,
       });
       expect(stranger.reads).toEqual([]);
     });
@@ -879,6 +892,7 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
           get: (missing) => Promise.reject(new ObjectReadError('not_found', missing)),
         };
         const laboratory = createResearchLaboratory({
+          ...NO_READER,
           pool: fakePool({ credential: true }).pool,
           objects: store,
           clock: () => NOW,
@@ -889,6 +903,243 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
         );
       }
     });
+  });
+});
+
+describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2b de ADR-0027 §9)', () => {
+  /** Una fila de `readResearchDatasets`, con la última verificación de cada modo. */
+  let next = 0;
+  function datasetRow(
+    sequence: string,
+    log: number,
+    segments: readonly [number, number],
+    span: {
+      readonly ticks?: readonly [string, string];
+      readonly candles?: readonly [string, string];
+    },
+    verification: 'both' | 'verify-only' | 'none' = 'both',
+  ) {
+    next += 1;
+    return {
+      dataset_id: `dataset-${String(next)}`,
+      sequence,
+      log_number: log,
+      first_segment: segments[0],
+      last_segment: segments[1],
+      published_at_utc: '2026-12-01T00:00:00.000Z',
+      manifest_object_uri: `s3://buoh-captura/datasets/${String(next)}/manifiesto.json`,
+      manifest_document_sha256: 'a'.repeat(64),
+      manifest_object_bytes_sha256: 'b'.repeat(64),
+      event_from: span.ticks?.[0] ?? null,
+      event_to: span.ticks?.[1] ?? null,
+      candle_from: span.candles?.[0] ?? null,
+      candle_to: span.candles?.[1] ?? null,
+      verify_only: verification === 'none' ? null : 'passed',
+      recompute: verification === 'both' ? 'passed' : null,
+    };
+  }
+  /** Un pool de `buoh_api_lectura` falso: da `rows`, o rechaza con `rows`, y anota sus parámetros. */
+  function fakeReader(rows: readonly unknown[] | Error) {
+    const queries: (readonly unknown[])[] = [];
+    const reader = {
+      query: (_text: string, values: readonly unknown[]) => {
+        queries.push(values);
+        return rows instanceof Error ? Promise.reject(rows) : Promise.resolve({ rows });
+      },
+    };
+    return { reader: reader as never, queries };
+  }
+  const EMPTY = { dataset_count: 0, from_utc: null, to_utc: null, intervals: [] };
+  const interval = (
+    first_log: number,
+    last_log: number,
+    dataset_count: number,
+    from_utc: string | null,
+    to_utc: string | null,
+  ) => ({ first_log, last_log, dataset_count, from_utc, to_utc });
+
+  it('cada secuencia del motor, por su nombre y también sin datasets: lo publicado y hasta dónde está verificada', async () => {
+    const day = (date: string) => `${date}T00:00:00.000Z`;
+    const { reader, queries } = fakeReader([
+      // El tercero solo pasó un modo: corta el tramo y deja fuera el resto de su log; el log
+      // siguiente, desde su segmento 0, empieza otro.
+      datasetRow('lotes_historia_r_100', 1, [0, 9], {
+        ticks: [day('2025-11-01'), day('2025-11-02')],
+      }),
+      datasetRow('lotes_historia_r_100', 1, [10, 19], {
+        ticks: [day('2025-11-02'), day('2025-11-03')],
+      }),
+      datasetRow(
+        'lotes_historia_r_100',
+        1,
+        [20, 29],
+        { ticks: [day('2025-11-03'), day('2025-11-04')] },
+        'verify-only',
+      ),
+      datasetRow('lotes_historia_r_100', 2, [0, 5], {
+        ticks: [day('2025-11-04'), day('2025-11-05')],
+      }),
+      // Un log que falta también corta; el instante de una vela es su fin, su apertura y un minuto.
+      datasetRow('lotes_historia_velas', 1, [0, 0], {
+        candles: [day('2025-11-26'), '2025-11-26T23:59:00.000Z'],
+      }),
+      datasetRow('lotes_historia_velas', 3, [0, 0], {
+        candles: [day('2025-11-28'), '2025-11-28T23:59:00.000Z'],
+      }),
+      // Sin ninguna verificación, el primero: deja fuera su log entero.
+      datasetRow('R_100', 1, [0, 3], { ticks: [day('2026-11-01'), day('2026-11-02')] }, 'none'),
+      datasetRow('R_100', 1, [4, 7], { ticks: [day('2026-11-02'), day('2026-11-03')] }),
+      // Un tramo verificado que empieza en el log siguiente.
+      datasetRow('frxXAUUSD', 1, [0, 0], { ticks: [day('2026-11-25'), day('2026-11-26')] }, 'none'),
+      datasetRow('frxXAUUSD', 2, [0, 0], { ticks: [day('2026-11-26'), day('2026-11-27')] }),
+      // Los registros, sin instantes.
+      datasetRow('lotes_horarios', 1, [0, 0], {}),
+    ]);
+    const laboratory = createResearchLaboratory({
+      pool: fakePool({ credential: true }).pool,
+      reader,
+      environment: 'production',
+      objects: memoryBucket().store,
+      clock: () => NOW,
+    });
+    const { app } = appWith({ laboratory });
+    const response = await app.inject({ method: 'GET', url: MOTOR, headers: COOKIE });
+    expect(response.statusCode).toBe(200);
+    expect(laboratoryEngineSchema.parse(response.json()).datasets).toEqual({
+      read_at_utc: '2026-12-05T15:00:00.000Z',
+      sequences: [
+        {
+          sequence: 'R_100',
+          data: 'ticks',
+          dataset_count: 2,
+          from_utc: day('2026-11-01'),
+          to_utc: day('2026-11-03'),
+          intervals: [],
+        },
+        {
+          sequence: 'frxXAUUSD',
+          data: 'ticks',
+          dataset_count: 2,
+          from_utc: day('2026-11-25'),
+          to_utc: day('2026-11-27'),
+          intervals: [interval(2, 2, 1, day('2026-11-26'), day('2026-11-27'))],
+        },
+        { sequence: 'lotes_cotizaciones', data: 'records', ...EMPTY },
+        { sequence: 'lotes_historia_frxxauusd', data: 'ticks', ...EMPTY },
+        {
+          sequence: 'lotes_historia_r_100',
+          data: 'ticks',
+          dataset_count: 4,
+          from_utc: day('2025-11-01'),
+          to_utc: day('2025-11-05'),
+          intervals: [
+            interval(1, 1, 2, day('2025-11-01'), day('2025-11-03')),
+            interval(2, 2, 1, day('2025-11-04'), day('2025-11-05')),
+          ],
+        },
+        {
+          sequence: 'lotes_historia_velas',
+          data: 'candles',
+          dataset_count: 2,
+          from_utc: '2025-11-26T00:01:00.000Z',
+          to_utc: day('2025-11-29'),
+          intervals: [
+            interval(1, 1, 1, '2025-11-26T00:01:00.000Z', day('2025-11-27')),
+            interval(3, 3, 1, '2025-11-28T00:01:00.000Z', day('2025-11-29')),
+          ],
+        },
+        {
+          sequence: 'lotes_horarios',
+          data: 'records',
+          dataset_count: 1,
+          from_utc: null,
+          to_utc: null,
+          intervals: [interval(1, 1, 1, null, null)],
+        },
+        { sequence: 'lotes_velas', data: 'candles', ...EMPTY },
+      ],
+    });
+    // Del entorno de la API.
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.[1]).toBe('production');
+  });
+
+  it('guarda los datos 5 minutos, aparte de la nota, también un fallo, que da null sin tumbar la respuesta', async () => {
+    const bucket = memoryBucket();
+    bucket.put(
+      `${LABORATORY_NOTE_PREFIX}2026-12-05T14/${NOTE_SHA256}`,
+      statusBytes(FIXTURE.note),
+      NOW,
+    );
+    const { reader, queries } = fakeReader([
+      datasetRow('lotes_historia_r_100', 1, [0, 0], {
+        ticks: ['2025-11-01T00:00:00.000Z', '2025-11-02T00:00:00.000Z'],
+      }),
+    ]);
+    let now = NOW;
+    const laboratory = createResearchLaboratory({
+      pool: fakePool({ credential: true }).pool,
+      reader,
+      environment: 'test',
+      objects: bucket.store,
+      clock: () => now,
+    });
+    const [first] = await Promise.all([laboratory.engine(SESSION), laboratory.engine(SESSION)]);
+    expect(queries).toHaveLength(1);
+    expect(first.datasets?.read_at_utc).toBe('2026-12-05T15:00:00.000Z');
+    // La nota se vuelve a leer a los 20 s; los datos, no.
+    now = NOW + LABORATORY_ENGINE_CACHE_MS;
+    const later = await laboratory.engine(SESSION);
+    expect(later.read_at_utc).toBe(new Date(now).toISOString());
+    expect(later.datasets).toEqual(first.datasets);
+    now = NOW + LABORATORY_DATASETS_CACHE_MS - 1;
+    await laboratory.engine(SESSION);
+    expect(queries).toHaveLength(1);
+    now = NOW + LABORATORY_DATASETS_CACHE_MS;
+    expect((await laboratory.engine(SESSION)).datasets?.read_at_utc).toBe(
+      new Date(now).toISOString(),
+    );
+    expect(queries).toHaveLength(2);
+
+    // Con la base caída, como mucho una consulta cada 5 minutos.
+    const failing = fakeReader(new Error('statement timeout'));
+    let then = NOW;
+    const flaky = createResearchLaboratory({
+      pool: fakePool({ credential: true }).pool,
+      reader: failing.reader,
+      environment: 'test',
+      objects: bucket.store,
+      clock: () => then,
+    });
+    const answer = await flaky.engine(SESSION);
+    expect(answer.datasets).toBeNull();
+    expect(answer.latest).toMatchObject({ source: 'note', object_sha256: NOTE_SHA256 });
+    then = NOW + LABORATORY_DATASETS_CACHE_MS - 1;
+    expect((await flaky.engine(SESSION)).datasets).toBeNull();
+    expect(failing.queries).toHaveLength(1);
+    then = NOW + LABORATORY_DATASETS_CACHE_MS;
+    await flaky.engine(SESSION);
+    expect(failing.queries).toHaveLength(2);
+  });
+
+  it('sin el pool de lectura, o para una cuenta sin la credencial, datasets es null sin consultar la base', async () => {
+    const { reader, queries } = fakeReader([]);
+    const stranger = createResearchLaboratory({
+      pool: fakePool({ credential: false }).pool,
+      reader,
+      environment: 'test',
+      objects: memoryBucket().store,
+      clock: () => NOW,
+    });
+    expect((await stranger.engine(SESSION)).datasets).toBeNull();
+    expect(queries).toEqual([]);
+    const withoutReader = createResearchLaboratory({
+      ...NO_READER,
+      pool: fakePool({ credential: true }).pool,
+      objects: memoryBucket().store,
+      clock: () => NOW,
+    });
+    expect((await withoutReader.engine(SESSION)).datasets).toBeNull();
   });
 });
 

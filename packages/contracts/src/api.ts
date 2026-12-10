@@ -1199,6 +1199,44 @@ const researchDatasetsIntervalSchema = z.strictObject({
 });
 
 /**
+ * Las reglas de los tramos de una secuencia: van por sus logs, sin solaparse, con sus instantes los
+ * dos o ninguno y en orden, y sin ellos en una de registros.
+ */
+function checkIntervals(
+  data: z.infer<typeof researchSequenceDataSchema>,
+  intervals: readonly z.infer<typeof researchDatasetsIntervalSchema>[],
+  path: readonly (number | string)[],
+  context: z.core.$RefinementCtx,
+): void {
+  const issue = (message: string, index: number) => {
+    context.addIssue({ code: 'custom', message, path: [...path, index] });
+  };
+  let previous: number | null = null;
+  for (const [index, interval] of intervals.entries()) {
+    if (
+      interval.last_log < interval.first_log ||
+      (previous !== null && interval.first_log <= previous)
+    ) {
+      issue('Los tramos van por sus logs, sin solaparse.', index);
+    }
+    previous = interval.last_log;
+    if ((interval.from_utc === null) !== (interval.to_utc === null)) {
+      issue('from_utc y to_utc van los dos o ninguno.', index);
+    }
+    if (data === 'records' && interval.from_utc !== null) {
+      issue('Un tramo de registros no lleva instantes.', index);
+    }
+    if (
+      interval.from_utc !== null &&
+      interval.to_utc !== null &&
+      interval.to_utc < interval.from_utc
+    ) {
+      issue('Un tramo no termina antes de empezar.', index);
+    }
+  }
+}
+
+/**
  * La respuesta de `GET /api/v1/investigacion/datasets` (ADR-0023 §4 y §5): de cada secuencia de
  * buoh con datasets publicados en el entorno de la API, la clase de sus datos y sus tramos, en orden.
  * Las secuencias van por su nombre, sin repetir.
@@ -1221,30 +1259,7 @@ export const researchDatasetsSchema = z
       issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
     }
     for (const [at, item] of value.sequences.entries()) {
-      let previous: number | null = null;
-      for (const [index, interval] of item.intervals.entries()) {
-        const path = ['sequences', at, 'intervals', index];
-        if (
-          interval.last_log < interval.first_log ||
-          (previous !== null && interval.first_log <= previous)
-        ) {
-          issue('Los tramos van por sus logs, sin solaparse.', path);
-        }
-        previous = interval.last_log;
-        if ((interval.from_utc === null) !== (interval.to_utc === null)) {
-          issue('from_utc y to_utc van los dos o ninguno.', path);
-        }
-        if (item.data === 'records' && interval.from_utc !== null) {
-          issue('Un tramo de registros no lleva instantes.', path);
-        }
-        if (
-          interval.from_utc !== null &&
-          interval.to_utc !== null &&
-          interval.to_utc < interval.from_utc
-        ) {
-          issue('Un tramo no termina antes de empezar.', path);
-        }
-      }
+      checkIntervals(item.data, item.intervals, ['sequences', at, 'intervals'], context);
     }
   })
   .meta({ id: 'ResearchDatasets', title: 'ResearchDatasets' });
@@ -1594,6 +1609,75 @@ export function isNoteHour(hour: string): boolean {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 13) === hour;
 }
 
+/** El tope de secuencias de los datos del motor en el Laboratorio: las de buoh son 8. */
+export const LABORATORY_DATASETS_SEQUENCES_MAX = 64;
+
+/**
+ * Una secuencia de los datos que puede usar el motor, en el Laboratorio (ADR-0027 §1, punto 10; PR
+ * 2b de su §9): cuántos datasets tiene publicados en el entorno de la API, el primer y el último
+ * instante de sus datos, como en `ResearchDatasets` (`null` en una de registros o sin datasets), y
+ * sus tramos verificados (`intervals`), los mismos de `ResearchDatasets`, en orden: hasta dónde está
+ * verificada. Sin datasets verificados, ninguno.
+ */
+const laboratoryDatasetsSequenceSchema = z.strictObject({
+  sequence: logSequenceNameSchema,
+  data: researchSequenceDataSchema,
+  dataset_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  from_utc: utcTimestampMsSchema.nullable(),
+  to_utc: utcTimestampMsSchema.nullable(),
+  intervals: z.array(researchDatasetsIntervalSchema).max(RESEARCH_DATASET_SET_MAX),
+});
+
+/**
+ * Los datos que puede usar el motor (ADR-0027 §1, punto 10, y §6; PR 2b de su §9): de cada
+ * secuencia de buoh que puede usar una búsqueda, por su nombre y también sin datasets, lo de
+ * `laboratoryDatasetsSequenceSchema`, leído de `buoh_datasets` con `buoh_api_lectura`, sin R2.
+ * `read_at_utc` es la hora de esa lectura, que la API guarda 5 minutos.
+ */
+const laboratoryDatasetsSchema = z
+  .strictObject({
+    read_at_utc: utcTimestampMsSchema,
+    sequences: z.array(laboratoryDatasetsSequenceSchema).max(LABORATORY_DATASETS_SEQUENCES_MAX),
+  })
+  .superRefine((value, context) => {
+    const issue = (message: string, path: readonly (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path: [...path] });
+    };
+    if (!isSortedUnique(value.sequences.map((item) => item.sequence))) {
+      issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
+    }
+    for (const [at, item] of value.sequences.entries()) {
+      const path = ['sequences', at];
+      if ((item.from_utc === null) !== (item.to_utc === null)) {
+        issue('from_utc y to_utc van los dos o ninguno.', path);
+      }
+      if (item.from_utc !== null && item.to_utc !== null && item.to_utc < item.from_utc) {
+        issue('Una secuencia no termina antes de empezar.', path);
+      }
+      if ((item.data === 'records' || item.dataset_count === 0) && item.from_utc !== null) {
+        issue('Una secuencia de registros, o sin datasets, no lleva instantes.', path);
+      }
+      checkIntervals(item.data, item.intervals, [...path, 'intervals'], context);
+      let verified = 0;
+      for (const [index, interval] of item.intervals.entries()) {
+        verified += interval.dataset_count;
+        if (
+          interval.from_utc !== null &&
+          interval.to_utc !== null &&
+          (item.from_utc === null ||
+            item.to_utc === null ||
+            interval.from_utc < item.from_utc ||
+            interval.to_utc > item.to_utc)
+        ) {
+          issue('Un tramo cae dentro de la secuencia.', [...path, 'intervals', index]);
+        }
+      }
+      if (verified > item.dataset_count) {
+        issue('Lo verificado no pasa de lo publicado.', [...path, 'intervals']);
+      }
+    }
+  });
+
 /**
  * La respuesta de `GET /api/v1/laboratorio/motor` (ADR-0023 §10, PR 6a de su §14; ADR-0027 §6, su
  * PR 2): lo más nuevo que dejó el motor en `buoh-investigacion`, con su nombre, la hora en que lo
@@ -1608,6 +1692,9 @@ export function isNoteHour(hour: string): boolean {
  * desajustado o una nota falsa. `read_at_utc` es la hora de la lectura, para que la web diga desde
  * cuándo no hay noticias comparándola con `written_at_utc` del documento, la hora del motor;
  * `stored_at_utc` es la de R2 (`LastModified`), que en producción llega con milisegundos.
+ * `datasets` son los datos que puede usar el motor (PR 2b de ADR-0027 §9), o `null` si la cuenta
+ * nunca tuvo la credencial del motor, si la API no tiene la credencial de `buoh_api_lectura` o si
+ * su lectura falló.
  */
 export const laboratoryEngineSchema = z
   .strictObject({
@@ -1631,6 +1718,7 @@ export const laboratoryEngineSchema = z
       .nullable(),
     too_many_objects: z.boolean(),
     future_notes: z.boolean(),
+    datasets: laboratoryDatasetsSchema.nullable(),
   })
   .superRefine((value, context) => {
     if (value.too_many_objects && value.latest !== null) {
