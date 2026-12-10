@@ -72,7 +72,7 @@
 - **Lugar.** El VPS va en Beauharnois (Canadá): de los datacenters que vende el sitio de OVHcloud para Latinoamérica, es el más cercano a R2 en el este de Norteamérica (ADR-0023 §8). Si no hay existencias, va en Gravelines (Francia). Va en un datacenter, no en una *Local Zone*.
 - **Separado del motor.** Es otro VPS que el de ADR-0023, que sigue siendo solo del propietario. Así se cumple la separación de planos del plan de Fase 2 (§4, punto 5): la investigación no puede tocar la captura ni la API, y un fallo de un VPS no para el otro.
 - **Sistema.** Ubuntu 26.04 LTS, con soporte hasta abril de 2031, el mismo que el VPS del motor. Su archivo trae PostgreSQL 18. La hora la sincroniza el servicio de hora de Ubuntu, y la vigilancia avisa si deja de estar sincronizada, porque cada evento guarda su hora de recepción en UTC.
-- **Cuenta de OVHcloud.** Es la del VPS del motor, con su verificación en dos pasos. Puede reinstalar el VPS y abrir su consola, así que es también la última llave de producción.
+- **Cuenta de OVHcloud.** Es la del VPS del motor, con su verificación en dos pasos. Puede reinstalar el VPS y abrir su consola, así que es también la última llave de producción. (Precisión del PR que registra el paso 8 del runbook: el VPS de producción quedó en la cuenta de OVHcloud de Canadá del propietario, y el del motor sigue en su cuenta de Europa, porque OVHcloud no deja mover servicios entre esas cuentas. Las dos llevan la verificación en dos pasos; decisiones vigentes, «Dos cuentas de OVHcloud».)
 
 ### 3. Qué se muda y qué no
 
