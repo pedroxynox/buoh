@@ -303,7 +303,7 @@ function ReportDetail({
         </div>
       )}
       <p className="b-secondary w-small">
-        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );

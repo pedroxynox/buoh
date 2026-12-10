@@ -880,7 +880,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(failed).not.toContain('href="/acceso"');
     const closed = renderEngine({ kind: 'failed', failure: { code: 'unauthenticated' } });
     expect(closed).toContain('La sesión se cerró');
-    expect(closed).toContain('las actualizaciones solas no la renuevan');
+    expect(closed).toContain('Las actualizaciones solas no la renuevan');
     expect(closed).toContain('href="/acceso"');
     const none = renderEngine(ready({ ...empty, latest: null, too_many_objects: false }));
     expect(none).toContain('No puedo leer el estado del motor');
@@ -941,13 +941,13 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).not.toContain('Camino de la búsqueda');
     expect(html).not.toContain('Agenda');
     expect(html).toContain(
-      'Leído el 24 nov 2026, 13:00:00 UTC. La página lo vuelve a pedir cada 30 s',
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC. La página lo vuelve a pedir cada 30 s',
     );
-    expect(html).not.toContain(', hace ');
+    expect(html).not.toContain('llegó hace');
     expect(html).not.toMatch(NO_CONTROLS);
     // Con la hora del navegador, cuenta hace cuánto llegó, sin pedir nada.
     expect(renderEngine(ready(ENGINE), Date.parse(READ_AT) + 12_999)).toContain(
-      'Leído el 24 nov 2026, 13:00:00 UTC, hace 12 s.',
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC; llegó hace 12 s.',
     );
   });
 
@@ -968,7 +968,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('Tope de 48 horas');
     expect(html).toContain('25 nov 2026, 01:00:00 UTC');
     expect(html).toContain(
-      'A este ritmo, las candidatas terminarían hacia el 24 nov 2026, 19:26:32 UTC, antes del tope del 25 nov 2026, 01:00:00 UTC.',
+      'A este ritmo, las candidatas terminarían hacia el 24 nov 2026, 19:26:32 UTC, sin pasar del tope del 25 nov 2026, 01:00:00 UTC.',
     );
     expect(html).toContain('Control: serie barajada');
     expect(html).toContain('<code>r-100-movil</code>');
@@ -1074,6 +1074,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       renderSearch({ kind: 'error', searchId: SEARCH_ID, message: 'x', unauthenticated: false }),
     ).toContain('No se pudo cargar la búsqueda');
     const html = renderSearch({ kind: 'ready', data: SEARCH, readAtUtc: READ_AT });
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; este detalle no se actualiza solo.',
+    );
     expect(html).toContain(SEARCH_ID);
     expect(html).toContain('Lo que puede probar');
     expect(html).toContain('×50, ×100 y ×500; stop loss de 1 USD a 9,50 USD');

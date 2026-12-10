@@ -156,11 +156,23 @@ describe('la salud en una frase (ADR-0027 §5), regla por regla', () => {
     });
   });
 
+  it('regla 2: si callan la nota y el proceso principal, cuenta desde el más viejo', () => {
+    // La nota tiene 1 h 59 min, y el proceso principal, que avisó 30 s antes, pasa de 2 h.
+    const both = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 20_000);
+    expect(both.title).toBe('Sin noticias desde hace 2 h');
+    expect(both.reasons[0]).toContain('Su última nota es del 24 nov 2026, 12:00:00 UTC');
+    expect(both.reasons.at(-1)).toContain('El agente puede pedirte el diagnóstico del VPS');
+  });
+
   it('regla 2: desde 2 horas justas, suma que el agente puede pedir el diagnóstico', () => {
-    const before = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 1);
+    // El proceso principal avisa a la vez que la nota, para que solo cuente la nota.
+    const sameTime = note((copy) => {
+      copy.main = { last_at_utc: copy.written_at_utc, next_by_utc: iso(WRITTEN + MINUTE) };
+    });
+    const before = health(sameTime, WRITTEN + DIAGNOSTIC_AFTER_MS - 1);
     expect(before.title).toBe('Sin noticias desde hace 1 h 59 min');
     expect(before.reasons.join(' ')).not.toContain('diagnóstico');
-    const after = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS);
+    const after = health(sameTime, WRITTEN + DIAGNOSTIC_AFTER_MS);
     expect(after.title).toBe('Sin noticias desde hace 2 h');
     expect(after.reasons.at(-1)).toContain('El agente puede pedirte el diagnóstico del VPS');
     expect(DIAGNOSTIC_AFTER_MS).toBe(2 * HOUR);
@@ -331,6 +343,9 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     );
     expect(engineProgress(search((copy) => phase(copy, 'summary', null))).remaining).toBe(0);
     expect(forecast((copy) => phase(copy, 'summary', null))).toEqual({ kind: 'done' });
+    expect(forecastText({ kind: 'done' })).toBe(
+      'Ya evaluó todas las candidatas que iba a evaluar: el pronóstico no cubre lo que queda de la búsqueda.',
+    );
   });
 
   it('al ritmo de la última hora, desde la hora de la nota: el ejemplo llega antes del tope', () => {

@@ -363,7 +363,7 @@ function ReadyView({
         </Callout>
       ) : null}
       <p className="b-secondary w-small">
-        {`Leído el ${formatUtc(data.read_at_utc)}${nowMs === null ? '' : `, hace ${receivedAgoText(nowMs - state.receivedAtMs)}`}. La página lo vuelve a pedir cada ${String(ENGINE_REFRESH_MS / 1000)} s mientras está a la vista; eso no renueva la sesión, que se cierra tras 1 hora sin actividad tuya (ADR-0019 §2).`}
+        {`Leído en la API el ${formatUtc(data.read_at_utc)}${nowMs === null ? '' : `; llegó hace ${receivedAgoText(nowMs - state.receivedAtMs)}`}. La página lo vuelve a pedir cada ${String(ENGINE_REFRESH_MS / 1000)} s mientras está a la vista; eso no renueva la sesión, que se cierra tras 1 hora sin actividad tuya (ADR-0019 §2).`}
       </p>
     </div>
   );
@@ -394,8 +394,9 @@ export function MotorView({
       ) : state.kind === 'failed' ? (
         state.failure.code === 'unauthenticated' ? (
           <Callout tone="naranja" icon="lock" title="La sesión se cerró">
-            La sesión se cierra tras 1 hora sin actividad tuya, y las actualizaciones solas no la
-            renuevan, así que el panel dejó de pedir el estado del motor.
+            La sesión ya no vale: se cierra tras 1 hora sin actividad tuya, a las 24 horas o si la
+            cierras desde otra. Las actualizaciones solas no la renuevan, y el panel dejó de pedir
+            el estado del motor.
             <p>
               <Link className="w-link" href="/acceso">
                 Iniciar sesión

@@ -144,7 +144,8 @@ export function engineHealth(data: LaboratoryEngine): EngineHealth {
   const mainAge = readMs - Date.parse(note.main.last_at_utc);
   const mainLate = mainAge > NOTE_SILENT_MS && readMs > Date.parse(note.main.next_by_utc);
   if (noteAge > NOTE_SILENT_MS || mainLate) {
-    const age = noteAge > NOTE_SILENT_MS ? noteAge : mainAge;
+    // Si callan los dos, cuenta desde el más viejo.
+    const age = noteAge > NOTE_SILENT_MS && !mainLate ? noteAge : Math.max(noteAge, mainAge);
     const reasons =
       noteAge > NOTE_SILENT_MS
         ? [
@@ -301,11 +302,11 @@ export function engineForecast(note: Note & { readonly search: NoteSearch }): En
 export function forecastText(forecast: EngineForecast): string {
   switch (forecast.kind) {
     case 'done':
-      return 'Ya no le quedan candidatas por evaluar: siguen la validación, la PBO y el resumen.';
+      return 'Ya evaluó todas las candidatas que iba a evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
     case 'no_rate':
       return 'Todavía no hay un ritmo medido en la última hora, así que no doy un final.';
     case 'in_time':
-      return `A este ritmo, las candidatas terminarían hacia el ${formatUtc(forecast.finishAtUtc)}, antes del tope del ${formatUtc(forecast.capAtUtc)}.`;
+      return `A este ritmo, las candidatas terminarían hacia el ${formatUtc(forecast.finishAtUtc)}, sin pasar del tope del ${formatUtc(forecast.capAtUtc)}.`;
     case 'late':
       return `A este ritmo no llega: el tope es el ${formatUtc(forecast.capAtUtc)}, y la búsqueda quedará interrumpida, con su resumen.`;
   }

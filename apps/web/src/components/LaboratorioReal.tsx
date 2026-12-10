@@ -23,7 +23,7 @@ function failureOf(caught: unknown, fallback: string) {
 }
 
 /**
- * Lo que se pide una vez al abrir la página: leyendo, la respuesta con la hora de su lectura o el
+ * Lo que se pide al abrir la página y, con `generation`, otra vez cada vez que cambia: leyendo, la respuesta con la hora de su lectura o el
  * fallo con su texto fijo. Una respuesta que llega después de cerrar la página no se usa.
  */
 function useLoaded<T>(load: () => Promise<T>, fallback: string, generation = 0) {

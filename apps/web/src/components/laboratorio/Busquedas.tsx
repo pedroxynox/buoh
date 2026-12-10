@@ -290,7 +290,7 @@ function SearchDetail({
         />
       )}
       <p className="b-secondary w-small">
-        {`Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );

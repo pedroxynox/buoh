@@ -162,7 +162,7 @@ export function VersionesView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las versiones de estrategia de tu cuenta, de la más nueva a la más vieja, con su último estado. Los mercados y los contratos son de Deriv, y las horas, UTC. Una versión no se modifica ni se borra: retirarla es su último estado.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Las versiones de estrategia de tu cuenta, de la más nueva a la más vieja, con su último estado. Los mercados y los contratos son de Deriv, y las horas, UTC. Una versión no se modifica ni se borra: retirarla es su último estado.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
       </p>
     </Card>
   );
@@ -277,7 +277,7 @@ function VersionDetail({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Un cambio de estado no cambia la versión. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Un cambio de estado no cambia la versión. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );
