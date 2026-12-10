@@ -1,10 +1,10 @@
 # Runbook de producción en el VPS
 
-Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 y 2 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
+Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 a 3 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo, el ensayo, la mudanza, la vuelta atrás y el día 8. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
 
-Lo que corre en el VPS está en [`infra/vps-produccion/`](../../infra/vps-produccion/): el script `preparar.sh`, las unidades de systemd, la configuración de PostgreSQL, pgBackRest y Caddy, y los scripts de las vigilancias y de las copias.
+Lo que corre en el VPS está en [`infra/vps-produccion/`](../../infra/vps-produccion/): el script `preparar.sh`, las unidades de systemd, la configuración de PostgreSQL, pgBackRest y Caddy, los scripts de las vigilancias y de las copias, `mudanza.sh`, la herramienta de la mudanza, y `cuenta.sh`, la orden `cuenta` («La orden `cuenta`»).
 
-Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el PR 2, el actualizador arma en el VPS el código de cada commit de `main` («El actualizador»). La captura, las operaciones, la API, la vigilancia de la web y las copias se encienden en la mudanza, con el PR 3 de ADR-0028 §15, la herramienta de la mudanza (ADR-0028 §12).
+Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el PR 2, el actualizador arma en el VPS el código de cada commit de `main` («El actualizador»). La captura, las operaciones, la API, la vigilancia de la web y las copias se encienden en la mudanza («La mudanza»), con `mudanza.sh`, la herramienta del PR 3 (ADR-0028 §12).
 
 > **No arranques la captura ni las operaciones en el VPS antes de la mudanza.** Con los tokens de producción, `buoh-ingesta@` y `buoh-operaciones` escribirían en `buoh-captura` a la vez que Render: dos escritores en los mismos logs. `preparar.sh` los instala sin activarlos, y solo los arranca la mudanza.
 
@@ -21,6 +21,8 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-ingesta@`, `buoh-operaciones.timer` y `buoh-api` | la captura, las operaciones y la API, con las mismas órdenes y variables que en Render | la mudanza |
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
+| `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | el PR 3 |
+| `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de las ocho secuencias, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
 
 Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
 
@@ -164,6 +166,84 @@ El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desd
 
 El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secreto.
 
+## El acceso del agente por SSH
+
+Lo usa el agente en cada tarea en el VPS (ADR-0028 §7), con las reglas de «Secretos en el sandbox» de `.kiro/steering/entorno-sandbox-kiro.md`:
+
+1. **Una sola conexión por tarea**, con todas sus órdenes. Cada entrada te manda un correo, así que el agente te dice antes qué hará y, después, a qué hora entró y salió (UTC), para que reconozcas los correos de `entrada del agente`.
+2. **La llave**, a `ssh-agent` desde `BUOH_AGENTE_VPS_LLAVE` por la entrada estándar (`ssh-add -t <plazo> -`), con los saltos de línea repuestos (paso 8), sin escribirla en un archivo ni pasarla como argumento.
+3. **La huella**: `BUOH_AGENTE_VPS_HUELLA` va a un `known_hosts` temporal, con `StrictHostKeyChecking=yes`. Si no coincide, el agente no entra y te avisa.
+4. **Sin `sudo` para mirar** los registros, la memoria y el disco; `sudo` solo para lo que la tarea pide. El clon de `/home/ubuntu/buoh` es tuyo: el agente solo lo lee, con `sudo` y `git -c safe.directory=/home/ubuntu/buoh`.
+5. **Lo que muestra.** De un error de R2 o de Render, solo su código: puede llevar el endpoint o el servidor, que son secretos. `mudanza.sh` deja el detalle de los de Render en `/var/log/buoh-mudanza.log`, que solo lee `root` y el agente no muestra. Ni la IPv4 ni ningún secreto van a un PR.
+
+## 9. El ensayo (lo hace el agente, contigo en dos pasos)
+
+En los días anteriores a la mudanza, sin tocar producción (ADR-0028 §12). Lo prepara el PR 4 de ADR-0028 §15, que registra su resultado.
+
+**Tu parte, antes.** Desde tu clon en el VPS, con el commit que te dé el agente: `sudo infra/vps-produccion/preparar.sh --render`. Pide la credencial dueña de Render: en Render, `buoh-postgres`, **Info**, **Connections**, el valor de **External Database URL** (`postgresql://…`). Es temporal: solo sirve para copiar la base y retener el cerrojo, y se borra el día 8. Con ella se lee y se escribe toda la base de Render.
+
+**Lo que hace el agente**, con `sudo /usr/local/lib/buoh-produccion/mudanza.sh` (abajo, `mudanza.sh`), en una sola conexión:
+
+1. `mudanza.sh copiar buoh_ensayo`: copia la base de Render entera a la base `buoh_ensayo`, con `pg_dump` y `pg_restore`, y dice cuánto tardó. Los esquemas quedan de `buoh_dueno`, sin privilegios: los da la primera ejecución de las operaciones.
+2. `mudanza.sh comparar render buoh_ensayo`: cada tabla, por filas y por un hash de sus filas que no depende del orden. Solo muestra el nombre y las filas de las tablas que no coinciden. Los logs activos siguen escribiéndose en Render, así que sus tablas pueden no coincidir: se vuelven a comparar con `mudanza.sh comparar render buoh_ensayo <esquema>` para medir cuánto tarda cada una.
+3. `mudanza.sh latidos`: un latido en el log preparado de cada secuencia de `buoh_ensayo`, que pasa a ser su log activo. Así la captura y los lotes del ensayo escriben en logs nuevos, y no en los copiados.
+4. `mudanza.sh ensayo arrancar`: escribe en `/run/systemd/system/` las unidades del ensayo, `buoh-ensayo-ingesta`, `buoh-ensayo-operaciones` (con su temporizador) y `buoh-ensayo-api`, que salen de las de producción con `mudanza.sh unidad-ensayo`: la base `buoh_ensayo`; la captura y las operaciones, con el token `ensayo` sobre `buoh-ensayo` en lugar de los suyos y sin las vigilancias; la API, con sus tokens de solo lectura. Ninguna tiene un token que escriba en `buoh-captura`, y un reinicio del VPS las quita. Corre una ejecución de las operaciones y arranca las demás.
+5. **Lo que se mira.** `data:health` de los logs nuevos; las operaciones, paso a paso (abajo); la memoria máxima de cada unidad (`memory.peak`) y la de PostgreSQL, para ajustar su reserva (ADR-0028 §5); y cuánto tarda cada paso de la ventana. Tú entras a la web en `https://<IPv4>` con tu contraseña y tu código: es la base del ensayo, así que lo que hagas ahí no llega a producción.
+6. La restauración completa desde `buoh-ensayo` (ADR-0028 §9), con los pasos del PR 4.
+7. `mudanza.sh ensayo borrar`: para las unidades del ensayo, las quita y borra `buoh_ensayo`. Cuando vence la regla de un día de `buoh-ensayo`, `copias.sh ensayo borrar` borra lo que guardó pgBackRest.
+
+**Cada paso de las operaciones en el ensayo** (ADR-0028 §12, precisión del PR 3). Lo que falla queda solo en `buoh_ensayo`:
+
+| Paso | En el ensayo |
+|---|---|
+| `roles_and_logs` | como en producción: crea los roles que faltan, con las contraseñas del VPS, da los privilegios de cada log copiado y prepara los logs siguientes |
+| `health` | lee los logs nuevos en `buoh-ensayo`: debe dar `healthy` con el mercado abierto |
+| `final_health` | el log activo copiado de cada secuencia en vivo deja de serlo, y sus segmentos están en `buoh-captura`, que no lee: su informe final falla |
+| `retention` | no se apaga con un interruptor: con el token `ensayo` solo puede borrar en `buoh-ensayo`, nunca un objeto de producción. Un log copiado que vence pierde su esquema en `buoh_ensayo`, como en Render |
+| `verification` | vuelve a leer los segmentos cerrados: los de los logs copiados no están en `buoh-ensayo`, así que falla con ellos |
+| `space` | mide `buoh_ensayo` |
+| `publication` y `dataset_verification` | publican y verifican en `buoh_ensayo` y `buoh-ensayo`; los datasets de segmentos copiados fallan al leerlos |
+| `batch` y `batch_final` | los lotes piden y escriben en sus logs nuevos, en `buoh-ensayo` |
+| `memory` | como en producción |
+
+**Al terminar el ensayo, tu parte.** En Cloudflare, en `buoh-ensayo`, **Settings**, tarjeta **Bucket lock rules**: borra `ensayo-wal` y `ensayo-carpetas` (**...**, **Delete**). Después, **Empty Bucket**, borra el bucket y borra el token `ensayo`. El agente borra su credencial del VPS (`/etc/buoh-produccion/credenciales/r2-ensayo-*.cred`).
+
+## La mudanza
+
+Un lunes, poco después del corte semanal (ADR-0018 §6), sin una búsqueda del motor a punto de registrar su resumen. El minuto lo fija el ensayo, para que ninguna vuelta de las cotizaciones quede sin pedir (ADR-0028 §12). Lo hacen el agente y tú a la vez: el agente te dice en el chat cuándo pulsar cada botón. Desde el ensayo hasta el día 8, ningún PR trae una migración de PostgreSQL.
+
+**Antes de la ventana** (el agente, el mismo día):
+
+1. La copia previa de los logs cerrados: `cerrados=$(mudanza.sh esquemas | awk '$1 == "cerrado" { print $3 }')`, `mudanza.sh copiar buoh $cerrados` y `mudanza.sh comparar render buoh $cerrados`.
+2. Las copias: `sudo /usr/local/lib/buoh-produccion/copias.sh copias activar`, que crea la stanza, enciende el WAL continuo, reinicia PostgreSQL del VPS y hace la primera copia completa. Desde aquí «copias» recibe señales.
+
+**La ventana:**
+
+1. **Congelar.** Tú suspendes `buoh-api` y `buoh-operaciones` en Render (**Suspend**, en su **Settings**). El agente espera a que `mudanza.sh sesiones` solo muestre `buoh_ingesta`, y arranca el cerrojo: `sudo systemctl enable --now buoh-cerrojo@render.service`. `/run/buoh-cerrojo-render/estado` dice `retiene 6 de 8`: los dos que faltan son los de la captura, que sigue en Render.
+2. **Copiar lo que no es la captura.** `fijos=$(mudanza.sh esquemas | awk '$2 != "vivo" && $1 != "cerrado" { print $3 }')`, `mudanza.sh copiar buoh $fijos` y `mudanza.sh comparar render buoh $fijos`. Un log cerrado que ya no coincide se vuelve a copiar entero con `copiar`, y uno que Render borró por la retención se quita con `mudanza.sh quitar buoh <esquema>`.
+3. **El traspaso de la captura.** Tú suspendes `buoh-ingesta` en Render. Cuando el estado del cerrojo dice `retiene 8 de 8`, el agente, en una orden: `vivos=$(mudanza.sh esquemas | awk '$2 == "vivo" && $1 != "cerrado" { print $3 }')`, `mudanza.sh copiar buoh $vivos`, `mudanza.sh comparar render buoh $vivos` y `sudo systemctl enable --now buoh-ingesta@1.service`. La mudanza solo activa la instancia `1` (ADR-0028 §4, precisión del PR 2). El hueco va del cierre en Render a la primera conexión en el VPS, y el objetivo es que no pase de 60 s. Después, `mudanza.sh comparar render buoh` compara todo.
+4. **Arrancar lo demás.** `sudo systemctl enable --now buoh-operaciones.timer buoh-api.service buoh-vigilar-web.timer`. Tú, en el VPS del motor, desde tu clon: `sudo infra/vps-investigacion/preparar.sh --origen`, con `https://<IPv4 del VPS de producción>` ([runbook del motor](runbook-motor-de-investigacion.md), «Cambiar el origen de la API»). Después entras a la web en `https://<IPv4>`: el origen cambió, así que inicias sesión otra vez, con la misma contraseña y el mismo código.
+5. **Comprobar.** `data:health` da `healthy` en R_100 y el oro; las operaciones pasan sus pasos, también los lotes (`journalctl -u buoh-operaciones`); la web inicia sesión; el motor registra en la API; y las vigilancias están en verde.
+
+El cerrojo sigue hasta el día 8: si `buoh-ingesta` o los lotes arrancaran en Render por error, esperarían sin escribir (ADR-0018 §4; los lotes, `lock_busy`). No cubre la publicación ni la retención de `buoh-operaciones`, que no toman bloqueo: `buoh-operaciones` sigue suspendido en Render salvo para volver atrás.
+
+## Volver atrás
+
+Durante los 7 días siguientes, si la captura o la web fallan más de 30 minutos sin arreglo, si una comprobación encuentra datos distintos o si las copias no funcionan, el agente te lo presenta con su recomendación, y decides tú (ADR-0028 §13). Es la ventana al revés:
+
+1. **Congelar el VPS.** `sudo systemctl disable --now buoh-api.service buoh-operaciones.timer buoh-vigilar-web.timer`, esperar a que termine `buoh-operaciones.service` y `sudo systemctl disable --now buoh-ingesta@1.service buoh-ingesta@2.service`.
+2. **El cerrojo, al VPS.** `sudo systemctl disable --now buoh-cerrojo@render.service` y `sudo systemctl enable --now buoh-cerrojo@vps.service`, hasta que `/run/buoh-cerrojo-vps/estado` diga `retiene 8 de 8`.
+3. **Devolver.** `mudanza.sh comparar render buoh` dice qué esquemas cambió o creó el VPS; `mudanza.sh devolver <esquemas>` los copia a Render, que reemplazan a los de allí, y `comparar` los vuelve a comparar.
+4. **Render, otra vez.** Tú reanudas `buoh-operaciones` (**Resume**) y, cuando su primera ejecución termina, que vuelve a dar los privilegios, `buoh-ingesta` y `buoh-api`. En el VPS del motor, `preparar.sh --origen` con `https://buoh-api.onrender.com`. Los objetos que el VPS guardó en R2 ya están en `buoh-captura`.
+
+## El día 8
+
+Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y §13):
+
+1. Tú, en Render: desconectas el Blueprint `buoh-datos`, y después borras `buoh-ingesta`, `buoh-operaciones`, `buoh-api` y `buoh-postgres`.
+2. Tú, en Cloudflare: borras los tokens de Render y el token `agente`; en Kiro, los secretos `BUOH_AGENTE_POSTGRES_*` y `BUOH_AGENTE_S3_*` (ADR-0028 §8).
+3. El agente: `sudo systemctl disable --now buoh-cerrojo@render.service` y borra `/etc/buoh-produccion/credenciales/render-dueno.cred`. El PR 6 quita `render-datos.yaml` y su prueba.
+
 ## El actualizador
 
 `buoh-actualizar.timer` da una vuelta cada 15 minutos (ADR-0028 §11). Mira el último commit de `main` y solo sigue si cada commit nuevo es la fusión de un PR que fusionaste tú y si CI terminó en verde. Entonces arma esa versión en `/var/lib/buoh-produccion/versiones/<commit>/`, cambia el enlace `actual` y despliega lo que cambió de lo que está en marcha. Cada vuelta manda su señal a la vigilancia «actualizador». Su registro se lee con `journalctl -u 'buoh-actualizar@*'`, sin `sudo`, y cada vuelta termina con una línea `buoh-actualizar:` con su resultado:
@@ -192,19 +272,50 @@ El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secre
 
 **Revocarla.** Unos 5 minutos: entra con tu llave (o con la consola de OVHcloud, si SSH no responde) y ejecuta `sudo truncate -s 0 /home/agente/.ssh/authorized_keys`. Después borra los tres secretos `BUOH_AGENTE_VPS_*` en Kiro.
 
-**Si alguien ajeno entró.** Lo muestran un correo de `entrada del agente` que no corresponde a una tarea, o el registro de entradas (`journalctl -u ssh`). Revoca la llave y díselo al agente en una sesión nueva: como la llave es de `root`, quitarla no basta, y el VPS se da por comprometido (ADR-0028 §7). Antes del ensayo no tiene la base de producción, pero sí sus credenciales, así que:
+**Si alguien ajeno entró.** Lo muestran un correo de `entrada del agente` que no corresponde a una tarea, o el registro de entradas (`journalctl -u ssh`). Revoca la llave y díselo al agente en una sesión nueva: como la llave es de `root`, quitarla no basta, y el VPS se da por comprometido (ADR-0028 §7). Lo que se cambia depende de cuándo:
+
+**Antes del ensayo**, el VPS no tiene la base de producción, pero sí sus credenciales:
 
 1. Borra en Cloudflare los ocho tokens del paso 4 y crea otros.
 2. Las tres claves del paso 5 siguen vivas en Render, y se cambian allí también, con lo que eso implica: vuelves a dar de alta tu credencial con `restablecer` y se crea otra credencial del motor (ADR-0028 §7). El agente te da los pasos.
 3. Regenera la **Ping URL** de cada vigilancia en Healthchecks.io (**Settings** de cada una, **Change Ping URL**) y crea otra llave del agente.
 4. Reinstala el VPS desde el panel de OVHcloud y vuelve a prepararlo con este runbook. La clave de las copias es nueva: todavía no hay copias que leer con la anterior.
 
-Desde el ensayo, el VPS guarda además una copia de la base de Render y la credencial dueña temporal de Render, que entonces también se cambia allí. Desde la mudanza, el VPS se reconstruye desde las copias. Los pasos de los dos casos llegan con el PR 3.
+**Desde el ensayo**, el VPS guarda además una copia de la base de Render y la credencial dueña de Render. Además de lo anterior:
+
+5. En Render, rota la credencial dueña de `buoh-postgres` con «Rotar credenciales» del [runbook de ingesta](runbook-ingesta-de-datos.md#rotar-credenciales), y da su **External Database URL** nueva a `preparar.sh --render` en el VPS reinstalado. Sin esto, quien entró podría seguir escribiendo en la base de Render.
+
+**Desde la mudanza**, producción corre en el VPS, así que se reconstruye desde las copias, en unas horas y con el agente:
+
+1. Revoca la llave y apaga el VPS desde el panel de OVHcloud: así deja de escribir en `buoh-captura` y en `buoh-copias`. La captura se pierde mientras tanto.
+2. Cambia las credenciales: los tokens de R2, con los mismos permisos; las tres claves del paso 5, con `restablecer` y otra credencial del motor; las **Ping URL**; y la llave del agente. La clave de las copias no cambia: sin ella no se pueden leer.
+3. Reinstala el VPS y vuelve a prepararlo con este runbook, con la clave de las copias que guardaste fuera.
+4. El agente restaura la base desde `buoh-copias` a un momento anterior a la entrada ajena (ADR-0028 §9). `copias.sh copias restaurar` restaura hasta el último WAL guardado, así que le añade ese momento a pgBackRest (`--type=time --target=<momento>`) y lo registra en el PR del incidente. Después arranca los servicios, como en los pasos 3 y 4 de «La mudanza». El bloqueo de `buoh-captura` y el de `buoh-copias` impiden que quien entró haya borrado lo capturado o las copias.
 
 ## Si algo falla al preparar
 
 `preparar.sh` para en el primer error, con una línea que empieza por `preparar.sh:` y dice qué falta, como una llave o un token que no tienen su forma. Corrígelo y vuelve a ejecutarlo: lo que ya hizo no se repite. Si el error no es suyo, por ejemplo de `apt-get`, copia al agente las últimas líneas, sin ningún secreto. Uno de `apt-get` que dice `Could not get lock /var/lib/dpkg/lock-frontend` es de las actualizaciones automáticas, que pueden estar instalando justo después de comprar o reinstalar el VPS: espera unos minutos y repítelo.
 
+## La orden `cuenta`
+
+Desde la mudanza, la orden `cuenta` de la API (ADR-0019 §3; [runbook de la API](runbook-api.md)) corre en el VPS, no en la consola de Render (ADR-0028 §7). La ejecutas tú por SSH, con tu usuario:
+
+```sh
+sudo /usr/local/lib/buoh-produccion/cuenta.sh restablecer <tu-usuario>
+```
+
+`alta` es igual. `cuenta.sh` la corre como `buoh-api`, con las variables y las credenciales de su unidad, y el enlace sale solo en tu terminal: no queda en el diario. El agente no la ejecuta ni lee su salida. El enlace es `https://<IPv4>/enlace/#<token>` y vale 15 minutos.
+
+## Borrar
+
+Borra todo lo de producción, por ejemplo si Deriv termina la relación (ADR-0018 §7). No se puede deshacer, así que lo decides tú. Antes del día 8, sigue también «Borrar» del [runbook de ingesta](runbook-ingesta-de-datos.md#borrar) para lo que sigue en Render.
+
+1. En Cloudflare, quita las reglas de bloqueo de `buoh-captura` (runbook de ingesta, «Borrar», paso 1) y las de `buoh-copias` (`copias-wal` y `copias-carpetas`). Las copias guardan los logs borrados por la retención hasta 14 días más (ADR-0028 §9).
+2. En el panel de OVHcloud, borra el VPS. Con él se va su copia diaria del disco, que también tiene datos de Deriv.
+3. En Cloudflare, vacía y borra `buoh-captura` y `buoh-copias`, y borra los tokens `-vps` y `copias`.
+4. Borra las vigilancias de Healthchecks.io y, en Kiro, los secretos `BUOH_AGENTE_*`.
+5. Avísale al agente, que registra el borrado en un PR.
+
 ## Si decides no seguir con la mudanza
 
-Antes de la mudanza, producción sigue entera en Render, y nada de esto la toca. Para deshacerlo: borra el VPS en el panel de OVHcloud; en Cloudflare, quita las reglas de bloqueo de `buoh-copias` y `buoh-ensayo`, vacíalos y bórralos, y borra los ocho tokens del paso 4; borra las vigilancias de Healthchecks.io y los secretos `BUOH_AGENTE_VPS_*` de Kiro.
+Antes de la mudanza, producción sigue entera en Render, y nada de esto la toca, salvo la credencial dueña de Render, que el VPS guarda desde el ensayo: rótala en Render (paso 5 de «Si alguien ajeno entró»). Para deshacerlo: borra el VPS en el panel de OVHcloud; en Cloudflare, quita las reglas de bloqueo de `buoh-copias` y `buoh-ensayo`, vacíalos y bórralos, y borra los ocho tokens del paso 4; borra las vigilancias de Healthchecks.io y los secretos `BUOH_AGENTE_VPS_*` de Kiro.

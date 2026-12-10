@@ -105,8 +105,9 @@ El script instala lo que necesita y deja SSH solo con llave y el cortafuegos con
 
 1. el **identificador** de la cuenta, del paso 7;
 2. el **endpoint de R2**: el valor de `BUOH_API_S3_ENDPOINT`, en **Environment** de `buoh-api`;
-3. la **credencial del motor**, del paso 7;
-4. el **Access Key ID** y la **Secret Access Key** de `motor-lectura`, y después los de `motor-investigacion`. Créalos en Cloudflare justo antes de pegarlos, como en el paso 5, con **TTL** *Forever* y sin el filtro por direcciones (paso 5):
+3. el **origen de la API**: `https://buoh-api.onrender.com` o, desde la mudanza de producción al VPS, `https://<IPv4 del VPS de producción>` («Cambiar el origen de la API»);
+4. la **credencial del motor**, del paso 7;
+5. el **Access Key ID** y la **Secret Access Key** de `motor-lectura`, y después los de `motor-investigacion`. Créalos en Cloudflare justo antes de pegarlos, como en el paso 5, con **TTL** *Forever* y sin el filtro por direcciones (paso 5):
 
    | Token | Permiso | Bucket |
    |---|---|---|
@@ -196,6 +197,16 @@ La búsqueda en curso sigue desde su último punto de control (ADR-0023 §6). Re
 **Si el motor se reinició por un fallo**, `journalctl -u buoh-motor -n 50` lo muestra en una línea que empieza por `buoh-motor:`. Un error de la configuración o de la agenda trae un texto fijo que dice qué falta. Cualquier otro trae la clase del error, su código si lo tiene y, en un error del sistema (`OSError`), su `errno` con su nombre, como `buoh-motor: OSError (errno 28 ENOSPC)`, o `sin errno` si no lo trae; nunca su mensaje, que puede llevar un servidor o un endpoint. La línea de `buoh-motor-diagnostico:` sigue la misma regla. Pásasela al agente.
 
 **Si el estado dice que el actualizador rechazó un commit** (`rejected`), el VPS sigue con su versión y no vuelve a actualizarse solo (ADR-0023 §9). Lo destrabas con el commit que revises con el agente: en el VPS, `cd ~/buoh && git fetch && git checkout <commit>` y `sudo infra/vps-investigacion/preparar.sh`.
+
+## Cambiar el origen de la API
+
+En la mudanza de producción al VPS, y si se vuelve atrás, el motor pasa a pedir a otro origen (ADR-0028 §12, paso 4; [runbook de producción en el VPS](runbook-produccion-en-vps.md), «La mudanza»). Desde tu clon en el VPS del motor, con el commit que te diga el agente:
+
+```sh
+sudo infra/vps-investigacion/preparar.sh --origen
+```
+
+Pide solo el origen, `https://<IPv4 del VPS de producción>` o `https://buoh-api.onrender.com`, sin ruta. Cambia solo `api_origin` en la configuración y reinicia el motor, que lo lee al arrancar: una búsqueda en curso sigue desde su punto de control. Al reconstruir el VPS (abajo), el paso 8 vuelve a pedirlo.
 
 ## Reconstruir el VPS o pasar a otro
 

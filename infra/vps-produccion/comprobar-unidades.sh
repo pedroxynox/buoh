@@ -21,6 +21,7 @@ for programa in \
   /usr/local/lib/buoh-produccion/arrancar.sh \
   /usr/local/lib/buoh-produccion/vigilar.sh \
   /usr/local/lib/buoh-produccion/copias.sh \
+  /usr/local/lib/buoh-produccion/mudanza.sh \
   /usr/bin/python3; do
   mkdir -p "$raiz$(dirname "$programa")"
   printf '#!/bin/sh\n' >"$raiz$programa"
@@ -35,6 +36,7 @@ for archivo in "$aqui"/systemd/*; do
     buoh-ingesta@.service) unidades+=(buoh-ingesta@1.service) ;;
     buoh-copias@.service) unidades+=(buoh-copias@full.service) ;;
     buoh-actualizar@.service) unidades+=(buoh-actualizar@revisar.service) ;;
+    buoh-cerrojo@.service) unidades+=(buoh-cerrojo@render.service) ;;
     *) unidades+=("$nombre") ;;
   esac
 done

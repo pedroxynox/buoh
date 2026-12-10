@@ -5,7 +5,7 @@
 # entrada estándar, nunca como argumento.
 #
 #   vigilar.sh web        la web responde en https://<IPv4>/api/salud, con su certificado
-#   vigilar.sh sistema    el disco, la hora y un reinicio pendiente
+#   vigilar.sh sistema    el disco, la hora, un reinicio pendiente y, si está encendido, el cerrojo
 #   vigilar.sh entrada    PAM, al abrir una sesión de SSH: avisa si es la del agente
 #   vigilar.sh salida     sin ninguna sesión del agente, vuelve a poner bien su vigilancia
 #   vigilar.sh reiniciar  reinicia si una actualización lo pide (buoh-reiniciar.timer)
@@ -74,6 +74,18 @@ sistema() {
       motivos+=("reinicio pendiente desde hace $edad días")
     fi
   fi
+  # El cerrojo de la mudanza, desde que se enciende hasta el día 8 (ADR-0028 §10 y §12): en marcha
+  # y con todos sus bloqueos, según su estado de hace menos de un minuto.
+  local instancia estado
+  for instancia in render vps; do
+    systemctl is-enabled --quiet "buoh-cerrojo@$instancia.service" 2>/dev/null || continue
+    estado=/run/buoh-cerrojo-$instancia/estado
+    if ! systemctl is-active --quiet "buoh-cerrojo@$instancia.service" || [ ! -f "$estado" ] ||
+      [ "$(($(date +%s) - $(stat -c %Y "$estado")))" -gt 60 ] ||
+      ! grep -Eq '^retiene ([0-9]+) de \1$' "$estado"; then
+      motivos+=("el cerrojo ($instancia) no retiene sus bloqueos")
+    fi
+  done
   if [ "${#motivos[@]}" -eq 0 ]; then
     senal "$url" "" "sistema: disco al ${uso} %"
   else
