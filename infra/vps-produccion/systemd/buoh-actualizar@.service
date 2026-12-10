@@ -21,9 +21,12 @@ Environment=GIT_CONFIG_NOSYSTEM=1
 Environment=GIT_CONFIG_GLOBAL=/dev/null
 LoadCredentialEncrypted=hc-actualizador:/etc/buoh-produccion/credenciales/hc-actualizador.cred
 ReadWritePaths=/var/lib/buoh-produccion
-# Compilar la web y la API tarda unos minutos; con menos peso que la captura y la API.
-TimeoutStartSec=1h
+# Compilar la web y la API tarda unos minutos; con menos peso que la captura y la API. El plazo
+# cubre los de cada paso (BUILD_TIMEOUT_S) y el despliegue. Si a un paso le falta memoria, solo
+# muere ese paso, y la vuelta guarda build_failed y manda su señal.
+TimeoutStartSec=3h
 MemoryMax=2G
+OOMPolicy=continue
 MemorySwapMax=0
 Nice=10
 CPUWeight=20

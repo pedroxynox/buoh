@@ -69,7 +69,7 @@ Crea estas siete vigilancias con **Add Check**, cada una con su nombre, su **Per
 | `entrada del agente` | 1 hora | 1 hora | entra el agente |
 | `actualizador` | 15 minutos | 45 minutos | un commit de `main` no pasa sus comprobaciones, su versión no se arma o no se despliega, o el actualizador no da una vuelta en una hora |
 
-Si preparaste el VPS antes del PR 2, crea solo `actualizador`: al repetir el paso 6, `preparar.sh` solo te pide su **Ping URL**. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
+Si preparaste el VPS antes del PR 2, crea solo `actualizador`: al repetir el paso 6 sin `--ensayo` (`sudo infra/vps-produccion/preparar.sh`, con el commit nuevo), solo te pide su **Ping URL**. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
 
 Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si la vigilancia ya estaba en fallo, porque había otra sesión del agente abierta o porque salió hace menos de 5 minutos, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
 
@@ -136,7 +136,7 @@ El script instala PostgreSQL, pgBackRest, Caddy y pnpm; después pide, en este o
 7. después te muestra una sola vez la **clave de las copias**, que genera: guárdala con las claves del paso 5 y escribe `guardada`. Sin ella, ninguna copia se puede leer (ADR-0028 §8);
 8. por último, por `--ensayo`, el token `ensayo`.
 
-Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy. Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
+Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy y el actualizador («El actualizador»). Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
 
 Repetirlo no rompe nada y no vuelve a pedir lo que ya está, salvo las credenciales con `--credenciales` (las contraseñas de PostgreSQL no cambian) y el token `ensayo` con `--ensayo`. Con `--agente` solo añade otra llave del agente («La llave del agente»). Solo reinicia PostgreSQL, journald o Caddy si cambió su configuración, y no actualiza ningún paquete ya instalado.
 
@@ -175,6 +175,7 @@ El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secre
 | `rejected not_merged_by_owner`, `not_first_parent_descendant` o `checks_not_passed` | un commit de `main` no lo fusionaste tú, `main` se reescribió o CI falló. Queda detenido | díselo al agente |
 | `build_failed <commit>` o `deploy_failed <commit>` | la versión no se armó, o lo nuevo no siguió en marcha. Sigue la versión anterior, y no lo reintenta hasta otro commit | díselo al agente |
 | `github_unavailable` | GitHub no respondió: lo reintenta en la vuelta siguiente, sin señal | nada, salvo que «actualizador» avise |
+| `failed <motivo>` | el estado del actualizador no es el suyo: no despliega nada | díselo al agente |
 
 **La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
 

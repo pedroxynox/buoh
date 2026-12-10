@@ -36,7 +36,11 @@ deja el actualizador detenido hasta la orden `<commit>`. Una versión que no se 
 Cada vuelta manda su señal a la vigilancia «actualizador» (§10): bien, o fallo con su código. Con
 GitHub sin responder no manda ninguna, y si eso dura una hora, avisa la vigilancia.
 
-Guarda la versión actual, las dos anteriores y las que siguen corriendo.
+Guarda la versión actual, las dos anteriores y las que siguen corriendo: para saber de cuál
+arrancó cada unidad en marcha, como la captura tras el reinicio de los sábados, guarda cuándo cambió
+`actual` a cada versión y lo compara con la hora a la que arrancó la unidad. Si no puede saberlo,
+no quita ninguna. Sin estado, o con uno que no es el suyo, parte de la versión de `actual` y de las
+carpetas de `versiones/`.
 """
 
 from __future__ import annotations
@@ -55,7 +59,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -134,6 +138,12 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 FILTERS = ("@buoh/market-data-worker...", "@buoh/api...", "@buoh/web...")
 INGEST = ("buoh-ingesta@1.service", "buoh-ingesta@2.service")
 API = "buoh-api.service"
+#: Las unidades que arrancan de `actual`: su versión no se quita mientras corren.
+WATCHED = (*INGEST, API, "buoh-operaciones.service")
+#: Los cambios de `actual` que recuerda, y el margen, en segundos, para una unidad que arrancó en
+#: el mismo segundo que uno: guarda las dos versiones.
+PUBLISHED_MAX = 1000
+PUBLISHED_SLACK_S = 2
 
 VERSIONS = "versiones"
 CURRENT = "actual"
@@ -510,15 +520,15 @@ class Mark:
 @dataclass(frozen=True)
 class State:
     """`checked`, el último commit de `main` comprobado; `current` e `installed`, la versión de
-    `actual` y las armadas; `pending`, los servicios con cambios sin desplegar; `running`, la
-    versión de cada servicio en marcha que desplegó el actualizador; `blocked`, el commit rechazado;
+    `actual` y las armadas; `pending`, los servicios con cambios sin desplegar; `published`, cada
+    cambio de `actual`, con su commit y su hora en segundos Unix; `blocked`, el commit rechazado;
     `failed`, el que no se armó o no se desplegó; `verified`, los commits ya comprobados."""
 
     checked: str
     current: str | None = None
     installed: tuple[str, ...] = ()
     pending: frozenset[str] = frozenset()
-    running: Mapping[str, str] = field(default_factory=dict)
+    published: tuple[tuple[str, int], ...] = ()
     blocked: Mark | None = None
     failed: Mark | None = None
     verified: tuple[str, ...] = ()
@@ -549,7 +559,7 @@ def _mark(value: Any, codes: tuple[str, ...]) -> Mark | None:
 
 def parse_state(document: Any) -> State:
     keys = {"blocked", "checked", "current", "failed", "format", "format_version", "installed"}
-    keys |= {"pending", "running", "verified"}
+    keys |= {"pending", "published", "verified"}
     if (
         not isinstance(document, dict)
         or set(document) != keys
@@ -559,8 +569,15 @@ def parse_state(document: Any) -> State:
         or not (document["current"] is None or is_commit(document["current"]))
         or not isinstance(document["pending"], list)
         or not set(document["pending"]) <= set(SERVICES)
-        or not isinstance(document["running"], dict)
-        or not all(k in ("ingesta", "api") and is_commit(v) for k, v in document["running"].items())
+        or not isinstance(document["published"], list)
+        or not all(
+            isinstance(item, list)
+            and len(item) == 2
+            and is_commit(item[0])
+            and isinstance(item[1], int)
+            and not isinstance(item[1], bool)
+            for item in document["published"]
+        )
     ):
         raise _invalid()
     return State(
@@ -568,7 +585,7 @@ def parse_state(document: Any) -> State:
         current=document["current"],
         installed=_commits(document["installed"]),
         pending=frozenset(document["pending"]),
-        running=dict(document["running"]),
+        published=tuple((item[0], item[1]) for item in document["published"]),
         blocked=_mark(document["blocked"], _REJECTIONS),
         failed=_mark(document["failed"], _FAILURES),
         verified=_commits(document["verified"]),
@@ -588,7 +605,7 @@ def state_document(state: State) -> dict[str, Any]:
         "format_version": FORMAT_VERSION,
         "installed": list(state.installed),
         "pending": sorted(state.pending),
-        "running": dict(sorted(state.running.items())),
+        "published": [list(item) for item in state.published[-PUBLISHED_MAX:]],
         "verified": list(state.verified[-VERIFIED_MAX:]),
     }
 
@@ -611,12 +628,14 @@ class Updater:
         runner: Runner,
         signal: Signal,
         sleep: Callable[[float], None] = time.sleep,
+        now: Callable[[], float] = time.time,
     ) -> None:
         self.root = root
         self.github = github
         self.runner = runner
         self.signal = signal
         self.sleep = sleep
+        self.now = now
 
     # -- El estado
 
@@ -634,6 +653,39 @@ class Updater:
     def save(self, state: State) -> None:
         data = json.dumps(state_document(state), sort_keys=True, separators=(",", ":"))
         write_atomic(self.root / STATE_FILE, data.encode("utf-8"))
+
+    def recover(self, checked: str) -> State:
+        """Un estado sin historia: la versión de `actual` y las carpetas de `versiones/`, de la más
+        vieja a la más nueva. Sin los cambios de `actual`, no quita ninguna versión mientras corra
+        una unidad."""
+        versions = self.root / VERSIONS
+        found = [
+            entry
+            for entry in (versions.iterdir() if versions.is_dir() else ())
+            if is_commit(entry.name) and entry.is_dir() and not entry.is_symlink()
+        ]
+        found.sort(key=lambda entry: entry.stat().st_mtime)
+        current: str | None = None
+        try:
+            name = os.readlink(self.root / CURRENT).rsplit("/", 1)[-1]
+        except OSError:
+            name = ""
+        if any(entry.name == name for entry in found):
+            current = name
+        installed = tuple(e.name for e in found if e.name != current)
+        return State(
+            checked=checked,
+            current=current,
+            installed=(*installed, current) if current else installed,
+        )
+
+    def _switch(self, state: State, commit: str) -> State:
+        """Cambia `actual` a `commit`, después de guardar cuándo."""
+        published = (*state.published, (commit, int(self.now())))[-PUBLISHED_MAX:]
+        state = replace(state, published=published)
+        self.save(state)
+        self._publish(commit)
+        return state
 
     def _publish(self, commit: str) -> None:
         """El enlace `actual`, que cambia de una vez."""
@@ -707,7 +759,13 @@ class Updater:
 
     def _properties(self, unit: str) -> dict[str, str]:
         text = self.runner.output(
-            ("systemctl", "show", "--property=ActiveState,SubState,NRestarts", unit)
+            (
+                "systemctl",
+                "show",
+                "--timestamp=unix",
+                "--property=ActiveState,SubState,NRestarts,ExecMainStartTimestamp",
+                unit,
+            )
         )
         values: dict[str, str] = {}
         for line in (text or "").splitlines():
@@ -751,18 +809,24 @@ class Updater:
             return None
         return self._systemctl("restart", API) and self._running(API)
 
-    def _running_versions(self, state: State, previous: str | None) -> dict[str, str]:
-        """La versión de cada servicio en marcha: la que desplegó el actualizador o, si arrancó de
-        otro modo, la de `actual` antes de cambiarlo."""
-        running: dict[str, str] = {}
-        for service, on in (
-            ("ingesta", any(self._active(unit) for unit in INGEST)),
-            ("api", self._active(API)),
-        ):
-            version = state.running.get(service, previous)
-            if on and version is not None:
-                running[service] = version
-        return running
+    def in_use(self, state: State) -> frozenset[str] | None:
+        """Las versiones de las que arrancaron las unidades en marcha: la de `actual` a la hora de
+        su arranque. `None` si alguna no se sabe."""
+        used: set[str] = set()
+        for unit in WATCHED:
+            values = self._properties(unit)
+            if values.get("ActiveState") not in ("active", "activating", "reloading"):
+                continue
+            started = values.get("ExecMainStartTimestamp", "")
+            if not re.fullmatch(r"@[0-9]+", started):
+                return None
+            start = int(started[1:])
+            before = [c for c, t in state.published if t <= start]
+            if not before:
+                return None
+            used.add(before[-1])
+            used.update(c for c, t in state.published if abs(t - start) <= PUBLISHED_SLACK_S)
+        return frozenset(used)
 
     def deploy(self, state: State, commit: str) -> State:
         """Arma, publica y despliega `commit`; devuelve el estado que deja."""
@@ -775,55 +839,52 @@ class Updater:
             state = replace(state, installed=(*(c for c in state.installed if c != commit), commit))
             self.save(state)
         previous = state.current
-        running = self._running_versions(state, previous)
-        self._publish(commit)
+        state = self._switch(state, commit)
         pending = set(state.pending)
         ok = True
         if "ingesta" in pending:
-            rotated = self.rotate_ingest()
-            ok = rotated is not False
+            ok = self.rotate_ingest() is not False
             if ok:
                 pending.discard("ingesta")
-            if rotated:
-                running["ingesta"] = commit
         if ok and "api" in pending:
-            restarted = self.restart_api()
-            ok = restarted is not False
+            ok = self.restart_api() is not False
             if ok:
                 pending.discard("api")
-            if restarted:
-                running["api"] = commit
-            elif not ok and previous is not None:
+            elif previous is not None:
                 # La API vuelve a la versión anterior.
-                self._publish(previous)
+                state = self._switch(state, previous)
                 self.restart_api()
-                running["api"] = previous
         if not ok:
             # El VPS sigue con su versión (ADR-0028 §11). Una captura nueva que ya quedó en marcha
-            # sigue con la suya.
-            if previous is not None:
-                self._publish(previous)
+            # sigue con la suya, y su versión se guarda mientras corra.
+            if previous is not None and state.published[-1][0] != previous:
+                state = self._switch(state, previous)
             state = replace(
                 state,
                 current=previous if previous is not None else commit,
-                running=running,
                 pending=frozenset(pending),
                 failed=Mark(commit, "deploy_failed"),
             )
             self.save(state)
             self._fail(f"deploy_failed {commit}")
             return self.prune(state)
-        state = replace(state, current=commit, running=running, pending=frozenset(), failed=None)
+        state = replace(state, current=commit, pending=frozenset(), failed=None)
         self.save(state)
         self._ok(f"installed {commit}")
         return self.prune(state)
 
     def prune(self, state: State) -> State:
-        """Quita las versiones que no son la actual, una de las dos anteriores ni una en marcha."""
+        """Quita las versiones que no son la actual, una de las dos anteriores ni una en marcha. Un
+        commit que no se desplegó no cuenta entre las dos anteriores."""
         if state.current is None:
             return state
-        previous = [c for c in state.installed if c != state.current]
-        keep = {state.current, *previous[-PREVIOUS_KEPT:], *state.running.values()}
+        used = self.in_use(state)
+        if used is None:
+            log("no se sabe de qué versión corre una unidad: no se quita ninguna.")
+            return state
+        failed = state.failed.commit if state.failed is not None else None
+        previous = [c for c in state.installed if c not in (state.current, failed)]
+        keep = {state.current, *previous[-PREVIOUS_KEPT:], *used}
         state = replace(state, installed=tuple(c for c in state.installed if c in keep))
         self.save(state)
         versions = self.root / VERSIONS
@@ -885,7 +946,9 @@ class Updater:
             self._ok("unchanged")
             return
         elif isinstance(verdict, Accepted):
-            state = State(checked=head, pending=verdict.services, verified=verdict.chain)
+            state = replace(
+                self.recover(head), pending=verdict.services, verified=verdict.chain
+            )
             self.save(state)
         assert state is not None
         if not state.pending:
@@ -902,7 +965,7 @@ class Updater:
             loaded = self.load()
         except UpdaterError:
             loaded = None
-        base = loaded or State(checked=commit)
+        base = loaded or self.recover(commit)
         state = replace(
             base, checked=commit, blocked=None, failed=None, pending=frozenset(SERVICES)
         )

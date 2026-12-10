@@ -103,11 +103,20 @@ class FakeSystem:
         self.root = root
         self.commands: list[tuple[str, ...]] = []
         self.units: dict[str, tuple[str, str, str]] = {}
+        self.started: dict[str, int] = {}
+        self.time = 1_000_000
         self.crashes: set[str] = set()
         self.build_fails = False
 
+    def now(self) -> float:
+        """El reloj: diez segundos más en cada lectura."""
+        self.time += 10
+        return float(self.time)
+
     def start(self, unit: str) -> None:
+        """Una unidad que arranca de `actual` sin el actualizador, como tras un reinicio."""
         self.units[unit] = ("active", "running", "0")
+        self.started[unit] = int(self.now())
 
     def _version(self) -> str:
         return os.readlink(self.root / a.CURRENT).rsplit("/", 1)[-1]
@@ -135,6 +144,7 @@ class FakeSystem:
                 self.units[unit] = (
                     ("activating", "auto-restart", "1") if crashed else ("active", "running", "0")
                 )
+                self.started[unit] = int(self.now())
             elif verb == "stop":
                 self.units[unit] = ("inactive", "dead", "0")
             return True
@@ -142,8 +152,13 @@ class FakeSystem:
 
     def output(self, args: Sequence[str]) -> str | None:
         unit = args[-1]
+        assert "--timestamp=unix" in args
         active, sub, restarts = self.units.get(unit, ("inactive", "dead", "0"))
-        return f"ActiveState={active}\nSubState={sub}\nNRestarts={restarts}\n"
+        started = f"@{self.started[unit]}" if unit in self.started else ""
+        return (
+            f"ActiveState={active}\nSubState={sub}\nNRestarts={restarts}\n"
+            f"ExecMainStartTimestamp={started}\n"
+        )
 
     def systemctl(self) -> list[tuple[str, str]]:
         return [(c[1], c[2]) for c in self.commands if c[0] == "systemctl"]
@@ -175,6 +190,7 @@ class UpdaterTest(unittest.TestCase):
             runner=self.system,
             signal=self.signal,
             sleep=self.sleeps.append,
+            now=self.system.now,
         )
 
     def tearDown(self) -> None:
@@ -278,7 +294,6 @@ class UpdaterTest(unittest.TestCase):
             [("start", "buoh-ingesta@2.service"), ("stop", "buoh-ingesta@1.service")],
         )
         self.assertEqual(self.sleeps, [a.OBSERVE_S])
-        self.assertEqual(self.state().running, {"ingesta": sha(2)})
         # Y la vuelta siguiente se turna al revés.
         self.github.merge(sha(3), ["packages/domain/src/x.ts"])
         self.updater.check()
@@ -319,7 +334,7 @@ class UpdaterTest(unittest.TestCase):
         self.github.merge(sha(2), ["apps/web/src/x.tsx"])
         self.updater.check()
         self.assertEqual(self.system.systemctl(), [("restart", a.API)])
-        self.assertEqual(self.state().running, {"api": sha(2), "ingesta": sha(1)})
+        self.assertEqual(self.updater.in_use(self.state()), {sha(1), sha(2)})
         self.assertTrue((self.root / a.VERSIONS / sha(1)).is_dir())
 
     def test_una_api_que_no_arranca_vuelve_a_la_version_anterior(self) -> None:
@@ -361,6 +376,57 @@ class UpdaterTest(unittest.TestCase):
         # La captura sigue con la primera: la web no la cambia.
         self.assertEqual(kept, sorted([sha(1), sha(3), sha(4), sha(5)]))
         self.assertEqual(self.state().installed, (sha(1), sha(3), sha(4), sha(5)))
+
+    def test_guarda_la_version_de_la_captura_que_arranco_tras_un_reinicio(self) -> None:
+        self.first()
+        self.github.merge(sha(2), ["apps/web/src/x.tsx"])
+        self.updater.check()
+        # El reinicio de los sábados: la captura arranca de actual, ya en la segunda.
+        self.system.start("buoh-ingesta@1.service")
+        for n in range(3, 7):
+            self.github.merge(sha(n), ["apps/web/src/x.tsx"])
+            self.updater.check()
+        kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
+        self.assertEqual(kept, sorted([sha(2), sha(4), sha(5), sha(6)]))
+
+    def test_sin_saber_de_que_version_corre_una_unidad_no_quita_ninguna(self) -> None:
+        self.first()
+        # Las operaciones no se reinician: una ejecución que arrancó antes de cualquier cambio.
+        operaciones = "buoh-operaciones.service"
+        self.system.start(operaciones)
+        self.system.started[operaciones] = 1
+        for n in range(2, 6):
+            self.github.merge(sha(n), ["apps/market-data-worker/src/x.ts"])
+            self.updater.check()
+        self.assertEqual(len(list((self.root / a.VERSIONS).iterdir())), 5)
+
+    def test_sin_estado_destraba_desde_actual_y_vuelve_a_ella_si_falla(self) -> None:
+        self.first()
+        self.system.start(a.API)
+        self.github.merge(sha(2), ["apps/api/src/x.ts"])
+        self.updater.check()
+        (self.root / a.STATE_FILE).write_text("{}")
+        self.system.crashes.add(sha(3))
+        self.assertFalse(self.updater.install(sha(3)))
+        self.assertEqual(self.current(), f"versiones/{sha(2)}")
+        self.assertEqual(self.system.units[a.API][0], "active")
+        # Sin la historia de actual, con la API en marcha, no quita ninguna.
+        for commit in (sha(1), sha(2)):
+            self.assertTrue((self.root / a.VERSIONS / commit).is_dir(), commit)
+        self.assertEqual(self.state().current, sha(2))
+
+    def test_un_commit_que_no_se_desplego_no_ocupa_una_de_las_anteriores(self) -> None:
+        self.first()
+        self.system.start(a.API)
+        self.system.crashes.add(sha(2))
+        self.github.merge(sha(2), ["apps/api/src/x.ts"])
+        self.updater.check()
+        self.system.crashes.clear()
+        for n in (3, 4):
+            self.github.merge(sha(n), ["apps/api/src/x.ts"])
+            self.updater.check()
+        kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
+        self.assertEqual(kept, sorted([sha(1), sha(3), sha(4)]))
 
     def test_la_orden_con_un_commit_destraba(self) -> None:
         self.first()
