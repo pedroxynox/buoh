@@ -1151,6 +1151,10 @@ export const RESEARCH_AGENDA_REASONS = [
 const HOUR_MS = 3_600_000;
 /** Las muestras de cada hora cubren las últimas 48 (ADR-0027 §2). */
 const NOTE_SAMPLE_HOURS = 48;
+/** El plazo más largo que puede anunciar el proceso principal: el tope de una búsqueda. */
+const NOTE_MAX_NEXT_MS = 48 * HOUR_MS;
+/** Las series de una búsqueda, en su orden (ADR-0023 §6). */
+const NOTE_SERIES = ['market,shuffled', 'market,shuffled,r_100'];
 
 const statusShape = researchEngineStatusStructuralSchema.shape;
 
@@ -1160,8 +1164,10 @@ const statusShape = researchEngineStatusStructuralSchema.shape;
  * última hora, no los desde el estado anterior, y suma campos obligatorios: el último aviso del
  * proceso principal y el plazo del siguiente, las fases de la búsqueda con la hora en que empezó
  * cada una, el presupuesto y lo evaluado de cada serie, la agenda y las muestras de cada hora. El
- * estado de cada hora sigue en la 1.0.0. Como la 1.0.0, solo lleva campos de listas cerradas,
- * números, fechas UTC y hashes.
+ * estado de cada hora sigue en la 1.0.0. Deja de llevar `search.stage`, `search.role` y
+ * `search.candidates_evaluated`, que pasan a `search.phases` y `search.series`. Como la 1.0.0, solo
+ * lleva campos de listas cerradas, números, fechas UTC y hashes, salvo el nombre de cada entrada de
+ * la agenda, con su patrón.
  */
 export const researchEngineNoteStructuralSchema = z
   .strictObject({
@@ -1201,7 +1207,7 @@ export const researchEngineNoteStructuralSchema = z
               candidates_evaluated: countSchema,
             }),
           )
-          .min(1)
+          .min(2)
           .max(RESEARCH_SERIES_ROLES.length),
       })
       .nullable(),
@@ -1266,8 +1272,12 @@ export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.super
     if (note.main.last_at_utc > written) {
       issue('La nota no cuenta nada posterior a su hora.', ['main', 'last_at_utc']);
     }
-    if (note.main.next_by_utc <= note.main.last_at_utc) {
-      issue('El siguiente aviso llega después del último.', ['main', 'next_by_utc']);
+    const nextMs = Date.parse(note.main.next_by_utc) - Date.parse(note.main.last_at_utc);
+    if (nextMs <= 0 || nextMs > NOTE_MAX_NEXT_MS) {
+      issue('El siguiente aviso llega después del último, en 48 horas como mucho.', [
+        'main',
+        'next_by_utc',
+      ]);
     }
     for (const [name, value] of [
       ['last_checkpoint_utc', note.last_checkpoint_utc],
@@ -1312,6 +1322,14 @@ export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.super
         ]);
       }
     });
+    note.agenda.forEach((item, index) => {
+      if (
+        item.state === 'running' &&
+        (item.search_id === null || item.search_id !== note.search?.search_id)
+      ) {
+        issue('La entrada que corre es la búsqueda en curso.', ['agenda', index, 'search_id']);
+      }
+    });
     if (note.search !== null) {
       searchIssues(note.search, written, issue);
     }
@@ -1320,8 +1338,9 @@ export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.super
 );
 
 /**
- * Las reglas de la búsqueda de una nota: sus series, la del mercado primero y sin repetir, y sus
- * fases en el orden del motor, cada una de su serie, desde que empezó hasta la hora de la nota.
+ * Las reglas de la búsqueda de una nota: sus series, en el orden de una especificación, y sus fases
+ * en el orden del motor, cada una de su serie y no antes de la anterior ni después de la nota. El
+ * registro puede ser anterior a `started_at_utc`, que es la hora desde la que cuenta el tope.
  */
 function searchIssues(
   search: NonNullable<z.infer<typeof researchEngineNoteStructuralSchema>['search']>,
@@ -1329,8 +1348,11 @@ function searchIssues(
   issue: Issue,
 ): void {
   const roles: readonly string[] = search.series.map((item) => item.role);
-  if (roles[0] !== 'market' || new Set(roles).size !== roles.length) {
-    issue('La serie del mercado va primero, y ninguna se repite.', ['search', 'series']);
+  if (!NOTE_SERIES.includes(roles.join())) {
+    issue('Las series van como en una especificación: mercado, barajada y, si hay, R_100.', [
+      'search',
+      'series',
+    ]);
   }
   if (search.started_at_utc > written) {
     issue('La nota no cuenta nada posterior a su hora.', ['search', 'started_at_utc']);
@@ -1348,7 +1370,7 @@ function searchIssues(
     return position < 0 ? null : 3 + position * SERIES_PHASES.length + series;
   };
   let previous = -1;
-  let previousAt = search.started_at_utc;
+  let previousAt = '';
   search.phases.forEach((item, index) => {
     const current = rank(item.phase, item.role);
     if (current === null || current <= previous) {
