@@ -1,0 +1,9 @@
+# El proxy hacia la API (ADR-0028 §6), aparte del Caddyfile para probarlo sin certificado
+# (infra/vps-produccion/comprobar-caddy.mjs, en el trabajo infra:vps de CI).
+reverse_proxy 127.0.0.1:10000 {
+	# clientAddress (apps/api/src/routes.ts) toma la dirección del cliente de CF-Connecting-IP, la
+	# cabecera de Cloudflare delante de Render. Caddy la sustituye siempre por la dirección de la
+	# conexión: así nadie puede hacerse pasar por la IP del motor ni saltarse los límites del inicio
+	# de sesión con una cabecera falsificada.
+	header_up CF-Connecting-IP {remote_host}
+}

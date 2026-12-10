@@ -1,0 +1,19 @@
+# Caddy delante de la API (ADR-0028 §6). Lo instala infra/vps-produccion/preparar.sh en
+# /etc/caddy/, con buoh-api.caddy al lado; BUOH_IP, la IPv4 pública del VPS, sale de
+# /etc/buoh-produccion/direccion.env (sistema/caddy.conf).
+{
+	# Sin API de administración: ningún usuario del VPS puede cambiar el proxy por localhost:2019.
+	# Un cambio de configuración se aplica reiniciando Caddy.
+	admin off
+}
+
+https://{$BUOH_IP} {
+	# Let's Encrypt solo emite un certificado de una dirección IP con su perfil shortlived, de
+	# 160 horas, y Caddy lo renueva solo. Con el emisor explícito no prueba otros, como ZeroSSL.
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	import buoh-api.caddy
+}

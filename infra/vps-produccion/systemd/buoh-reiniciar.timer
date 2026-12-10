@@ -1,0 +1,11 @@
+# Los sábados a las 04:00 UTC, con el oro cerrado (ADR-0028 §11).
+[Unit]
+Description=buoh: reinicio de los sábados si hace falta
+
+[Timer]
+OnCalendar=Sat *-*-* 04:00:00
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

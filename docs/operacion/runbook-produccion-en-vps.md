@@ -1,0 +1,179 @@
+# Runbook de producción en el VPS
+
+Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
+
+Lo que corre en el VPS está en [`infra/vps-produccion/`](../../infra/vps-produccion/): el script `preparar.sh`, las unidades de systemd, la configuración de PostgreSQL, pgBackRest y Caddy, y los scripts de las vigilancias y de las copias.
+
+Con este PR, el VPS queda preparado, pero producción sigue en Render. La captura, las operaciones, la API, la vigilancia de la web y las copias se encienden en la mudanza, con los PR 2 y 3 de ADR-0028 §15: el actualizador, que instala el código, y la herramienta de la mudanza (ADR-0028 §12).
+
+> **No arranques la captura ni las operaciones en el VPS antes de la mudanza.** Con los tokens de producción, `buoh-ingesta@` y `buoh-operaciones` escribirían en `buoh-captura` a la vez que Render: dos escritores en los mismos logs. `preparar.sh` los instala sin activarlos, y solo los arranca la mudanza.
+
+## Lo que deja preparado
+
+| Pieza | Qué hace | Desde |
+|---|---|---|
+| PostgreSQL 18 | la base `buoh`, vacía, con su dueño `buoh`; solo escucha en `localhost`, con TLS | este PR |
+| Caddy 2.11.9 | HTTPS con un certificado de Let's Encrypt para la IPv4 del VPS, delante de la API; hasta la mudanza responde 502 | este PR |
+| SSH y el cortafuegos | solo llaves, sin `root`, solo tu usuario y `agente`; entran el 22, el 80 y el 443 | este PR |
+| `buoh-vigilar-sistema.timer` y `buoh-vigilar-agente.timer` | las vigilancias «sistema» y «entrada del agente» | este PR |
+| `buoh-reiniciar.timer` | el reinicio que pide una actualización, los sábados a las 04:00 UTC | este PR |
+| `buoh-ingesta@`, `buoh-operaciones.timer` y `buoh-api` | la captura, las operaciones y la API, con las mismas órdenes y variables que en Render | la mudanza |
+| `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
+| las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
+
+Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
+
+## Antes de empezar
+
+- **Este PR está fusionado**, y el agente te dice qué commit de `main` instalar: el último, con CI en verde.
+- **La verificación en dos pasos** en OVHcloud, Cloudflare, Render, GitHub y Healthchecks.io. La cuenta de OVHcloud puede reinstalar el VPS y abrir su consola: es la última llave de producción (ADR-0028 §2).
+- **El gasto.** Desde la compra, OVHcloud cobra el VPS-2 cada mes, unos 10 USD más el IOF de tu tarjeta, y hasta el día 8 de la mudanza sigues pagando Render: unos 70 USD al mes en total (ADR-0028 §1 y §14). Healthchecks.io y el certificado son gratis, y los buckets nuevos caben en lo que ya se paga de R2.
+
+Los pasos suman alrededor de una hora y media, más lo que tarde OVHcloud en entregar el VPS. Los haces tú, del 1 al 7, y el 8 lo hace el agente en una sesión nueva de Kiro.
+
+## 1. Comprar el VPS (unos 15 minutos)
+
+En [ovhcloud.com](https://www.ovhcloud.com), con tu cuenta y su verificación en dos pasos, como el del motor ([runbook del motor](runbook-motor-de-investigacion.md), paso 2):
+
+1. Elige el **VPS-2**, pagado **mes a mes** (sin compromiso), en **Beauharnois** (Canadá), no en una *Local Zone*. Si no hay existencias, en **Gravelines** (Francia). Es un VPS nuevo: no uses el del motor (ADR-0028 §2).
+2. Sistema: **Ubuntu 26.04 LTS**, con tu llave pública de siempre, `C:\Users\<tu usuario>\.ssh\id_ed25519.pub`, la del VPS del motor. Si la compra no la pide, ponla reinstalando el VPS desde su panel, con Ubuntu 26.04 LTS y tu llave.
+3. Anota la **IPv4** del VPS, de su panel. Es la dirección de la web desde la mudanza: no es secreta, pero no va a Git.
+4. Entra una vez desde PowerShell: `ssh ubuntu@<IPv4>`. Pide la frase de paso de tu llave. Sal con `exit`.
+
+## 2. La llave del agente (unos 5 minutos)
+
+En tu PC, en **PowerShell**:
+
+```powershell
+ssh-keygen -t ed25519 -N '""' -C agente-buoh -f $HOME\agente-buoh
+```
+
+Crea dos archivos en tu carpeta de usuario: `agente-buoh`, la llave privada, sin frase de paso porque el agente no puede escribirla, y `agente-buoh.pub`, la pública. La pública la pega `preparar.sh` en el paso 6, y la privada va a Kiro en el paso 7. Después borras los dos.
+
+> **Quien tenga `agente-buoh` controla toda la producción**: los datos, la web y las llaves de R2, como `root` (ADR-0028 §7). No la mandes por el chat, ni por correo, ni la subas a ningún sitio salvo a los secretos de Kiro.
+
+## 3. Healthchecks.io (unos 15 minutos)
+
+En [healthchecks.io](https://healthchecks.io), crea una cuenta con tu correo, en el plan gratuito, y activa la verificación en dos pasos (**Account Settings**, **Two-factor Authentication**). Healthchecks.io te escribe cuando una vigilancia recibe una señal de fallo o deja de recibir señales a tiempo (ADR-0028 §10). Solo recibe esas señales, sin datos ni llaves de buoh.
+
+Crea estas seis vigilancias con **Add Check**, cada una con su nombre, su **Period** y su **Grace Time**:
+
+| Nombre | Period | Grace Time | Falla si |
+|---|---|---|---|
+| `operaciones` | 5 minutos | 10 minutos | una ejecución de `buoh-operaciones` falla o no llega en 15 minutos |
+| `salud` | 5 minutos | 10 minutos | R_100 o el oro, con el mercado abierto, no dan `healthy` |
+| `web` | 5 minutos | 10 minutos | `/api/salud` no responde o el certificado no vale |
+| `copias` | 5 minutos | 25 minutos | un WAL o una copia fallan, o no llegan en 30 minutos |
+| `sistema` | 1 hora | 1 hora | el disco pasa del 70 %, la hora no está sincronizada o hay un reinicio pendiente de más de 7 días |
+| `entrada del agente` | 1 hora | 1 hora | entra el agente |
+
+La séptima, la del actualizador, llega con el PR 2. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
+
+`entrada del agente` te escribe cada vez que entra el agente, y otra vez en los 5 minutos siguientes a su salida. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
+
+## 4. R2: los buckets y los tokens (unos 25 minutos)
+
+En [dash.cloudflare.com](https://dash.cloudflare.com), **R2 Object Storage**.
+
+**Los dos buckets.** **Create bucket**, dos veces, con **Location** **Eastern North America (ENAM)**, sin jurisdicción, la clase **Standard** y sin hacerlos públicos, como `buoh-captura`:
+
+- `buoh-copias`, el de las copias de PostgreSQL (ADR-0028 §9);
+- `buoh-ensayo`, el de la comprobación de las copias y del ensayo, que se borra al terminar el ensayo (ADR-0028 §12).
+
+En cada uno, **Settings**, tarjeta **Bucket lock rules**, **Add rule**, dos veces. Los prefijos van sin barra final, tal cual:
+
+| Bucket | Nombre | Prefijo | Retención |
+|---|---|---|---|
+| `buoh-copias` | `copias-wal` | `pgbackrest/archive/buoh/1` | 7 días |
+| `buoh-copias` | `copias-carpetas` | `pgbackrest/backup/buoh/2` | 7 días |
+| `buoh-ensayo` | `ensayo-wal` | `pgbackrest/archive/buoh/1` | 1 día |
+| `buoh-ensayo` | `ensayo-carpetas` | `pgbackrest/backup/buoh/2` | 1 día |
+
+Con ellas, nadie puede borrar ni reescribir una copia antes de tiempo, tampoco con el token `copias` ni con `root` en el VPS: solo tú, quitando la regla en Cloudflare. Protegen el WAL guardado y la carpeta de cada copia, cuyos nombres empiezan por el año, y no los índices de pgBackRest, que se reescriben (ADR-0028 §9). Ninguno lleva reglas de ciclo de vida: pgBackRest borra lo que tiene más de 7 días. Pulsa **Save changes** y manda al agente una captura de las dos tarjetas.
+
+**Los tokens.** En **Account Details**, **Manage** junto a **API Tokens**, **Create Account API token**, uno por fila, con **Apply to specific buckets only**, **TTL** *Forever* y sin nada en **Client IP Address Filtering**. Llevan `-vps` en el nombre para no confundirlos con los de Render, que siguen hasta el día 8 (ADR-0028 §8). Créalos justo antes del paso 6 y pégalos ahí: Cloudflare solo muestra la **Secret Access Key** una vez.
+
+| Token | Permiso | Bucket |
+|---|---|---|
+| `ingesta-vps` | **Object Read & Write** | `buoh-captura` |
+| `operaciones-vps` | **Object Read & Write** | `buoh-captura` |
+| `salud-vps` | **Object Read only** | `buoh-captura` |
+| `lotes-vps` | **Object Read & Write** | `buoh-captura` |
+| `api-vps` | **Object Read only** | `buoh-captura` |
+| `api-investigacion-vps` | **Object Read only** | `buoh-investigacion` |
+| `copias` | **Object Read & Write** | `buoh-copias` |
+| `ensayo` | **Object Read & Write** | `buoh-ensayo` |
+
+Los permisos son los de los tokens de Render (runbook de ingesta, «Desplegar» y «Los lotes»; runbook del motor, paso 6). `ensayo` es temporal: se borra con su bucket al terminar el ensayo.
+
+## 5. Las claves de Render (unos 5 minutos)
+
+En Render, en `buoh-api`, **Environment**, ten a mano los valores de `BUOH_API_PASSWORD_PEPPER`, `BUOH_API_TOTP_KEY`, `BUOH_API_TOKEN_KEY`, `BUOH_API_MOTOR_IPS` y `BUOH_API_S3_ENDPOINT`. Los pegas en el paso 6. Sin las tres claves, tu contraseña, tu código y la credencial del motor dejan de servir (ADR-0028 §8).
+
+Guarda una copia de las tres claves fuera del VPS, donde guardas la frase de paso de tu llave SSH: no se pueden volver a generar sin perder tu credencial o la del motor.
+
+## 6. Preparar el VPS (unos 20 minutos)
+
+Desde PowerShell, `ssh ubuntu@<IPv4>`, y en el VPS, con el commit que te dio el agente:
+
+```sh
+git clone https://github.com/pedroxynox/buoh.git
+cd buoh
+git checkout <commit>
+sudo infra/vps-produccion/preparar.sh --ensayo
+```
+
+El script instala PostgreSQL, pgBackRest y Caddy, cierra SSH y el cortafuegos, y después pide, en este orden (los secretos, sin mostrarlos; en la terminal de Windows, pega con el botón derecho):
+
+1. la **llave pública del agente**: abre `agente-buoh.pub` con el Bloc de notas y pega su única línea, que empieza por `ssh-ed25519`;
+2. la **IPv4** del VPS, del paso 1;
+3. el **endpoint de R2**: el valor de `BUOH_API_S3_ENDPOINT`, del paso 5;
+4. el **Access Key ID** y la **Secret Access Key** de cada token del paso 4, en el orden de la tabla: `ingesta-vps`, `operaciones-vps`, `salud-vps`, `lotes-vps`, `api-vps`, `api-investigacion-vps` y `copias`;
+5. las tres claves y las direcciones del motor, del paso 5;
+6. la **Ping URL** de cada vigilancia del paso 3: `operaciones`, `salud`, `web`, `copias`, `sistema` y `entrada del agente`;
+7. después te muestra una sola vez la **clave de las copias**, que genera: guárdala con las claves del paso 5 y escribe `guardada`. Sin ella, ninguna copia se puede leer (ADR-0028 §8);
+8. por último, por `--ensayo`, el token `ensayo`.
+
+Las guarda cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
+
+Repetirlo no rompe nada y no vuelve a pedir lo que ya está, salvo las credenciales con `--credenciales` (las contraseñas de PostgreSQL no cambian), el token `ensayo` con `--ensayo` y la llave del agente con `--agente`.
+
+## 7. Los secretos de Kiro (unos 5 minutos y una sesión nueva)
+
+En Kiro Web, **Settings → Sandbox → Secrets**, guarda tres secretos (ADR-0028 §7):
+
+| Secreto | Valor |
+|---|---|
+| `BUOH_AGENTE_VPS_LLAVE` | el archivo `agente-buoh` entero, abierto con el Bloc de notas, de `-----BEGIN OPENSSH PRIVATE KEY-----` a `-----END OPENSSH PRIVATE KEY-----` |
+| `BUOH_AGENTE_VPS_HOST` | la IPv4 del VPS |
+| `BUOH_AGENTE_VPS_HUELLA` | la línea que dio `preparar.sh` al terminar |
+
+Abre una sesión nueva de Kiro, que es la que ve los secretos nuevos, y dile al agente que siga el paso 8. Cuando entre, te llega el correo de `entrada del agente`. Cuando te diga que entró bien, borra los dos archivos de tu PC, en PowerShell: `Remove-Item $HOME\agente-buoh, $HOME\agente-buoh.pub`, y el archivo de texto con las Ping URL.
+
+## 8. Comprobar (lo hace el agente)
+
+El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desde su secreto, sin escribirla en ningún archivo, y comprueba la huella del servidor (ADR-0028 §7). Mira sin `sudo` lo que puede y usa `sudo` solo para lo que lo pide:
+
+1. **Las entradas.** Te llegó el correo de `entrada del agente` antes de que abriera la sesión, y otro en los 5 minutos siguientes a su salida. `sudo sshd -T` da `permitrootlogin no`, `passwordauthentication no`, `allowusers` con tu usuario y `agente`, y `persourcepenalties` encendido. `sudo ufw status` solo deja entrar el 22, el 80 y el 443.
+2. **PostgreSQL.** Solo escucha en `127.0.0.1` y `::1`, puerto 5432 (`ss -ltn`), y una conexión de `buoh` sin TLS se rechaza.
+3. **Caddy.** `https://<IPv4>/` responde con un certificado de Let's Encrypt de la IPv4, válido unas 160 horas, y un 502 mientras la API no corre. Si Let's Encrypt no lo emite, el agente lee el diario de Caddy (`journalctl -u caddy`) y te dice qué falta.
+4. **Las vigilancias.** `sistema` y `entrada del agente` están en verde en Healthchecks.io.
+5. **Las copias contra `buoh-ensayo`.** `sudo infra/vps-produccion/comprobar-copias.sh`, en un clúster de PostgreSQL aparte: crea la stanza, guarda el WAL, hace una copia completa y una diferencial, comprueba que R2 se niega a borrar un WAL y el manifiesto de la copia con el token `ensayo`, y restaura y compara las filas (ADR-0028 §9). Termina con `bien:` o con `FALLO:` y su motivo. Si falla por la regla de bloqueo, el agente te presenta las opciones antes de seguir, porque sin la regla un `root` comprometido podría borrar las copias. Lo guardado en `buoh-ensayo` queda bloqueado un día, y antes del ensayo el agente lo borra con `pgbackrest stanza-delete`.
+
+El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secreto.
+
+## La llave del agente
+
+**Cambiarla.** Al cambiar de cuenta de Kiro, si aparece en un registro y cada 90 días (ADR-0028 §7): crea otra con el paso 2, ponla con `sudo infra/vps-produccion/preparar.sh --agente`, que sustituye a la anterior, cambia `BUOH_AGENTE_VPS_LLAVE` en Kiro y abre una sesión nueva para que el agente compruebe que entra. Después borra los archivos de tu PC.
+
+**Revocarla.** Unos 5 minutos: entra con tu llave (o con la consola de OVHcloud, si SSH no responde) y ejecuta `sudo truncate -s 0 /home/agente/.ssh/authorized_keys`. Después borra los tres secretos `BUOH_AGENTE_VPS_*` en Kiro.
+
+**Si alguien ajeno entró.** Lo muestran un correo de `entrada del agente` que no corresponde a una tarea, o el registro de entradas (`journalctl -u ssh`). Revoca la llave y díselo al agente en una sesión nueva: como la llave es de `root`, quitarla no basta, y el VPS se da por comprometido. Antes de la mudanza no guarda datos de producción, así que se reinstala desde el panel de OVHcloud y se vuelve a preparar con este runbook, con tokens, vigilancias y llave nuevos. Después de la mudanza, se reconstruye además desde las copias (ADR-0028 §7; sus pasos llegan con el PR 3).
+
+## Si algo falla al preparar
+
+`preparar.sh` para en el primer error, con una línea que empieza por `preparar.sh:` y dice qué falta, como una llave o un token que no tienen su forma. Corrígelo y vuelve a ejecutarlo: lo que ya hizo no se repite. Si el error no es suyo, por ejemplo de `apt-get`, copia al agente las últimas líneas, sin ningún secreto.
+
+## Si decides no seguir con la mudanza
+
+Antes de la mudanza, producción sigue entera en Render, y nada de esto la toca. Para deshacerlo: borra el VPS en el panel de OVHcloud; en Cloudflare, quita las reglas de bloqueo de `buoh-copias` y `buoh-ensayo`, vacíalos y bórralos, y borra los ocho tokens del paso 4; borra las vigilancias de Healthchecks.io y los secretos `BUOH_AGENTE_VPS_*` de Kiro.

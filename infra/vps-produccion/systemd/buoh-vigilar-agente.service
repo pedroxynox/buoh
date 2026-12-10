@@ -1,0 +1,40 @@
+# La vigilancia «entrada del agente» (ADR-0028 §7 y §10): cuando el usuario agente ya no tiene
+# ninguna sesión, vuelve a poner bien la vigilancia que puso en fallo su entrada (PAM).
+[Unit]
+Description=buoh: vigilancia agente
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=buoh-vigilancia
+Group=buoh-vigilancia
+ExecStart=/usr/local/lib/buoh-produccion/vigilar.sh salida
+LoadCredentialEncrypted=hc-agente:/etc/buoh-produccion/credenciales/hc-agente.cred
+TimeoutStartSec=2min
+MemoryMax=64M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=

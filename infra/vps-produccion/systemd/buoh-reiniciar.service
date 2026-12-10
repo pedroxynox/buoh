@@ -1,0 +1,8 @@
+# El reinicio que pide una actualización de seguridad (ADR-0028 §11): solo si hace falta, y solo
+# los sábados a las 04:00 UTC, con el oro cerrado (buoh-reiniciar.timer). Corre como root: reinicia.
+[Unit]
+Description=buoh: reinicio pendiente de una actualización
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/buoh-produccion/vigilar.sh reiniciar

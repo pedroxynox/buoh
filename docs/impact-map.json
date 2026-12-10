@@ -85,6 +85,15 @@
       ]
     },
     {
+      "id": "vps-produccion",
+      "description": "El VPS de producción, su script, sus unidades y sus pruebas deben seguir su ADR y su runbook.",
+      "includes": ["infra/vps-produccion/**", "scripts/vps-produccion.test.mjs"],
+      "requires_any": [
+        "docs/arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md",
+        "docs/operacion/runbook-produccion-en-vps.md"
+      ]
+    },
+    {
       "id": "infrastructure",
       "description": "Persistencia y despliegue requieren revisar arquitectura u operación.",
       "includes": ["infra/*"],

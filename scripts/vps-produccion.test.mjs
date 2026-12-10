@@ -1,0 +1,622 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  decidirSalud,
+  lineasDelDiario,
+  simbolosDe,
+  VENTANA_INGESTA_MS,
+} from '../infra/vps-produccion/vigilar-operaciones.mjs';
+
+// El VPS de producción (ADR-0028 §4 a §11; PR 1 de su §15): que cada unidad lleva el aislamiento
+// del VPS del motor, su usuario y sus límites; que la captura, las operaciones y la API reciben las
+// mismas variables que sus servicios de render-datos.yaml, con sus órdenes; que Caddy, PostgreSQL,
+// pgBackRest, SSH y el cortafuegos dicen lo que fija la ADR, y la decisión de la vigilancia «salud».
+// `systemd-analyze verify`, `shellcheck` y la prueba del proxy de Caddy corren en CI, en infra:vps.
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const vps = join(root, 'infra/vps-produccion');
+const read = (path) => readFileSync(join(root, path), 'utf8');
+
+/** Las directivas de una unidad, por sección: cada clave con sus valores, en orden. */
+function parseUnit(name) {
+  const sections = new Map();
+  let section = null;
+  read(`infra/vps-produccion/systemd/${name}`)
+    .split('\n')
+    .forEach((raw, index) => {
+      const line = raw.trim();
+      if (line === '' || line.startsWith('#')) {
+        return;
+      }
+      const header = /^\[([A-Za-z]+)\]$/u.exec(line);
+      if (header !== null) {
+        section = new Map();
+        sections.set(header[1], section);
+        return;
+      }
+      const directive = /^([A-Za-z]+)=(.*)$/u.exec(line);
+      assert.ok(section !== null && directive !== null, `${name}:${String(index + 1)}: ${line}`);
+      const values = section.get(directive[1]) ?? [];
+      values.push(directive[2]);
+      section.set(directive[1], values);
+    });
+  return sections;
+}
+
+const one = (section, key) => {
+  const values = section.get(key) ?? [];
+  assert.equal(values.length, 1, `${key} una vez`);
+  return values[0];
+};
+
+const UNITS = readdirSync(join(vps, 'systemd')).sort();
+const SERVICES = UNITS.filter((name) => name.endsWith('.service'));
+
+// El aislamiento del VPS del motor (ADR-0023 §8), que llevan las unidades de buoh (ADR-0028 §4).
+const ISOLATION = {
+  NoNewPrivileges: 'yes',
+  ProtectSystem: 'strict',
+  ProtectHome: 'yes',
+  PrivateTmp: 'yes',
+  PrivateDevices: 'yes',
+  ProtectKernelTunables: 'yes',
+  ProtectKernelModules: 'yes',
+  ProtectKernelLogs: 'yes',
+  ProtectControlGroups: 'yes',
+  ProtectClock: 'yes',
+  ProtectHostname: 'yes',
+  ProtectProc: 'invisible',
+  RestrictNamespaces: 'yes',
+  RestrictRealtime: 'yes',
+  RestrictSUIDSGID: 'yes',
+  LockPersonality: 'yes',
+  RemoveIPC: 'yes',
+  RestrictAddressFamilies: 'AF_INET AF_INET6 AF_UNIX',
+  SystemCallArchitectures: 'native',
+  SystemCallFilter: '@system-service',
+  SystemCallErrorNumber: 'EPERM',
+  CapabilityBoundingSet: '',
+  AmbientCapabilities: '',
+  UMask: '0077',
+};
+
+const NODE = '/var/lib/buoh-produccion/actual/node_modules/.bin/node';
+const ARRANCAR = '/usr/local/lib/buoh-produccion/arrancar.sh';
+const CREDENCIALES = '/etc/buoh-produccion/credenciales/';
+
+// Cada servicio de Render que se muda, con su unidad, su usuario y lo que solo tiene el VPS.
+const MUDADOS = {
+  'buoh-ingesta': { unit: 'buoh-ingesta@.service', user: 'buoh-ingesta', extra: [] },
+  'buoh-operaciones': { unit: 'buoh-operaciones.service', user: 'buoh-operaciones', extra: [] },
+  // La variable que pone la API en 127.0.0.1 (ADR-0028 §6).
+  'buoh-api': { unit: 'buoh-api.service', user: 'buoh-api', extra: ['BUOH_API_HOST'] },
+};
+
+// Las unidades que corren como otro usuario o sin el aislamiento entero, y por qué.
+const OTHERS = {
+  // pgBackRest lee los datos de PostgreSQL como postgres; RemoveIPC=yes borraría la memoria
+  // compartida del servidor al terminar la copia.
+  'buoh-copias@.service': 'postgres',
+  // Reinicia el VPS: corre como root.
+  'buoh-reiniciar.service': null,
+};
+
+/** Los servicios de render-datos.yaml: su orden y sus variables, con el valor de las que lo fijan. */
+function renderServices() {
+  const services = {};
+  let current = null;
+  let key = null;
+  for (const line of read('render-datos.yaml').split('\n')) {
+    const name = /^ {4}name: (\S+)$/u.exec(line);
+    if (name !== null) {
+      current = { env: new Map(), start: null };
+      services[name[1]] = current;
+      continue;
+    }
+    if (current === null) {
+      continue;
+    }
+    const start = /^ {4}startCommand: (.+)$/u.exec(line);
+    if (start !== null) {
+      current.start = start[1];
+    }
+    const variable = /^ {6}- key: (\S+)$/u.exec(line);
+    if (variable !== null) {
+      key = variable[1];
+      current.env.set(key, null);
+      continue;
+    }
+    const value = /^ {8}value: (.+)$/u.exec(line);
+    if (value !== null && key !== null) {
+      current.env.set(key, value[1].replace(/^'(.*)'$/u, '$1'));
+    }
+  }
+  return services;
+}
+
+/** Las variables que da una unidad: las de Environment, las de sus archivos y las credenciales. */
+function unitEnvironment(service) {
+  const env = new Map();
+  for (const value of service.get('Environment') ?? []) {
+    const [name, ...rest] = value.split('=');
+    env.set(name, rest.join('='));
+  }
+  for (const file of service.get('EnvironmentFile') ?? []) {
+    assert.equal(file, '/etc/buoh-produccion/api.env');
+    // preparar.sh escribe ahí solo el origen público.
+    env.set('BUOH_API_ORIGIN', 'https://<IPv4 del VPS>');
+  }
+  for (const value of service.get('LoadCredentialEncrypted') ?? []) {
+    const [name, path] = value.split(':');
+    env.set(name, `credencial ${path}`);
+  }
+  return env;
+}
+
+/** Las credenciales que crea preparar.sh, por los arrays y los nombres fijos del script. */
+function preparedCredentials() {
+  const script = read('infra/vps-produccion/preparar.sh');
+  const array = (name) =>
+    new RegExp(`^readonly ${name}=\\(([^)]*)\\)$`, 'mu').exec(script)?.[1].split(' ') ?? [];
+  return new Set([
+    ...array('POSTGRES').map((name) => `postgres-${name}`),
+    ...[...array('TOKENS'), 'ensayo'].flatMap((name) => [`r2-${name}-id`, `r2-${name}-secreto`]),
+    ...array('VIGILANCIAS').map((name) => `hc-${name}`),
+    'r2-endpoint',
+    'copias-clave',
+    'api-password-pepper',
+    'api-totp-key',
+    'api-token-key',
+    'api-motor-ips',
+  ]);
+}
+
+test('cada servicio lleva el aislamiento del VPS del motor y su propio usuario', () => {
+  for (const name of SERVICES) {
+    const service = parseUnit(name).get('Service');
+    assert.ok(service !== undefined, name);
+    if (name in OTHERS) {
+      continue;
+    }
+    for (const [key, value] of Object.entries(ISOLATION)) {
+      assert.equal(one(service, key), value, `${name}: ${key}`);
+    }
+    assert.equal(one(service, 'Group'), one(service, 'User'), `${name}: su propio grupo`);
+    assert.notEqual(one(service, 'User'), 'root', name);
+    assert.ok(service.has('MemoryMax'), `${name}: MemoryMax`);
+    // Node compila en memoria (V8).
+    assert.equal(service.has('MemoryDenyWriteExecute'), false, name);
+  }
+  const copias = parseUnit('buoh-copias@.service').get('Service');
+  assert.equal(one(copias, 'User'), 'postgres');
+  assert.equal(one(copias, 'RemoveIPC'), 'no');
+  assert.equal(one(copias, 'ProtectSystem'), 'strict');
+  assert.equal(one(copias, 'NoNewPrivileges'), 'yes');
+  assert.equal(parseUnit('buoh-reiniciar.service').get('Service').has('User'), false);
+});
+
+test('la captura, las operaciones y la API corren la orden de Render, con su memoria y su minuto de parada', () => {
+  const render = renderServices();
+  for (const [name, { unit, user }] of Object.entries(MUDADOS)) {
+    const service = parseUnit(unit).get('Service');
+    assert.equal(one(service, 'User'), user, unit);
+    assert.equal(one(service, 'WorkingDirectory'), '/var/lib/buoh-produccion/actual', unit);
+    const start = render[name]?.start;
+    assert.ok(typeof start === 'string' && start.startsWith('node '), name);
+    assert.equal(
+      one(service, 'ExecStart'),
+      `${ARRANCAR} ${NODE} ${start.slice('node '.length)}`,
+      `${unit}: la orden de ${name}`,
+    );
+    // El plan Starter de Render, sin intercambio, y el minuto de maxShutdownDelaySeconds.
+    assert.equal(one(service, 'MemoryMax'), '512M', unit);
+    assert.equal(one(service, 'MemorySwapMax'), '0', unit);
+    assert.equal(one(service, 'TimeoutStopSec'), '60', unit);
+    assert.equal(one(service, 'KillSignal'), 'SIGTERM', unit);
+  }
+  assert.equal(one(parseUnit('buoh-operaciones.service').get('Service'), 'Type'), 'oneshot');
+  for (const unit of ['buoh-ingesta@.service', 'buoh-api.service']) {
+    assert.equal(one(parseUnit(unit).get('Service'), 'Restart'), 'always', unit);
+  }
+});
+
+test('reciben las mismas variables que sus servicios de Render, y solo BUOH_API_HOST de más', () => {
+  const render = renderServices();
+  for (const [name, { unit, extra }] of Object.entries(MUDADOS)) {
+    const env = unitEnvironment(parseUnit(unit).get('Service'));
+    const expected = render[name].env;
+    assert.deepEqual([...env.keys()].sort(), [...expected.keys(), ...extra].sort(), unit);
+    for (const [key, value] of expected) {
+      // El origen público es el del VPS (ADR-0028 §6); los demás valores fijos, los de Render, salvo
+      // la base, que es la del VPS.
+      if (value === null || key === 'BUOH_API_ORIGIN') {
+        continue;
+      }
+      assert.equal(env.get(key), value, `${unit}: ${key}`);
+    }
+    for (const [key, value] of env) {
+      if (/^BUOH_(?:DUENO_)?POSTGRES_(?:HOST|PORT|DB)$/u.test(key)) {
+        assert.equal(
+          value,
+          { HOST: '127.0.0.1', PORT: '5432', DB: 'buoh' }[key.split('_').at(-1)],
+          `${unit}: ${key}, la base del VPS`,
+        );
+      }
+    }
+  }
+  assert.equal(
+    unitEnvironment(parseUnit('buoh-operaciones.service').get('Service')).get(
+      'BUOH_DUENO_POSTGRES_USER',
+    ),
+    'buoh',
+  );
+  assert.equal(
+    unitEnvironment(parseUnit('buoh-api.service').get('Service')).get('BUOH_API_HOST'),
+    '127.0.0.1',
+  );
+});
+
+test('cada credencial de una unidad es una que crea preparar.sh, y las de Node llevan el nombre de su variable', () => {
+  const prepared = preparedCredentials();
+  for (const name of SERVICES) {
+    const service = parseUnit(name).get('Service');
+    for (const value of service.get('LoadCredentialEncrypted') ?? []) {
+      const [id, path] = value.split(':');
+      assert.ok(path.startsWith(CREDENCIALES) && path.endsWith('.cred'), `${name}: ${path}`);
+      const file = path.slice(CREDENCIALES.length, -'.cred'.length);
+      assert.ok(prepared.has(file), `${name}: ${file} no la crea preparar.sh`);
+      if (one(service, 'ExecStart').startsWith(ARRANCAR)) {
+        assert.match(id, /^BUOH_[A-Z0-9_]+$/u, `${name}: arrancar.sh la pasa a la variable ${id}`);
+      } else {
+        assert.equal(id, file, `${name}: ${id}`);
+      }
+    }
+  }
+  // Las contraseñas de los roles las genera el script, y cada token de R2 es distinto (ADR-0028 §8).
+  const script = read('infra/vps-produccion/preparar.sh');
+  assert.match(
+    script,
+    /^readonly POSTGRES=\(buoh ingesta api api-lectura salud agente publicacion lotes\)$/mu,
+  );
+  assert.match(
+    script,
+    /^readonly TOKENS=\(ingesta operaciones salud lotes api api-investigacion copias\)$/mu,
+  );
+  assert.match(script, /^readonly VIGILANCIAS=\(operaciones salud web copias sistema agente\)$/mu);
+  assert.match(script, /fallo "cada uso tiene su propio token de R2\."/u);
+  assert.match(script, /systemd-creds encrypt --with-key=auto --name= - /u);
+});
+
+test('las vigilancias corren como buoh-vigilancia, cada una con su dirección y su calendario', () => {
+  const vigilancias = {
+    'buoh-vigilar-operaciones.service': ['hc-operaciones', 'hc-salud'],
+    'buoh-vigilar-web.service': ['hc-web'],
+    'buoh-vigilar-sistema.service': ['hc-sistema'],
+    'buoh-vigilar-agente.service': ['hc-agente'],
+  };
+  for (const [name, credentials] of Object.entries(vigilancias)) {
+    const service = parseUnit(name).get('Service');
+    assert.equal(one(service, 'User'), 'buoh-vigilancia', name);
+    assert.deepEqual(
+      (service.get('LoadCredentialEncrypted') ?? []).map((value) => value.split(':')[0]),
+      credentials,
+      name,
+    );
+  }
+  const operaciones = parseUnit('buoh-operaciones.service');
+  assert.equal(one(operaciones.get('Unit'), 'OnSuccess'), 'buoh-vigilar-operaciones.service');
+  assert.equal(one(operaciones.get('Unit'), 'OnFailure'), 'buoh-vigilar-operaciones.service');
+  const vigilar = parseUnit('buoh-vigilar-operaciones.service').get('Service');
+  assert.equal(one(vigilar, 'SupplementaryGroups'), 'systemd-journal');
+  assert.equal(
+    one(vigilar, 'ExecStart'),
+    `${NODE} /usr/local/lib/buoh-produccion/vigilar-operaciones.mjs`,
+  );
+  assert.equal(
+    unitEnvironment(vigilar).get('BUOH_OPERACIONES_SIMBOLOS'),
+    renderServices()['buoh-operaciones'].env.get('BUOH_OPERACIONES_SIMBOLOS'),
+    'los mismos símbolos que buoh-operaciones',
+  );
+  const calendars = {
+    'buoh-operaciones.timer': '*:0/5',
+    'buoh-vigilar-web.timer': '*:0/5',
+    'buoh-vigilar-sistema.timer': 'hourly',
+    'buoh-vigilar-agente.timer': '*:0/5',
+    'buoh-copias-completa.timer': 'Sun *-*-* 05:00:00',
+    'buoh-copias-diferencial.timer': 'Mon..Sat *-*-* 05:00:00',
+    'buoh-reiniciar.timer': 'Sat *-*-* 04:00:00',
+  };
+  assert.deepEqual(
+    UNITS.filter((name) => name.endsWith('.timer')),
+    Object.keys(calendars).sort(),
+  );
+  for (const [name, calendar] of Object.entries(calendars)) {
+    assert.equal(one(parseUnit(name).get('Timer'), 'OnCalendar'), calendar, name);
+  }
+  assert.equal(
+    one(parseUnit('buoh-copias-completa.timer').get('Timer'), 'Unit'),
+    'buoh-copias@full.service',
+  );
+  assert.equal(
+    one(parseUnit('buoh-copias-diferencial.timer').get('Timer'), 'Unit'),
+    'buoh-copias@diff.service',
+  );
+});
+
+const AHORA = Date.parse('2026-12-14T22:30:00.000Z');
+const paso = (sequence, serviceHealth, status = 'completed') => ({
+  ms: AHORA - 60_000,
+  mensaje: {
+    event: 'operations_step',
+    report: { report: { service_health: serviceHealth }, sequence },
+    status,
+    step: 'health',
+  },
+});
+const cerrado = (symbol, msAntes, opensAt, waitMs = '60000') => ({
+  ms: AHORA - msAntes,
+  mensaje: { event: 'market_closed', opens_at_utc: opensAt, symbol, wait_ms: waitMs },
+});
+const SIMBOLOS = ['R_100', 'frxXAUUSD'];
+
+test('la salud: healthy en cada símbolo, o el mercado cerrado según el último aviso de la captura', () => {
+  const salud = (pasos, avisos = []) =>
+    decidirSalud({ ahora: AHORA, avisos, pasos, simbolos: SIMBOLOS });
+  assert.deepEqual(salud([paso('R_100', 'healthy'), paso('frxXAUUSD', 'healthy')]), {
+    bien: true,
+    motivos: [],
+  });
+  // El oro cerrado hasta las 23:00: recovering no es un fallo.
+  const reabre = '2026-12-14T23:00:00.000Z';
+  assert.equal(
+    salud(
+      [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')],
+      [cerrado('frxXAUUSD', 120_000, reabre)],
+    ).bien,
+    true,
+  );
+  // Ya pasó la hora de apertura: es un fallo.
+  assert.deepEqual(
+    salud(
+      [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')],
+      [cerrado('frxXAUUSD', 120_000, '2026-12-14T22:29:00.000Z')],
+    ).motivos,
+    ['frxXAUUSD: recovering'],
+  );
+  // Sin la hora de apertura, cuenta la espera que anunció el aviso.
+  const sinHora = [paso('R_100', 'healthy'), paso('frxXAUUSD', 'paused')];
+  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', 30_000, null, '60000')]).bien, true);
+  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', 90_000, null, '60000')]).bien, false);
+  // Solo cuenta el último aviso, el del mismo símbolo y de las últimas 6 horas.
+  assert.equal(
+    salud(sinHora, [
+      cerrado('frxXAUUSD', 300_000, reabre),
+      cerrado('frxXAUUSD', 30_000, null, '1000'),
+    ]).bien,
+    false,
+  );
+  assert.equal(salud(sinHora, [cerrado('R_100', 30_000, reabre)]).bien, false);
+  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', VENTANA_INGESTA_MS + 1, reabre)]).bien, false);
+  // R_100 nunca cierra, pero la regla es la misma: degraded sin aviso es un fallo.
+  assert.deepEqual(salud([paso('R_100', 'degraded'), paso('frxXAUUSD', 'healthy')]).motivos, [
+    'R_100: degraded',
+  ]);
+  // Un símbolo sin informe, o con el paso fallido, es un fallo aunque su mercado esté cerrado.
+  assert.deepEqual(
+    salud([paso('R_100', 'healthy')], [cerrado('frxXAUUSD', 1000, reabre)]).motivos,
+    ['frxXAUUSD: sin informe de salud'],
+  );
+  assert.deepEqual(
+    salud(
+      [paso('R_100', 'healthy'), paso('frxXAUUSD', null, 'failed')],
+      [cerrado('frxXAUUSD', 1000, reabre)],
+    ).motivos,
+    ['frxXAUUSD: el paso de la salud falló'],
+  );
+  assert.deepEqual(salud([]).motivos, [
+    'R_100: sin informe de salud',
+    'frxXAUUSD: sin informe de salud',
+  ]);
+});
+
+test('lee las líneas JSON del diario y los símbolos de BUOH_OPERACIONES_SIMBOLOS', () => {
+  const texto = [
+    JSON.stringify({
+      MESSAGE: JSON.stringify({ event: 'operations_step' }),
+      __REALTIME_TIMESTAMP: '1796000000000000',
+    }),
+    JSON.stringify({ MESSAGE: 'texto que no es JSON', __REALTIME_TIMESTAMP: '1796000000000001' }),
+    JSON.stringify({ MESSAGE: [104, 105], __REALTIME_TIMESTAMP: '1796000000000002' }),
+    'no es JSON',
+    '',
+  ].join('\n');
+  assert.deepEqual(lineasDelDiario(texto), [
+    { ms: 1_796_000_000_000, mensaje: { event: 'operations_step' } },
+  ]);
+  assert.deepEqual(simbolosDe('R_100,frxXAUUSD'), SIMBOLOS);
+  assert.deepEqual(simbolosDe(' R_100 , '), ['R_100']);
+  assert.deepEqual(simbolosDe(undefined), []);
+});
+
+test('Caddy pide el certificado de la IP con shortlived y pone siempre la dirección de la conexión', () => {
+  const caddyfile = read('infra/vps-produccion/caddy/Caddyfile');
+  assert.match(caddyfile, /^https:\/\/\{\$BUOH_IP\} \{$/mu);
+  assert.match(caddyfile, /issuer acme \{\n\t+profile shortlived\n/u);
+  assert.match(caddyfile, /^\tadmin off$/mu);
+  assert.match(caddyfile, /^\timport buoh-api\.caddy$/mu);
+  const proxy = read('infra/vps-produccion/caddy/buoh-api.caddy');
+  assert.match(proxy, /^reverse_proxy 127\.0\.0\.1:10000 \{$/mu);
+  assert.match(proxy, /^\theader_up CF-Connecting-IP \{remote_host\}$/mu);
+  // El puerto de la API sin PORT (apps/api/src/config.ts) y el de Render.
+  assert.match(read('apps/api/src/config.ts'), /^export const DEFAULT_PORT = 10_000;$/mu);
+  // La versión del VPS es la que prueba CI.
+  const version = /^readonly CADDY_VERSION=(\S+)$/mu.exec(
+    read('infra/vps-produccion/preparar.sh'),
+  )?.[1];
+  assert.ok(version !== undefined);
+  assert.ok(read('.github/workflows/verify.yml').includes(`caddy_${version}_linux_amd64.tar.gz`));
+});
+
+test('PostgreSQL escucha solo en localhost, con TLS, y pgBackRest cifra y no reanuda', () => {
+  const conf = read('infra/vps-produccion/sistema/postgresql.conf');
+  assert.match(conf, /^listen_addresses = 'localhost'$/mu);
+  assert.match(conf, /^ssl = on$/mu);
+  assert.match(conf, /^temp_file_limit = \S+$/mu);
+  assert.doesNotMatch(conf, /^archive_mode/mu);
+  const hba = read('infra/vps-produccion/sistema/pg_hba.conf')
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !line.startsWith('#'))
+    .map((line) => line.split(/\s+/u));
+  assert.deepEqual(
+    hba.map(([type, , , address]) => [type, type === 'local' ? null : address]),
+    [
+      ['local', null],
+      ['local', null],
+      ['hostnossl', '0.0.0.0/0'],
+      ['hostnossl', '::/0'],
+      ['hostssl', '127.0.0.1/32'],
+      ['hostssl', '::1/128'],
+    ],
+  );
+  assert.deepEqual(hba[0], ['local', 'all', 'postgres', 'peer']);
+  assert.equal(hba[1].at(-1), 'reject');
+  const copias = read('infra/vps-produccion/sistema/postgresql-copias.conf');
+  assert.match(copias, /^archive_mode = on$/mu);
+  assert.match(copias, /^archive_timeout = 60$/mu);
+  const backrest = read('infra/vps-produccion/sistema/pgbackrest.conf');
+  for (const line of [
+    'repo1-s3-bucket=buoh-copias',
+    'repo1-path=/pgbackrest',
+    'repo1-cipher-type=aes-256-cbc',
+    'repo1-retention-full=2',
+    'resume=n',
+    'lock-path=/run/buoh-copias/bloqueos',
+  ]) {
+    assert.match(backrest, new RegExp(`^${line.replaceAll('.', '\\.')}$`, 'mu'), line);
+  }
+  const options = backrest.split('\n').filter((line) => !line.startsWith('#'));
+  assert.equal(
+    options.some((line) => /^repo1-(?:s3-key|s3-key-secret|cipher-pass|s3-endpoint)=/u.test(line)),
+    false,
+    'sin secretos',
+  );
+  // Los prefijos que comprueba comprobar-copias.sh están bajo repo1-path.
+  assert.match(
+    read('infra/vps-produccion/comprobar-copias.sh'),
+    /^readonly PREFIJOS=\(pgbackrest\/archive\/buoh\/1 pgbackrest\/backup\/buoh\/2\)$/mu,
+  );
+});
+
+test('SSH solo con llave para el propietario y el agente, con aviso, y el cortafuegos con 22, 80 y 443', () => {
+  const script = read('infra/vps-produccion/preparar.sh');
+  for (const line of [
+    'AuthenticationMethods publickey',
+    'PasswordAuthentication no',
+    'KbdInteractiveAuthentication no',
+    'PermitRootLogin no',
+    'UsePAM yes',
+    'AllowUsers $SUDO_USER agente',
+  ]) {
+    assert.ok(script.includes(`\n${line}\n`), line);
+  }
+  assert.ok(
+    script.includes(
+      "'session required pam_exec.so quiet /usr/local/lib/buoh-produccion/vigilar.sh entrada'",
+    ),
+  );
+  assert.match(script, /PerSourcePenalties está apagado/u);
+  assert.deepEqual(
+    [...script.matchAll(/^ {2}ufw allow (\S+)$/gmu)].map((match) => match[1]),
+    ['22/tcp', '80/tcp', '443/tcp'],
+  );
+  assert.match(script, /^agente ALL=\(ALL:ALL\) NOPASSWD: ALL$/mu);
+  // Solo arrancan Caddy y las vigilancias que no dependen de buoh: lo demás, en la mudanza.
+  assert.deepEqual(
+    [...script.matchAll(/systemctl enable --now (.+)$/gmu)].map((match) => match[1]),
+    ['buoh-vigilar-sistema.timer buoh-vigilar-agente.timer buoh-reiniciar.timer'],
+  );
+  const upgrades = read('infra/vps-produccion/sistema/unattended-upgrades.conf');
+  assert.match(upgrades, /"postgresql-";\n\t"caddy";/u);
+  assert.match(upgrades, /Automatic-Reboot "false"/u);
+});
+
+test('arrancar.sh pasa cada credencial a su variable y el commit de la versión a BUOH_GIT_COMMIT', () => {
+  const carpeta = mkdtempSync(join(tmpdir(), 'buoh-arrancar-'));
+  try {
+    const credenciales = join(carpeta, 'credenciales');
+    const version = join(carpeta, 'a'.repeat(40));
+    mkdirSync(credenciales);
+    mkdirSync(version);
+    writeFileSync(join(credenciales, 'BUOH_PRUEBA_PASSWORD'), 'sintetica-0123');
+    const salida = execFileSync(
+      join(vps, 'arrancar.sh'),
+      [
+        process.execPath,
+        '-p',
+        'process.env.BUOH_PRUEBA_PASSWORD + " " + process.env.BUOH_GIT_COMMIT',
+      ],
+      {
+        cwd: version,
+        encoding: 'utf8',
+        env: { CREDENTIALS_DIRECTORY: credenciales, PATH: process.env.PATH },
+      },
+    );
+    assert.equal(salida.trim(), `sintetica-0123 ${'a'.repeat(40)}`);
+    // Fuera de una versión no hay commit, y una credencial sin nombre de variable se rechaza.
+    const sinVersion = execFileSync(
+      join(vps, 'arrancar.sh'),
+      [process.execPath, '-p', 'String(process.env.BUOH_GIT_COMMIT)'],
+      { cwd: carpeta, encoding: 'utf8', env: { PATH: process.env.PATH } },
+    );
+    assert.equal(sinVersion.trim(), 'undefined');
+    writeFileSync(join(credenciales, 'hc-web'), 'x');
+    const rechazada = spawnSync(join(vps, 'arrancar.sh'), ['/bin/true'], {
+      cwd: version,
+      encoding: 'utf8',
+      env: { CREDENTIALS_DIRECTORY: credenciales, PATH: process.env.PATH },
+    });
+    assert.equal(rechazada.status, 2);
+    assert.doesNotMatch(rechazada.stderr, /sintetica/u);
+  } finally {
+    rmSync(carpeta, { force: true, recursive: true });
+  }
+});
+
+test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
+  // Sin red ni credenciales: las demás entradas salen con 0 antes de leer nada.
+  for (const env of [
+    { PAM_USER: 'ubuntu', PAM_TYPE: 'open_session' },
+    { PAM_USER: 'agente', PAM_TYPE: 'close_session' },
+    { PAM_USER: 'agente', PAM_TYPE: 'auth' },
+  ]) {
+    const result = spawnSync(join(vps, 'vigilar.sh'), ['entrada'], {
+      encoding: 'utf8',
+      env: { ...env, PATH: process.env.PATH },
+    });
+    assert.equal(result.status, 0, JSON.stringify(env));
+  }
+  const agente = spawnSync(join(vps, 'vigilar.sh'), ['entrada'], {
+    encoding: 'utf8',
+    env: { PAM_USER: 'agente', PAM_TYPE: 'open_session', PATH: process.env.PATH },
+  });
+  assert.notEqual(agente.status, 0, 'sin poder avisar, la sesión del agente no se abre');
+});
+
+test('los scripts son ejecutables', () => {
+  for (const name of readdirSync(vps).filter((file) => file.endsWith('.sh'))) {
+    assert.ok((statSync(join(vps, name)).mode & 0o111) !== 0, name);
+  }
+});

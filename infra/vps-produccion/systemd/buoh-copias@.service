@@ -1,0 +1,44 @@
+# Una copia de PostgreSQL con pgBackRest en buoh-copias (ADR-0028 §9): %i es full, la completa de
+# cada domingo, o diff, la diferencial de los demás días. Al terminar, pgBackRest borra solo lo que ya
+# no hace falta para volver a cualquier momento de los últimos 7 días, y copias.sh manda la señal de
+# la vigilancia «copias». Hasta que copias.sh activar las enciende, en la mudanza, no corren.
+[Unit]
+Description=buoh: copia de PostgreSQL (%i)
+Wants=network-online.target
+After=network-online.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+ExecStart=/usr/local/lib/buoh-produccion/copias.sh copias copia %i
+TimeoutStartSec=6h
+Nice=10
+MemoryMax=1G
+UMask=0077
+# pgBackRest escribe sus bloqueos en /tmp y lee las credenciales que copias.sh preparar dejó en /run.
+ReadWritePaths=/run/buoh-copias
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=no
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
