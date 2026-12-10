@@ -13,7 +13,7 @@
 #  4. restaura la copia con su WAL en el mismo clúster y compara sus filas con las de antes.
 # Al terminar borra el clúster. Lo guardado en buoh-ensayo queda un día bloqueado: para repetirlo, o
 # antes del ensayo (§12), el agente lo borra con «copias.sh ensayo borrar» cuando vence la regla.
-# Ningún valor secreto sale en pantalla.
+# Ningún valor secreto sale en pantalla, salvo el endpoint de R2 en un error de pgBackRest con R2.
 set -euo pipefail
 
 readonly LIB=/usr/local/lib/buoh-produccion

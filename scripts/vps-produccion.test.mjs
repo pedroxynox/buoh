@@ -511,7 +511,8 @@ test('PostgreSQL escucha solo en localhost, con TLS, y pgBackRest cifra y no rea
         command?.includes('$LIB/copias.sh'),
       name,
     );
-    assert.ok(command.includes('pgbackrest'), name);
+    // Un comentario de sh, separado de %p: «%p#pgbackrest» pasaría check y rompería la ruta del WAL.
+    assert.ok(command.endsWith(' archivar %p # pgbackrest'), name);
   }
   const backrest = read('infra/vps-produccion/sistema/pgbackrest.conf');
   // En info, la línea «command begin» muestra el endpoint de R2, que también es secreto: salió así

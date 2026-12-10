@@ -26,7 +26,7 @@ Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el 
 ## Antes de empezar
 
 - **Este PR está fusionado**, y el agente te dice qué commit de `main` instalar: el último, con CI en verde.
-- **La verificación en dos pasos** en OVHcloud, Cloudflare, Render, GitHub y Healthchecks.io. La cuenta de OVHcloud puede reinstalar el VPS y abrir su consola: es la última llave de producción (ADR-0028 §2). Si el VPS del motor está en otra cuenta de OVHcloud, como desde el 2026-12-10 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Dos cuentas de OVHcloud»), las dos la necesitan.
+- **La verificación en dos pasos** en OVHcloud, Cloudflare, Render, GitHub y Healthchecks.io. La cuenta de OVHcloud puede reinstalar el VPS y abrir su consola: es la última llave de producción (ADR-0028 §2). Si el VPS del motor está en otra cuenta de OVHcloud, como el de producción desde el 2026-12-10 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Dos cuentas de OVHcloud»), las dos la necesitan.
 - **El gasto.** Desde la compra, OVHcloud cobra el VPS-2 cada mes, unos 10 USD más el IOF de tu tarjeta, y hasta el día 8 de la mudanza sigues pagando Render: unos 70 USD al mes en total (ADR-0028 §1 y §14). Healthchecks.io y el certificado son gratis, y los buckets nuevos caben en lo que ya se paga de R2.
 
 Los pasos suman alrededor de una hora y media, más lo que tarde OVHcloud en entregar el VPS. Los haces tú, del 1 al 7, y el 8 lo hace el agente en una sesión nueva de Kiro.
@@ -152,7 +152,7 @@ Abre una sesión nueva de Kiro, que es la que ve los secretos nuevos, y dile al 
 
 ## 8. Comprobar (lo hace el agente)
 
-El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desde su secreto, sin escribirla en ningún archivo, y comprueba la huella del servidor (ADR-0028 §7). En el sandbox, cada orden del agente empieza sin los procesos ni el `/tmp` de la anterior, así que la conexión, el `ssh-agent` y la tarea van en una sola orden. Kiro guardó la llave en una línea, con espacios en lugar de los saltos de línea: el agente los repone antes de `ssh-add`. Mira sin `sudo` lo que puede y usa `sudo` solo para lo que lo pide:
+El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desde su secreto, sin escribirla en ningún archivo, y comprueba la huella del servidor (ADR-0028 §7). En el sandbox, cada orden del agente empieza sin los procesos ni el `/tmp` de la anterior, así que la conexión, el `ssh-agent` y la tarea van en una sola orden. Kiro guardó la llave en una línea, con espacios en lugar de los saltos de línea: el agente separa las líneas `BEGIN` y `END`, que tienen espacios propios, y repone los saltos del cuerpo antes de `ssh-add`. Mira sin `sudo` lo que puede y usa `sudo` solo para lo que lo pide:
 
 1. **Las entradas.** Te llegó el correo de `entrada del agente` antes de que abriera la sesión, y otro en los 5 minutos siguientes a su salida. `sudo sshd -T` da `permitrootlogin no`, `passwordauthentication no`, `allowusers` con tu usuario y `agente`, y `persourcepenalties` encendido. `sudo ufw status` solo deja entrar el 22, el 80 y el 443.
 2. **PostgreSQL.** Solo escucha en `127.0.0.1` y `::1`, puerto 5432 (`ss -ltn`), y una conexión de `buoh` sin TLS se rechaza.
