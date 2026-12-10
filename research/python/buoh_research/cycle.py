@@ -695,11 +695,7 @@ class Engine:
         assert spec is not None
         search_id = search_id_of(spec)
         ran = self._run_spec(spec, search_id)
-        self._agenda[entry.name] = (
-            ("done", None, search_id)
-            if self.journal.done(search_id)
-            else ("waiting", self._failures.get(search_id, "internal"), search_id)
-        )
+        self._settle(search_id)
         return ran
 
     def _own_running(self) -> list[SearchEntry]:
@@ -755,8 +751,20 @@ class Engine:
                 self._error("api_rejected")
                 continue
             ran = self._run_spec(spec, entry.search_id) or ran
+            self._settle(entry.search_id)
             self.tick(self.context.clock.now_ms())
         return ran
+
+    def _settle(self, search_id: str) -> None:
+        """Tras correr una búsqueda, la entrada de la agenda que la compone, si se sabe, queda
+        hecha o esperando con su motivo, como en `run_entry`."""
+        for name, (_state, _reason, entry_id) in self._agenda.items():
+            if entry_id == search_id:
+                self._agenda[name] = (
+                    ("done", None, search_id)
+                    if self.journal.done(search_id)
+                    else ("waiting", self._failures.get(search_id, "internal"), search_id)
+                )
 
     # -- Las vueltas
 

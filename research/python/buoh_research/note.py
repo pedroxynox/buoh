@@ -16,7 +16,7 @@ Lo que sabe el proceso principal le llega por dos archivos de `<state_dir>/notas
 - `aviso.json`, el último aviso del proceso principal y la hora hasta la que puede tardar el
   siguiente (`Beacon`). Lo dejan el ciclo y la búsqueda, antes de medir cada candidata o las
   decisiones de cada finalista, también desde sus procesos (`buoh_research.search.set_pulse`).
-  Cada proceso lo escribe como mucho cada 30 s, salvo para anunciar un plazo más largo.
+  Un proceso no lo reescribe si el que hay tiene menos de 30 s y ya anuncia su plazo.
 
 Los tramos que no pueden avisar cada minuto anuncian 1 hora (`LONG_MS`): medir una candidata, que
 puede armar su grupo con un año de datos y, la primera vez, compilar el bucle; las decisiones de
@@ -357,41 +357,33 @@ def note_rule_errors(note: Mapping[str, Any]) -> list[str]:
 class Beacon:
     """El aviso de que el proceso principal sigue: su hora y hasta cuándo puede tardar el
     siguiente, en `<carpeta>/aviso.json`. Lo usan el ciclo y los procesos de la búsqueda, que lo
-    heredan con `fork`; cada uno lo escribe como mucho cada `BEAT_MS`, salvo para anunciar un plazo
-    más largo o si otro proceso lo cambió desde su última escritura, como el ciclo con su plazo de
-    5 minutos entre dos lotes. Un fallo al escribirlo no corta nada: la nota dice que el aviso es
-    viejo."""
+    heredan con `fork`. Antes de escribirlo, cada uno lee el que hay, de quien sea: si tiene menos
+    de `BEAT_MS` y ya anuncia su plazo, salvo `BEAT_MS`, no lo reescribe. Así los procesos de la
+    búsqueda no lo reescriben a cada candidata, y el de 5 minutos que deja el ciclo entre dos
+    lotes no tapa el de 1 hora del lote siguiente. Un fallo al escribirlo no corta nada: la nota
+    dice que el aviso es viejo."""
 
     def __init__(self, directory: Path, clock: Callable[[], int]) -> None:
         self.path: Final = directory / AVISO_FILE
         self._clock: Final = clock
-        self._written_ms: int | None = None
-        self._within_ms = 0
-        self._written: bytes | None = None
 
     def beat(self, within_ms: int = GRACE_MS) -> None:
         now = self._clock()
         within = max(1, min(within_ms, MAX_NEXT_MS))
-        if (
-            self._written_ms is not None
-            and 0 <= now - self._written_ms < BEAT_MS
-            and within <= self._within_ms
-            and self._current() == self._written
-        ):
-            # El aviso sigue siendo el suyo: otro proceso no lo cambió desde entonces.
-            return
-        data = canonical_json({"last_ms": now, "next_by_ms": now + within})
+        current = read_document(self.path)
+        if current is not None:
+            last, next_by = current.get("last_ms"), current.get("next_by_ms")
+            if (
+                isinstance(last, int)
+                and isinstance(next_by, int)
+                and 0 <= now - last < BEAT_MS
+                and next_by >= now + within - BEAT_MS
+            ):
+                return
         try:
-            write_atomic(self.path, data)
+            write_atomic(self.path, canonical_json({"last_ms": now, "next_by_ms": now + within}))
         except OSError:
             return
-        self._written_ms, self._within_ms, self._written = now, within, data
-
-    def _current(self) -> bytes | None:
-        try:
-            return self.path.read_bytes()
-        except OSError:
-            return None
 
 
 # ---------------------------------------------------------------------------------------------

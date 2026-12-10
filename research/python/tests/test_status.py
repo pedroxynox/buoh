@@ -341,6 +341,11 @@ def test_tras_un_reinicio_la_misma_busqueda_conserva_sus_fases() -> None:
         ("optuna", "market"),
     ]
     assert phases[0]["started_at_utc"] == nt.utc_text(NOW)
+    # Con el reloj atrás tras el reinicio, el parte no es anterior a las fases que conserva.
+    behind, _bucket = _reporter()
+    behind.restore(saved)
+    behind.started(A, NOW, NOW - HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    assert behind.parte(NOW - HOUR, [])["latest_ms"] == NOW + 20
     # La misma búsqueda, si vuelve a empezar con otra hora, como sin punto de control, tampoco las
     # toma.
     later, _bucket = _reporter()

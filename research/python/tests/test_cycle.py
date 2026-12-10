@@ -1151,7 +1151,7 @@ def test_tras_morir_de_golpe_la_nota_sigue_valiendo_con_la_busqueda_y_su_entrada
 ) -> None:
     # Como un proceso que el kernel mata: el parte queda como estaba, sin el del final.
     harness.clock.step_ms = 10 * 60_000
-    engine = harness.engine(_agenda("primera"), notes=True)
+    engine = harness.engine(_agenda("primera", "segunda"), notes=True)
     parte = harness.tmp_path / "estado" / nt.NOTES_DIR / nt.PARTE_FILE
     saved: list[bytes] = []
 
@@ -1176,16 +1176,32 @@ def test_tras_morir_de_golpe_la_nota_sigue_valiendo_con_la_busqueda_y_su_entrada
     before = json.loads(saved[-1])
     parte.write_bytes(saved[-1])
     harness.clock.now += HOUR
-    restarted = harness.engine(_agenda("primera"), notes=True)
+    restarted = harness.engine(_agenda("primera", "segunda"), notes=True)
     writer = harness.writer()
     notes: list[dict[str, Any]] = []
     harness.during_load = lambda: _take(writer, notes, harness.bucket)
+    # Y una nota después de seguirla, antes de que la vuelta calcule cada entrada.
+    datasets = harness.api.datasets
+
+    def coverage() -> dict[str, Any]:
+        if len(notes) == 1:
+            _take(writer, notes, harness.bucket)
+        return datasets()
+
+    harness.api.datasets = coverage  # type: ignore[method-assign]
     restarted.run(rounds=1)
     note = notes[0]
-    (first,) = set(harness.api.registered)
+    first = harness.api.registered[0]
     assert note["search"]["search_id"] == first
-    assert note["agenda"] == [
-        {"name": "primera", "reason": None, "search_id": first, "state": "running"}
+    # La segunda, con la búsqueda que componía en la vuelta anterior.
+    assert [(item["name"], item["state"]) for item in note["agenda"]] == [
+        ("primera", "running"),
+        ("segunda", "next"),
+    ]
+    assert note["agenda"][0]["search_id"] == first
+    assert [(item["state"], item["search_id"]) for item in notes[1]["agenda"]] == [
+        ("done", first),
+        ("next", note["agenda"][1]["search_id"]),
     ]
     phases = [(item["phase"], item["role"]) for item in note["search"]["phases"]]
     if crash_in == "load":
