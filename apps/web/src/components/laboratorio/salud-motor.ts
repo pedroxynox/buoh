@@ -148,20 +148,28 @@ export function engineHealth(data: LaboratoryEngine): EngineHealth {
     atMs - Date.parse(note.main.last_at_utc) > NOTE_SILENT_MS &&
     atMs > Date.parse(note.main.next_by_utc);
   const noteSilent = noteAge > NOTE_SILENT_MS;
-  // Con la nota callada, solo se sabe del proceso principal lo que dice ella: cuenta si ya callaba
-  // al escribirla, y entonces lleva más tiempo callado que la nota.
-  const mainSilent = noteSilent
-    ? mainSilentAt(Date.parse(note.written_at_utc))
-    : mainSilentAt(readMs);
+  // Con la nota callada, del proceso principal solo se sabe lo que dice ella: se juzga en el último
+  // instante en que la nota todavía daba noticias, sus 5 minutos, para que la frase no salte hacia
+  // atrás cuando la nota deja de darlas.
+  const mainSilent = mainSilentAt(
+    noteSilent ? Date.parse(note.written_at_utc) + NOTE_SILENT_MS : readMs,
+  );
   if (noteSilent || mainSilent) {
     const age = mainSilent ? mainAge : noteAge;
-    const mainText = `el proceso principal no avisa desde el ${formatUtc(note.main.last_at_utc)}, y había anunciado su siguiente aviso para el ${formatUtc(note.main.next_by_utc)}: puede estar colgado.`;
+    const last = formatUtc(note.main.last_at_utc);
+    const next = formatUtc(note.main.next_by_utc);
     const reasons = noteSilent
       ? [
           `Su última nota es del ${formatUtc(note.written_at_utc)}, y escribe una cada minuto. Puede estar parado o sin acceso al almacenamiento.`,
-          ...(mainSilent ? [`Ya en esa nota, ${mainText}`] : []),
+          ...(mainSilent
+            ? [
+                `Esa nota trae el último aviso del proceso principal, del ${last}, que había anunciado el siguiente para el ${next}.`,
+              ]
+            : []),
         ]
-      : [`Las notas llegan, pero ${mainText}`];
+      : [
+          `Las notas llegan, pero el proceso principal no avisa desde el ${last}, y había anunciado su siguiente aviso para el ${next}: puede estar colgado.`,
+        ];
     return {
       rule: 'silent',
       title: sinceText(age),
@@ -291,8 +299,9 @@ export type EngineForecast =
 
 export function engineForecast(note: Note & { readonly search: NoteSearch }): EngineForecast {
   const capMs = Date.parse(note.search.started_at_utc) + SEARCH_CAP_MS;
-  // El motor corta la búsqueda pasado su tope y la resume interrumpida (ADR-0023 §6): un resumen que
-  // empieza después del tope es el de una búsqueda cortada, con lo que llegó a evaluar.
+  // Un resumen que empieza después del tope puede ser el de una búsqueda cortada por él, que el motor
+  // resume interrumpida, o el de una que ya tenía sus series terminadas y resume completa (ADR-0023
+  // §14, precisión del PR 4d3a): la nota no lleva el resultado, así que la frase no lo decide.
   const summary = note.search.phases.find((item) => item.phase === 'summary');
   if (summary !== undefined && Date.parse(summary.started_at_utc) > capMs) {
     return { kind: 'capped', capAtUtc: new Date(capMs).toISOString() };
@@ -317,7 +326,7 @@ export function engineForecast(note: Note & { readonly search: NoteSearch }): En
 export function forecastText(forecast: EngineForecast): string {
   switch (forecast.kind) {
     case 'capped':
-      return `Su resumen empezó después del tope de 48 horas, el ${formatUtc(forecast.capAtUtc)}: la búsqueda quedó interrumpida, con lo que llegó a evaluar.`;
+      return `Su resumen empezó después del tope de 48 horas, el ${formatUtc(forecast.capAtUtc)}: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice el resumen, en Búsquedas del motor.`;
     case 'done':
       return 'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
     case 'no_rate':

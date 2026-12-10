@@ -156,12 +156,23 @@ describe('la salud en una frase (ADR-0027 §5), regla por regla', () => {
     });
   });
 
-  it('regla 2: con la nota callada, el proceso principal cuenta solo si ya callaba en ella', () => {
-    // En el ejemplo, el proceso principal avisó 30 s antes de la nota: no callaba al escribirla.
-    const fine = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 5 * MINUTE);
-    expect(fine.title).toBe('Sin noticias desde hace 1 h 55 min');
-    expect(fine.reasons).toHaveLength(1);
-    // Aquí ya callaba 10 minutos al escribirla: la frase cuenta desde su último aviso.
+  it('regla 2: con la nota callada, el proceso principal se juzga a los 5 minutos de la nota', () => {
+    // En el ejemplo, avisó a las 11:59:30 y anunció el siguiente para las 12:00:30: a las 12:05, ya
+    // callaba, así que la frase cuenta desde su aviso, y su motivo dice la hora que trae la nota.
+    const silent = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 10 * MINUTE);
+    expect(silent.title).toBe('Sin noticias desde hace 1 h 50 min');
+    expect(silent.reasons).toHaveLength(2);
+    expect(silent.reasons[1]).toBe(
+      'Esa nota trae el último aviso del proceso principal, del 24 nov 2026, 11:59:30 UTC, que había anunciado el siguiente para el 24 nov 2026, 12:00:30 UTC.',
+    );
+    // Con un plazo anunciado más allá de esos 5 minutos, solo cuenta la nota.
+    const announced = note((copy) => {
+      copy.main = { ...copy.main, next_by_utc: '2026-11-24T12:59:30.000Z' };
+    });
+    const onlyNote = health(announced, WRITTEN + 10 * MINUTE);
+    expect(onlyNote.title).toBe('Sin noticias desde hace 10 min');
+    expect(onlyNote.reasons).toHaveLength(1);
+    // Si ya callaba al escribirla, la frase cuenta desde su aviso y suma el diagnóstico a las 2 h.
     const already = note((copy) => {
       copy.main = {
         last_at_utc: '2026-11-24T11:50:00.000Z',
@@ -171,10 +182,24 @@ describe('la salud en una frase (ADR-0027 §5), regla por regla', () => {
     const both = health(already, WRITTEN + DIAGNOSTIC_AFTER_MS - 5 * MINUTE);
     expect(both.title).toBe('Sin noticias desde hace 2 h 5 min');
     expect(both.reasons[0]).toContain('Su última nota es del 24 nov 2026, 12:00:00 UTC');
-    expect(both.reasons[1]).toContain(
-      'Ya en esa nota, el proceso principal no avisa desde el 24 nov 2026, 11:50:00 UTC',
-    );
+    expect(both.reasons[1]).toContain('del 24 nov 2026, 11:50:00 UTC');
     expect(both.reasons.at(-1)).toContain('El agente puede pedirte el diagnóstico del VPS');
+  });
+
+  it('regla 2: la frase no salta hacia atrás cuando la nota deja de dar noticias', () => {
+    // El proceso principal avisó a las 11:50 y anunció el siguiente para las 12:01.
+    const quiet = note((copy) => {
+      copy.main = {
+        last_at_utc: '2026-11-24T11:50:00.000Z',
+        next_by_utc: '2026-11-24T12:01:00.000Z',
+      };
+    });
+    const before = health(quiet, WRITTEN + NOTE_SILENT_MS - 1_000);
+    expect(before.title).toBe('Sin noticias desde hace 14 min');
+    expect(before.reasons[0]).toContain('Las notas llegan, pero el proceso principal no avisa');
+    const after = health(quiet, WRITTEN + NOTE_SILENT_MS + 1_000);
+    expect(after.title).toBe('Sin noticias desde hace 15 min');
+    expect(after.reasons[1]).toContain('Esa nota trae el último aviso del proceso principal');
   });
 
   it('regla 2: desde 2 horas justas, suma que el agente puede pedir el diagnóstico', () => {
@@ -400,13 +425,13 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     );
   });
 
-  it('un resumen que empieza pasado el tope es el de una búsqueda cortada; en el tope justo, no', () => {
+  it('un resumen que empieza pasado el tope no dice si terminó o quedó interrumpida; en el tope justo, no es ese caso', () => {
     const summaryAt = (at: string) => (copy: NoteSearch) =>
       copy.phases.push({ phase: 'summary', role: null, started_at_utc: at });
     const capped = forecast(summaryAt('2026-11-25T01:00:00.001Z'));
     expect(capped).toEqual({ kind: 'capped', capAtUtc: '2026-11-25T01:00:00.000Z' });
     expect(forecastText(capped)).toBe(
-      'Su resumen empezó después del tope de 48 horas, el 25 nov 2026, 01:00:00 UTC: la búsqueda quedó interrumpida, con lo que llegó a evaluar.',
+      'Su resumen empezó después del tope de 48 horas, el 25 nov 2026, 01:00:00 UTC: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice el resumen, en Búsquedas del motor.',
     );
     expect(forecast(summaryAt('2026-11-25T01:00:00.000Z'))).toEqual({ kind: 'done' });
   });
