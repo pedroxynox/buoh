@@ -39,6 +39,8 @@ trap 'rm -rf "$temporal"' EXIT
 pedir_credenciales=no
 pedir_ensayo=no
 pedir_agente=no
+cambiado=no
+caddy_cambiado=no
 direccion_ip=
 
 aviso() {
@@ -51,11 +53,22 @@ fallo() {
 }
 
 leer_secreto() {
-  # $1: la pregunta; $2: la variable. Sin eco y sin pasar por la línea de comandos de ningún proceso.
-  local valor
-  IFS= read -r -s -p "$1: " valor
+  # $1: la pregunta; $2: la variable, que no puede llamarse como esta local. Sin eco y sin pasar por
+  # la línea de comandos de ningún proceso.
+  local leido_sin_eco
+  IFS= read -r -s -p "$1: " leido_sin_eco
   printf '\n' >&2
-  printf -v "$2" '%s' "$valor"
+  printf -v "$2" '%s' "$leido_sin_eco"
+}
+
+instalar() {
+  # Como install, y deja cambiado=si si el archivo de destino era otro: así una repetición solo
+  # reinicia lo que cambió. $@: las opciones de install, el origen y el destino, en ese orden.
+  local destino=${*: -1} origen=${*: -2:1}
+  if ! cmp -s "$origen" "$destino"; then
+    cambiado=si
+  fi
+  install "$@"
 }
 
 git_repo() {
@@ -97,8 +110,10 @@ comprobar() {
 paquetes() {
   aviso "paquetes del sistema: PostgreSQL 18, pgBackRest y lo demás"
   apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-    ca-certificates curl git gnupg pgbackrest postgresql-18 ssl-cert ufw unattended-upgrades
+  # --no-upgrade: repetir el script no actualiza PostgreSQL fuera de su ventana (§11).
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-upgrade \
+    ca-certificates curl git gnupg pgbackrest postgresql-18 python3 ssl-cert ufw \
+    unattended-upgrades
 }
 
 instalar_caddy() {
@@ -175,19 +190,26 @@ FIN
 }
 
 llave_agente() {
+  # La primera vez, o con --agente, añade una llave: la anterior sigue hasta que el propietario la
+  # quita, después de comprobar que la nueva entra (ADR-0028 §7; runbook, «La llave del agente»).
   local archivo=/home/agente/.ssh/authorized_keys linea
   if [ -s "$archivo" ] && [ "$pedir_agente" = no ]; then
     return
   fi
-  aviso "la llave del agente: la línea de agente-buoh.pub, que creaste en tu PC sin frase de paso"
+  aviso "la llave del agente: la línea de su archivo .pub, que creaste en tu PC sin frase de paso"
   IFS= read -r -p "Llave pública del agente (ssh-ed25519 …): " linea
   [[ $linea =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}(\ [^[:cntrl:]]*)?$ ]] ||
-    fallo "la llave es una línea ssh-ed25519 de agente-buoh.pub."
+    fallo "la llave es una línea ssh-ed25519 de un archivo .pub."
   install -d -m 0700 -o agente -g agente /home/agente/.ssh
-  printf '%s\n' "$linea" >"$archivo.parcial"
-  chown agente:agente "$archivo.parcial"
-  chmod 0600 "$archivo.parcial"
-  mv -f "$archivo.parcial" "$archivo"
+  touch "$archivo"
+  if ! grep -qxF "$linea" "$archivo"; then
+    cat "$archivo" >"$archivo.parcial"
+    printf '%s\n' "$linea" >>"$archivo.parcial"
+    chown agente:agente "$archivo.parcial"
+    chmod 0600 "$archivo.parcial"
+    mv -f "$archivo.parcial" "$archivo"
+  fi
+  aviso "  $(grep -c '^ssh-ed25519 ' "$archivo") llave(s) del agente en $archivo"
 }
 
 ssh_con_llave() {
@@ -357,20 +379,41 @@ ensayo() {
   token_r2 ensayo
 }
 
+verificador_scram() {
+  # El verificador SCRAM-SHA-256 de la contraseña que llega por la entrada estándar, como lo guarda
+  # PostgreSQL: así la contraseña no viaja en claro hasta el servidor, como en buoh-operaciones
+  # (ADR-0018 §8). Las comillas simples son a propósito: el programa es Python, no lo expande bash.
+  # shellcheck disable=SC2016
+  python3 -c '
+import base64, hashlib, hmac, os, sys
+clave = sys.stdin.buffer.read()
+sal = os.urandom(16)
+salada = hashlib.pbkdf2_hmac("sha256", clave, sal, 4096)
+cliente = hmac.new(salada, b"Client Key", "sha256").digest()
+servidor = hmac.new(salada, b"Server Key", "sha256").digest()
+b64 = lambda datos: base64.b64encode(datos).decode()
+print(f"SCRAM-SHA-256$4096:{b64(sal)}${b64(hashlib.sha256(cliente).digest())}:{b64(servidor)}", end="")
+'
+}
+
 postgresql() {
   aviso "PostgreSQL 18: cerrada a internet, con TLS y la base buoh"
-  install -m 0644 -o postgres -g postgres "$aqui/sistema/postgresql.conf" "$PG_CONFIG/conf.d/50-buoh.conf"
-  install -m 0640 -o postgres -g postgres "$aqui/sistema/pg_hba.conf" "$PG_CONFIG/pg_hba.conf"
+  cambiado=no
+  instalar -m 0644 -o postgres -g postgres "$aqui/sistema/postgresql.conf" "$PG_CONFIG/conf.d/50-buoh.conf"
+  instalar -m 0640 -o postgres -g postgres "$aqui/sistema/pg_hba.conf" "$PG_CONFIG/pg_hba.conf"
   install -d -m 0755 /etc/systemd/system/postgresql@18-main.service.d
-  install -m 0644 -o root -g root "$aqui/sistema/postgresql-servicio.conf" \
+  instalar -m 0644 -o root -g root "$aqui/sistema/postgresql-servicio.conf" \
     /etc/systemd/system/postgresql@18-main.service.d/50-buoh.conf
   install -d -m 0755 /etc/pgbackrest
   install -m 0640 -o root -g postgres "$aqui/sistema/pgbackrest.conf" /etc/pgbackrest/pgbackrest.conf
   systemctl daemon-reload
-  systemctl restart postgresql@18-main.service
-  local contrasena
-  contrasena=$(systemd-creds decrypt --name= "$CREDENCIALES/postgres-buoh.cred" -)
-  # Por la entrada estándar: la contraseña no pasa por la línea de comandos de psql.
+  # Solo si cambió su configuración: después de la mudanza, reiniciar corta la captura y la web.
+  if [ "$cambiado" = si ] || ! systemctl is-active --quiet postgresql@18-main.service; then
+    systemctl restart postgresql@18-main.service
+  fi
+  local verificador
+  verificador=$(systemd-creds decrypt --name= "$CREDENCIALES/postgres-buoh.cred" - | verificador_scram)
+  # Por la entrada estándar: el verificador no pasa por la línea de comandos de psql.
   runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres <<FIN
 -- buoh, la credencial dueña, como la de Render: crea los demás roles y no es superusuario (§5).
 DO \$\$ BEGIN
@@ -378,17 +421,19 @@ DO \$\$ BEGIN
     CREATE ROLE buoh LOGIN CREATEROLE;
   END IF;
 END \$\$;
-ALTER ROLE buoh PASSWORD '$contrasena';
+ALTER ROLE buoh PASSWORD '$verificador';
 SELECT 'CREATE DATABASE buoh OWNER buoh' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'buoh')
 \gexec
 FIN
-  contrasena=
 }
 
 registros() {
+  cambiado=no
   install -d -m 0755 /etc/systemd/journald.conf.d
-  install -m 0644 -o root -g root "$aqui/sistema/journald.conf" /etc/systemd/journald.conf.d/50-buoh.conf
-  systemctl restart systemd-journald.service
+  instalar -m 0644 -o root -g root "$aqui/sistema/journald.conf" /etc/systemd/journald.conf.d/50-buoh.conf
+  if [ "$cambiado" = si ]; then
+    systemctl restart systemd-journald.service
+  fi
 }
 
 unidades() {
@@ -397,9 +442,12 @@ unidades() {
   install -m 0644 -o root -g root "$aqui/vigilar-operaciones.mjs" \
     "$aqui/sistema/postgresql-copias.conf" "$LIB/"
   install -m 0644 -o root -g root "$aqui"/systemd/* /etc/systemd/system/
-  install -m 0644 -o root -g root "$aqui/caddy/Caddyfile" "$aqui/caddy/buoh-api.caddy" /etc/caddy/
+  cambiado=no
+  instalar -m 0644 -o root -g root "$aqui/caddy/Caddyfile" /etc/caddy/Caddyfile
+  instalar -m 0644 -o root -g root "$aqui/caddy/buoh-api.caddy" /etc/caddy/buoh-api.caddy
   install -d -m 0755 /etc/systemd/system/caddy.service.d
-  install -m 0644 -o root -g root "$aqui/sistema/caddy.conf" /etc/systemd/system/caddy.service.d/50-buoh.conf
+  instalar -m 0644 -o root -g root "$aqui/sistema/caddy.conf" /etc/systemd/system/caddy.service.d/50-buoh.conf
+  caddy_cambiado=$cambiado
   systemctl daemon-reload
   BUOH_IP=$direccion_ip caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null ||
     fallo "el Caddyfile no vale."
@@ -408,7 +456,10 @@ unidades() {
 arrancar() {
   aviso "arranque de Caddy y de las vigilancias del sistema y de la entrada del agente"
   systemctl enable caddy.service
-  systemctl restart caddy.service
+  # Solo si cambió su configuración: reiniciar Caddy deja la web unos segundos sin responder.
+  if [ "$caddy_cambiado" = si ] || ! systemctl is-active --quiet caddy.service; then
+    systemctl restart caddy.service
+  fi
   systemctl enable --now buoh-vigilar-sistema.timer buoh-vigilar-agente.timer buoh-reiniciar.timer
   aviso "listo con el commit $(git_repo rev-parse HEAD)."
   aviso "Para Kiro, el secreto BUOH_AGENTE_VPS_HUELLA es esta línea:"

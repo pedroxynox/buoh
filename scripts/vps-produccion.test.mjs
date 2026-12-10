@@ -375,41 +375,43 @@ const SIMBOLOS = ['R_100', 'frxXAUUSD'];
 test('la salud: healthy en cada símbolo, o el mercado cerrado según el último aviso de la captura', () => {
   const salud = (pasos, avisos = []) =>
     decidirSalud({ ahora: AHORA, avisos, pasos, simbolos: SIMBOLOS });
+  const minutos = (n) => n * 60_000;
+  const iso = (ms) => new Date(ms).toISOString();
   assert.deepEqual(salud([paso('R_100', 'healthy'), paso('frxXAUUSD', 'healthy')]), {
     bien: true,
     motivos: [],
   });
+  const oroCerrado = [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')];
   // El oro cerrado hasta las 23:00: recovering no es un fallo.
   const reabre = '2026-12-14T23:00:00.000Z';
+  assert.equal(salud(oroCerrado, [cerrado('frxXAUUSD', minutos(2), reabre)]).bien, true);
+  // El fin de semana: un solo aviso, de hace 40 horas, que espera a la reapertura del domingo.
   assert.equal(
-    salud(
-      [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')],
-      [cerrado('frxXAUUSD', 120_000, reabre)],
-    ).bien,
+    salud(oroCerrado, [cerrado('frxXAUUSD', minutos(40 * 60), iso(AHORA + minutos(9 * 60)))]).bien,
     true,
   );
-  // Ya pasó la hora de apertura: es un fallo.
-  assert.deepEqual(
-    salud(
-      [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')],
-      [cerrado('frxXAUUSD', 120_000, '2026-12-14T22:29:00.000Z')],
-    ).motivos,
-    ['frxXAUUSD: recovering'],
-  );
-  // Sin la hora de apertura, cuenta la espera que anunció el aviso.
-  const sinHora = [paso('R_100', 'healthy'), paso('frxXAUUSD', 'paused')];
-  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', 30_000, null, '60000')]).bien, true);
-  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', 90_000, null, '60000')]).bien, false);
-  // Solo cuenta el último aviso, el del mismo símbolo y de las últimas 6 horas.
+  // Tras la reapertura, 10 minutos para volver a conectar; después, un fallo.
+  const reabrio = (hace) =>
+    cerrado('frxXAUUSD', minutos(120), iso(AHORA - minutos(hace)), String(minutos(120 - hace)));
+  assert.equal(salud(oroCerrado, [reabrio(9)]).bien, true);
+  assert.deepEqual(salud(oroCerrado, [reabrio(11)]).motivos, ['frxXAUUSD: recovering']);
+  // Sin la hora de apertura, cuenta la espera que anunció el aviso, con el mismo margen.
+  assert.equal(salud(oroCerrado, [cerrado('frxXAUUSD', minutos(5), null, '60000')]).bien, true);
+  assert.equal(salud(oroCerrado, [cerrado('frxXAUUSD', minutos(12), null, '60000')]).bien, false);
+  // Solo cuenta el último aviso, el del mismo símbolo y de los últimos 7 días.
   assert.equal(
-    salud(sinHora, [
-      cerrado('frxXAUUSD', 300_000, reabre),
-      cerrado('frxXAUUSD', 30_000, null, '1000'),
+    salud(oroCerrado, [
+      cerrado('frxXAUUSD', minutos(20), reabre),
+      cerrado('frxXAUUSD', minutos(12), null, '1000'),
     ]).bien,
     false,
   );
-  assert.equal(salud(sinHora, [cerrado('R_100', 30_000, reabre)]).bien, false);
-  assert.equal(salud(sinHora, [cerrado('frxXAUUSD', VENTANA_INGESTA_MS + 1, reabre)]).bien, false);
+  assert.equal(salud(oroCerrado, [cerrado('R_100', minutos(1), reabre)]).bien, false);
+  assert.equal(
+    salud(oroCerrado, [cerrado('frxXAUUSD', VENTANA_INGESTA_MS + 1, iso(AHORA + minutos(60)))])
+      .bien,
+    false,
+  );
   // R_100 nunca cierra, pero la regla es la misma: degraded sin aviso es un fallo.
   assert.deepEqual(salud([paso('R_100', 'degraded'), paso('frxXAUUSD', 'healthy')]).motivos, [
     'R_100: degraded',
@@ -593,6 +595,37 @@ test('arrancar.sh pasa cada credencial a su variable y el commit de la versión 
   } finally {
     rmSync(carpeta, { force: true, recursive: true });
   }
+});
+
+test('preparar.sh guarda lo que lee sin eco, también desde pedir y token_r2', () => {
+  // Las funciones del script, sin ejecutarlo, con cifrar y fallo de prueba: cada valor pedido llega
+  // entero a cifrar, por su entrada estándar.
+  const script = read('infra/vps-produccion/preparar.sh');
+  const funcion = (name) => {
+    const match = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'mu').exec(script);
+    assert.ok(match !== null, name);
+    return match[0];
+  };
+  const programa = [
+    'set -euo pipefail',
+    funcion('leer_secreto'),
+    funcion('pedir'),
+    funcion('token_r2'),
+    'cifrar() { printf "%s=%s\\n" "$1" "$(cat)"; }',
+    'fallo() { printf "fallo: %s\\n" "$*"; exit 1; }',
+    'pedir r2-endpoint "Endpoint" "^https://[a-z0-9.]+$"',
+    'token_r2 ingesta',
+    'printf "id=%s\\n" "$identificador"',
+  ].join('\n');
+  const result = spawnSync('bash', ['-c', programa], {
+    encoding: 'utf8',
+    input: 'https://r2.example\nABCDEF0123456789\nsecretoSintetico0123\n',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stdout,
+    'r2-endpoint=https://r2.example\nr2-ingesta-id=ABCDEF0123456789\nr2-ingesta-secreto=secretoSintetico0123\nid=ABCDEF0123456789\n',
+  );
 });
 
 test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {

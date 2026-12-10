@@ -11,8 +11,9 @@
 #  3. intenta borrar, con el token ensayo, un WAL y el manifiesto de la copia completa, que la regla
 #     protege: R2 tiene que negarse;
 #  4. restaura la copia con su WAL en el mismo clúster y compara sus filas con las de antes.
-# Al terminar borra el clúster. Lo guardado en buoh-ensayo queda un día bloqueado; antes del ensayo
-# (§12), el agente lo borra con pgbackrest stanza-delete. Ningún valor secreto sale en pantalla.
+# Al terminar borra el clúster. Lo guardado en buoh-ensayo queda un día bloqueado: para repetirlo, o
+# antes del ensayo (§12), el agente lo borra con «copias.sh ensayo borrar» cuando vence la regla.
+# Ningún valor secreto sale en pantalla.
 set -euo pipefail
 
 readonly LIB=/usr/local/lib/buoh-produccion
@@ -86,7 +87,9 @@ archive_command = 'PGBACKREST_PG1_PATH=$DATOS PGBACKREST_PG1_PORT=$PUERTO $LIB/c
 archive_timeout = 60
 FIN
 pg_ctlcluster 18 "$CLUSTER" start
-como_postgres "$LIB/copias.sh" ensayo iniciar || fallo "no se pudo crear la stanza en buoh-ensayo."
+como_postgres "$LIB/copias.sh" ensayo iniciar ||
+  fallo "no se pudo crear la stanza en buoh-ensayo; si ya existe, «copias.sh ensayo borrar» cuando venza su regla."
+como_postgres "$LIB/copias.sh" ensayo comprobar >/dev/null || fallo "el WAL no se guarda en buoh-ensayo."
 
 aviso "2. una copia completa y una diferencial"
 psql_prueba -c "CREATE TABLE prueba AS SELECT n, md5(n::text) AS x FROM generate_series(1, 100000) AS n"
@@ -116,7 +119,9 @@ for ruta in "pgbackrest/archive/buoh/$wal" "pgbackrest/backup/buoh/$copia"; do
   codigo=$(borrar "$ruta")
   case $codigo in
     2??) fallo "R2 dejó borrar $ruta (HTTP $codigo): la regla de bloqueo no protege las copias." ;;
-    409 | 403) aviso "  $ruta: R2 se negó a borrarlo (HTTP $codigo)." ;;
+    # El borrado que impide la regla: ObjectLockedByBucketPolicy. Un 403 sería un error de firma o de
+    # permisos, que no prueba la regla.
+    409) aviso "  $ruta: R2 se negó a borrarlo (HTTP 409)." ;;
     *) fallo "R2 respondió HTTP $codigo al borrar $ruta." ;;
   esac
 done

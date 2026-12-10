@@ -5,8 +5,10 @@
 // - «operaciones» recibe un fallo si la ejecución no terminó bien.
 // - «salud» recibe un fallo si un símbolo de BUOH_OPERACIONES_SIMBOLOS no tiene su informe de salud
 //   en la ejecución, o si no da healthy con el mercado abierto. El mercado está cerrado si el último
-//   aviso market_closed de la captura de ese símbolo, en las últimas 6 horas, espera todavía: hasta su
-//   opens_at_utc o, sin él, hasta el final de su wait_ms (runbook de ingesta, «Mercado cerrado»).
+//   aviso market_closed de la captura de ese símbolo, de los últimos 7 días, espera todavía: hasta su
+//   opens_at_utc o el final de su wait_ms, lo que llegue después, y 10 minutos más para volver a
+//   conectar (runbook de ingesta, «Mercado cerrado»). La captura deja un solo aviso por espera, y la
+//   del fin de semana del oro dura unas 49 horas.
 //
 // Las direcciones de Healthchecks.io son secretas: se leen de las credenciales de la unidad y nunca
 // se escriben en el diario. Lo que manda es el motivo, sin datos de mercado.
@@ -17,8 +19,10 @@ import { pathToFileURL } from 'node:url';
 
 const HEALTHCHECKS = /^https:\/\/hc-ping\.com\/[0-9a-f-]{36}$/u;
 const INVOCATION = /^[0-9a-f]{32}$/u;
-/** Lo que se mira hacia atrás en el diario de la captura. */
-export const VENTANA_INGESTA_MS = 6 * 60 * 60 * 1000;
+/** Lo que se mira hacia atrás en el diario de la captura: más que el cierre más largo del oro. */
+export const VENTANA_INGESTA_MS = 7 * 24 * 60 * 60 * 1000;
+/** Lo que tiene la captura, tras la reapertura, para volver a conectar y dar healthy. */
+export const MARGEN_REAPERTURA_MS = 10 * 60 * 1000;
 
 /** Los objetos JSON de las líneas de un diario en `journalctl -o json`, con su hora en ms. */
 export function lineasDelDiario(texto) {
@@ -64,15 +68,14 @@ export function mercadoCerrado(avisos, simbolo, ahora) {
   if (ultimo === undefined) {
     return false;
   }
-  const abre = ultimo.mensaje.opens_at_utc;
-  if (typeof abre === 'string') {
-    const abreMs = Date.parse(abre);
-    if (Number.isFinite(abreMs)) {
-      return abreMs > ahora;
-    }
-  }
-  const espera = Number(ultimo.mensaje.wait_ms);
-  return Number.isFinite(espera) && ultimo.ms + espera > ahora;
+  const abre =
+    typeof ultimo.mensaje.opens_at_utc === 'string' ? Date.parse(ultimo.mensaje.opens_at_utc) : NaN;
+  const espera = ultimo.ms + Number(ultimo.mensaje.wait_ms);
+  const hasta = Math.max(
+    Number.isFinite(abre) ? abre : -Infinity,
+    Number.isFinite(espera) ? espera : -Infinity,
+  );
+  return hasta + MARGEN_REAPERTURA_MS > ahora;
 }
 
 /**
@@ -172,6 +175,7 @@ async function principal() {
     diario([
       '-u',
       'buoh-ingesta@*.service',
+      '--grep=market_closed',
       `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
     ]),
   );

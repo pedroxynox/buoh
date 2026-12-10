@@ -6,7 +6,9 @@ Description=buoh: copia completa de PostgreSQL cada domingo
 Unit=buoh-copias@full.service
 OnCalendar=Sun *-*-* 05:00:00
 AccuracySec=1min
-Persistent=true
+# Sin recuperar una completa perdida: la siguiente llegaría antes de 7 días, y su expire querría
+# borrar WAL que la regla de buoh-copias todavía protege (ADR-0028 §9).
+Persistent=false
 
 [Install]
 WantedBy=timers.target

@@ -7,13 +7,14 @@
 #   copias.sh <destino> archivar <wal>  postgres, archive_command: guarda un WAL
 #   copias.sh <destino> recuperar <wal> <ruta>
 #                                       postgres, restore_command de una restauración: lee un WAL
-#   copias.sh <destino> iniciar         postgres: crea la stanza buoh y la comprueba
+#   copias.sh <destino> iniciar         postgres: crea la stanza buoh
 #   copias.sh <destino> comprobar       postgres: pgbackrest check, que espera a guardar el WAL
 #   copias.sh <destino> listar <ruta> <filtro>
 #                                       postgres: las rutas del repositorio bajo <ruta>
 #   copias.sh <destino> restaurar       postgres: restaura en pg1-path, vacío, con su WAL y sin
 #                                       volver a guardar el WAL de la base restaurada
 #   copias.sh <destino> copia full|diff postgres: una copia completa o diferencial
+#   copias.sh ensayo borrar             postgres: borra la stanza buoh de buoh-ensayo, ya sin bloqueo
 #   copias.sh copias activar            root, en la mudanza: enciende el WAL continuo y las copias
 #
 # Cada orden que guarda algo manda la señal de la vigilancia «copias» con su resultado. El endpoint,
@@ -38,7 +39,7 @@ destino=${1:-}
 orden=${2:-}
 case $destino in
   copias | ensayo) ;;
-  *) fallo "uso: $0 copias|ensayo preparar|archivar|recuperar|iniciar|comprobar|listar|restaurar|copia, o $0 copias activar" ;;
+  *) fallo "uso: $0 copias|ensayo preparar|archivar|recuperar|iniciar|comprobar|listar|restaurar|copia|borrar, o $0 copias activar" ;;
 esac
 readonly destino orden
 readonly carpeta=$RUN/$destino
@@ -114,7 +115,15 @@ recuperar() {
 iniciar() {
   entorno
   pgbackrest --stanza=buoh stanza-create
-  pgbackrest --stanza=buoh check
+}
+
+borrar() {
+  # Antes del ensayo o de repetir comprobar-copias.sh: la regla de un día de buoh-ensayo ya venció.
+  [ "$destino" = ensayo ] || fallo "borrar solo borra la stanza de buoh-ensayo."
+  entorno
+  pgbackrest --stanza=buoh stop
+  pgbackrest --stanza=buoh stanza-delete --force
+  pgbackrest --stanza=buoh start
 }
 
 comprobar() {
@@ -156,10 +165,12 @@ activar() {
   # sus temporizadores. Reinicia PostgreSQL para encender archive_mode.
   [ "$(id -u)" -eq 0 ] || fallo "activar es para root."
   [ "$destino" = copias ] || fallo "activar solo enciende las copias de producción."
+  # La stanza, antes de encender archive_mode: así ningún WAL falla mientras no existe.
+  runuser -u postgres -- "$0" copias iniciar
   install -m 0644 -o root -g root /usr/local/lib/buoh-produccion/postgresql-copias.conf \
     /etc/postgresql/18/main/conf.d/60-buoh-copias.conf
   systemctl restart postgresql@18-main.service
-  runuser -u postgres -- "$0" copias iniciar
+  runuser -u postgres -- "$0" copias comprobar
   runuser -u postgres -- "$0" copias copia full
   systemctl enable --now buoh-copias-completa.timer buoh-copias-diferencial.timer
   aviso "copias encendidas: pgbackrest --stanza=buoh info (con sudo -u postgres y sus variables)."
@@ -170,6 +181,7 @@ case $orden in
   archivar) archivar "${3:-}" ;;
   recuperar) recuperar "${3:-}" "${4:-}" ;;
   iniciar) iniciar ;;
+  borrar) borrar ;;
   comprobar) comprobar ;;
   listar) listar "${3:-}" "${4:-}" ;;
   restaurar) restaurar ;;

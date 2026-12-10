@@ -89,16 +89,31 @@ entrada() {
   fi
   local url
   url=$(direccion hc-agente)
+  # Healthchecks.io solo escribe cuando una vigilancia cambia de estado: la señal de bien, antes,
+  # hace que cada entrada mande su correo, también con otra sesión del agente abierta.
+  senal "$url" "" "entrada del agente: un momento en bien, para que el fallo siguiente avise"
   senal "$url" /fail "entrada del agente desde ${PAM_RHOST:-?}"
 }
 
 salida() {
-  local url estado
+  local url usuarios estado
   url=$(direccion hc-agente)
-  estado=$(loginctl show-user agente -p State --value 2>/dev/null || true)
+  # Si logind no responde, no se sabe: no manda nada, y la vigilancia sigue como estaba.
+  usuarios=$(loginctl list-users --no-legend) || {
+    aviso "loginctl no responde."
+    exit 1
+  }
+  if ! awk '{ print $2 }' <<<"$usuarios" | grep -qx agente; then
+    senal "$url" "" "sin sesiones del agente"
+    return
+  fi
+  estado=$(loginctl show-user agente -p State --value) || {
+    aviso "loginctl no responde."
+    exit 1
+  }
   case $estado in
     active | online) aviso "el agente tiene una sesión abierta." ;;
-    *) senal "$url" "" "sin sesiones del agente" ;;
+    *) senal "$url" "" "sin sesiones del agente ($estado)" ;;
   esac
 }
 
