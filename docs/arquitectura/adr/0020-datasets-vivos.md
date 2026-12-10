@@ -125,7 +125,7 @@ Lo pide decidir ADR-0015 §4 al publicar datasets vivos. Sí pasan: sin ellos, u
   |---|---|---|
   | `buoh_publicacion`, nuevo, con inicio de sesión y miembro de `buoh_lectura` | uso del esquema, `SELECT` e `INSERT` en sus tablas, salvo `dataset_verifications`, y uso de sus secuencias | la publicación (§8) |
   | `buoh_lectura` | uso del esquema y `SELECT` | `buoh_salud`, para la verificación (§8) y, desde el PR #130, para el último dataset de `data:health`, y `buoh_agente` |
-  | `buoh_api_lectura` | uso del esquema y `SELECT` | la API: Datos y la Auditoría (§10) |
+  | `buoh_api_lectura` | uso del esquema y `SELECT` | la API: Datos y la Auditoría (§10) y, desde [ADR-0023](0023-motor-de-investigacion.md) §4 y el PR 2b de [ADR-0027](0027-panel-del-motor.md), los datasets del motor y lo que de ellos entrega al Laboratorio |
   | `buoh_ingesta` | nada | `ingest` |
 
   Ningún rol de ejecución puede actualizar, borrar, vaciar ni cambiar el esquema de una tabla, y una prueba de integración lo comprueba con `42501`, como `F2-ROLE-001`. `buoh-operaciones` guarda las verificaciones como `buoh_dueno`, como guarda los informes de la salud. La contraseña de `buoh_publicacion` la genera Render (`generateValue`) como una variable nueva de `buoh-operaciones`, `BUOH_PUBLICACION_POSTGRES_PASSWORD`.

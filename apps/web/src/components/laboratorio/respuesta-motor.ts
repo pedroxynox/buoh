@@ -895,16 +895,79 @@ function isNoteHour(value: unknown): boolean {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 13) === value;
 }
 
+/** Cuántas secuencias traen como mucho los datos del motor (`LABORATORY_DATASETS_SEQUENCES_MAX`). */
+export const LABORATORY_DATASETS_SEQUENCES_MAX = 64;
+
+const SEQUENCE_DATA = { candles: true, records: true, ticks: true } as const;
+
+/**
+ * Una secuencia de los datos del motor (PR 2b de ADR-0027 §9), con las reglas de su esquema: los
+ * instantes, los dos o ninguno y en orden, sin ellos en una de registros o sin datasets; lo
+ * verificado, sin pasar de lo publicado, con instante solo si lo tiene la secuencia y dentro de ella.
+ */
+function isDatasetsSequence(value: unknown): boolean {
+  if (
+    !isStrict(value, ['sequence', 'data', 'dataset_count', 'from_utc', 'to_utc', 'verified']) ||
+    !matches(SEQUENCE, value.sequence) ||
+    !isKeyOf(SEQUENCE_DATA, value.data) ||
+    !isCount(value.dataset_count) ||
+    !isNullOr(value.from_utc, isUtc) ||
+    !isNullOr(value.to_utc, isUtc)
+  ) {
+    return false;
+  }
+  const from = value.from_utc as string | null;
+  const to = value.to_utc as string | null;
+  if (
+    (from === null) !== (to === null) ||
+    (from !== null && to !== null && to < from) ||
+    ((value.data === 'records' || value.dataset_count === 0) && from !== null)
+  ) {
+    return false;
+  }
+  const { verified } = value;
+  if (verified === null) {
+    return true;
+  }
+  if (
+    !isStrict(verified, ['dataset_count', 'to_utc']) ||
+    !isInteger(verified.dataset_count, 1, Number.MAX_SAFE_INTEGER) ||
+    !isNullOr(verified.to_utc, isUtc)
+  ) {
+    return false;
+  }
+  const end = verified.to_utc as string | null;
+  return (
+    verified.dataset_count <= value.dataset_count &&
+    (end === null || (from !== null && to !== null && end >= from && end <= to))
+  );
+}
+
+/** Los datos del motor (`LaboratoryEngine.datasets`), por el nombre de su secuencia, sin repetir. */
+function isDatasets(value: unknown): boolean {
+  if (
+    !isStrict(value, ['read_at_utc', 'sequences']) ||
+    !isUtc(value.read_at_utc) ||
+    !isListOf(value.sequences, 0, LABORATORY_DATASETS_SEQUENCES_MAX, isDatasetsSequence)
+  ) {
+    return false;
+  }
+  const names = value.sequences.map((item) => (item as { sequence: string }).sequence);
+  return names.every((name, index) => index === 0 || (names[index - 1] ?? '') < name);
+}
+
 /**
  * Lo más nuevo del motor como `LaboratoryEngine` si cumple el contrato, o `null`: la nota de cada
- * minuto con la carpeta de su hora, o el estado de cada hora (ADR-0027 §6).
+ * minuto con la carpeta de su hora, o el estado de cada hora (ADR-0027 §6), y los datos que puede
+ * usar el motor (su PR 2b).
  */
 export function readLaboratoryEngine(value: unknown): LaboratoryEngine | null {
   if (
-    !isStrict(value, ['read_at_utc', 'latest', 'too_many_objects', 'future_notes']) ||
+    !isStrict(value, ['read_at_utc', 'latest', 'too_many_objects', 'future_notes', 'datasets']) ||
     !isUtc(value.read_at_utc) ||
     typeof value.too_many_objects !== 'boolean' ||
-    typeof value.future_notes !== 'boolean'
+    typeof value.future_notes !== 'boolean' ||
+    !isNullOr(value.datasets, isDatasets)
   ) {
     return null;
   }

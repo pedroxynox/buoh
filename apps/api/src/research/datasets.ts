@@ -1,5 +1,6 @@
 import {
   RESEARCH_DATASET_SET_MAX,
+  type LaboratoryEngine,
   type ResearchDatasetManifest,
   type ResearchDatasetSet,
   type ResearchDatasets,
@@ -177,6 +178,42 @@ export function researchDatasetsOf(datasets: readonly ResearchStoredDataset[]): 
             to_utc: bounds?.to_utc ?? null,
           };
         }),
+      };
+    }),
+  };
+}
+
+/**
+ * Los datos que puede usar el motor, para el Laboratorio (`LaboratoryEngine.datasets`; ADR-0027 §1,
+ * punto 10; PR 2b de su §9): de cada secuencia de `RESEARCH_SEQUENCES`, por su nombre y también sin
+ * datasets, cuántos tiene publicados, el primer y el último instante de sus datos y hasta dónde está
+ * verificada: el primer tramo de `intervalsOf`, si empieza en su primer dataset.
+ */
+export function laboratoryDatasetsOf(
+  datasets: readonly ResearchStoredDataset[],
+): Omit<NonNullable<LaboratoryEngine['datasets']>, 'read_at_utc'> {
+  const groups = bySequence(datasets);
+  const names = Object.keys(RESEARCH_SEQUENCES).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    sequences: names.map((name) => {
+      const { data } = RESEARCH_SEQUENCES[name] as { data: ResearchSequenceData };
+      const group = groups.get(name) ?? [];
+      const bounds = boundsOf(group, data);
+      const first = intervalsOf(group)[0];
+      const verified =
+        first === undefined || first.datasets[0] !== group[0]
+          ? null
+          : {
+              dataset_count: first.datasets.length,
+              to_utc: boundsOf(first.datasets, data)?.to_utc ?? null,
+            };
+      return {
+        sequence: name,
+        data,
+        dataset_count: group.length,
+        from_utc: bounds?.from_utc ?? null,
+        to_utc: bounds?.to_utc ?? null,
+        verified,
       };
     }),
   };

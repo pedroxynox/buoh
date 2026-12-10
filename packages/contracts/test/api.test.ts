@@ -56,6 +56,7 @@ import {
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   LABORATORY_BACKTESTS_MAX,
+  LABORATORY_DATASETS_SEQUENCES_MAX,
   laboratoryBacktestParamsSchema,
   laboratoryBacktestSchema,
   laboratoryBacktestsSchema,
@@ -1728,7 +1729,13 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
       stored_at_utc: '2026-11-24T12:00:01.000Z',
       status: fixtures.status,
     };
-    const engine = { read_at_utc: READ, latest, too_many_objects: false, future_notes: false };
+    const engine = {
+      read_at_utc: READ,
+      latest,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: null,
+    };
     expect(accepts(laboratoryEngineSchema, engine)).toBe(true);
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status: null } }),
@@ -1797,6 +1804,92 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
     const withoutFuture: Partial<typeof engine> = { ...engine };
     delete withoutFuture.future_notes;
     expect(accepts(laboratoryEngineSchema, withoutFuture)).toBe(false);
+  });
+
+  it('LaboratoryEngine: los datos del motor, por secuencia, con lo publicado y hasta dónde está verificado (PR 2b de ADR-0027)', () => {
+    const history = {
+      sequence: 'lotes_historia_r_100',
+      data: 'ticks',
+      dataset_count: 4,
+      from_utc: '2025-11-01T00:00:00.000Z',
+      to_utc: '2026-11-01T00:06:08.000Z',
+      verified: { dataset_count: 2, to_utc: '2026-05-25T00:00:00.000Z' },
+    };
+    const records = {
+      sequence: 'lotes_horarios',
+      data: 'records',
+      dataset_count: 1,
+      from_utc: null,
+      to_utc: null,
+      verified: { dataset_count: 1, to_utc: null },
+    };
+    const empty = {
+      sequence: 'lotes_velas',
+      data: 'candles',
+      dataset_count: 0,
+      from_utc: null,
+      to_utc: null,
+      verified: null,
+    };
+    const withDatasets = (sequences: unknown[]) => ({
+      read_at_utc: READ,
+      latest: null,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: { read_at_utc: READ, sequences },
+    });
+    expect(accepts(laboratoryEngineSchema, withDatasets([history, records, empty]))).toBe(true);
+    expect(accepts(laboratoryEngineSchema, withDatasets([]))).toBe(true);
+    expect(accepts(laboratoryEngineSchema, withDatasets([{ ...history, verified: null }]))).toBe(
+      true,
+    );
+    // Lo verificado puede no tener instantes aunque la secuencia los tenga, y llegar a su final.
+    for (const verified of [
+      { dataset_count: 1, to_utc: null },
+      { dataset_count: 4, to_utc: history.to_utc },
+      { dataset_count: 1, to_utc: history.from_utc },
+    ]) {
+      expect(accepts(laboratoryEngineSchema, withDatasets([{ ...history, verified }]))).toBe(true);
+    }
+    const rejected: unknown[][] = [
+      // Por su nombre, sin repetir.
+      [records, history],
+      [history, history],
+      // Los instantes, los dos o ninguno, en orden; sin ellos en los registros o sin datasets.
+      [{ ...history, to_utc: null }],
+      [{ ...history, to_utc: '2025-10-31T00:00:00.000Z' }],
+      [{ ...records, from_utc: history.from_utc, to_utc: history.to_utc }],
+      [{ ...empty, from_utc: history.from_utc, to_utc: history.to_utc }],
+      // Lo verificado no pasa de lo publicado y termina dentro de la secuencia.
+      [{ ...history, verified: { dataset_count: 5, to_utc: history.to_utc } }],
+      [{ ...history, verified: { dataset_count: 0, to_utc: history.to_utc } }],
+      [{ ...history, verified: { dataset_count: 1, to_utc: '2026-11-02T00:00:00.000Z' } }],
+      [{ ...history, verified: { dataset_count: 1, to_utc: '2025-10-31T00:00:00.000Z' } }],
+      [{ ...records, verified: { dataset_count: 1, to_utc: history.to_utc } }],
+      // Formas.
+      [{ ...history, data: 'velas' }],
+      [{ ...history, sequence: 'lotes historia' }],
+      [{ ...history, dataset_count: -1 }],
+      [{ ...history, extra: 1 }],
+      [{ ...history, verified: { dataset_count: 1, to_utc: null, extra: 1 } }],
+      Array.from({ length: LABORATORY_DATASETS_SEQUENCES_MAX + 1 }, (_, index) => ({
+        ...empty,
+        sequence: `s${String(index).padStart(3, '0')}`,
+      })),
+    ];
+    for (const sequences of rejected) {
+      expect(
+        accepts(laboratoryEngineSchema, withDatasets(sequences)),
+        JSON.stringify(sequences),
+      ).toBe(false);
+    }
+    const engine = withDatasets([history]);
+    expect(accepts(laboratoryEngineSchema, { ...engine, datasets: { sequences: [history] } })).toBe(
+      false,
+    );
+    const withoutDatasets: Partial<typeof engine> = { ...engine };
+    delete withoutDatasets.datasets;
+    expect(accepts(laboratoryEngineSchema, withoutDatasets)).toBe(false);
   });
 
   it('LaboratorySearches: de la más nueva a la más vieja, cada una una vez, con su resumen o sin él', () => {
