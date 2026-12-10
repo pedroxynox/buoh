@@ -69,7 +69,7 @@ Crea estas seis vigilancias con **Add Check**, cada una con su nombre, su **Peri
 
 La séptima, la del actualizador, llega con el PR 2. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
 
-Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si ya había otra sesión del agente abierta, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
+Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si la vigilancia ya estaba en fallo, porque había otra sesión del agente abierta o porque salió hace menos de 5 minutos, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
 
 ## 4. R2: los buckets y los tokens (unos 25 minutos)
 
@@ -180,7 +180,7 @@ El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secre
 3. Regenera la **Ping URL** de cada vigilancia en Healthchecks.io (**Settings** de cada una, **Change Ping URL**) y crea otra llave del agente.
 4. Reinstala el VPS desde el panel de OVHcloud y vuelve a prepararlo con este runbook. La clave de las copias es nueva: todavía no hay copias que leer con la anterior.
 
-Desde el ensayo, que copia la base de Render al VPS, y después de la mudanza, se reconstruye además desde las copias (sus pasos llegan con el PR 3).
+Desde el ensayo, el VPS guarda además una copia de la base de Render y la credencial dueña temporal de Render, que entonces también se cambia allí. Desde la mudanza, el VPS se reconstruye desde las copias. Los pasos de los dos casos llegan con el PR 3.
 
 ## Si algo falla al preparar
 

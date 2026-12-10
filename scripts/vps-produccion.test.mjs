@@ -660,10 +660,80 @@ test('repetir preparar.sh solo reinicia lo que cambió, y --agente solo añade l
   }
   assert.match(script, /if \[ "\$cambiado" = si \]; then\n {4}systemctl restart systemd-journald/u);
   assert.match(script, /--no-upgrade/u);
+  // --agente va solo: con otra opción, el script para antes de hacer nada, también sin sudo.
+  const junto = spawnSync(join(vps, 'preparar.sh'), ['--agente', '--ensayo'], { encoding: 'utf8' });
+  assert.equal(junto.status, 1);
+  assert.match(junto.stderr, /--agente va solo/u);
   assert.match(
     script,
     /if \[ "\$pedir_agente" = si \]; then\n[\s\S]*?\n {2}llave_agente\n {2}exit 0\nfi\npaquetes\n/u,
   );
+});
+
+test('copias.sh: cada destino con su bucket y sus bloqueos, y borrar solo la stanza del ensayo', () => {
+  const script = read('infra/vps-produccion/copias.sh');
+  const funcion = (name) => {
+    const match = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'mu').exec(script);
+    assert.ok(match !== null, name);
+    return match[0];
+  };
+  const carpeta = mkdtempSync(join(tmpdir(), 'buoh-copias-'));
+  try {
+    for (const [nombre, valor] of Object.entries({
+      clave: 'claveSintetica',
+      endpoint: 'https://r2.example',
+      id: 'idSintetico',
+      secreto: 'secretoSintetico',
+    })) {
+      writeFileSync(join(carpeta, nombre), valor);
+    }
+    // Un pgbackrest de prueba que anota sus argumentos, el bucket y los bloqueos que recibe, y
+    // falla en stanza-delete si se le pide.
+    writeFileSync(
+      join(carpeta, 'pgbackrest'),
+      `#!/bin/sh\nprintf '%s|%s|%s\\n' "$*" "$PGBACKREST_REPO1_S3_BUCKET" "$PGBACKREST_LOCK_PATH" >>'${join(carpeta, 'llamadas')}'\ncase "$*" in *stanza-delete*) [ -z "$FALLA" ] ;; esac\n`,
+      { mode: 0o755 },
+    );
+    const programa = (falla) =>
+      [
+        'set -euo pipefail',
+        `destino=ensayo; carpeta='${carpeta}'`,
+        'fallo() { printf "fallo: %s\\n" "$*" >&2; exit 1; }',
+        funcion('leer'),
+        funcion('entorno'),
+        funcion('eliminar'),
+        falla ? 'export FALLA=si' : ':',
+        'eliminar',
+      ].join('\n');
+    const bien = spawnSync('bash', ['-c', programa(false)], {
+      encoding: 'utf8',
+      env: { PATH: `${carpeta}:${process.env.PATH}` },
+    });
+    assert.equal(bien.status, 0, bien.stderr);
+    const bloqueos = join(carpeta, 'bloqueos');
+    assert.equal(
+      readFileSync(join(carpeta, 'llamadas'), 'utf8'),
+      `--stanza=buoh stop|buoh-ensayo|${bloqueos}\n--stanza=buoh stanza-delete --force|buoh-ensayo|${bloqueos}\n`,
+    );
+    rmSync(join(carpeta, 'llamadas'));
+    const falla = spawnSync('bash', ['-c', programa(true)], {
+      encoding: 'utf8',
+      env: { PATH: `${carpeta}:${process.env.PATH}` },
+    });
+    assert.equal(falla.status, 1);
+    // Si stanza-delete falla, start quita el «stop», que solo es de los bloqueos del ensayo.
+    assert.match(
+      readFileSync(join(carpeta, 'llamadas'), 'utf8'),
+      /\n--stanza=buoh start\|buoh-ensayo\|/u,
+    );
+  } finally {
+    rmSync(carpeta, { force: true, recursive: true });
+  }
+  // borrar no toca buoh-copias, y la configuración de producción usa los bloqueos de su destino.
+  const copias = spawnSync(join(vps, 'copias.sh'), ['copias', 'borrar'], { encoding: 'utf8' });
+  assert.equal(copias.status, 1);
+  assert.match(copias.stderr, /borrar solo borra la stanza de buoh-ensayo/u);
+  assert.match(script, /^ {2}export PGBACKREST_LOCK_PATH=\$carpeta\/bloqueos$/mu);
 });
 
 test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {

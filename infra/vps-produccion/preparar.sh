@@ -84,9 +84,12 @@ argumentos() {
       --credenciales) pedir_credenciales=si ;;
       --ensayo) pedir_ensayo=si ;;
       --agente) pedir_agente=si ;;
-      *) fallo "uso: sudo $0 [--credenciales] [--ensayo] [--agente]" ;;
+      *) fallo "uso: sudo $0 [--credenciales] [--ensayo], o sudo $0 --agente" ;;
     esac
   done
+  if [ "$pedir_agente" = si ] && [ "$#" -gt 1 ]; then
+    fallo "--agente va solo: solo añade una llave del agente."
+  fi
 }
 
 comprobar() {
