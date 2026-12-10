@@ -125,7 +125,7 @@ class StatusReporter:
         # que el ciclo empezó a registrar una búsqueda y las fases que dejó el parte anterior.
         self._recent: dict[str, deque[int]] = {}
         self._registering_ms: int | None = None
-        self._restored: tuple[str, list[tuple[str, str | None, int]]] | None = None
+        self._restored: tuple[str, int, list[tuple[str, str | None, int]]] | None = None
 
     def _seen(self, ms: int) -> None:
         self._latest_ms = max(self._latest_ms, ms)
@@ -176,8 +176,9 @@ class StatusReporter:
         self._checkpoint_ms = None
         restored = self._restored
         self._restored = None
-        if restored is not None and restored[0] == search_id:
-            self._search.phases = list(restored[1])
+        if restored is not None and restored[:2] == (search_id, started_ms):
+            self._search.phases = list(restored[2])
+            self._seen(max(at for _phase, _role, at in restored[2]))
         else:
             registered = now_ms if self._registering_ms is None else self._registering_ms
             self._search.phases = [("registration", None, registered)]
@@ -204,7 +205,8 @@ class StatusReporter:
         self._seen(now_ms)
 
     def restore(self, parte: Mapping[str, Any] | None) -> None:
-        """Las fases de la búsqueda del parte anterior, si las tiene, para seguirla."""
+        """Las fases de la búsqueda del parte anterior, si las tiene, para seguirla con la misma
+        hora de inicio. Si vuelve a empezar, como sin punto de control, empieza sin ellas."""
         try:
             search = None if parte is None else parte["search"]
             if search is None:
@@ -214,13 +216,18 @@ class StatusReporter:
                 for item in search["phases"]
             ]
             search_id = search["search_id"]
+            started_ms = instant_ms(search["started_at_utc"])
         except KeyError, TypeError, ValueError:
             return
-        if isinstance(search_id, str) and all(
-            isinstance(phase, str) and (role is None or isinstance(role, str))
-            for phase, role, _at in phases
+        if (
+            isinstance(search_id, str)
+            and phases
+            and all(
+                isinstance(phase, str) and (role is None or isinstance(role, str))
+                for phase, role, _at in phases
+            )
         ):
-            self._restored = (search_id, phases)
+            self._restored = (search_id, started_ms, phases)
 
     def progress(
         self,

@@ -341,6 +341,15 @@ def test_tras_un_reinicio_la_misma_busqueda_conserva_sus_fases() -> None:
         ("optuna", "market"),
     ]
     assert phases[0]["started_at_utc"] == nt.utc_text(NOW)
+    # La misma búsqueda, si vuelve a empezar con otra hora, como sin punto de control, tampoco las
+    # toma.
+    later, _bucket = _reporter()
+    later.restore(saved)
+    later.registering(NOW + HOUR)
+    later.started(A, NOW + HOUR, NOW + HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    assert later.parte(NOW + HOUR, [])["search"]["phases"] == [
+        {"phase": "registration", "role": None, "started_at_utc": nt.utc_text(NOW + HOUR)}
+    ]
     # Otra búsqueda empieza con su registro.
     other, _bucket = _reporter()
     other.restore(saved)

@@ -224,6 +224,20 @@ def test_el_aviso_se_escribe_cada_30_segundos_o_para_anunciar_un_plazo_mas_largo
     assert _aviso(tmp_path)["next_by_ms"] == NOW + 59_999 + 48 * HOUR
 
 
+def test_un_proceso_vuelve_a_avisar_si_otro_cambio_el_aviso(tmp_path: Path) -> None:
+    # Un proceso de la búsqueda anuncia 1 hora, y el ciclo, entre dos lotes, 5 minutos: el
+    # siguiente aviso de la búsqueda no espera sus 30 s.
+    clock = Clock(NOW)
+    measuring, cycle = nt.Beacon(tmp_path, clock.now_ms), nt.Beacon(tmp_path, clock.now_ms)
+    measuring.beat(nt.LONG_MS)
+    clock.now += 1000
+    cycle.beat()
+    assert _aviso(tmp_path)["next_by_ms"] == NOW + 1000 + 5 * MINUTE
+    clock.now += 1000
+    measuring.beat(nt.LONG_MS)
+    assert _aviso(tmp_path) == {"last_ms": NOW + 2000, "next_by_ms": NOW + 2000 + HOUR}
+
+
 def test_un_aviso_que_no_se_puede_escribir_no_corta_nada(tmp_path: Path) -> None:
     (tmp_path / "archivo").write_text("x", "ascii")
     nt.Beacon(tmp_path / "archivo", Clock(NOW).now_ms).beat()

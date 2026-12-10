@@ -1143,3 +1143,56 @@ def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
     assert cy.series_budgets({"methods": methods, "series": [{"role": "market"}]}) == [
         ("market", 210_000)
     ]
+
+
+@pytest.mark.parametrize("crash_in", ["load", "batch"])
+def test_tras_morir_de_golpe_la_nota_sigue_valiendo_con_la_busqueda_y_su_entrada(
+    harness: Harness, crash_in: str
+) -> None:
+    # Como un proceso que el kernel mata: el parte queda como estaba, sin el del final.
+    harness.clock.step_ms = 10 * 60_000
+    engine = harness.engine(_agenda("primera"), notes=True)
+    parte = harness.tmp_path / "estado" / nt.NOTES_DIR / nt.PARTE_FILE
+    saved: list[bytes] = []
+
+    def crash() -> None:
+        saved.append(parte.read_bytes())
+        raise CrashError
+
+    if crash_in == "load":
+        # Antes del primer punto de control: la búsqueda vuelve a empezar, con otra hora.
+        harness.during_load = crash
+    else:
+        original = engine.batch
+
+        def batch(now_ms: int, progress: Any, checkpoint_ms: Any) -> None:
+            original(now_ms, progress, checkpoint_ms)
+            if len(harness.api.registered) == 1 and progress.evaluated_by_role().get("shuffled"):
+                crash()
+
+        engine.batch = batch  # type: ignore[method-assign]
+    with pytest.raises(CrashError):
+        engine.run(rounds=1)
+    before = json.loads(saved[-1])
+    parte.write_bytes(saved[-1])
+    harness.clock.now += HOUR
+    restarted = harness.engine(_agenda("primera"), notes=True)
+    writer = harness.writer()
+    notes: list[dict[str, Any]] = []
+    harness.during_load = lambda: _take(writer, notes, harness.bucket)
+    restarted.run(rounds=1)
+    note = notes[0]
+    (first,) = set(harness.api.registered)
+    assert note["search"]["search_id"] == first
+    assert note["agenda"] == [
+        {"name": "primera", "reason": None, "search_id": first, "state": "running"}
+    ]
+    phases = [(item["phase"], item["role"]) for item in note["search"]["phases"]]
+    if crash_in == "load":
+        assert phases == [("registration", None), ("data", None)]
+        assert note["search"]["started_at_utc"] > before["search"]["started_at_utc"]
+    else:
+        # Sigue con su hora de inicio y sus fases, con sus horas.
+        assert note["search"]["started_at_utc"] == before["search"]["started_at_utc"]
+        assert note["search"]["phases"] == before["search"]["phases"]
+        assert phases[-1] == ("random", "shuffled")

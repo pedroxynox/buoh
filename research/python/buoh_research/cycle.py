@@ -61,6 +61,7 @@ espera más de 48 horas (ADR-0023 §9).
 
 import functools
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -115,6 +116,7 @@ VERSION_SLICE_MS: Final = 900_000
 #: los encuentre sin leer lo demás (PR 6a de ADR-0023 §14).
 REPORT_PREFIX: Final = "permanente/informes/"
 REPORT_MAX_BYTES: Final = 1024 * 1024
+_SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class CycleApi(Protocol):
@@ -208,6 +210,33 @@ class SeriesUnavailableError(DataUnavailableError):
 type AgendaState = tuple[str, str | None, str | None]
 
 
+def _restored_agenda(
+    parte: Mapping[str, Any] | None, current: Mapping[str, AgendaState]
+) -> dict[str, AgendaState]:
+    """El estado de cada entrada de la agenda del parte anterior que sigue en la agenda: la que
+    corría o iba a seguir vuelve a esperar su turno, con su búsqueda. Lo que no vale no se toma."""
+    found: dict[str, AgendaState] = {}
+    items = None if parte is None else parte.get("agenda")
+    if not isinstance(items, list):
+        return found
+    reasons = agenda_reasons()
+    for item in items:
+        if not isinstance(item, dict) or item.get("name") not in current:
+            continue
+        state, reason, search_id = item.get("state"), item.get("reason"), item.get("search_id")
+        if search_id is not None and not (
+            isinstance(search_id, str) and _SEARCH_ID.fullmatch(search_id)
+        ):
+            continue
+        if state in ("running", "next"):
+            found[item["name"]] = ("waiting", "queued", search_id)
+        elif state == "done" and reason is None and search_id is not None:
+            found[item["name"]] = ("done", None, search_id)
+        elif state == "waiting" and reason in reasons:
+            found[item["name"]] = ("waiting", reason, search_id)
+    return found
+
+
 def series_budgets(spec: Mapping[str, Any]) -> list[tuple[str, int]]:
     """El presupuesto de cada serie de `spec`, en su orden (ADR-0027 §4): las candidatas al azar,
     más las generaciones por la población de la evolución, más las estructuras por los intentos de
@@ -238,18 +267,22 @@ class Engine:
         self.beacon: Final = (
             None if context.notes_dir is None else Beacon(context.notes_dir, context.clock.now_ms)
         )
-        if self.beacon is not None and context.notes_dir is not None:
-            beacon = self.beacon
-            self.reporter.restore(read_document(context.notes_dir / PARTE_FILE))
-            se.set_pulse(lambda: beacon.beat(LONG_MS))
-        else:
-            se.set_pulse(None)
         # El estado de cada entrada de la agenda para la nota (ADR-0027 §1, punto 5): `waiting`,
         # con su motivo, o `done`, con su búsqueda si los datos la cubren. La que corre y la
         # siguiente salen de aquí al escribir el parte (`_agenda_items`).
         self._agenda: dict[str, AgendaState] = {
             entry.name: ("waiting", "queued", None) for entry in agenda.entries
         }
+        if self.beacon is not None and context.notes_dir is not None:
+            beacon = self.beacon
+            previous = read_document(context.notes_dir / PARTE_FILE)
+            self.reporter.restore(previous)
+            # Tras un reinicio, la agenda del parte anterior, hasta la primera vuelta: así la
+            # búsqueda que sigue sale como la de su entrada.
+            self._agenda.update(_restored_agenda(previous, self._agenda))
+            se.set_pulse(lambda: beacon.beat(LONG_MS))
+        else:
+            se.set_pulse(None)
         # Por qué no terminó la última vez cada búsqueda que no terminó.
         self._failures: dict[str, str] = {}
         now = context.clock.now_ms()

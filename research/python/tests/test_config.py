@@ -126,6 +126,18 @@ def test_lee_las_tres_credenciales_sin_mostrarlas(tmp_path: Path) -> None:
     ]
 
 
+def test_el_proceso_de_las_notas_lee_solo_el_token_de_buoh_investigacion(tmp_path: Path) -> None:
+    for name in ("bien", "api", "otra"):
+        (tmp_path / name).mkdir()
+    assert cf.load_note_key(_credentials(tmp_path / "bien")) == cf.R2Key(**RESEARCH)
+    # Sin leer la credencial de la API, que no necesita, aunque no sea válida.
+    assert cf.load_note_key(
+        _credentials(tmp_path / "api", **{cf.API_CREDENTIAL: "no es un token"})
+    ) == cf.R2Key(**RESEARCH)
+    with pytest.raises(cf.ConfigError, match="sobran: postgres"):
+        cf.load_note_key(_credentials(tmp_path / "otra", postgres="secreto"))
+
+
 @pytest.mark.parametrize("name", ["postgres", "deriv", "r2-captura-escritura", ".oculta"])
 def test_la_carpeta_no_admite_otra_credencial(tmp_path: Path, name: str) -> None:
     directory = _credentials(tmp_path, **{name: "secreto-de-otra-cosa"})

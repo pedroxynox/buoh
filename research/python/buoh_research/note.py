@@ -358,13 +358,16 @@ class Beacon:
     """El aviso de que el proceso principal sigue: su hora y hasta cuándo puede tardar el
     siguiente, en `<carpeta>/aviso.json`. Lo usan el ciclo y los procesos de la búsqueda, que lo
     heredan con `fork`; cada uno lo escribe como mucho cada `BEAT_MS`, salvo para anunciar un plazo
-    más largo. Un fallo al escribirlo no corta nada: la nota dice que el aviso es viejo."""
+    más largo o si otro proceso lo cambió desde su última escritura, como el ciclo con su plazo de
+    5 minutos entre dos lotes. Un fallo al escribirlo no corta nada: la nota dice que el aviso es
+    viejo."""
 
     def __init__(self, directory: Path, clock: Callable[[], int]) -> None:
         self.path: Final = directory / AVISO_FILE
         self._clock: Final = clock
         self._written_ms: int | None = None
         self._within_ms = 0
+        self._written: bytes | None = None
 
     def beat(self, within_ms: int = GRACE_MS) -> None:
         now = self._clock()
@@ -373,13 +376,22 @@ class Beacon:
             self._written_ms is not None
             and 0 <= now - self._written_ms < BEAT_MS
             and within <= self._within_ms
+            and self._current() == self._written
         ):
+            # El aviso sigue siendo el suyo: otro proceso no lo cambió desde entonces.
             return
+        data = canonical_json({"last_ms": now, "next_by_ms": now + within})
         try:
-            write_atomic(self.path, canonical_json({"last_ms": now, "next_by_ms": now + within}))
+            write_atomic(self.path, data)
         except OSError:
             return
-        self._written_ms, self._within_ms = now, within
+        self._written_ms, self._within_ms, self._written = now, within, data
+
+    def _current(self) -> bytes | None:
+        try:
+            return self.path.read_bytes()
+        except OSError:
+            return None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -603,7 +615,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         directory_name = os.environ.get("CREDENTIALS_DIRECTORY")
         if not directory_name or not directory_name.startswith("/"):
             raise cf.ConfigError("Las credenciales llegan en CREDENTIALS_DIRECTORY, de systemd.")
-        research = cf.load_credentials(Path(directory_name)).research
+        research = cf.load_note_key(Path(directory_name))
         bucket = storage.ResearchBucket(
             storage.s3_client(
                 config.r2_endpoint, research.access_key_id, research.secret_access_key
