@@ -18,19 +18,23 @@ El motor no usa hilos, porque crea sus procesos con `fork` (`buoh_research.searc
 escribe cuando el ciclo tiene el control, después de cada lote, antes de cada espera y entre las
 entradas de la agenda. Un lote largo, como armar los grupos de una serie de un año, puede
 retrasarlo. Un fallo al escribir se cuenta y no corta nada: los errores siguen para el siguiente.
+
+Para la nota de cada minuto (`buoh_research.note`; ADR-0027 §2), el mismo objeto sabe también las
+fases de la búsqueda en curso, con su hora, el presupuesto de cada serie y los errores de la última
+hora, y los da en el parte (`StatusReporter.parte`), que el ciclo deja para el proceso de las
+notas.
 """
 
 import hashlib
 import itertools
-import shutil
 from collections import deque
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import DatasetExclusion
+from buoh_research.note import MAX_ERROR_TIMES, Probe, phase_rank, update_errors
 from buoh_research.service import utc_text
 from buoh_research.storage import StorageUnavailableError
 from buoh_research.view import instant_ms
@@ -42,93 +46,6 @@ STATUS_PREFIX: Final = PREFIX + "estados/"
 HOUR_MS: Final = 3_600_000
 DOCUMENT_MAX_BYTES: Final = 1024 * 1024
 MAX_EXCLUDED: Final = 1000
-#: Los códigos del actualizador de cada resultado: ninguno, o uno de su clase (ADR-0023 §9).
-UPDATE_CODES: Final[Mapping[str, frozenset[str] | None]] = {
-    "installed": None,
-    "unchanged": None,
-    "rejected": frozenset(
-        {"checks_not_passed", "not_first_parent_descendant", "not_merged_by_owner"}
-    ),
-    "failed": frozenset({"build_failed", "github_unavailable", "tests_failed"}),
-}
-
-
-class Probe(Protocol):
-    def disk(self) -> tuple[int, int]:
-        """Los bytes usados y los totales del disco del motor."""
-        ...
-
-    def memory(self) -> tuple[int, int, int]:
-        """La memoria anónima del servicio, su tope y los procesos que el kernel mató por memoria
-        desde que arrancó su cgroup."""
-        ...
-
-
-class SystemProbe:
-    """El disco de `disk_path` y la memoria del cgroup v2 del proceso, de `/proc` y
-    `/sys/fs/cgroup`. Lo que no puede leer cuenta como 0."""
-
-    def __init__(
-        self,
-        disk_path: Path,
-        proc: Path = Path("/proc"),
-        cgroup_root: Path = Path("/sys/fs/cgroup"),
-    ) -> None:
-        self._disk_path: Final = disk_path
-        self._proc: Final = proc
-        self._cgroup_root: Final = cgroup_root
-
-    def disk(self) -> tuple[int, int]:
-        try:
-            usage = shutil.disk_usage(self._disk_path)
-        except OSError:
-            return 0, 0
-        return usage.used, usage.total
-
-    def _cgroup(self) -> Path | None:
-        try:
-            lines = (self._proc / "self" / "cgroup").read_text(encoding="ascii").splitlines()
-        except OSError, UnicodeDecodeError:
-            return None
-        for line in lines:
-            if line.startswith("0::/"):
-                relative = line.removeprefix("0::/").strip()
-                if ".." in relative.split("/"):
-                    return None
-                return self._cgroup_root / relative
-        return None
-
-    def _keyed(self, path: Path, key: str) -> int:
-        try:
-            for line in path.read_text(encoding="ascii").splitlines():
-                name, _, value = line.partition(" ")
-                if name == key and value.strip().isdigit():
-                    return int(value)
-        except OSError, UnicodeDecodeError:
-            pass
-        return 0
-
-    def _total(self) -> int:
-        try:
-            for line in (self._proc / "meminfo").read_text(encoding="ascii").splitlines():
-                parts = line.split()
-                if len(parts) == 3 and parts[0] == "MemTotal:" and parts[1].isdigit():
-                    return int(parts[1]) * 1024
-        except OSError, UnicodeDecodeError:
-            pass
-        return 0
-
-    def memory(self) -> tuple[int, int, int]:
-        cgroup = self._cgroup()
-        if cgroup is None:
-            return 0, self._total(), 0
-        anon = self._keyed(cgroup / "memory.stat", "anon")
-        try:
-            limit = (cgroup / "memory.max").read_text(encoding="ascii").strip()
-        except OSError, UnicodeDecodeError:
-            limit = "max"
-        maximum = int(limit) if limit.isdigit() else self._total()
-        return anon, maximum, self._keyed(cgroup / "memory.events", "oom_kill")
 
 
 class StatusBucket(Protocol):
@@ -142,20 +59,11 @@ class _Search:
     stage: str
     role: str
     evaluated: int
-
-
-def update_errors(update: Mapping[str, Any]) -> list[str]:
-    """Las reglas de `last_update`: solo una versión instalada lleva su commit, y un rechazo o un
-    fallo, su código de su clase."""
-    errors: list[str] = []
-    codes = UPDATE_CODES.get(update["result"], frozenset())
-    if (update["result"] == "installed") != (update["commit"] is not None):
-        errors.append("last_update.commit")
-    if (update["code"] is None) != (codes is None) or (
-        codes is not None and update["code"] not in codes
-    ):
-        errors.append("last_update.code")
-    return errors
+    # Para la nota (ADR-0027 §2): las fases empezadas, con su serie y su hora, y el presupuesto y
+    # lo evaluado de cada serie, en el orden de la especificación.
+    phases: list[tuple[str, str | None, int]] = field(default_factory=list)
+    series: list[tuple[str, int]] = field(default_factory=list)
+    evaluated_by_role: dict[str, int] = field(default_factory=dict)
 
 
 def status_rule_errors(status: Mapping[str, Any]) -> list[str]:
@@ -213,6 +121,11 @@ class StatusReporter:
         self._latest_ms = 0
         self._oom_kills: int | None = None
         self.written_ms: int | None = None
+        # Para la nota: la hora de cada error, de la última hora como mucho, la de la última vez
+        # que el ciclo empezó a registrar una búsqueda y las fases que dejó el parte anterior.
+        self._recent: dict[str, deque[int]] = {}
+        self._registering_ms: int | None = None
+        self._restored: tuple[str, list[tuple[str, str | None, int]]] | None = None
 
     def _seen(self, ms: int) -> None:
         self._latest_ms = max(self._latest_ms, ms)
@@ -228,6 +141,7 @@ class StatusReporter:
     def error(self, code: str, now_ms: int) -> None:
         count, _last = self._errors.get(code, (0, 0))
         self._errors[code] = (count + 1, now_ms)
+        self._recent.setdefault(code, deque(maxlen=MAX_ERROR_TIMES)).append(now_ms)
         self._seen(now_ms)
 
     def datasets(self, checked: Mapping[str, str | None]) -> None:
@@ -243,10 +157,70 @@ class StatusReporter:
         checked.update({item.dataset_id: item.code for item in excluded})
         self.datasets(checked)
 
-    def started(self, search_id: str, started_ms: int, now_ms: int) -> None:
-        self._search = _Search(search_id, started_ms, "study", "market", 0)
+    def registering(self, now_ms: int) -> None:
+        """El ciclo empieza a registrar una búsqueda: la hora de su fase `registration`."""
+        self._registering_ms = now_ms
+        self._seen(now_ms)
+
+    def started(
+        self,
+        search_id: str,
+        started_ms: int,
+        now_ms: int,
+        *,
+        budgets: Sequence[tuple[str, int]] = (),
+    ) -> None:
+        """La búsqueda empieza o sigue, con el presupuesto de cada serie. Si es la del parte
+        anterior, como tras un reinicio, conserva sus fases, con sus horas."""
+        self._search = _Search(search_id, started_ms, "study", "market", 0, series=list(budgets))
         self._checkpoint_ms = None
+        restored = self._restored
+        self._restored = None
+        if restored is not None and restored[0] == search_id:
+            self._search.phases = list(restored[1])
+        else:
+            registered = now_ms if self._registering_ms is None else self._registering_ms
+            self._search.phases = [("registration", None, registered)]
+        self._registering_ms = None
         self._seen(max(started_ms, now_ms))
+
+    def phase(self, phase: str, role: str | None, now_ms: int) -> None:
+        """Empieza una fase de la búsqueda en curso. Una que no va después de la última, como las
+        que la búsqueda vuelve a recorrer al seguir de un punto de control, no cuenta."""
+        search = self._search
+        if search is None:
+            return
+        roles = [role for role, _budget in search.series]
+        rank = phase_rank(phase, role, roles)
+        if rank is None:
+            return
+        if search.phases:
+            last_phase, last_role, last_ms = search.phases[-1]
+            last = phase_rank(last_phase, last_role, roles)
+            if last is not None and rank <= last:
+                return
+            now_ms = max(now_ms, last_ms)
+        search.phases.append((phase, role, now_ms))
+        self._seen(now_ms)
+
+    def restore(self, parte: Mapping[str, Any] | None) -> None:
+        """Las fases de la búsqueda del parte anterior, si las tiene, para seguirla."""
+        try:
+            search = None if parte is None else parte["search"]
+            if search is None:
+                return
+            phases = [
+                (item["phase"], item["role"], instant_ms(item["started_at_utc"]))
+                for item in search["phases"]
+            ]
+            search_id = search["search_id"]
+        except KeyError, TypeError, ValueError:
+            return
+        if isinstance(search_id, str) and all(
+            isinstance(phase, str) and (role is None or isinstance(role, str))
+            for phase, role, _at in phases
+        ):
+            self._restored = (search_id, phases)
 
     def progress(
         self,
@@ -257,10 +231,14 @@ class StatusReporter:
         evaluated: int,
         measured: int,
         checkpoint_ms: int | None,
+        evaluated_by_role: Mapping[str, int] | None = None,
     ) -> None:
-        """Lo que va de la búsqueda en curso: `measured` son las que midió en este proceso."""
+        """Lo que va de la búsqueda en curso: `measured` son las que midió en este proceso, y
+        `evaluated_by_role`, las evaluadas de cada serie empezada."""
         if self._search is not None:
             self._search.role, self._search.stage, self._search.evaluated = role, stage, evaluated
+            if evaluated_by_role is not None:
+                self._search.evaluated_by_role = dict(evaluated_by_role)
         self._checkpoint_ms = checkpoint_ms
         self._current = measured
         self._seen(now_ms)
@@ -269,6 +247,11 @@ class StatusReporter:
     def stage(self, stage: str) -> None:
         if self._search is not None:
             self._search.stage = stage
+
+    def evaluated(self, by_role: Mapping[str, int]) -> None:
+        """Las evaluadas de cada serie, como las cuenta un resumen."""
+        if self._search is not None:
+            self._search.evaluated_by_role = dict(by_role)
 
     def finished(self, measured: int) -> None:
         """La búsqueda en curso terminó o se cortó, con `measured` candidatas medidas."""
@@ -299,6 +282,52 @@ class StatusReporter:
         except KeyError, TypeError, ValueError:
             return None
         return document
+
+    def parte(self, now_ms: int, agenda: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """Lo que el proceso de las notas necesita del ciclo (`buoh_research.note`): la búsqueda
+        en curso, con sus fases y el presupuesto de cada serie; las candidatas medidas desde que
+        arrancó; el último punto de control y la última comprobación del actualizador; los datasets
+        que dejó fuera; la agenda; y la hora de cada error de la última hora, por su código."""
+        self._seen(now_ms)
+        latest = self._latest_ms
+        update = self._update(latest)
+        search = self._search
+        for times in self._recent.values():
+            while times and times[0] <= latest - HOUR_MS:
+                times.popleft()
+        return {
+            "agenda": [dict(item) for item in agenda],
+            "engine_version": self._engine_version,
+            "errors": {code: list(times) for code, times in sorted(self._recent.items()) if times},
+            "excluded_datasets": [
+                {"code": code, "dataset_id": dataset_id}
+                for dataset_id, code in sorted(self._excluded.items())
+            ][:MAX_EXCLUDED],
+            "last_checkpoint_utc": None
+            if self._checkpoint_ms is None
+            else utc_text(min(self._checkpoint_ms, latest)),
+            "last_update": update,
+            "latest_ms": latest,
+            "measured": self._measured_total + self._current,
+            "search": None
+            if search is None
+            else {
+                "phases": [
+                    {"phase": phase, "role": role, "started_at_utc": utc_text(at)}
+                    for phase, role, at in search.phases
+                ],
+                "search_id": search.search_id,
+                "series": [
+                    {
+                        "budget": budget,
+                        "candidates_evaluated": search.evaluated_by_role.get(role, 0),
+                        "role": role,
+                    }
+                    for role, budget in search.series
+                ],
+                "started_at_utc": utc_text(search.started_ms),
+            },
+        }
 
     def document(self, now_ms: int) -> dict[str, Any]:
         written = max(now_ms, self._latest_ms)

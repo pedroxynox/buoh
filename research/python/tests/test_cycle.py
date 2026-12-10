@@ -16,10 +16,11 @@ import pytest
 
 from buoh_research import cycle as cy
 from buoh_research import journal as jn
+from buoh_research import note as nt
 from buoh_research import report as rp
 from buoh_research import search as se
 from buoh_research import status as stt
-from buoh_research.agenda import Agenda, parse_agenda
+from buoh_research.agenda import AGENDA_PATH, Agenda, load_agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import DatasetExclusion, DatasetRef, ObjectCache, VerifiedDataset
@@ -146,14 +147,14 @@ class Bucket:
             raise ObjectReadError("too_large")
         return self.objects[key]
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         if self.list_failures:
             self.list_failures -= 1
             raise self.list_error
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
-            if key.startswith(prefix)
+            if key.startswith(prefix) and not (delimiter and "/" in key[len(prefix) :])
         )
 
     def documents(self, prefix: str, schema: str) -> list[dict[str, Any]]:
@@ -248,6 +249,8 @@ class Harness:
         # Lo que da `view_loader` en lugar de las series, como un encargo que falló.
         self.load_failure: Exception | None = None
         self.fetch: Callable[[tuple[DatasetRef, ...]], Any] = _verified
+        # Lo que hace `view_loader` mientras lee los datos, como escribir una nota.
+        self.during_load: Callable[[], None] | None = None
 
     def engine(
         self,
@@ -258,6 +261,7 @@ class Harness:
         current_version: Callable[[], str | None] | None = None,
         jobs_dir: Path | None = None,
         sleep: Callable[[float], None] | None = None,
+        notes: bool = False,
     ) -> cy.Engine:
         def view_loader(
             spec: Any,
@@ -270,6 +274,8 @@ class Harness:
                 hashlib.sha256(canonical_json(spec)).hexdigest()
             )
             self.loads += 1
+            if self.during_load is not None:
+                self.during_load()
             if self.load_failure is not None:
                 on_wait()
                 raise self.load_failure
@@ -292,8 +298,23 @@ class Harness:
                 commit=commit,
                 current_version=current_version,
                 jobs_dir=jobs_dir,
+                notes_dir=self.tmp_path / state / nt.NOTES_DIR if notes else None,
             ),
         )
+
+    def writer(self, state: str = "estado") -> nt.NoteWriter:
+        """El proceso de las notas, en este proceso, con el mismo reloj, disco y memoria."""
+        return nt.NoteWriter(
+            self.tmp_path / state / nt.NOTES_DIR, self.bucket, self.probe, self.clock.now_ms
+        )
+
+    def notes(self) -> list[dict[str, Any]]:
+        found = [
+            json.loads(data)
+            for key, data in self.bucket.objects.items()
+            if key.startswith(nt.NOTE_PREFIX)
+        ]
+        return sorted(found, key=lambda note: note["written_at_utc"])
 
     def statuses(self) -> list[dict[str, Any]]:
         return self.bucket.documents("estado/estados/", "research-engine-status")
@@ -974,3 +995,151 @@ def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandon
     assert stuck.searches[entry.search_id].replaying
     stuck.prune(entry.last_ms + jn.ABANDON_MS + 1)
     assert stuck.searches[entry.search_id] == dataclasses.replace(entry, replaying=False)
+
+
+# -- La nota de cada minuto (PR 1b de ADR-0027 §9)
+
+
+def _take(writer: nt.NoteWriter, notes: list[dict[str, Any]], bucket: Bucket) -> None:
+    """Escribe una nota, que cumple su contrato y sus reglas, y la guarda en `notes`."""
+    before = set(bucket.objects)
+    assert writer.step()
+    (key,) = set(bucket.objects) - before
+    note = json.loads(bucket.objects[key])
+    assert load_validator("research-engine-note").errors(note) == []
+    assert nt.note_rule_errors(note) == []
+    notes.append(note)
+
+
+def _current(note: dict[str, Any]) -> tuple[str, str | None]:
+    phase = note["search"]["phases"][-1]
+    return phase["phase"], phase["role"]
+
+
+def test_la_nota_sale_mientras_lee_los_datos_y_en_medio_de_un_lote(harness: Harness) -> None:
+    engine = harness.engine(_agenda("primera"), notes=True)
+    writer = harness.writer()
+    notes: list[dict[str, Any]] = []
+    harness.during_load = lambda: _take(writer, notes, harness.bucket)
+    # Antes de medir cada candidata, la búsqueda avisa, y la nota de ese minuto lo dice.
+    (pulse,) = se._PULSE
+
+    def measured() -> None:
+        pulse()
+        _take(writer, notes, harness.bucket)
+
+    se.set_pulse(measured)
+    summarizing = engine.summarizing
+
+    def summary() -> None:
+        summarizing()
+        _take(writer, notes, harness.bucket)
+
+    engine.summarizing = summary  # type: ignore[method-assign]
+    try:
+        engine.run(rounds=1)
+    finally:
+        se.set_pulse(None)
+    assert _current(notes[0]) == ("data", None)
+    during = [_current(note) for note in notes[1:-1]]
+    stages = ["random", "evolutionary", "optuna", "validation"]
+    assert {phase for phase, _role in during} <= {"study", *stages}
+    assert ("random", "market") in during
+    assert ("validation", "shuffled") in during
+    for note in notes[1:-1]:
+        # Un tramo que no avisa cada minuto anuncia una hora.
+        main = note["main"]
+        assert instant_ms(main["next_by_utc"]) - instant_ms(main["last_at_utc"]) == nt.LONG_MS
+    final = notes[-1]["search"]
+    assert [(item["phase"], item["role"]) for item in final["phases"]] == [
+        ("registration", None),
+        ("data", None),
+        ("study", None),
+        *((stage, role) for role in ("market", "shuffled") for stage in stages),
+        ("summary", None),
+    ]
+    assert final["started_at_utc"] <= final["phases"][1]["started_at_utc"]
+    budget = 40 + 2 * 10 + 2 * 6
+    assert [(item["role"], item["budget"]) for item in final["series"]] == [
+        ("market", budget),
+        ("shuffled", budget),
+    ]
+    assert all(0 < item["candidates_evaluated"] <= budget for item in final["series"])
+    assert notes[-1]["agenda"] == [
+        {"name": "primera", "reason": None, "search_id": final["search_id"], "state": "running"}
+    ]
+    # Terminada, la entrada está hecha y no hay búsqueda.
+    _take(writer, notes, harness.bucket)
+    assert notes[-1]["search"] is None
+    assert notes[-1]["agenda"] == [
+        {"name": "primera", "reason": None, "search_id": final["search_id"], "state": "done"}
+    ]
+
+
+def test_la_agenda_de_la_nota_dice_que_corre_que_sigue_y_por_que_espera_cada_entrada(
+    harness: Harness,
+) -> None:
+    # La primera entrada la rechaza la API porque sus datos no están cubiertos.
+    harness.api.rejected_budgets = {40}
+    engine = harness.engine(_agenda("primera", "segunda", "tercera"), notes=True)
+    writer = harness.writer()
+    notes: list[dict[str, Any]] = []
+    _take(writer, notes, harness.bucket)
+    assert [(item["state"], item["reason"]) for item in notes[0]["agenda"]] == [
+        ("next", None),
+        ("waiting", "queued"),
+        ("waiting", "queued"),
+    ]
+    harness.during_load = lambda: _take(writer, notes, harness.bucket)
+    engine.run(rounds=1)
+    _take(writer, notes, harness.bucket)
+    second, third = notes[1]["agenda"], notes[2]["agenda"]
+    assert [(item["state"], item["reason"]) for item in second] == [
+        ("waiting", "datasets_not_covered"),
+        ("running", None),
+        ("next", None),
+    ]
+    assert all(item["search_id"] is not None for item in second)
+    assert second[1]["search_id"] == notes[1]["search"]["search_id"]
+    assert [(item["state"], item["reason"]) for item in third] == [
+        ("waiting", "datasets_not_covered"),
+        ("done", None),
+        ("running", None),
+    ]
+    assert [(item["state"], item["reason"]) for item in notes[-1]["agenda"]] == [
+        ("waiting", "datasets_not_covered"),
+        ("done", None),
+        ("done", None),
+    ]
+    # Sin datos que la cubran, una entrada espera datos, sin búsqueda.
+    harness.api.coverage = _coverage(ds.START + 3 * DAY)
+    engine.run(rounds=1)
+    _take(writer, notes, harness.bucket)
+    assert {(item["state"], item["reason"], item["search_id"]) for item in notes[-1]["agenda"]} == {
+        ("waiting", "not_enough_data", None)
+    }
+
+
+def test_las_notas_no_entran_en_la_busqueda_del_registro(harness: Harness) -> None:
+    harness.engine(_agenda("primera")).run(rounds=1)
+    search_id = harness.api.registered[0]
+    # Más notas, posteriores al registro, que los objetos que mira la búsqueda.
+    for index in range(jn.SEARCH_MAX_OBJECTS + 1):
+        harness.bucket.put_if_absent(f"{nt.NOTE_PREFIX}2026-01-13T06/{index:064x}", b"{}")
+    rebuilt = harness.engine(_agenda("primera"), state="otro-estado")
+    assert rebuilt.journal.done(search_id)
+
+
+def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
+    # ADR-0027 §4: el de la primera búsqueda son 214 000 por serie.
+    (entry, *_rest) = load_agenda(AGENDA_PATH).entries
+    spec = {
+        "methods": entry.document["methods"],
+        "series": [{"role": "market"}, {"role": "shuffled"}],
+    }
+    assert cy.series_budgets(spec) == [("market", 214_000), ("shuffled", 214_000)]
+    methods = copy.deepcopy(entry.document["methods"])
+    methods["optuna"]["structures"] = 0
+    assert cy.series_budgets({"methods": methods, "series": [{"role": "market"}]}) == [
+        ("market", 210_000)
+    ]

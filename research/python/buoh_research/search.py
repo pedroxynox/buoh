@@ -316,6 +316,24 @@ class _State:
 
 
 _STATE: Final = _State()
+# Lo que avisa, antes de medir cada candidata y las decisiones de cada finalista, de que la búsqueda
+# sigue (la nota de cada minuto, `buoh_research.note`). Lo fija el ciclo, y lo heredan los procesos.
+_PULSE: list[Callable[[], None]] = []
+
+
+def set_pulse(pulse: Callable[[], None] | None) -> None:
+    """Fija, o quita con `None`, lo que avisa de que la búsqueda sigue, en este proceso y en los
+    que cree después. No cambia ninguna medición."""
+    _PULSE.clear()
+    if pulse is not None:
+        _PULSE.append(pulse)
+
+
+def _pulse() -> None:
+    for pulse in _PULSE:
+        pulse()
+
+
 _GROUPS: OrderedDict[tuple[str, str, str], _Group] = OrderedDict()
 # Los grupos de `work_dir`, del menos al más usado, en el proceso que reparte el trabajo.
 _RECENT: OrderedDict[str, None] = OrderedDict()
@@ -626,6 +644,7 @@ def _finalist_batch(
     refs = dec.event_refs(needed, events)
     out: list[_FinalistAnswer] = []
     for index, definition in batch:
+        _pulse()
         rows = _finalist_rows(group, definition)
         if rows is None:
             raise RuntimeError("El bucle compilado dejó de cubrir una finalista.")
@@ -665,10 +684,12 @@ def _finalist_group(task: _FinalistTask) -> list[_FinalistAnswer]:
     key = ("market", window, _group_key(definitions[0][1]))
     out: list[_FinalistAnswer] = []
     try:
+        _pulse()
         group = _group("market", window, definitions[0][1])
         batch: list[tuple[int, Mapping[str, Any]]] = []
         needed: set[int] = set()
         for index, definition in definitions:
+            _pulse()
             rows = _finalist_rows(group, definition)
             if rows is None:
                 steps = ev.evaluate_stream(
@@ -713,6 +734,7 @@ type _Answer = tuple[int, Measurement, tuple[tuple[int, int], ...] | None]
 
 
 def _measure(task: _Task) -> _Answer:
+    _pulse()
     context = _context()
     choices = gr.from_genome(task.genome)
     definition = context.grammar.definition(
@@ -1035,6 +1057,7 @@ class _SeriesSearch:
         *,
         recorded: RecordedSeries | None = None,
         on_batch: Callable[[], None] | None = None,
+        on_stage: Callable[[str, str], None] | None = None,
     ) -> None:
         self.spec = spec
         self.role = role
@@ -1054,6 +1077,7 @@ class _SeriesSearch:
         self.series_role = _context().series[role].role
         self.recorded = recorded
         self.on_batch = on_batch
+        self.on_stage = on_stage
         # Para el estado del motor: la etapa en curso, las candidatas evaluadas, sin las repetidas,
         # y las que midió en este proceso, sin las que tomó de un punto de control.
         self.stage: StatusStage = "random"
@@ -1063,6 +1087,11 @@ class _SeriesSearch:
     def _batch_done(self) -> None:
         if self.on_batch is not None:
             self.on_batch()
+
+    def _start(self, stage: StatusStage) -> None:
+        self.stage = stage
+        if self.on_stage is not None:
+            self.on_stage(self.role, stage)
 
     def mark(self) -> SeriesMark:
         return SeriesMark(self.role, len(self.genomes), self.validated, self.pbo_done)
@@ -1169,7 +1198,7 @@ class _SeriesSearch:
     # -- Las tres etapas
 
     def random(self) -> None:
-        self.stage = "random"
+        self._start("random")
         total = self.spec["methods"]["random"]["candidates"]
         rng = _generator(self.seed, _STREAM_RANDOM)
         for start in range(0, total, RANDOM_BATCH):
@@ -1177,7 +1206,7 @@ class _SeriesSearch:
             self._add([self.sampler.random(rng) for _ in range(count)], "random")
 
     def evolutionary(self) -> None:
-        self.stage = "evolutionary"
+        self._start("evolutionary")
         method = self.spec["methods"]["evolutionary"]
         population = self._best(self._evaluated(), method["population"])
         crossover = _fraction_micros(method["crossover_rate"])
@@ -1205,7 +1234,7 @@ class _SeriesSearch:
             population = self._best([*population, *numbers], method["population"])
 
     def optuna_stage(self) -> None:
-        self.stage = "optuna"
+        self._start("optuna")
         method = self.spec["methods"]["optuna"]
         if method["structures"] == 0:
             return
@@ -1272,7 +1301,7 @@ class _SeriesSearch:
     # -- La validación
 
     def measure_finalists(self, count: int) -> list[int]:
-        self.stage = "validation"
+        self._start("validation")
         finalists = sorted(self._best(self._evaluated(), count))
         if self.recorded is not None and len(self.recorded.rows) > len(self.genomes):
             raise CheckpointMismatchError("El punto de control tiene más filas que la búsqueda.")
@@ -1427,6 +1456,11 @@ class SearchProgress:
             sum(search.measured for search in self._searches),
         )
 
+    def evaluated_by_role(self) -> dict[str, int]:
+        """Para la nota del motor: las candidatas evaluadas de cada serie empezada, sin las
+        repetidas."""
+        return {search.role: search.evaluated for search in self._searches}
+
     def record(self, mark: SearchMark) -> SearchRecord:
         """Lo medido hasta `mark`."""
         self._checked(mark)
@@ -1472,6 +1506,7 @@ def run_search(
     work_bytes: int = WORK_BYTES,
     recorded: SearchRecord | None = None,
     on_batch: Callable[[SearchProgress], None] | None = None,
+    on_stage: Callable[[str, str], None] | None = None,
 ) -> SearchResult:
     """La búsqueda de `spec` sobre sus datos (`market` y, en una búsqueda sobre los ticks del
     oro, `r_100`), con la serie barajada como control, en `processes` procesos.
@@ -1491,7 +1526,8 @@ def run_search(
     búsqueda es `CheckpointMismatchError`. `on_batch` se llama después de cada lote de mediciones,
     de las finalistas y de la PBO, también con las guardadas; una excepción suya corta la búsqueda
     y sale de aquí, y lo medido hasta su marca anterior sigue en el `SearchProgress` que
-    recibió."""
+    recibió. `on_stage` recibe el papel de la serie y la etapa al empezar cada etapa y la
+    validación de cada serie, también al volver a recorrerlas desde un punto de control."""
     _check_spec(spec, data)
     if recorded is not None:
         roles = [item["role"] for item in spec["series"]]
@@ -1555,6 +1591,7 @@ def run_search(
                     else None
                 ),
                 on_batch=None if on_batch is None else lambda: on_batch(progress),
+                on_stage=on_stage,
             )
             progress._searches.append(search)
             search.random()

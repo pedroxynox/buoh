@@ -91,11 +91,11 @@ class Bucket:
             raise ObjectReadError("too_large")
         return self.objects[key]
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
-            if key.startswith(prefix)
+            if key.startswith(prefix) and not (delimiter and "/" in key[len(prefix) :])
         )
 
 
@@ -817,9 +817,13 @@ class Observer:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.phases: list[tuple[str, str]] = []
 
     def started(self, search_id: str, started_ms: int) -> None:
         self.calls.append(f"started:{started_ms}")
+
+    def phase(self, role: str, stage: str) -> None:
+        self.phases.append((role, stage))
 
     def batch(self, now_ms: int, progress: se.SearchProgress, checkpoint_ms: int | None) -> None:
         if not self.calls or self.calls[-1] != "batch":
@@ -846,6 +850,10 @@ def test_el_estado_sigue_la_busqueda_al_repetir_desde_su_resumen_guardado(
             dataclasses.replace(harness.context(Clock(START_MS, 20 * MINUTE)), observer=first),
         )
     assert first.calls == [f"started:{START_MS}", "batch", "summarizing", "replaying"]
+    # Cada etapa y la validación de cada serie, en el orden del motor.
+    stages = ["random", "evolutionary", "optuna", "validation"]
+    roles = [item["role"] for item in spec["series"]]
+    assert first.phases == [(role, stage) for role in roles for stage in stages]
     again = Observer()
     sv.run_registered_search(
         spec,
@@ -853,3 +861,4 @@ def test_el_estado_sigue_la_busqueda_al_repetir_desde_su_resumen_guardado(
         dataclasses.replace(harness.context(Clock(START_MS + 3_600_000, MINUTE)), observer=again),
     )
     assert again.calls == [f"started:{START_MS}", "summarizing", "replaying"]
+    assert again.phases == []

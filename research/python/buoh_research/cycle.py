@@ -19,7 +19,9 @@ períodos que cubren los datasets y, de cada entrada, en orden:
 Si la vuelta no corrió ninguna búsqueda, espera una hora y vuelve a preguntar: vuelve a empezar
 cuando hay datos nuevos. Entre lotes, antes de cada espera y entre entradas, escribe el estado de
 cada hora (`buoh_research.status`) y, cada lunes a las 00:00 UTC, el informe de la semana
-(`buoh_research.report`).
+(`buoh_research.report`). Con su carpeta de notas, deja también el parte y el aviso para la nota de
+cada minuto, al empezar cada fase de una búsqueda y con el estado de cada entrada de la agenda
+(`buoh_research.note`; ADR-0027 §2).
 
 Lo que no se puede arreglar solo no detiene el ciclo: deja esa entrada y pasa a la siguiente, y la
 vuelve a intentar en la vuelta siguiente. Así:
@@ -78,12 +80,22 @@ from buoh_research.datasets import (
     fetch_datasets,
 )
 from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
+from buoh_research.note import (
+    GRACE_MS,
+    LONG_MS,
+    PARTE_FILE,
+    Beacon,
+    Probe,
+    agenda_reasons,
+    read_document,
+    write_atomic,
+)
 from buoh_research.replay import DataUnavailableError, Replayer, backtest_environment
 from buoh_research.report import WEEK_MS, report_rule_errors, week_start, weekly_report
 from buoh_research.retry import Retrying, error_code, retry
 from buoh_research.series import SeriesError, SeriesExclusionError
 from buoh_research.service import Clock, SearchOutcome, ServiceContext, run_registered_search
-from buoh_research.status import Probe, StatusReporter
+from buoh_research.status import StatusReporter
 from buoh_research.storage import (
     ListedObject,
     ObjectReader,
@@ -126,7 +138,7 @@ class CycleBucket(Protocol):
 
     def get(self, key: str, max_bytes: int) -> bytes: ...
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]: ...
 
 
 #: Las series de una búsqueda: con su especificación, su registro, sus datasets verificados y qué
@@ -169,6 +181,9 @@ class CycleContext:
     jobs_dir: Path | None = None
     current_version: Callable[[], str | None] | None = None
     last_update: Callable[[], Mapping[str, Any] | None] | None = None
+    #: La carpeta del parte y del aviso de la nota de cada minuto (`buoh_research.note`); sin
+    #: ella, el ciclo no los deja.
+    notes_dir: Path | None = None
 
 
 class VersionChangedError(Exception):
@@ -182,7 +197,29 @@ class DatasetsExcludedError(DataUnavailableError):
 
 
 class SeriesUnavailableError(DataUnavailableError):
-    """La serie de la búsqueda no se pudo armar (`SeriesError`): la búsqueda no corre."""
+    """La serie de la búsqueda no se pudo armar (`SeriesError`): la búsqueda no corre. `code` es
+    el error que contó."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code: Final = code
+
+
+type AgendaState = tuple[str, str | None, str | None]
+
+
+def series_budgets(spec: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """El presupuesto de cada serie de `spec`, en su orden (ADR-0027 §4): las candidatas al azar,
+    más las generaciones por la población de la evolución, más las estructuras por los intentos de
+    Optuna. Como el motor no evalúa dos veces la misma candidata, es un techo."""
+    methods = spec["methods"]
+    evolutionary, optuna = methods["evolutionary"], methods["optuna"]
+    budget = (
+        int(methods["random"]["candidates"])
+        + int(evolutionary["generations"]) * int(evolutionary["population"])
+        + int(optuna["structures"]) * int(optuna["trials_per_structure"])
+    )
+    return [(item["role"], budget) for item in spec["series"]]
 
 
 class Engine:
@@ -198,6 +235,23 @@ class Engine:
         self.checkpoints: Final = CheckpointStore(context.state_dir, context.bucket, self._error)
         self.journals: Final = JournalStore(context.state_dir, context.bucket, self._error)
         self.closes: Final = ClosesStore(context.state_dir)
+        self.beacon: Final = (
+            None if context.notes_dir is None else Beacon(context.notes_dir, context.clock.now_ms)
+        )
+        if self.beacon is not None and context.notes_dir is not None:
+            beacon = self.beacon
+            self.reporter.restore(read_document(context.notes_dir / PARTE_FILE))
+            se.set_pulse(lambda: beacon.beat(LONG_MS))
+        else:
+            se.set_pulse(None)
+        # El estado de cada entrada de la agenda para la nota (ADR-0027 §1, punto 5): `waiting`,
+        # con su motivo, o `done`, con su búsqueda si los datos la cubren. La que corre y la
+        # siguiente salen de aquí al escribir el parte (`_agenda_items`).
+        self._agenda: dict[str, AgendaState] = {
+            entry.name: ("waiting", "queued", None) for entry in agenda.entries
+        }
+        # Por qué no terminó la última vez cada búsqueda que no terminó.
+        self._failures: dict[str, str] = {}
         now = context.clock.now_ms()
         self.reporter.start(now)
         self._started_ms = 0
@@ -221,6 +275,7 @@ class Engine:
         if loaded is not None:
             self.journal = loaded
         self._journal_ready = True
+        self._publish(context.clock.now_ms())
 
     # -- El estado, el registro y el informe
 
@@ -229,7 +284,40 @@ class Engine:
 
     def _sleep(self, seconds: float) -> None:
         self.tick(self.context.clock.now_ms())
+        self._beat(int(seconds * 1000) + GRACE_MS)
         self.context.sleep(seconds)
+
+    def _beat(self, within_ms: int = GRACE_MS) -> None:
+        if self.beacon is not None:
+            self.beacon.beat(within_ms)
+
+    def _agenda_items(self) -> list[dict[str, Any]]:
+        """Las entradas de la agenda para la nota: la de la búsqueda en curso corre, y la primera
+        que espera su turno es la siguiente."""
+        items: list[dict[str, Any]] = []
+        running = self._search_id
+        given_next = False
+        for entry in self.agenda.entries:
+            state, reason, search_id = self._agenda[entry.name]
+            if running is not None and search_id == running:
+                state, reason, running = "running", None, None
+            elif state == "waiting" and reason == "queued" and not given_next:
+                state, reason, given_next = "next", None, True
+            items.append(
+                {"name": entry.name, "reason": reason, "search_id": search_id, "state": state}
+            )
+        return items
+
+    def _publish(self, now_ms: int, within_ms: int = GRACE_MS) -> None:
+        """Deja el parte y el aviso para la nota de cada minuto (`buoh_research.note`)."""
+        if self.beacon is None or self.context.notes_dir is None:
+            return
+        parte = self.reporter.parte(now_ms, self._agenda_items())
+        try:
+            write_atomic(self.context.notes_dir / PARTE_FILE, canonical_json(parte))
+        except OSError:
+            self.reporter.error("checkpoint_failed", now_ms)
+        self._beat(within_ms)
 
     def _waiting(self) -> None:
         """Mientras espera un encargo de una búsqueda, el estado de cada hora sigue saliendo, y una
@@ -241,10 +329,12 @@ class Engine:
         self.tick(now)
 
     def tick(self, now_ms: int) -> None:
-        """Escribe el informe de cada semana que terminó y, si pasó una hora, el estado."""
+        """Escribe el informe de cada semana que terminó, si pasó una hora, el estado, y el parte y
+        el aviso de la nota."""
         self._reports(now_ms)
         if self.reporter.due(now_ms):
             self._status(now_ms)
+        self._publish(now_ms)
 
     def _status(self, now_ms: int) -> None:
         try:
@@ -277,8 +367,14 @@ class Engine:
     def started(self, search_id: str, started_ms: int) -> None:
         """La búsqueda entra en el registro antes de leer sus datos, para seguirla si se corta."""
         self._search_id, self._started_ms = search_id, started_ms
-        self.reporter.started(search_id, started_ms, started_ms)
         spec = self._spec
+        self.reporter.started(
+            search_id,
+            started_ms,
+            started_ms,
+            budgets=() if spec is None else series_budgets(spec),
+        )
+        self._publish(self.context.clock.now_ms())
         if spec is None or search_id in self.journal.searches:
             return
         market = spec["market"]
@@ -313,19 +409,36 @@ class Engine:
                 evaluated=evaluated,
                 measured=measured,
                 checkpoint_ms=checkpoint_ms,
+                evaluated_by_role=progress.evaluated_by_role(),
             )
             entry = self.journal.searches.get(self._search_id or "")
             if entry is not None and not entry.done:
                 self.journal.update(entry.search_id, candidates_evaluated=evaluated, last_ms=now_ms)
         self.tick(now_ms)
 
+    def phase(self, role: str, stage: str) -> None:
+        now = self.context.clock.now_ms()
+        self.reporter.phase(stage, role, now)
+        # Medir la primera candidata de una etapa puede armar su grupo.
+        self._publish(now, LONG_MS)
+
     def summarizing(self) -> None:
         self.reporter.stage("summary")
+        now = self.context.clock.now_ms()
+        self.reporter.phase("summary", None, now)
+        # Las listas, el resumen y las decisiones de las finalistas pueden tardar.
+        self._publish(now, LONG_MS)
 
     def replaying(self, outcome: SearchOutcome) -> None:
         """Con su resumen registrado, la búsqueda queda terminada en el registro, para el informe
         semanal, y marcada para seguir su repetición si el motor se corta."""
         self.reporter.stage("summary")
+        now = self.context.clock.now_ms()
+        self.reporter.phase("replay", None, now)
+        self.reporter.evaluated(
+            {item["role"]: sum(item["evaluated"].values()) for item in outcome.summary["series"]}
+        )
+        self._publish(now)
         spec, search_id = self._spec, self._search_id
         if spec is None or search_id is None:
             return
@@ -355,6 +468,9 @@ class Engine:
         self, spec: Mapping[str, Any], registration: Mapping[str, Any]
     ) -> Mapping[str, se.SeriesData]:
         """Las series de la búsqueda, con sus datasets comprobados, y su estudio."""
+        now = self.context.clock.now_ms()
+        self.reporter.phase("data", None, now)
+        self._publish(now, LONG_MS)
         refs = dataset_refs(registration["datasets"])
         verified, excluded = retry(
             lambda: fetch_datasets(self.context.capture, self.context.objects, refs), self.retrying
@@ -372,9 +488,12 @@ class Engine:
                 self._error("dataset_excluded")
             raise DatasetsExcludedError from None
         except SeriesError as error:
-            self._error("out_of_memory" if error.code == "out_of_memory" else "internal")
-            raise SeriesUnavailableError from None
+            code = "out_of_memory" if error.code == "out_of_memory" else "internal"
+            self._error(code)
+            raise SeriesUnavailableError(code) from None
         now = self.context.clock.now_ms()
+        self.reporter.phase("study", None, now)
+        self._publish(now, LONG_MS)
         self._study(spec, data, now)
         self.journals.save(self.journal, now, upload=True)
         return data
@@ -483,39 +602,72 @@ class Engine:
         )
         self._spec, self._created = spec, False
         self._attempted.add(search_id)
+        now = self.context.clock.now_ms()
+        self.reporter.registering(now)
+        self._publish(now)
         try:
             outcome = run_registered_search(spec, functools.partial(self._load, spec), context)
-        except DatasetsExcludedError, SeriesUnavailableError:
+        except (DatasetsExcludedError, SeriesUnavailableError) as error:
             # No corrió: sale del registro si entró en este intento, y vuelve en la vuelta
             # siguiente si la agenda da la misma especificación. Después del resumen no llega
             # aquí: el servicio da la búsqueda por hecha.
+            self._failures[search_id] = (
+                error.code if isinstance(error, SeriesUnavailableError) else "dataset_excluded"
+            )
             if self._created:
                 self.journal.searches.pop(search_id, None)
                 self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
             return False
-        except ApiRejectedError, StorageRejectedError:
-            # Ya contados: la búsqueda vuelve en la vuelta siguiente.
+        except ApiRejectedError as error:
+            # Ya contado: la búsqueda vuelve en la vuelta siguiente. La nota dice por qué la
+            # rechazó la API, como `datasets_not_covered`, si es uno de sus motivos.
+            reason = error.reason if error.reason in agenda_reasons() else None
+            self._failures[search_id] = reason or "api_rejected"
+            return False
+        except StorageRejectedError:
+            self._failures[search_id] = "storage_rejected"
             return False
         finally:
             self.reporter.finished(self._measured)
             self._measured = 0
             self._search_id, self._spec, self._created = None, None, False
+        self._failures.pop(search_id, None)
         self._finish(spec, search_id, outcome)
         return True
 
-    def run_entry(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> bool:
-        """Corre la búsqueda de `entry` si tiene datos y no está resumida. Dice si la corrió."""
+    def _entry_state(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> AgendaState:
+        """El estado de `entry` para la nota antes de correrla, y su especificación."""
         spec = compose_spec(entry, coverage)
         if spec is None:
-            return False
+            return "waiting", "not_enough_data", None
         search_id = search_id_of(spec)
-        if self.journal.done(search_id) or search_id in self._attempted:
-            return False
+        if self.journal.done(search_id):
+            return "done", None, search_id
         running = self.journal.searches.get(search_id)
         if running is not None and running.engine_commit != self.context.commit:
-            # En curso con otro commit: la sigue esa versión, que no mezcla con esta.
+            return "waiting", "other_engine_commit", search_id
+        if search_id in self._attempted:
+            return "waiting", self._failures.get(search_id, "queued"), search_id
+        return "waiting", "queued", search_id
+
+    def run_entry(self, entry: AgendaEntry, coverage: Mapping[str, Any]) -> bool:
+        """Corre la búsqueda de `entry` si tiene datos y no está resumida. Dice si la corrió."""
+        state = self._entry_state(entry, coverage)
+        self._agenda[entry.name] = state
+        if state[1] != "queued":
+            # Sin datos suficientes, resumida, en curso con otro commit (la sigue esa versión,
+            # que no mezcla con esta) o ya intentada en esta vuelta.
             return False
-        return self._run_spec(spec, search_id)
+        spec = compose_spec(entry, coverage)
+        assert spec is not None
+        search_id = search_id_of(spec)
+        ran = self._run_spec(spec, search_id)
+        self._agenda[entry.name] = (
+            ("done", None, search_id)
+            if self.journal.done(search_id)
+            else ("waiting", self._failures.get(search_id, "internal"), search_id)
+        )
+        return ran
 
     def _own_running(self) -> list[SearchEntry]:
         """Las búsquedas en curso del registro, o que repiten sus finalistas, de esta versión del
@@ -584,6 +736,9 @@ class Engine:
         self.tick(self.context.clock.now_ms())
         coverage = retry(self.context.api.datasets, self.retrying)
         for entry in self.agenda.entries:
+            self._agenda[entry.name] = self._entry_state(entry, coverage)
+        self._publish(self.context.clock.now_ms())
+        for entry in self.agenda.entries:
             # Con otra versión lista, esta no empieza búsquedas: solo sigue las suyas.
             if self._newer_ready():
                 self._check_version()
@@ -601,7 +756,9 @@ class Engine:
         while now < end:
             self.tick(now)
             self._check_version()
-            self.context.sleep(min(end - now, slice_ms) / 1000)
+            asleep = min(end - now, slice_ms)
+            self._beat(asleep + GRACE_MS)
+            self.context.sleep(asleep / 1000)
             now = self.context.clock.now_ms()
 
     def run(self, rounds: int | None = None) -> None:
@@ -615,11 +772,14 @@ class Engine:
                 if not ran and (rounds is None or done < rounds):
                     self.wait(POLL_MS)
             except VersionChangedError:
-                self._status(self.context.clock.now_ms())
+                now = self.context.clock.now_ms()
+                self._status(now)
+                self._publish(now)
                 return
             except Exception as error:
                 now = self.context.clock.now_ms()
                 if error_code(error) is None:
                     self.reporter.error("internal", now)
                 self._status(now)
+                self._publish(now)
                 raise
