@@ -389,6 +389,12 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
             });
           },
           (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].from_utc = '2026-01-01';
+          },
+          (sequences: Three) => {
+            Object.assign(sequences[0], { from_utc: null, to_utc: null });
+          },
+          (sequences: Three) => {
             sequences[2].intervals = [
               { first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null },
             ];

@@ -1872,6 +1872,7 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
       [{ ...history, intervals: [tramo(1, 1, 1, FROM, '2026-11-02T00:00:00.000Z')] }],
       [{ ...history, intervals: [tramo(1, 1, 1, '2025-10-31T00:00:00.000Z', TO)] }],
       [{ ...records, intervals: [tramo(1, 1, 1, FROM, TO)] }],
+      [{ ...history, from_utc: null, to_utc: null }],
       // Los tramos, por sus logs y sin solaparse, con sus instantes los dos o ninguno y en orden.
       [{ ...history, intervals: [...history.intervals].reverse() }],
       [{ ...history, intervals: [tramo(1, 2, 1, FROM, FROM), tramo(2, 3, 1, TO, TO)] }],
