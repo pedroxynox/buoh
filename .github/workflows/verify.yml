@@ -110,7 +110,8 @@ jobs:
 
   # El VPS del motor (ADR-0023 §13; ADR-0024 §9; PR 5d1 de ADR-0023 §14): shellcheck sobre los
   # scripts, systemd-analyze verify sobre las unidades, y que Node, con el aislamiento de
-  # buoh-backtest, ni resuelve nombres ni abre conexiones.
+  # buoh-backtest, ni resuelve nombres ni abre conexiones. Desde el PR 1 de ADR-0028 §15, también
+  # el VPS de producción.
   infra-vps:
     name: infra:vps
     runs-on: ubuntu-24.04
@@ -130,6 +131,22 @@ jobs:
       - run: infra/vps-investigacion/comprobar-unidades.sh
 
       - run: sudo "$(command -v node)" infra/vps-investigacion/comprobar-sin-red.mjs
+
+      # El VPS de producción (ADR-0028 §4 y §6; PR 1 de su §15): shellcheck, systemd-analyze verify,
+      # y el proxy de Caddy, con la versión que instala preparar.sh, ante una CF-Connecting-IP
+      # falsificada. El binario se fija con el SHA-512 de caddy_2.11.9_checksums.txt.
+      - run: shellcheck infra/vps-produccion/*.sh
+
+      - run: infra/vps-produccion/comprobar-unidades.sh
+
+      - name: Caddy 2.11.9 y su proxy
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/caddy.tar.gz" \
+            https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz
+          echo "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  $RUNNER_TEMP/caddy.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/caddy.tar.gz" -C "$RUNNER_TEMP" caddy
+          BUOH_IP=203.0.113.10 "$RUNNER_TEMP/caddy" validate --config infra/vps-produccion/caddy/Caddyfile --adapter caddyfile
+          CADDY="$RUNNER_TEMP/caddy" node infra/vps-produccion/comprobar-caddy.mjs
 
   # El motor de investigación (ADR-0023 §2 y §13): Python, uv y cada paquete, fijados con su hash.
   research-python:

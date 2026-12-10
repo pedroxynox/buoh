@@ -1,0 +1,12 @@
+# La copia diferencial, de lunes a sábado a las 05:00 UTC (ADR-0028 §9).
+[Unit]
+Description=buoh: copia diferencial de PostgreSQL de lunes a sábado
+
+[Timer]
+Unit=buoh-copias@diff.service
+OnCalendar=Mon..Sat *-*-* 05:00:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

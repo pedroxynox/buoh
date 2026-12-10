@@ -1,0 +1,70 @@
+# La API con la web (ADR-0028 §3, §4 y §6; ADR-0019 §10): la orden de buoh-api en
+# render-datos.yaml, con las mismas variables, detrás de Caddy. Escucha solo en 127.0.0.1:10000
+# (BUOH_API_HOST). El origen público, https://<IPv4 del VPS>, sale de api.env, que escribe
+# infra/vps-produccion/preparar.sh. Hasta la mudanza (§12) no se arranca.
+[Unit]
+Description=buoh: API y web
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=exec
+User=buoh-api
+Group=buoh-api
+WorkingDirectory=/var/lib/buoh-produccion/actual
+ExecStart=/usr/local/lib/buoh-produccion/arrancar.sh /var/lib/buoh-produccion/actual/node_modules/.bin/node --max-semi-space-size=1 --max-old-space-size=256 apps/api/dist/cli/serve.js
+Restart=always
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=60
+MemoryMax=512M
+MemorySwapMax=0
+EnvironmentFile=/etc/buoh-produccion/api.env
+Environment=BUOH_DEPLOYMENT_ENVIRONMENT=production
+Environment=BUOH_API_HOST=127.0.0.1
+Environment=BUOH_POSTGRES_HOST=127.0.0.1
+Environment=BUOH_POSTGRES_PORT=5432
+Environment=BUOH_POSTGRES_DB=buoh
+Environment=BUOH_POSTGRES_USER=buoh_api
+Environment=BUOH_POSTGRES_SSLMODE=require
+Environment=BUOH_API_S3_REGION=auto
+Environment=BUOH_API_S3_BUCKET=buoh-captura
+LoadCredentialEncrypted=BUOH_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-api.cred
+LoadCredentialEncrypted=BUOH_API_LECTURA_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-api-lectura.cred
+LoadCredentialEncrypted=BUOH_API_S3_ENDPOINT:/etc/buoh-produccion/credenciales/r2-endpoint.cred
+LoadCredentialEncrypted=BUOH_API_S3_ACCESS_KEY_ID:/etc/buoh-produccion/credenciales/r2-api-id.cred
+LoadCredentialEncrypted=BUOH_API_S3_SECRET_ACCESS_KEY:/etc/buoh-produccion/credenciales/r2-api-secreto.cred
+LoadCredentialEncrypted=BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID:/etc/buoh-produccion/credenciales/r2-api-investigacion-id.cred
+LoadCredentialEncrypted=BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY:/etc/buoh-produccion/credenciales/r2-api-investigacion-secreto.cred
+LoadCredentialEncrypted=BUOH_API_MOTOR_IPS:/etc/buoh-produccion/credenciales/api-motor-ips.cred
+LoadCredentialEncrypted=BUOH_API_PASSWORD_PEPPER:/etc/buoh-produccion/credenciales/api-password-pepper.cred
+LoadCredentialEncrypted=BUOH_API_TOTP_KEY:/etc/buoh-produccion/credenciales/api-totp-key.cred
+LoadCredentialEncrypted=BUOH_API_TOKEN_KEY:/etc/buoh-produccion/credenciales/api-token-key.cred
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

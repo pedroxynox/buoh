@@ -64,6 +64,13 @@ const KEY_BYTES = 32;
 
 const environmentSchema = z.object({
   BUOH_DEPLOYMENT_ENVIRONMENT: apiEnvironmentSchema,
+  /**
+   * `127.0.0.1`, para escuchar solo en local también en `production`: en el VPS de producción, la
+   * API queda detrás de Caddy y su puerto no se alcanza desde fuera aunque falle el cortafuegos
+   * ([ADR-0028](../../../docs/arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md) §6). No
+   * admite otro valor.
+   */
+  BUOH_API_HOST: z.literal('127.0.0.1').optional(),
   PORT: z
     .string()
     .regex(PORT_PATTERN)
@@ -87,7 +94,10 @@ export interface ApiKeys {
  */
 export interface ApiConfig {
   readonly environment: ApiEnvironment;
-  /** `0.0.0.0` en `production`, donde Render envía el tráfico a la instancia; si no, `127.0.0.1`. */
+  /**
+   * `0.0.0.0` en `production`, donde Render envía el tráfico a la instancia, salvo con
+   * `BUOH_API_HOST=127.0.0.1`, la del VPS de producción (ADR-0028 §6); si no, `127.0.0.1`.
+   */
   readonly host: string;
   readonly port: number;
   /** El origen público de la API, `BUOH_API_ORIGIN`: el de los enlaces y el que exige el CSRF. */
@@ -359,7 +369,10 @@ export function loadApiConfig(env: Readonly<Record<string, string | undefined>>)
   const environment = parsed.data.BUOH_DEPLOYMENT_ENVIRONMENT;
   return {
     environment,
-    host: environment === 'production' ? '0.0.0.0' : '127.0.0.1',
+    host:
+      environment === 'production' && parsed.data.BUOH_API_HOST === undefined
+        ? '0.0.0.0'
+        : '127.0.0.1',
     port: parsed.data.PORT === undefined ? DEFAULT_PORT : Number(parsed.data.PORT),
     origin,
     keys: { passwordPepper, totpKey, tokenKey },

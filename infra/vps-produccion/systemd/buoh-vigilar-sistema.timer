@@ -1,0 +1,11 @@
+# vigilancia sistema: cada hora (ADR-0028 §10).
+[Unit]
+Description=buoh: vigilancia sistema
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

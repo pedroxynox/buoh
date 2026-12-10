@@ -101,6 +101,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'backtest',
       'research-python',
       'vps-investigacion',
+      'vps-produccion',
       'infrastructure',
       'render',
       'render-datos',
@@ -147,6 +148,11 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'docs/arquitectura/adr/0023-motor-de-investigacion.md',
     ],
     ['scripts/vps-investigacion.test.mjs', 'docs/arquitectura/adr/0023-motor-de-investigacion.md'],
+    [
+      'infra/vps-produccion/preparar.sh',
+      'docs/arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md',
+    ],
+    ['scripts/vps-produccion.test.mjs', 'docs/operacion/runbook-produccion-en-vps.md'],
     [
       'infra/vps-investigacion/systemd/buoh-motor-diagnostico.service',
       'docs/operacion/runbook-motor-de-investigacion.md',
@@ -195,6 +201,9 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     ['infra/compose.yaml', 'docs/operacion/despliegue-en-render.md'],
     // El VPS no se cubre con las fuentes de la infraestructura local.
     ['infra/vps-investigacion/preparar.sh', 'docs/operacion/runbook-ingesta-de-datos.md'],
+    // Los dos VPS no se cubren con la ADR ni con el runbook del otro.
+    ['infra/vps-produccion/preparar.sh', 'docs/arquitectura/adr/0023-motor-de-investigacion.md'],
+    ['infra/vps-investigacion/preparar.sh', 'docs/operacion/runbook-produccion-en-vps.md'],
     ['render.yaml', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['render.yaml', 'docs/arquitectura/adr/0018-sistema-de-datos-en-produccion.md'],
     ['render-datos.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],

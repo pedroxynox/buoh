@@ -1,0 +1,40 @@
+# La vigilancia «sistema» (ADR-0028 §10): el disco, la hora sincronizada y un reinicio pendiente
+# de más de 7 días.
+[Unit]
+Description=buoh: vigilancia sistema
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=buoh-vigilancia
+Group=buoh-vigilancia
+ExecStart=/usr/local/lib/buoh-produccion/vigilar.sh sistema
+LoadCredentialEncrypted=hc-sistema:/etc/buoh-produccion/credenciales/hc-sistema.cred
+TimeoutStartSec=2min
+MemoryMax=64M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=

@@ -1,0 +1,45 @@
+# Las vigilancias «operaciones» y «salud» (ADR-0028 §10): cada ejecución de buoh-operaciones la
+# arranca al terminar (OnSuccess y OnFailure). Lee su resultado y sus líneas en el diario, y los
+# avisos de mercado cerrado de la captura, y manda cada señal a Healthchecks.io.
+[Unit]
+Description=buoh: vigilancias de las operaciones y de la salud
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=buoh-vigilancia
+Group=buoh-vigilancia
+# Para leer el diario de buoh-operaciones y de buoh-ingesta@.
+SupplementaryGroups=systemd-journal
+ExecStart=/var/lib/buoh-produccion/actual/node_modules/.bin/node /usr/local/lib/buoh-produccion/vigilar-operaciones.mjs
+Environment=BUOH_OPERACIONES_SIMBOLOS=R_100,frxXAUUSD
+LoadCredentialEncrypted=hc-operaciones:/etc/buoh-produccion/credenciales/hc-operaciones.cred
+LoadCredentialEncrypted=hc-salud:/etc/buoh-produccion/credenciales/hc-salud.cred
+TimeoutStartSec=2min
+MemoryMax=256M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=

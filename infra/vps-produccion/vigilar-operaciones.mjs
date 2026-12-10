@@ -1,0 +1,202 @@
+// Las vigilancias «operaciones» y «salud» del VPS de producción (ADR-0028 §10). La arranca
+// buoh-vigilar-operaciones.service al terminar cada ejecución de buoh-operaciones (OnSuccess y
+// OnFailure), con el resultado en MONITOR_SERVICE_RESULT y la ejecución en MONITOR_INVOCATION_ID.
+//
+// - «operaciones» recibe un fallo si la ejecución no terminó bien.
+// - «salud» recibe un fallo si un símbolo de BUOH_OPERACIONES_SIMBOLOS no tiene su informe de salud
+//   en la ejecución, o si no da healthy con el mercado abierto. El mercado está cerrado si el último
+//   aviso market_closed de la captura de ese símbolo, de los últimos 7 días, espera todavía: hasta su
+//   opens_at_utc o el final de su wait_ms, lo que llegue después, y 10 minutos más para volver a
+//   conectar (runbook de ingesta, «Mercado cerrado»). La captura deja un solo aviso por espera, y la
+//   del fin de semana del oro dura unas 49 horas.
+//
+// Las direcciones de Healthchecks.io son secretas: se leen de las credenciales de la unidad y nunca
+// se escriben en el diario. Lo que manda es el motivo, sin datos de mercado.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const HEALTHCHECKS = /^https:\/\/hc-ping\.com\/[0-9a-f-]{36}$/u;
+const INVOCATION = /^[0-9a-f]{32}$/u;
+/** Lo que se mira hacia atrás en el diario de la captura: más que el cierre más largo del oro. */
+export const VENTANA_INGESTA_MS = 7 * 24 * 60 * 60 * 1000;
+/** Lo que tiene la captura, tras la reapertura, para volver a conectar y dar healthy. */
+export const MARGEN_REAPERTURA_MS = 10 * 60 * 1000;
+
+/** Los objetos JSON de las líneas de un diario en `journalctl -o json`, con su hora en ms. */
+export function lineasDelDiario(texto) {
+  const lineas = [];
+  for (const crudo of texto.split('\n')) {
+    if (crudo.trim() === '') {
+      continue;
+    }
+    let entrada;
+    try {
+      entrada = JSON.parse(crudo);
+    } catch {
+      continue;
+    }
+    if (typeof entrada.MESSAGE !== 'string' || typeof entrada.__REALTIME_TIMESTAMP !== 'string') {
+      continue;
+    }
+    let mensaje;
+    try {
+      mensaje = JSON.parse(entrada.MESSAGE);
+    } catch {
+      continue;
+    }
+    if (typeof mensaje === 'object' && mensaje !== null && !Array.isArray(mensaje)) {
+      lineas.push({ ms: Math.floor(Number(entrada.__REALTIME_TIMESTAMP) / 1000), mensaje });
+    }
+  }
+  return lineas;
+}
+
+/** Si el último aviso `market_closed` del símbolo dice que su mercado sigue cerrado en `ahora`. */
+export function mercadoCerrado(avisos, simbolo, ahora) {
+  const ultimo = avisos
+    .filter(
+      ({ ms, mensaje }) =>
+        mensaje.event === 'market_closed' &&
+        mensaje.symbol === simbolo &&
+        ms <= ahora &&
+        ahora - ms <= VENTANA_INGESTA_MS,
+    )
+    .sort((a, b) => a.ms - b.ms)
+    .at(-1);
+  if (ultimo === undefined) {
+    return false;
+  }
+  const abre =
+    typeof ultimo.mensaje.opens_at_utc === 'string' ? Date.parse(ultimo.mensaje.opens_at_utc) : NaN;
+  const espera = ultimo.ms + Number(ultimo.mensaje.wait_ms);
+  const hasta = Math.max(
+    Number.isFinite(abre) ? abre : -Infinity,
+    Number.isFinite(espera) ? espera : -Infinity,
+  );
+  return hasta + MARGEN_REAPERTURA_MS > ahora;
+}
+
+/**
+ * La salud de una ejecución: `{ bien, motivos }`. `pasos` son las líneas de la ejecución; `avisos`,
+ * las de la captura.
+ */
+export function decidirSalud({ pasos, avisos, simbolos, ahora }) {
+  const motivos = [];
+  for (const simbolo of simbolos) {
+    const linea = pasos.find(
+      ({ mensaje }) =>
+        mensaje.event === 'operations_step' &&
+        mensaje.step === 'health' &&
+        mensaje.report?.sequence === simbolo,
+    );
+    if (linea === undefined) {
+      motivos.push(`${simbolo}: sin informe de salud`);
+      continue;
+    }
+    if (linea.mensaje.status !== 'completed') {
+      motivos.push(`${simbolo}: el paso de la salud falló`);
+      continue;
+    }
+    const salud = linea.mensaje.report?.report?.service_health;
+    if (salud === 'healthy') {
+      continue;
+    }
+    if (mercadoCerrado(avisos, simbolo, ahora)) {
+      continue;
+    }
+    motivos.push(`${simbolo}: ${typeof salud === 'string' ? salud : 'sin estado'}`);
+  }
+  return { bien: motivos.length === 0, motivos };
+}
+
+/** Los símbolos de `BUOH_OPERACIONES_SIMBOLOS`, como los lee buoh-operaciones. */
+export function simbolosDe(valor) {
+  return (valor ?? '')
+    .split(',')
+    .map((simbolo) => simbolo.trim())
+    .filter((simbolo) => simbolo !== '');
+}
+
+function direccion(nombre) {
+  const valor = readFileSync(join(process.env.CREDENTIALS_DIRECTORY ?? '', nombre), 'utf8');
+  if (!HEALTHCHECKS.test(valor)) {
+    throw new Error(`la dirección de ${nombre} no tiene su forma.`);
+  }
+  return valor;
+}
+
+async function senal(nombre, fallo, motivo) {
+  const url = `${direccion(nombre)}${fallo ? '/fail' : ''}`;
+  let ultimo;
+  for (let intento = 0; intento < 3; intento += 1) {
+    try {
+      const respuesta = await fetch(url, {
+        body: motivo,
+        method: 'POST',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (respuesta.ok) {
+        return;
+      }
+      ultimo = `HTTP ${String(respuesta.status)}`;
+    } catch (error) {
+      ultimo = error instanceof Error ? error.name : 'Error';
+    }
+  }
+  throw new Error(`la señal de ${nombre} no salió (${ultimo ?? '?'}).`);
+}
+
+function diario(argumentos) {
+  return execFileSync('journalctl', ['--no-pager', '-o', 'json', ...argumentos], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
+}
+
+async function principal() {
+  const resultado = process.env.MONITOR_SERVICE_RESULT;
+  const ejecucion = process.env.MONITOR_INVOCATION_ID ?? '';
+  const ahora = Date.now();
+  if (resultado === undefined || !INVOCATION.test(ejecucion)) {
+    // Sin el monitor, systemd juntó varias ejecuciones: no se sabe cuál terminó (systemd.exec).
+    await senal('hc-operaciones', true, 'operaciones: sin el resultado de la ejecución');
+    await senal('hc-salud', true, 'salud: sin el resultado de la ejecución');
+    return;
+  }
+  await senal(
+    'hc-operaciones',
+    resultado !== 'success',
+    `operaciones: ${resultado} (${process.env.MONITOR_EXIT_STATUS ?? '?'})`,
+  );
+  const pasos = lineasDelDiario(diario([`_SYSTEMD_INVOCATION_ID=${ejecucion}`]));
+  const avisos = lineasDelDiario(
+    diario([
+      '-u',
+      'buoh-ingesta@*.service',
+      '--grep=market_closed',
+      `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
+    ]),
+  );
+  const salud = decidirSalud({
+    ahora,
+    avisos,
+    pasos,
+    simbolos: simbolosDe(process.env.BUOH_OPERACIONES_SIMBOLOS),
+  });
+  await senal(
+    'hc-salud',
+    !salud.bien,
+    salud.bien ? 'salud: healthy o mercado cerrado' : `salud: ${salud.motivos.join('; ')}`,
+  );
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  principal().catch((error) => {
+    process.stderr.write(
+      `vigilar-operaciones: ${error instanceof Error ? error.message : 'error'}\n`,
+    );
+    process.exitCode = 1;
+  });
+}

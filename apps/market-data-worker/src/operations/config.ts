@@ -132,6 +132,21 @@ const WORKER_VARIABLES = /^BUOH_(?:POSTGRES|S3)_/u;
 /** Un commit de Git en hexadecimal, como el que Render da en `RENDER_GIT_COMMIT`. */
 export const CODE_VERSION = /^[0-9a-f]{7,64}$/u;
 
+/**
+ * El commit del código que corre: el de `BUOH_GIT_COMMIT`, que da el VPS de producción
+ * ([ADR-0028](../../../../docs/arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md) §4), o, sin
+ * él, el de `RENDER_GIT_COMMIT`. Un valor que no es un commit cuenta como ausente.
+ */
+function codeVersion(env: Readonly<Record<string, string | undefined>>): string | null {
+  for (const name of ['BUOH_GIT_COMMIT', 'RENDER_GIT_COMMIT']) {
+    const value = env[name];
+    if (value !== undefined && value !== '') {
+      return CODE_VERSION.test(value) ? value : null;
+    }
+  }
+  return null;
+}
+
 export interface OperationsConfig {
   /**
    * La contraseña que debe tener `buoh_api` (ADR-0019 §7), o `null` mientras el servicio no la
@@ -154,8 +169,8 @@ export interface OperationsConfig {
    */
   readonly batchObjects: Omit<WorkerConfig['s3'], 'keyPrefix'> | null;
   /**
-   * El commit del código que corre, el de `RENDER_GIT_COMMIT`, que Render pone en cada servicio, o
-   * `null` sin él. Un log que la publicación detuvo sigue detenido mientras el código es el mismo
+   * El commit del código que corre, el de `BUOH_GIT_COMMIT` en el VPS de producción o el de
+   * `RENDER_GIT_COMMIT`, que Render pone en cada servicio, o `null` sin él. Un log que la publicación detuvo sigue detenido mientras el código es el mismo
    * (ADR-0020 §8): repetir con el mismo código no cambia nada. Por lo mismo, la verificación solo
    * repite un `failed` o un `incomplete` de otro código (precisión del PR #170 de ADR-0020 §8).
    */
@@ -231,9 +246,7 @@ export function loadOperationsConfig(
             secretAccessKey: value.BUOH_LOTES_S3_SECRET_ACCESS_KEY,
           },
     batchPassword: value.BUOH_LOTES_POSTGRES_PASSWORD ?? null,
-    codeVersion: CODE_VERSION.test(env['RENDER_GIT_COMMIT'] ?? '')
-      ? (env['RENDER_GIT_COMMIT'] ?? null)
-      : null,
+    codeVersion: codeVersion(env),
     healthObjects: {
       accessKeyId: value.BUOH_SALUD_S3_ACCESS_KEY_ID,
       bucket: value.BUOH_SALUD_S3_BUCKET,

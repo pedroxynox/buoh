@@ -3531,6 +3531,17 @@ describe('la configuración de los datasets vivos (ADR-0020 §5 y §8)', () => {
     ).toThrow(ConfigError);
   });
 
+  it('lee el commit de BUOH_GIT_COMMIT, el del VPS, antes que el de Render (ADR-0028 §4)', () => {
+    const commit = (env: Record<string, string>) =>
+      loadOperationsConfig({ ...ENV, ...env }).codeVersion;
+    expect(commit({ BUOH_GIT_COMMIT: COMMIT_B })).toBe(COMMIT_B);
+    expect(commit({ BUOH_GIT_COMMIT: COMMIT_B, RENDER_GIT_COMMIT: COMMIT_A })).toBe(COMMIT_B);
+    expect(commit({ BUOH_GIT_COMMIT: '', RENDER_GIT_COMMIT: COMMIT_A })).toBe(COMMIT_A);
+    for (const value of ['xyz', 'A'.repeat(40), '123456']) {
+      expect(commit({ BUOH_GIT_COMMIT: value, RENDER_GIT_COMMIT: COMMIT_A }), value).toBe(null);
+    }
+  });
+
   it('la publicación recibe solo buoh_publicacion y el token operaciones, sin esquema', () => {
     expect(publishEnvironment(DATASETS_CONFIG)).toEqual({
       BUOH_DEPLOYMENT_ENVIRONMENT: 'production',

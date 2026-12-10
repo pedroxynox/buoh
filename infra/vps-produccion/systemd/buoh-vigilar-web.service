@@ -1,0 +1,41 @@
+# La vigilancia «web» (ADR-0028 §10): pide /api/salud a la dirección pública, con su certificado,
+# y manda la señal a Healthchecks.io. La dirección sale de direccion.env.
+[Unit]
+Description=buoh: vigilancia web
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=buoh-vigilancia
+Group=buoh-vigilancia
+EnvironmentFile=/etc/buoh-produccion/direccion.env
+ExecStart=/usr/local/lib/buoh-produccion/vigilar.sh web
+LoadCredentialEncrypted=hc-web:/etc/buoh-produccion/credenciales/hc-web.cred
+TimeoutStartSec=2min
+MemoryMax=64M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=

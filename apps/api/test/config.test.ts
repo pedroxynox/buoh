@@ -285,6 +285,17 @@ describe('loadApiConfig', () => {
     }
   });
 
+  it('con BUOH_API_HOST=127.0.0.1 escucha solo en local también en production (ADR-0028 §6)', () => {
+    expect(loadApiConfig({ ...PRODUCTION_ENV, BUOH_API_HOST: '127.0.0.1' }).host).toBe('127.0.0.1');
+    expect(loadApiConfig({ ...TEST_ENV, BUOH_API_HOST: '127.0.0.1' }).host).toBe('127.0.0.1');
+  });
+
+  it('rechaza en BUOH_API_HOST cualquier otro valor, también 0.0.0.0', () => {
+    for (const host of ['0.0.0.0', 'localhost', '::1', '127.0.0.2', ' 127.0.0.1', '']) {
+      expect(rejected({ ...PRODUCTION_ENV, BUOH_API_HOST: host })).toEqual(['BUOH_API_HOST']);
+    }
+  });
+
   it('usa el puerto 10000 de Render si no hay PORT', () => {
     expect(DEFAULT_PORT).toBe(10_000);
     expect(loadApiConfig(TEST_ENV).port).toBe(10_000);
