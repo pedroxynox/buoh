@@ -107,7 +107,9 @@ archivar() {
 }
 
 recuperar() {
-  [ -n "${1:-}" ] && [ -n "${2:-}" ] || fallo "recuperar necesita el WAL y su ruta."
+  if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+    fallo "recuperar necesita el WAL y su ruta."
+  fi
   entorno
   exec pgbackrest --stanza=buoh archive-get "$1" "$2"
 }
@@ -132,7 +134,9 @@ comprobar() {
 }
 
 listar() {
-  [ -n "${1:-}" ] && [ -n "${2:-}" ] || fallo "listar necesita la ruta y el filtro."
+  if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+    fallo "listar necesita la ruta y el filtro."
+  fi
   entorno
   exec pgbackrest --stanza=buoh repo-ls --recurse --filter="$2" "$1"
 }
