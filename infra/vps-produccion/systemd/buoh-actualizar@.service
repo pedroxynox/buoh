@@ -1,0 +1,56 @@
+# El actualizador del VPS de producción (ADR-0028 §11; PR 2 de su §15). La instancia es la orden:
+# «revisar», la de buoh-actualizar.timer cada 15 minutos, o un commit, con el que el agente o el
+# propietario destraban el actualizador (runbook de producción en el VPS, «El actualizador»). Arma
+# cada versión en /var/lib/buoh-produccion/versiones/, cambia el enlace actual y despliega lo que
+# cambió con systemctl, solo lo que deja su regla de polkit (50-buoh-produccion.rules).
+[Unit]
+Description=buoh: actualizador de producción (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=buoh-actualizador
+Group=buoh-actualizador
+ExecStart=/usr/bin/python3 /usr/local/lib/buoh-produccion/actualizador.py %i
+# Con un entorno limpio: git y pnpm, sin configuración del sistema ni del usuario.
+Environment=HOME=/var/lib/buoh-produccion/hogar
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=GIT_CONFIG_NOSYSTEM=1
+Environment=GIT_CONFIG_GLOBAL=/dev/null
+LoadCredentialEncrypted=hc-actualizador:/etc/buoh-produccion/credenciales/hc-actualizador.cred
+ReadWritePaths=/var/lib/buoh-produccion
+# Compilar la web y la API tarda unos minutos; con menos peso que la captura y la API.
+TimeoutStartSec=1h
+MemoryMax=2G
+MemorySwapMax=0
+Nice=10
+CPUWeight=20
+IOWeight=20
+# Los demás usuarios de buoh leen el código que arma, sin poder cambiarlo.
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria al compilar.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=

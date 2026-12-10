@@ -1,0 +1,12 @@
+# Cada 15 minutos (ADR-0028 §11), como el actualizador del motor (ADR-0023 §9).
+[Unit]
+Description=buoh: actualizador de producción, cada 15 minutos
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=1min
+Unit=buoh-actualizar@revisar.service
+
+[Install]
+WantedBy=timers.target

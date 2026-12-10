@@ -192,7 +192,9 @@ test('cada servicio lleva el aislamiento del VPS del motor y su propio usuario',
       continue;
     }
     for (const [key, value] of Object.entries(ISOLATION)) {
-      assert.equal(one(service, key), value, `${name}: ${key}`);
+      // El actualizador deja el código que arma legible para los demás usuarios de buoh.
+      const expected = name === 'buoh-actualizar@.service' && key === 'UMask' ? '0022' : value;
+      assert.equal(one(service, key), expected, `${name}: ${key}`);
     }
     assert.equal(one(service, 'Group'), one(service, 'User'), `${name}: su propio grupo`);
     assert.notEqual(one(service, 'User'), 'root', name);
@@ -295,7 +297,10 @@ test('cada credencial de una unidad es una que crea preparar.sh, y las de Node l
     script,
     /^readonly TOKENS=\(ingesta operaciones salud lotes api api-investigacion copias\)$/mu,
   );
-  assert.match(script, /^readonly VIGILANCIAS=\(operaciones salud web copias sistema agente\)$/mu);
+  assert.match(
+    script,
+    /^readonly VIGILANCIAS=\(operaciones salud web copias sistema agente actualizador\)$/mu,
+  );
   assert.match(script, /fallo "cada uso tiene su propio token de R2\."/u);
   assert.match(script, /systemd-creds encrypt --with-key=auto --name= - /u);
 });
@@ -339,8 +344,9 @@ test('las vigilancias corren como buoh-vigilancia, cada una con su dirección y 
     'buoh-copias-diferencial.timer': 'Mon..Sat *-*-* 05:00:00',
     'buoh-reiniciar.timer': 'Sat *-*-* 04:00:00',
   };
+  // El del actualizador cuenta desde su última vuelta (su prueba, más abajo).
   assert.deepEqual(
-    UNITS.filter((name) => name.endsWith('.timer')),
+    UNITS.filter((name) => name.endsWith('.timer') && name !== 'buoh-actualizar.timer'),
     Object.keys(calendars).sort(),
   );
   for (const [name, calendar] of Object.entries(calendars)) {
@@ -564,10 +570,14 @@ test('SSH solo con llave para el propietario y el agente, con aviso, y el cortaf
     ['22/tcp', '80/tcp', '443/tcp'],
   );
   assert.match(script, /^agente ALL=\(ALL:ALL\) NOPASSWD: ALL$/mu);
-  // Solo arrancan Caddy y las vigilancias que no dependen de buoh: lo demás, en la mudanza.
+  // Solo arrancan Caddy, las vigilancias que no dependen de buoh y el actualizador, que solo
+  // despliega lo que está en marcha: lo demás, en la mudanza.
   assert.deepEqual(
     [...script.matchAll(/systemctl enable --now (.+)$/gmu)].map((match) => match[1]),
-    ['buoh-vigilar-sistema.timer buoh-vigilar-agente.timer buoh-reiniciar.timer'],
+    [
+      'buoh-vigilar-sistema.timer buoh-vigilar-agente.timer buoh-reiniciar.timer',
+      'buoh-actualizar.timer',
+    ],
   );
   const upgrades = read('infra/vps-produccion/sistema/unattended-upgrades.conf');
   assert.match(upgrades, /"postgresql-";\n\t"caddy";/u);
@@ -839,6 +849,132 @@ test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
   } finally {
     rmSync(carpeta, { force: true, recursive: true });
   }
+});
+
+/** Las rutas de `buildFilter` de un servicio de render-datos.yaml, las que ignora y sus filtros de pnpm. */
+function renderBuildFilter(name) {
+  const lines = read('render-datos.yaml').split('\n');
+  const from = lines.indexOf(`    name: ${name}`);
+  assert.ok(from >= 0, name);
+  const to = lines.findIndex((line, index) => index > from && /^ {2}- /u.test(line));
+  const block = lines.slice(from + 1, to < 0 ? undefined : to);
+  const filter = { builds: [], paths: [], ignored: [] };
+  let list = null;
+  for (const line of block) {
+    filter.builds.push(...[...line.matchAll(/--filter "([^"]+)"/gu)].map((match) => match[1]));
+    if (/^ {6}(paths|ignoredPaths):$/u.test(line)) {
+      list = line.trim() === 'paths:' ? filter.paths : filter.ignored;
+      continue;
+    }
+    const item = /^ {8}- '?([^']+)'?$/u.exec(line);
+    if (item !== null && list !== null) {
+      list.push(item[1]);
+    } else {
+      list = null;
+    }
+  }
+  return filter;
+}
+
+test('el actualizador: su unidad, su calendario y su regla de polkit', () => {
+  const service = parseUnit('buoh-actualizar@.service').get('Service');
+  assert.equal(one(service, 'User'), 'buoh-actualizador');
+  assert.equal(one(service, 'Type'), 'oneshot');
+  assert.equal(
+    one(service, 'ExecStart'),
+    '/usr/bin/python3 /usr/local/lib/buoh-produccion/actualizador.py %i',
+  );
+  assert.deepEqual(service.get('LoadCredentialEncrypted'), [
+    `hc-actualizador:${CREDENCIALES}hc-actualizador.cred`,
+  ]);
+  assert.equal(one(service, 'ReadWritePaths'), '/var/lib/buoh-produccion');
+  const timer = parseUnit('buoh-actualizar.timer').get('Timer');
+  assert.equal(one(timer, 'OnUnitInactiveSec'), '15min');
+  assert.equal(one(timer, 'Unit'), 'buoh-actualizar@revisar.service');
+  assert.equal(timer.has('OnCalendar'), false);
+
+  // La regla de polkit, evaluada con cada usuario, unidad y orden.
+  const rules = [];
+  const polkit = { Result: { YES: 'yes', NOT_HANDLED: 'no' }, addRule: (rule) => rules.push(rule) };
+  new Function('polkit', read('infra/vps-produccion/polkit/50-buoh-produccion.rules'))(polkit);
+  assert.equal(rules.length, 1);
+  const allowed = (user, unit, verb, id = 'org.freedesktop.systemd1.manage-units') =>
+    rules[0]({ id, lookup: (key) => ({ unit, verb })[key] }, { user }) === 'yes';
+  for (const unit of ['buoh-ingesta@1.service', 'buoh-ingesta@2.service']) {
+    assert.ok(allowed('buoh-actualizador', unit, 'start'), unit);
+    assert.ok(allowed('buoh-actualizador', unit, 'stop'), unit);
+    assert.equal(allowed('buoh-actualizador', unit, 'restart'), false, unit);
+  }
+  assert.ok(allowed('buoh-actualizador', 'buoh-api.service', 'restart'));
+  for (const [user, unit, verb, id] of [
+    ['buoh-actualizador', 'buoh-api.service', 'stop'],
+    ['buoh-actualizador', 'buoh-ingesta@3.service', 'start'],
+    ['buoh-actualizador', 'buoh-operaciones.service', 'start'],
+    ['buoh-actualizador', 'postgresql.service', 'restart'],
+    [
+      'buoh-actualizador',
+      'buoh-api.service',
+      'restart',
+      'org.freedesktop.systemd1.manage-unit-files',
+    ],
+    ['buoh-api', 'buoh-api.service', 'restart'],
+    ['agente', 'buoh-ingesta@1.service', 'start'],
+  ]) {
+    assert.equal(allowed(user, unit, verb, id), false, `${user} ${verb} ${unit}`);
+  }
+
+  const script = read('infra/vps-produccion/preparar.sh');
+  assert.match(script, /^ {2}usuario buoh-actualizador$/mu);
+  assert.match(script, /"\$aqui\/actualizador\.py"/u);
+  assert.match(script, /"\$aqui\/polkit\/50-buoh-produccion\.rules" \/etc\/polkit-1\/rules\.d\//u);
+  assert.match(script, /readonly PNPM_SHA256=[0-9a-f]{64}$/mu);
+  assert.match(
+    script,
+    /install -d -m 0755 -o buoh-actualizador -g buoh-actualizador "\$PRODUCCION" "\$PRODUCCION\/versiones"/u,
+  );
+});
+
+test('el actualizador arma y despliega cada servicio con el buildFilter de Render, y pasa sus pruebas', () => {
+  const dump = spawnSync(
+    'python3',
+    [
+      '-c',
+      'import json, actualizador as a; print(json.dumps({"services": a.SERVICES, "filters": a.FILTERS}))',
+    ],
+    { cwd: vps, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } },
+  );
+  assert.equal(dump.status, 0, dump.stderr);
+  const { services, filters } = JSON.parse(dump.stdout);
+  const glob = (path) => (path.endsWith('/**') ? path.slice(0, -2) : path);
+  const builds = new Set();
+  for (const [name, render] of Object.entries({
+    ingesta: 'buoh-ingesta',
+    operaciones: 'buoh-operaciones',
+    api: 'buoh-api',
+  })) {
+    const filter = renderBuildFilter(render);
+    // render-datos.yaml es de Render, y el actualizador no despliega ningún .md.
+    assert.deepEqual(
+      services[name][0],
+      filter.paths.filter((path) => path !== 'render-datos.yaml').map(glob),
+      name,
+    );
+    assert.deepEqual(
+      services[name][1],
+      filter.ignored.filter((path) => path !== '**/*.md').map(glob),
+      name,
+    );
+    assert.ok(filter.ignored.includes('**/*.md'), name);
+    filter.builds.forEach((item) => builds.add(item));
+  }
+  assert.deepEqual([...filters].sort(), [...builds].sort());
+
+  const pruebas = spawnSync('python3', ['-m', 'unittest', '-q', 'test_actualizador'], {
+    cwd: vps,
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  });
+  assert.equal(pruebas.status, 0, pruebas.stderr);
 });
 
 test('los scripts son ejecutables', () => {
