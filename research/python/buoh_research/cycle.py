@@ -277,8 +277,9 @@ class Engine:
             beacon = self.beacon
             previous = read_document(context.notes_dir / PARTE_FILE)
             self.reporter.restore(previous)
-            # Tras un reinicio, la agenda del parte anterior, hasta la primera vuelta: así la
-            # búsqueda que sigue sale como la de su entrada.
+            # Tras un reinicio, la agenda del parte anterior, hasta que la primera vuelta vuelve a
+            # calcular cada entrada: así la búsqueda que sigue sale como la de su entrada, y al
+            # terminar, su entrada queda hecha o esperando con su motivo (`_settle`).
             self._agenda.update(_restored_agenda(previous, self._agenda))
             se.set_pulse(lambda: beacon.beat(LONG_MS))
         else:

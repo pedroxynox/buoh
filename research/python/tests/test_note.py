@@ -243,6 +243,15 @@ def test_un_proceso_vuelve_a_avisar_si_otro_cambio_el_aviso(tmp_path: Path) -> N
     # Un plazo más corto no tapa uno reciente más largo.
     cycle.beat()
     assert _aviso(tmp_path)["next_by_ms"] == NOW + 32_000 + HOUR
+    # Uno 30 s más largo, que el margen admite, tampoco se escribe; uno 31 s más largo, sí.
+    other.beat(nt.LONG_MS + 30_000 - 1000)
+    assert _aviso(tmp_path)["last_ms"] == NOW + 32_000
+    other.beat(nt.LONG_MS + 32_000)
+    assert _aviso(tmp_path) == {"last_ms": NOW + 33_000, "next_by_ms": NOW + 65_000 + HOUR}
+    # Con el reloj atrás, el aviso se vuelve a escribir con la hora de ahora.
+    clock.now -= 1000
+    cycle.beat()
+    assert _aviso(tmp_path) == {"last_ms": NOW + 32_000, "next_by_ms": NOW + 32_000 + 5 * MINUTE}
 
 
 def test_un_aviso_que_no_se_puede_escribir_no_corta_nada(tmp_path: Path) -> None:
