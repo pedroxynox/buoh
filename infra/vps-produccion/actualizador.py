@@ -658,9 +658,9 @@ class Updater:
         write_atomic(self.root / STATE_FILE, data.encode("utf-8"))
 
     def recover(self, checked: str) -> State:
-        """Un estado sin historia: la versión de `actual` y las carpetas de `versiones/`, de la más
-        vieja a la más nueva. Sin los cambios de `actual`, no quita ninguna versión mientras corra
-        una unidad."""
+        """Un estado sin historia: la versión de `actual`, desde la hora de su enlace, y las carpetas
+        armadas de `versiones/`, de la más vieja a la más nueva. Una unidad que arrancó antes de
+        esa hora no tiene versión conocida, y entonces no quita ninguna."""
         versions = self.root / VERSIONS
         found = [
             entry
@@ -674,8 +674,9 @@ class Updater:
         current: str | None = None
         try:
             name = os.readlink(self.root / CURRENT).rsplit("/", 1)[-1]
+            linked = int(os.lstat(self.root / CURRENT).st_mtime)
         except OSError:
-            name = ""
+            name, linked = "", 0
         if any(entry.name == name for entry in found):
             current = name
         installed = tuple(e.name for e in found if e.name != current)
@@ -683,6 +684,7 @@ class Updater:
             checked=checked,
             current=current,
             installed=(*installed, current) if current else installed,
+            published=((current, linked),) if current else (),
         )
 
     def _switch(self, state: State, commit: str) -> State:
@@ -748,6 +750,8 @@ class Updater:
         filters = [f"--filter={item}" for item in FILTERS]
         ok = (
             self._fetch(commit, directory)
+            # La marca la deja solo este armado, aunque el árbol del commit trajera una.
+            and self._unmark(directory)
             and self.runner.run(
                 ("pnpm", "install", "--frozen-lockfile", *filters, f"--store-dir={store}"),
                 cwd=directory,
@@ -762,6 +766,14 @@ class Updater:
         else:
             shutil.rmtree(directory, ignore_errors=True)
         return ok
+
+    @staticmethod
+    def _unmark(directory: Path) -> bool:
+        try:
+            (directory / BUILT_MARK).unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
 
     def built(self, commit: str) -> bool:
         return (self.version_dir(commit) / BUILT_MARK).is_file()

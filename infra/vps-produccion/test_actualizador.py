@@ -459,6 +459,41 @@ class UpdaterTest(unittest.TestCase):
         kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
         self.assertEqual(kept, sorted([sha(1), sha(3), sha(4)]))
 
+    def test_sin_estado_la_version_de_actual_cuenta_desde_su_enlace(self) -> None:
+        self.first()
+        linked = self.state().published[-1][1]
+        os.utime(self.root / a.CURRENT, (linked, linked), follow_symlinks=False)
+        recovered = self.updater.recover(sha(9))
+        self.assertEqual(recovered.current, sha(1))
+        self.assertEqual(recovered.published, ((sha(1), linked),))
+        self.system.start(a.API)
+        self.assertEqual(self.updater.in_use(recovered), {sha(1)})
+
+    def test_la_marca_de_armada_no_viene_del_commit(self) -> None:
+        archive = self.system.run
+
+        def run(args: Sequence[str], *, cwd: Path, timeout_s: float) -> bool:
+            ok = archive(args, cwd=cwd, timeout_s=timeout_s)
+            if args[0] == "pnpm" and "install" in args:
+                # Un armado que muere tras extraer un árbol con la marca.
+                self.assertFalse((cwd / a.BUILT_MARK).exists())
+                return False
+            return ok
+
+        self.system.run = run  # type: ignore[method-assign]
+        self.github.merge(sha(1), ["apps/api/src/app.ts"])
+        directory = self.root / a.VERSIONS / sha(1)
+        original = self.updater._fetch
+
+        def fetch(commit: str, target: Path) -> bool:
+            done = original(commit, target)
+            (target / a.BUILT_MARK).write_bytes(b"")
+            return done
+
+        self.updater._fetch = fetch  # type: ignore[method-assign]
+        self.updater.check()
+        self.assertFalse(directory.exists())
+
     def test_la_orden_con_un_commit_destraba(self) -> None:
         self.first()
         self.github.merge(sha(2), ["apps/api/src/x.ts"], owner=False)
