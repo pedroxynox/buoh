@@ -136,7 +136,7 @@ export function BusquedasView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );

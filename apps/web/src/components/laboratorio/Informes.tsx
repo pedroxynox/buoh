@@ -123,7 +123,7 @@ export function InformesView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );
