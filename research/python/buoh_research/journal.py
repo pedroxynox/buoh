@@ -409,7 +409,7 @@ class JournalBucket(Protocol):
 
     def get(self, key: str, max_bytes: int) -> bytes: ...
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]: ...
 
 
 class JournalStore:
@@ -486,7 +486,8 @@ class JournalStore:
 
     def _find(self) -> Journal | None:
         try:
-            listed = self._bucket.list_prefix(PREFIX)
+            # Solo la raíz de `estado/`: las notas y los estados van en sus carpetas.
+            listed = self._bucket.list_prefix(PREFIX, delimiter=True)
         except ObjectReadError:
             self._on_error("checkpoint_failed")
             return None

@@ -70,7 +70,7 @@ class CheckpointBucket(Protocol):
 
     def get(self, key: str, max_bytes: int) -> bytes: ...
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]: ...
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -529,7 +529,8 @@ class CheckpointStore:
         """El punto de control más nuevo de la búsqueda en `estado/`, por la hora de su escritura,
         de los `SEARCH_MAX_OBJECTS` objetos más nuevos que caben en un documento."""
         try:
-            listed = self._bucket.list_prefix(PREFIX)
+            # Solo la raíz de `estado/`: las notas y los estados van en sus carpetas.
+            listed = self._bucket.list_prefix(PREFIX, delimiter=True)
         except (StorageUnavailableError, ObjectReadError) as error:
             if isinstance(error, StorageUnavailableError):
                 self._on_error(error.code)

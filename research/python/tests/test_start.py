@@ -44,7 +44,7 @@ class Bucket:
     def get(self, key: str, max_bytes: int) -> bytes:
         raise AssertionError(key)
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         return ()
 
 
@@ -92,6 +92,7 @@ class Layout:
             json.dumps({"access_key_id": "investigacion012345", "secret_access_key": "T" * 64})
         )
         self.engines: list[Engine] = []
+        self.notes: list[Notes] = []
         self.execs: list[tuple[str, list[str]]] = []
         self.chdirs: list[Path] = []
         self.clients: list[cf.EngineCredentials] = []
@@ -132,10 +133,32 @@ class Layout:
         )
 
 
+class Notes:
+    """El proceso de las notas, sin arrancarlo."""
+
+    def __init__(self, config: Path) -> None:
+        self.config = config
+        self.stopped = False
+
+    def terminate(self) -> None:
+        self.stopped = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
 @pytest.fixture
 def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Layout:
     monkeypatch.setattr(st, "SystemClock", Clock)
-    return Layout(tmp_path)
+    created = Layout(tmp_path)
+
+    def start(config: Path) -> Notes:
+        notes = Notes(config)
+        created.notes.append(notes)
+        return notes
+
+    monkeypatch.setattr(st, "start_note_writer", start)
+    return created
 
 
 def test_arma_el_ciclo_con_la_cache_los_encargos_y_el_commit_de_su_version(
@@ -162,6 +185,11 @@ def test_arma_el_ciclo_con_la_cache_los_encargos_y_el_commit_de_su_version(
     assert credentials.api_token == TOKEN
     # Las versiones en uso, para el actualizador.
     assert up.in_use_versions(layout.state / st.IN_USE_FILE) == frozenset({C1})
+    # El proceso de las notas, con la misma configuración, parado al salir el ciclo.
+    assert context.notes_dir == layout.state / "notas"
+    (notes,) = layout.notes
+    assert notes.config == layout.config
+    assert notes.stopped
 
 
 def test_sigue_con_la_version_de_la_busqueda_en_curso_mas_vieja(layout: Layout) -> None:

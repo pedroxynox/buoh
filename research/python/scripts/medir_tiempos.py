@@ -24,7 +24,11 @@ medir. Todo cuenta desde que el bucle ya está compilado.
 
 Desde `research/python`:
 `uv run --no-sync python -m scripts.medir_tiempos [días de entrenamiento] [días de validación]
-[candidatas al azar] [procesos] [tope de work_dir en bytes]`.
+[candidatas al azar] [procesos] [tope de work_dir en bytes] [aviso]`.
+
+Con `aviso` en 1, la búsqueda avisa antes de medir cada candidata, como en el VPS desde el PR 1b de
+ADR-0027 §9 (`buoh_research.note.Beacon`, en la carpeta temporal), para medir lo que la nota de
+cada minuto le quita a la búsqueda.
 """
 
 import functools
@@ -40,6 +44,7 @@ from typing import Any
 from buoh_research import agenda as ag
 from buoh_research import compiled_loop as loop
 from buoh_research import grammar as gr
+from buoh_research import note as nt
 from buoh_research import search as se
 from buoh_research import statistics as st
 from buoh_research.cache import SeriesCache
@@ -224,6 +229,7 @@ def main() -> None:
     processes = int(sys.argv[4]) if len(sys.argv) > 4 else 1
     days = WARMUP_DAYS + train + validation
     work_bytes = int(sys.argv[5]) if len(sys.argv) > 5 else se.WORK_BYTES * days // PRODUCTION_DAYS
+    notice = len(sys.argv) > 6 and sys.argv[6] == "1"
     spec = _spec(train, validation, random)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -245,6 +251,9 @@ def main() -> None:
         warm = _spec(train, validation, 2)
         warm["series"] = [{**item, "validation_finalists": 1} for item in warm["series"]]
         se.run_search(warm, data, responsible=RESPONSIBLE, work_dir=root / "grupos")
+        if notice:
+            beacon = nt.Beacon(root / "notas", lambda: time.time_ns() // 1_000_000)
+            se.set_pulse(lambda: beacon.beat(nt.LONG_MS))
         _install(clocks, os.getpid())
         CLOCK.reset()
         BUILT.clear()
@@ -295,6 +304,7 @@ def main() -> None:
                 "ticks": days * ds.DAY // 2000,
                 "random": random,
                 "processes": processes,
+                "notice": notice,
                 "cpus": os.cpu_count(),
                 "work_bytes": work_bytes,
                 "market_train_group_bytes": max(GROUP_BYTES, default=None),

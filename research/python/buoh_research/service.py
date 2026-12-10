@@ -150,6 +150,11 @@ class SearchObserver(Protocol):
         la búsqueda, si lo tiene."""
         ...
 
+    def phase(self, role: str, stage: str) -> None:
+        """Empieza una etapa o la validación de la serie `role` (`on_stage` de `run_search`).
+        Sin hora: la lee quien observa."""
+        ...
+
     def summarizing(self) -> None:
         """La búsqueda escribe sus listas y registra su resumen."""
         ...
@@ -547,6 +552,7 @@ def _run(
                 work_dir=context.work_dir,
                 recorded=attempt,
                 on_batch=on_batch,
+                on_stage=None if context.observer is None else context.observer.phase,
             )
         except _DeadlineReachedError:
             recorded = progress[0].record(tracker.last_mark) if progress else se.SearchRecord(())

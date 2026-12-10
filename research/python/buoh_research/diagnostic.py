@@ -52,10 +52,11 @@ from buoh_research.config import (
     load_diagnostic_keys,
 )
 from buoh_research.contracts import canonical_json, load_validator
+from buoh_research.note import SystemProbe, update_errors
 from buoh_research.retry import failure_text
 from buoh_research.service import SystemClock, utc_text
 from buoh_research.start import IN_USE_FILE
-from buoh_research.status import PREFIX, SystemProbe, update_errors
+from buoh_research.status import PREFIX
 from buoh_research.updater import in_use_versions, installed_versions, last_update
 from buoh_research.view import instant_ms
 

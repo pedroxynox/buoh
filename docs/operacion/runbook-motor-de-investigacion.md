@@ -158,7 +158,7 @@ cliente = storage.s3_client(os.environ["BUOH_AGENTE_S3_ENDPOINT"],
     os.environ["BUOH_AGENTE_INVESTIGACION_S3_SECRET_ACCESS_KEY"])
 bucket = storage.ResearchBucket(cliente, "buoh-investigacion")
 try:
-    objetos = sorted(bucket.list_prefix("estado/"), key=lambda o: o.modified_ms, reverse=True)
+    objetos = sorted(bucket.list_prefix("estado/", delimiter=True), key=lambda o: o.modified_ms, reverse=True)
 except storage.StorageUnavailableError as error:
     raise SystemExit(error.code)
 print(len(objetos), "objetos en estado/")
@@ -176,7 +176,9 @@ for objeto in objetos[:200]:
 FIN
 ```
 
-El estado de cada hora se lee igual, con `research-engine-status` y `status_rule_errors` de `buoh_research.status`. Desde que el motor corre la versión del PR 6a de ADR-0023 §14, lo escribe en `estado/estados/`, y los informes semanales en `permanente/informes/`, para que la API los encuentre sin leer lo demás. El actualizador instala esa versión, pero una búsqueda en curso sigue con la suya, hasta 48 horas (ADR-0023 §9). Lo escrito antes sigue donde estaba: los estados, en `estado/`, hasta que vencen a los 8 días, y un informe, en `permanente/`, sin vencer. `list_prefix("estado/")` lista los dos prefijos de los estados. La sección Laboratorio lee solo los prefijos nuevos, así que no muestra un informe escrito antes de que el motor corra esa versión.
+Con `delimiter=True` lista solo la raíz de `estado/`, donde van los diagnósticos, los puntos de control y el registro del ciclo, sin las notas de cada minuto, que son unas 1440 al día ([ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §3). El estado de cada hora se lee igual, con `list_prefix("estado/estados/")`, `research-engine-status` y `status_rule_errors` de `buoh_research.status`. Desde que el motor corre la versión del PR 6a de ADR-0023 §14, lo escribe en `estado/estados/`, y los informes semanales en `permanente/informes/`, para que la API los encuentre sin leer lo demás. El actualizador instala esa versión, pero una búsqueda en curso sigue con la suya, hasta 48 horas (ADR-0023 §9). Lo escrito antes sigue donde estaba: los estados, en `estado/`, hasta que vencen a los 8 días, y un informe, en `permanente/`, sin vencer. La sección Laboratorio lee solo los prefijos nuevos, así que no muestra un informe escrito antes de que el motor corra esa versión.
+
+La nota de cada minuto (`ResearchEngineNote`, desde el PR 1b de ADR-0027 §9) se lee igual, con `research-engine-note` y `note_rule_errors` de `buoh_research.note`, desde la carpeta de su hora UTC: `list_prefix("estado/notas/2026-12-20T14/")`, por ejemplo, tiene como mucho unas 60. Dice la fase de la búsqueda, su presupuesto, la agenda, las muestras de cada hora y, en `main`, el último aviso del proceso principal y hasta cuándo puede tardar el siguiente: si una nota reciente tiene un aviso que pasó de ese plazo y de sus 5 minutos, el proceso principal está colgado aunque las notas sigan llegando.
 
 ## Si algo falla al preparar
 

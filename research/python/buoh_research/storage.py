@@ -249,11 +249,12 @@ class ResearchBucket:
         return _get(self._client, self._bucket, key, max_bytes)
 
     def list_prefix(
-        self, prefix: str, max_objects: int = LIST_MAX_OBJECTS
+        self, prefix: str, max_objects: int = LIST_MAX_OBJECTS, *, delimiter: bool = False
     ) -> tuple[ListedObject, ...]:
         """Los objetos de `prefix` (por ejemplo, `estado/`), en el orden de sus claves, con
         `max_objects` como mucho: con más, `ObjectReadError` (`too_large`), para no leer sin
-        tope."""
+        tope. Con `delimiter`, solo los de su raíz, sin los de sus carpetas, como las notas de
+        `estado/notas/` (ADR-0027 §2)."""
         check_key(prefix.removesuffix("/"))
         if not prefix.endswith("/"):
             raise ValueError("Un prefijo termina en /.")
@@ -262,6 +263,8 @@ class ResearchBucket:
         try:
             while True:
                 arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": prefix}
+                if delimiter:
+                    arguments["Delimiter"] = "/"
                 if token is not None:
                     arguments["ContinuationToken"] = token
                 page = self._client.list_objects_v2(**arguments)

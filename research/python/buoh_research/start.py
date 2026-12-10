@@ -20,7 +20,11 @@ nueva del actualizador (`<versions_dir>/actual`, `buoh_research.updater`). La or
    `CREDENTIALS_DIRECTORY`, y arma sus clientes, cada uno con la suya;
 5. arma el ciclo (`buoh_research.cycle`) con la agenda de su versión y las series desde la caché
    (`buoh_research.series.SeriesLoader`), con la carpeta de los encargos de la vista y el commit de
-   su versión, que es el de cada encargo (precisión del PR 5b de ADR-0023 §14), y lo corre.
+   su versión, que es el de cada encargo (precisión del PR 5b de ADR-0023 §14);
+6. arranca el proceso de la nota de cada minuto, `python -m buoh_research.note` con la misma
+   configuración (`buoh_research.note`; PR 1b de ADR-0027 §9), y corre el ciclo. Al salir, para
+   ese proceso; si la orden muere sin pararlo, él sale al ver que su padre ya no es el suyo, y
+   systemd lo para con el servicio.
 
 El ciclo sale sin fallo cuando hay otra versión lista y ninguna búsqueda en curso de la suya sigue
 dentro de su tope de 48 horas: la orden termina con 0 y systemd la vuelve a arrancar, desde la
@@ -31,6 +35,7 @@ endpoint: solo su clase, su código y, en un `OSError`, su `errno`
 
 import argparse
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -51,11 +56,11 @@ from buoh_research.config import (
 from buoh_research.cycle import CycleContext, Engine
 from buoh_research.datasets import ObjectCache
 from buoh_research.journal import Journal, JournalError, parse_journal
+from buoh_research.note import NOTES_DIR, SystemProbe
 from buoh_research.retry import failure_text
 from buoh_research.search import MAX_SEARCH_MS
 from buoh_research.series import SeriesLoader
 from buoh_research.service import SystemClock, engine_environment
-from buoh_research.status import SystemProbe
 from buoh_research.updater import (
     DOCUMENT_MAX_BYTES,
     RUN_ENVIRONMENT,
@@ -175,8 +180,28 @@ def build_engine(
         jobs_dir=config.jobs_dir,
         current_version=current_version,
         last_update=lambda: last_update(versions_dir),
+        notes_dir=config.state_dir / NOTES_DIR,
     )
     return Engine(load_agenda(agenda_path), context)
+
+
+def start_note_writer(config_path: Path) -> subprocess.Popen[bytes]:
+    """El proceso de la nota de cada minuto, con el mismo Python, la misma carpeta y la misma
+    configuración. Hereda el entorno de systemd, con `CREDENTIALS_DIRECTORY`, así que ninguna
+    credencial pasa por su línea de comandos."""
+    return subprocess.Popen(
+        [sys.executable, "-m", "buoh_research.note", "--config", str(config_path)],
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def _stop(process: Any) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 def main(
@@ -188,6 +213,7 @@ def main(
     chdir: Callable[[Path], Any] = os.chdir,
     make_clients: Callable[[EngineConfig, EngineCredentials], EngineClients] = engine_clients,
     run: Callable[[Engine], None] = Engine.run,
+    start_notes: Callable[[Path], Any] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m buoh_research.start")
     parser.add_argument("--config", type=Path, required=True)
@@ -235,7 +261,11 @@ def main(
             f"buoh-motor: versión {gr.ENGINE_VERSION}, commit {commit}.",
             file=sys.stderr,
         )
-        run(engine)
+        notes = (start_notes or start_note_writer)(args.config)
+        try:
+            run(engine)
+        finally:
+            _stop(notes)
     except (ConfigError, AgendaError) as error:
         # Sus mensajes no llevan valores de la configuración ni de las credenciales.
         print(f"buoh-motor: {error}", file=sys.stderr)
