@@ -389,6 +389,37 @@ class UpdaterTest(unittest.TestCase):
         kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
         self.assertEqual(kept, sorted([sha(2), sha(4), sha(5), sha(6)]))
 
+    def test_guarda_la_version_de_una_unidad_que_arranco_en_el_segundo_de_un_cambio(self) -> None:
+        self.first()
+        self.github.merge(sha(2), ["apps/web/src/x.tsx"])
+        self.updater.check()
+        # Arrancó de la primera justo antes de cambiar actual, en el mismo segundo.
+        unit = "buoh-operaciones.service"
+        self.system.start(unit)
+        self.system.started[unit] = self.state().published[-1][1]
+        for n in (3, 4):
+            self.github.merge(sha(n), ["apps/web/src/x.tsx"])
+            self.updater.check()
+        kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
+        self.assertEqual(kept, sorted([sha(1), sha(2), sha(3), sha(4)]))
+
+    def test_sin_el_estado_de_una_unidad_no_quita_ninguna(self) -> None:
+        self.first()
+        output = self.system.output
+        self.system.output = lambda args: None if args[-1] == a.API else output(args)  # type: ignore[method-assign]
+        for n in range(2, 6):
+            self.github.merge(sha(n), ["apps/web/src/x.tsx"])
+            self.updater.check()
+        self.assertEqual(len(list((self.root / a.VERSIONS).iterdir())), 5)
+
+    def test_sin_estado_no_despliega_una_version_a_medio_armar(self) -> None:
+        self.first()
+        (self.root / a.VERSIONS / sha(2)).mkdir()
+        (self.root / a.STATE_FILE).write_text("{}")
+        self.assertTrue(self.updater.install(sha(2)))
+        self.assertEqual(self.system.builds(), 2)
+        self.assertTrue(self.updater.built(sha(2)))
+
     def test_sin_saber_de_que_version_corre_una_unidad_no_quita_ninguna(self) -> None:
         self.first()
         # Las operaciones no se reinician: una ejecución que arrancó antes de cualquier cambio.

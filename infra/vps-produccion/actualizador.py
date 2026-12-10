@@ -140,12 +140,15 @@ INGEST = ("buoh-ingesta@1.service", "buoh-ingesta@2.service")
 API = "buoh-api.service"
 #: Las unidades que arrancan de `actual`: su versión no se quita mientras corren.
 WATCHED = (*INGEST, API, "buoh-operaciones.service")
-#: Los cambios de `actual` que recuerda, y el margen, en segundos, para una unidad que arrancó en
-#: el mismo segundo que uno: guarda las dos versiones.
+#: Los cambios de `actual` que recuerda, y el margen, en segundos, alrededor del arranque de una
+#: unidad: guarda la última versión de antes del margen y todas las de dentro, porque las horas de
+#: systemd y las del estado van en segundos enteros.
 PUBLISHED_MAX = 1000
 PUBLISHED_SLACK_S = 2
 
 VERSIONS = "versiones"
+#: El archivo que deja una versión armada entera: una carpeta sin él es de un armado cortado.
+BUILT_MARK = ".buoh-armada"
 CURRENT = "actual"
 STATE_FILE = "actualizador.json"
 LOCK_FILE = ".bloqueo"
@@ -662,7 +665,10 @@ class Updater:
         found = [
             entry
             for entry in (versions.iterdir() if versions.is_dir() else ())
-            if is_commit(entry.name) and entry.is_dir() and not entry.is_symlink()
+            if is_commit(entry.name)
+            and entry.is_dir()
+            and not entry.is_symlink()
+            and (entry / BUILT_MARK).is_file()
         ]
         found.sort(key=lambda entry: entry.stat().st_mtime)
         current: str | None = None
@@ -751,9 +757,14 @@ class Updater:
                 ("pnpm", *filters, "run", "build"), cwd=directory, timeout_s=BUILD_TIMEOUT_S
             )
         )
-        if not ok:
+        if ok:
+            (directory / BUILT_MARK).write_bytes(b"")
+        else:
             shutil.rmtree(directory, ignore_errors=True)
         return ok
+
+    def built(self, commit: str) -> bool:
+        return (self.version_dir(commit) / BUILT_MARK).is_file()
 
     # -- Desplegar
 
@@ -815,13 +826,15 @@ class Updater:
         used: set[str] = set()
         for unit in WATCHED:
             values = self._properties(unit)
-            if values.get("ActiveState") not in ("active", "activating", "reloading"):
+            if "ActiveState" not in values:
+                return None
+            if values["ActiveState"] not in ("active", "activating", "reloading"):
                 continue
             started = values.get("ExecMainStartTimestamp", "")
             if not re.fullmatch(r"@[0-9]+", started):
                 return None
             start = int(started[1:])
-            before = [c for c, t in state.published if t <= start]
+            before = [c for c, t in state.published if t < start - PUBLISHED_SLACK_S]
             if not before:
                 return None
             used.add(before[-1])
@@ -830,7 +843,7 @@ class Updater:
 
     def deploy(self, state: State, commit: str) -> State:
         """Arma, publica y despliega `commit`; devuelve el estado que deja."""
-        if not (commit in state.installed and self.version_dir(commit).is_dir()):
+        if not (commit in state.installed and self.built(commit)):
             if not self.build(commit):
                 state = replace(state, failed=Mark(commit, "build_failed"))
                 self.save(state)
