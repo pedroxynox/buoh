@@ -431,7 +431,7 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     const capped = forecast(summaryAt('2026-11-25T01:00:00.001Z'));
     expect(capped).toEqual({ kind: 'capped', capAtUtc: '2026-11-25T01:00:00.000Z' });
     expect(forecastText(capped)).toBe(
-      'Su resumen empezó después del tope de 48 horas, el 25 nov 2026, 01:00:00 UTC: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice el resumen, en Búsquedas del motor.',
+      'Su resumen empezó después del tope de 48 horas, el 25 nov 2026, 01:00:00 UTC: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice su resumen, en Búsquedas del motor; si allí sale «Sin resumen», vuelve a abrir la página.',
     );
     expect(forecast(summaryAt('2026-11-25T01:00:00.000Z'))).toEqual({ kind: 'done' });
   });

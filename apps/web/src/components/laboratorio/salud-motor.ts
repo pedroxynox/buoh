@@ -326,7 +326,7 @@ export function engineForecast(note: Note & { readonly search: NoteSearch }): En
 export function forecastText(forecast: EngineForecast): string {
   switch (forecast.kind) {
     case 'capped':
-      return `Su resumen empezó después del tope de 48 horas, el ${formatUtc(forecast.capAtUtc)}: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice el resumen, en Búsquedas del motor.`;
+      return `Su resumen empezó después del tope de 48 horas, el ${formatUtc(forecast.capAtUtc)}: el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series. Su resultado lo dice su resumen, en Búsquedas del motor; si allí sale «Sin resumen», vuelve a abrir la página.`;
     case 'done':
       return 'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
     case 'no_rate':

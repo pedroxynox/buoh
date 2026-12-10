@@ -201,11 +201,15 @@ export function LaboratorioReal() {
       <MotorView state={engine} nowMs={nowMs} />
       <BusquedasView state={searches} selectedId={searchId} onSelect={selectSearch} />
       {/* Un detalle elegido sigue a la vista aunque falle la lista al volver a pedirla. */}
-      {hasSearches || searchId !== null ? <BusquedaView state={searchState} /> : null}
+      {hasSearches || (searches.kind === 'error' && searchId !== null) ? (
+        <BusquedaView state={searchState} />
+      ) : null}
       <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
       {hasBacktests ? <BacktestView state={backtestState} /> : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
-      {hasReports || reportId !== null ? <InformeView state={reportState} /> : null}
+      {hasReports || (reports.kind === 'error' && reportId !== null) ? (
+        <InformeView state={reportState} />
+      ) : null}
       <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
       {hasVersions ? <VersionView state={versionState} /> : null}
 
