@@ -14,7 +14,7 @@
 #   copias.sh <destino> restaurar       postgres: restaura en pg1-path, vacío, con su WAL y sin
 #                                       volver a guardar el WAL de la base restaurada
 #   copias.sh <destino> copia full|diff postgres: una copia completa o diferencial
-#   copias.sh ensayo borrar             postgres: borra la stanza buoh de buoh-ensayo, ya sin bloqueo
+#   copias.sh ensayo borrar             root: borra la stanza buoh de buoh-ensayo, ya sin bloqueo
 #   copias.sh copias activar            root, en la mudanza: enciende el WAL continuo y las copias
 #
 # Cada orden que guarda algo manda la señal de la vigilancia «copias» con su resultado. El endpoint,
@@ -39,7 +39,7 @@ destino=${1:-}
 orden=${2:-}
 case $destino in
   copias | ensayo) ;;
-  *) fallo "uso: $0 copias|ensayo preparar|archivar|recuperar|iniciar|comprobar|listar|restaurar|copia|borrar, o $0 copias activar" ;;
+  *) fallo "uso: $0 copias|ensayo preparar|archivar|recuperar|iniciar|comprobar|listar|restaurar|copia|borrar|eliminar, o $0 copias activar" ;;
 esac
 readonly destino orden
 readonly carpeta=$RUN/$destino
@@ -59,6 +59,8 @@ entorno() {
   PGBACKREST_REPO1_CIPHER_PASS=$(leer clave)
   export PGBACKREST_REPO1_S3_KEY PGBACKREST_REPO1_S3_KEY_SECRET PGBACKREST_REPO1_CIPHER_PASS
   export PGBACKREST_REPO1_S3_BUCKET=buoh-$destino
+  # Cada destino con sus bloqueos: un «stop» del ensayo no detiene las copias de producción.
+  export PGBACKREST_LOCK_PATH=$carpeta/bloqueos
 }
 
 senal() {
@@ -83,7 +85,7 @@ descifrar() {
 preparar() {
   [ "$(id -u)" -eq 0 ] || fallo "preparar es para root."
   install -d -m 0750 -o postgres -g postgres "$RUN"
-  install -d -m 0700 -o postgres -g postgres "$carpeta" "$RUN/bloqueos"
+  install -d -m 0700 -o postgres -g postgres "$carpeta" "$carpeta/bloqueos"
   descifrar r2-endpoint "$carpeta/endpoint"
   descifrar "r2-$destino-id" "$carpeta/id"
   descifrar "r2-$destino-secreto" "$carpeta/secreto"
@@ -120,12 +122,26 @@ iniciar() {
 }
 
 borrar() {
-  # Antes del ensayo o de repetir comprobar-copias.sh: la regla de un día de buoh-ensayo ya venció.
+  # Antes del ensayo o de repetir comprobar-copias.sh, cuando la regla de un día de buoh-ensayo ya
+  # venció. Como root: deja las credenciales, borra como postgres y las vuelve a quitar.
   [ "$destino" = ensayo ] || fallo "borrar solo borra la stanza de buoh-ensayo."
+  [ "$(id -u)" -eq 0 ] || fallo "borrar es para root."
+  preparar
+  if ! runuser -u postgres -- "$0" ensayo eliminar; then
+    rm -rf "$carpeta"
+    fallo "no se pudo borrar la stanza: ¿venció ya la regla de un día de buoh-ensayo?"
+  fi
+  rm -rf "$carpeta"
+}
+
+eliminar() {
   entorno
   pgbackrest --stanza=buoh stop
-  pgbackrest --stanza=buoh stanza-delete --force
-  pgbackrest --stanza=buoh start
+  # stanza-delete quita también el «stop»; si falla, start lo quita.
+  pgbackrest --stanza=buoh stanza-delete --force || {
+    pgbackrest --stanza=buoh start
+    exit 1
+  }
 }
 
 comprobar() {
@@ -186,6 +202,7 @@ case $orden in
   recuperar) recuperar "${3:-}" "${4:-}" ;;
   iniciar) iniciar ;;
   borrar) borrar ;;
+  eliminar) eliminar ;;
   comprobar) comprobar ;;
   listar) listar "${3:-}" "${4:-}" ;;
   restaurar) restaurar ;;

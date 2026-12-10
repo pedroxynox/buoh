@@ -505,7 +505,7 @@ test('PostgreSQL escucha solo en localhost, con TLS, y pgBackRest cifra y no rea
     'repo1-cipher-type=aes-256-cbc',
     'repo1-retention-full=2',
     'resume=n',
-    'lock-path=/run/buoh-copias/bloqueos',
+    'lock-path=/run/buoh-copias/copias/bloqueos',
   ]) {
     assert.match(backrest, new RegExp(`^${line.replaceAll('.', '\\.')}$`, 'mu'), line);
   }
@@ -628,6 +628,44 @@ test('preparar.sh guarda lo que lee sin eco, también desde pedir y token_r2', (
   );
 });
 
+test('repetir preparar.sh solo reinicia lo que cambió, y --agente solo añade la llave', () => {
+  const script = read('infra/vps-produccion/preparar.sh');
+  const instalar = /^instalar\(\) \{\n[\s\S]*?\n\}$/mu.exec(script)?.[0];
+  assert.ok(instalar !== undefined);
+  const carpeta = mkdtempSync(join(tmpdir(), 'buoh-instalar-'));
+  try {
+    writeFileSync(join(carpeta, 'origen'), 'a\n');
+    const programa = [
+      'set -euo pipefail',
+      instalar,
+      'cambiado=no; instalar -m 0644 origen destino; printf "%s " "$cambiado"',
+      'cambiado=no; instalar -m 0644 origen destino; printf "%s " "$cambiado"',
+      'printf "b\\n" >origen; cambiado=no; instalar -m 0644 origen destino; printf "%s" "$cambiado"',
+    ].join('\n');
+    const result = spawnSync('bash', ['-c', programa], { cwd: carpeta, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'si no si');
+  } finally {
+    rmSync(carpeta, { force: true, recursive: true });
+  }
+  for (const servicio of [
+    'postgresql@18-main.service',
+    'systemd-journald.service',
+    'caddy.service',
+  ]) {
+    const reinicios = script
+      .split('\n')
+      .filter((line) => line.includes(`systemctl restart ${servicio}`));
+    assert.equal(reinicios.length, 1, servicio);
+  }
+  assert.match(script, /if \[ "\$cambiado" = si \]; then\n {4}systemctl restart systemd-journald/u);
+  assert.match(script, /--no-upgrade/u);
+  assert.match(
+    script,
+    /if \[ "\$pedir_agente" = si \]; then\n[\s\S]*?\n {2}llave_agente\n {2}exit 0\nfi\npaquetes\n/u,
+  );
+});
+
 test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
   // Sin red ni credenciales: las demás entradas salen con 0 antes de leer nada.
   for (const env of [
@@ -646,6 +684,34 @@ test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
     env: { PAM_USER: 'agente', PAM_TYPE: 'open_session', PATH: process.env.PATH },
   });
   assert.notEqual(agente.status, 0, 'sin poder avisar, la sesión del agente no se abre');
+
+  // Con un curl y un systemd-creds de prueba: primero la señal de bien, después la de fallo, para
+  // que Healthchecks.io avise también si la vigilancia ya estaba en fallo.
+  const carpeta = mkdtempSync(join(tmpdir(), 'buoh-entrada-'));
+  try {
+    const url = `https://hc-ping.com/${'0'.repeat(8)}-0000-0000-0000-${'0'.repeat(12)}`;
+    writeFileSync(join(carpeta, 'systemd-creds'), `#!/bin/sh\nprintf '%s' '${url}'\n`, {
+      mode: 0o755,
+    });
+    writeFileSync(join(carpeta, 'curl'), `#!/bin/sh\ncat >>'${join(carpeta, 'senales')}'\n`, {
+      mode: 0o755,
+    });
+    const avisa = spawnSync(join(vps, 'vigilar.sh'), ['entrada'], {
+      encoding: 'utf8',
+      env: {
+        PAM_USER: 'agente',
+        PAM_TYPE: 'open_session',
+        PATH: `${carpeta}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(avisa.status, 0, avisa.stderr);
+    assert.equal(
+      readFileSync(join(carpeta, 'senales'), 'utf8'),
+      `url = "${url}"\nurl = "${url}/fail"\n`,
+    );
+  } finally {
+    rmSync(carpeta, { force: true, recursive: true });
+  }
 });
 
 test('los scripts son ejecutables', () => {

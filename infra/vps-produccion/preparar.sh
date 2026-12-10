@@ -2,7 +2,8 @@
 # Prepara el VPS de producción (ADR-0028 §2 a §11; PR 1 de su §15). Lo ejecuta el propietario con
 # sudo, desde un clon del repositorio sin cambios:
 #
-#   sudo infra/vps-produccion/preparar.sh [--credenciales] [--ensayo] [--agente]
+#   sudo infra/vps-produccion/preparar.sh [--credenciales] [--ensayo]
+#   sudo infra/vps-produccion/preparar.sh --agente
 #
 # Instala PostgreSQL 18, pgBackRest y Caddy en su versión fijada; deja SSH con solo llaves, sin
 # root y solo para el propietario y el usuario agente, con el aviso de cada entrada del agente; el
@@ -16,7 +17,7 @@
 #
 # Pide cada secreto en la terminal, sin mostrarlo ni pasarlo como argumento. Repetirlo no rompe
 # nada: no vuelve a pedir lo que ya existe, salvo las credenciales con --credenciales, el token del
-# ensayo con --ensayo y la llave del agente con --agente.
+# ensayo con --ensayo. Con --agente solo añade otra llave del agente, sin instalar nada más.
 set -euo pipefail
 umask 022
 
@@ -468,6 +469,12 @@ arrancar() {
 
 argumentos "$@"
 comprobar
+if [ "$pedir_agente" = si ]; then
+  # Desde un clon que puede ser viejo: no vuelve a instalar sus unidades ni su versión de Caddy.
+  id agente >/dev/null 2>&1 || fallo "--agente es para un VPS ya preparado."
+  llave_agente
+  exit 0
+fi
 paquetes
 instalar_caddy
 actualizaciones

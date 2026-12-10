@@ -17,7 +17,7 @@ TimeoutStartSec=6h
 Nice=10
 MemoryMax=1G
 UMask=0077
-# pgBackRest escribe sus bloqueos en /run/buoh-copias/bloqueos (lock-path) y lee las credenciales
+# pgBackRest escribe sus bloqueos en /run/buoh-copias/copias/bloqueos (lock-path) y lee las credenciales
 # que copias.sh preparar dejó en /run/buoh-copias/.
 ReadWritePaths=/run/buoh-copias
 NoNewPrivileges=yes

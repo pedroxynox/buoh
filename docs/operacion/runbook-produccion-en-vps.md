@@ -69,7 +69,7 @@ Crea estas seis vigilancias con **Add Check**, cada una con su nombre, su **Peri
 
 La séptima, la del actualizador, llega con el PR 2. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
 
-Healthchecks.io solo escribe cuando una vigilancia cambia de estado. Por eso, cada entrada del agente pone `entrada del agente` un momento en bien y enseguida en fallo: te llegan dos correos seguidos, uno de **up** y otro de **down**, también si ya había otra sesión abierta. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
+Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si ya había otra sesión del agente abierta, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
 
 ## 4. R2: los buckets y los tokens (unos 25 minutos)
 
@@ -136,7 +136,7 @@ El script instala PostgreSQL, pgBackRest y Caddy; después pide, en este orden (
 
 Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy. Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
 
-Repetirlo no rompe nada y no vuelve a pedir lo que ya está, salvo las credenciales con `--credenciales` (las contraseñas de PostgreSQL no cambian), el token `ensayo` con `--ensayo` y otra llave del agente con `--agente`. Solo reinicia PostgreSQL, journald o Caddy si cambió su configuración, y no actualiza ningún paquete ya instalado.
+Repetirlo no rompe nada y no vuelve a pedir lo que ya está, salvo las credenciales con `--credenciales` (las contraseñas de PostgreSQL no cambian) y el token `ensayo` con `--ensayo`. Con `--agente` solo añade otra llave del agente («La llave del agente»). Solo reinicia PostgreSQL, journald o Caddy si cambió su configuración, y no actualiza ningún paquete ya instalado.
 
 ## 7. Los secretos de Kiro (unos 5 minutos y una sesión nueva)
 
@@ -158,7 +158,7 @@ El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desd
 2. **PostgreSQL.** Solo escucha en `127.0.0.1` y `::1`, puerto 5432 (`ss -ltn`), y una conexión de `buoh` sin TLS se rechaza.
 3. **Caddy.** `https://<IPv4>/` responde con un certificado de Let's Encrypt de la IPv4, válido unas 160 horas, y un 502 mientras la API no corre. Si Let's Encrypt no lo emite, el agente lee el diario de Caddy (`journalctl -u caddy`) y te dice qué falta.
 4. **Las vigilancias.** `sistema` y `entrada del agente` están en verde en Healthchecks.io.
-5. **Las copias contra `buoh-ensayo`.** `sudo infra/vps-produccion/comprobar-copias.sh`, en un clúster de PostgreSQL aparte: crea la stanza, guarda el WAL, hace una copia completa y una diferencial, comprueba que R2 se niega a borrar un WAL y el manifiesto de la copia con el token `ensayo`, y restaura y compara las filas (ADR-0028 §9). Termina con `bien:` o con `FALLO:` y su motivo. Si falla por la regla de bloqueo, el agente te presenta las opciones antes de seguir, porque sin la regla un `root` comprometido podría borrar las copias. Lo guardado en `buoh-ensayo` queda bloqueado un día: para repetirla, o antes del ensayo, el agente lo borra con `copias.sh ensayo borrar` cuando vence la regla. Solo acepta un 409 de R2 como prueba de la regla: un 403 sería un error de firma o de permisos.
+5. **Las copias contra `buoh-ensayo`.** `sudo infra/vps-produccion/comprobar-copias.sh`, en un clúster de PostgreSQL aparte: crea la stanza, guarda el WAL, hace una copia completa y una diferencial, comprueba que R2 se niega a borrar un WAL y el manifiesto de la copia con el token `ensayo`, y restaura y compara las filas (ADR-0028 §9). Termina con `bien:` o con `FALLO:` y su motivo. Si falla por la regla de bloqueo, el agente te presenta las opciones antes de seguir, porque sin la regla un `root` comprometido podría borrar las copias. Lo guardado en `buoh-ensayo` queda bloqueado un día: para repetirla, o antes del ensayo, el agente lo borra con `sudo /usr/local/lib/buoh-produccion/copias.sh ensayo borrar` cuando vence la regla. Solo acepta un 409 de R2 como prueba de la regla: un 403 sería un error de firma o de permisos.
 
 El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secreto.
 
@@ -167,20 +167,20 @@ El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secre
 **Cambiarla.** Al cambiar de cuenta de Kiro, si aparece en un registro y cada 90 días (ADR-0028 §7):
 
 1. Crea otra con el paso 2, con el mes nuevo en el comentario.
-2. Añádela con `sudo infra/vps-produccion/preparar.sh --agente`, desde tu clon en el VPS: la anterior sigue valiendo.
+2. Añádela con `sudo infra/vps-produccion/preparar.sh --agente`, desde tu clon en el VPS: con `--agente`, el script solo añade la llave, sin instalar nada más, y la anterior sigue valiendo.
 3. Cambia `BUOH_AGENTE_VPS_LLAVE` en Kiro y abre una sesión nueva para que el agente compruebe que entra con la nueva.
 4. Quita la anterior: `sudo nano /home/agente/.ssh/authorized_keys`, borra la línea con el comentario del mes viejo y guarda. Después borra los archivos de tu PC.
 
 **Revocarla.** Unos 5 minutos: entra con tu llave (o con la consola de OVHcloud, si SSH no responde) y ejecuta `sudo truncate -s 0 /home/agente/.ssh/authorized_keys`. Después borra los tres secretos `BUOH_AGENTE_VPS_*` en Kiro.
 
-**Si alguien ajeno entró.** Lo muestran un correo de `entrada del agente` que no corresponde a una tarea, o el registro de entradas (`journalctl -u ssh`). Revoca la llave y díselo al agente en una sesión nueva: como la llave es de `root`, quitarla no basta, y el VPS se da por comprometido (ADR-0028 §7). Antes de la mudanza no tiene la base de producción, pero sí sus credenciales, así que:
+**Si alguien ajeno entró.** Lo muestran un correo de `entrada del agente` que no corresponde a una tarea, o el registro de entradas (`journalctl -u ssh`). Revoca la llave y díselo al agente en una sesión nueva: como la llave es de `root`, quitarla no basta, y el VPS se da por comprometido (ADR-0028 §7). Antes del ensayo no tiene la base de producción, pero sí sus credenciales, así que:
 
 1. Borra en Cloudflare los ocho tokens del paso 4 y crea otros.
-2. Las tres claves del paso 5 siguen vivas en Render: el agente te presenta cambiarlas allí, con lo que eso implica (volver a dar de alta tu credencial con `restablecer` y crear otra credencial del motor; ADR-0028 §7), y decides tú.
+2. Las tres claves del paso 5 siguen vivas en Render, y se cambian allí también, con lo que eso implica: vuelves a dar de alta tu credencial con `restablecer` y se crea otra credencial del motor (ADR-0028 §7). El agente te da los pasos.
 3. Regenera la **Ping URL** de cada vigilancia en Healthchecks.io (**Settings** de cada una, **Change Ping URL**) y crea otra llave del agente.
 4. Reinstala el VPS desde el panel de OVHcloud y vuelve a prepararlo con este runbook. La clave de las copias es nueva: todavía no hay copias que leer con la anterior.
 
-Después de la mudanza, se reconstruye además desde las copias (sus pasos llegan con el PR 3).
+Desde el ensayo, que copia la base de Render al VPS, y después de la mudanza, se reconstruye además desde las copias (sus pasos llegan con el PR 3).
 
 ## Si algo falla al preparar
 
