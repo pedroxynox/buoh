@@ -20,7 +20,8 @@ for programa in \
   /var/lib/buoh-produccion/actual/node_modules/.bin/node \
   /usr/local/lib/buoh-produccion/arrancar.sh \
   /usr/local/lib/buoh-produccion/vigilar.sh \
-  /usr/local/lib/buoh-produccion/copias.sh; do
+  /usr/local/lib/buoh-produccion/copias.sh \
+  /usr/bin/python3; do
   mkdir -p "$raiz$(dirname "$programa")"
   printf '#!/bin/sh\n' >"$raiz$programa"
   chmod 0755 "$raiz$programa"
@@ -33,6 +34,7 @@ for archivo in "$aqui"/systemd/*; do
   case $nombre in
     buoh-ingesta@.service) unidades+=(buoh-ingesta@1.service) ;;
     buoh-copias@.service) unidades+=(buoh-copias@full.service) ;;
+    buoh-actualizar@.service) unidades+=(buoh-actualizar@revisar.service) ;;
     *) unidades+=("$nombre") ;;
   esac
 done

@@ -1,0 +1,19 @@
+// buoh-actualizador solo puede desplegar (ADR-0028 §4 y §11; PR 2 de su §15): arrancar y parar las
+// dos instancias de buoh-ingesta@, que se turnan, y reiniciar buoh-api. Nada más: ni otra unidad,
+// ni otra orden, ni activarlas o desactivarlas.
+polkit.addRule(function (action, subject) {
+  if (
+    action.id === 'org.freedesktop.systemd1.manage-units' &&
+    subject.user === 'buoh-actualizador'
+  ) {
+    var unit = action.lookup('unit');
+    var verb = action.lookup('verb');
+    if (
+      (/^buoh-ingesta@[12]\.service$/.test(unit) && (verb === 'start' || verb === 'stop')) ||
+      (unit === 'buoh-api.service' && verb === 'restart')
+    ) {
+      return polkit.Result.YES;
+    }
+  }
+  return polkit.Result.NOT_HANDLED;
+});

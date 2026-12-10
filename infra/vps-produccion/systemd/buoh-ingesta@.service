@@ -1,7 +1,8 @@
 # La captura en vivo de R_100 y del oro (ADR-0028 §3 y §4; ADR-0018 §2 y §3): la orden de
-# buoh-ingesta en render-datos.yaml, con las mismas variables. Es una plantilla: dos instancias se
-# turnan en cada despliegue, que llega con el actualizador (PR 2 de ADR-0028 §15). Hasta la mudanza
-# (§12) no se arranca: lo instala infra/vps-produccion/preparar.sh sin activarlo.
+# buoh-ingesta en render-datos.yaml, con las mismas variables. Es una plantilla: las instancias 1 y
+# 2 se turnan en cada despliegue del actualizador (infra/vps-produccion/actualizador.py; PR 2 de
+# ADR-0028 §15), y solo la 1 se activa para el arranque. Hasta la mudanza (§12) no se arranca: lo
+# instala infra/vps-produccion/preparar.sh sin activarlo.
 [Unit]
 Description=buoh: captura en vivo (%i)
 Wants=network-online.target

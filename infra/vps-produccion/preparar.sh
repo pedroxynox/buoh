@@ -1,19 +1,19 @@
 #!/bin/bash
-# Prepara el VPS de producción (ADR-0028 §2 a §11; PR 1 de su §15). Lo ejecuta el propietario con
+# Prepara el VPS de producción (ADR-0028 §2 a §11; PR 1 y 2 de su §15). Lo ejecuta el propietario con
 # sudo, desde un clon del repositorio sin cambios:
 #
 #   sudo infra/vps-produccion/preparar.sh [--credenciales] [--ensayo]
 #   sudo infra/vps-produccion/preparar.sh --agente
 #
-# Instala PostgreSQL 18, pgBackRest y Caddy en su versión fijada; deja SSH con solo llaves, sin
+# Instala PostgreSQL 18, pgBackRest y Caddy en su versión fijada, y pnpm con su hash; deja SSH con solo llaves, sin
 # root y solo para el propietario y el usuario agente, con el aviso de cada entrada del agente; el
 # cortafuegos con solo SSH, HTTP y HTTPS; las actualizaciones de seguridad cada noche, salvo las de
 # PostgreSQL y Caddy, y el reinicio, si hace falta, los sábados a las 04:00 UTC. Crea los usuarios,
 # las carpetas, la configuración y las credenciales, cifradas con systemd-creds; la base buoh, con
-# su dueño, cerrada a internet; e instala las unidades de systemd. Arranca solo PostgreSQL, Caddy y
+# su dueño, cerrada a internet; e instala las unidades de systemd y la regla de polkit del
+# actualizador. Arranca solo PostgreSQL, Caddy, el actualizador, que arma el código desde main, y
 # las vigilancias del sistema y de la entrada del agente: la captura, las operaciones, la API, la
-# vigilancia de la web y las copias no arrancan hasta la mudanza (§12), y su código llega con el
-# actualizador (PR 2 de §15).
+# vigilancia de la web y las copias no arrancan hasta la mudanza (§12).
 #
 # Pide cada secreto en la terminal, sin mostrarlo ni pasarlo como argumento. Repetirlo no rompe
 # nada: no vuelve a pedir lo que ya existe, salvo las credenciales con --credenciales, el token del
@@ -29,6 +29,10 @@ readonly CREDENCIALES=/etc/buoh-produccion/credenciales
 readonly LIB=/usr/local/lib/buoh-produccion
 readonly PRODUCCION=/var/lib/buoh-produccion
 readonly PG_CONFIG=/etc/postgresql/18/main
+# pnpm, que instala Node 24.22.0 de devEngines con su hash (§4), como en el VPS del motor.
+readonly PNPM_VERSION=12.14.0
+readonly PNPM_SHA256=3910c3852136bed5bc1511b9137a45fd4357ed6b3970d9d08893641e9005867e
+readonly PNPM_DIR=/usr/local/lib/pnpm-$PNPM_VERSION
 
 aqui=$(cd "$(dirname "$0")" && pwd)
 readonly aqui
@@ -116,8 +120,28 @@ paquetes() {
   apt-get update -q
   # --no-upgrade: repetir el script no actualiza PostgreSQL fuera de su ventana (§11).
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-upgrade \
-    ca-certificates curl git gnupg pgbackrest postgresql-18 python3 ssl-cert ufw \
+    ca-certificates curl git gnupg pgbackrest polkitd postgresql-18 python3 ssl-cert ufw \
     unattended-upgrades
+}
+
+descargar() {
+  # $1: la URL; $2: su SHA-256; $3: el archivo.
+  curl --proto '=https' --tlsv1.2 -fsSL -o "$3" "$1"
+  printf '%s  %s\n' "$2" "$3" | sha256sum -c --quiet - || fallo "el hash de $1 no coincide."
+}
+
+instalar_pnpm() {
+  if [ "$(/usr/local/bin/pnpm --version 2>/dev/null || true)" = "$PNPM_VERSION" ]; then
+    return
+  fi
+  aviso "pnpm $PNPM_VERSION"
+  descargar "https://github.com/pnpm/pnpm/releases/download/v$PNPM_VERSION/pnpm-linux-x64.tar.gz" \
+    "$PNPM_SHA256" "$temporal/pnpm.tar.gz"
+  rm -rf "$PNPM_DIR"
+  install -d -m 0755 -o root -g root "$PNPM_DIR"
+  tar -xzf "$temporal/pnpm.tar.gz" -C "$PNPM_DIR" --no-same-owner
+  chmod -R u=rwX,go=rX "$PNPM_DIR"
+  ln -sfn "$PNPM_DIR/pnpm" /usr/local/bin/pnpm
 }
 
 instalar_caddy() {
@@ -177,6 +201,7 @@ usuarios() {
   usuario buoh-operaciones
   usuario buoh-api
   usuario buoh-vigilancia
+  usuario buoh-actualizador
   if ! id agente >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash agente
   fi
@@ -258,8 +283,11 @@ cortafuegos() {
 
 carpetas() {
   aviso "carpetas"
-  install -d -m 0755 -o root -g root "$LIB" "$CONFIG" "$PRODUCCION"
+  install -d -m 0755 -o root -g root "$LIB" "$CONFIG"
   install -d -m 0700 -o root -g root "$CREDENCIALES"
+  # Las versiones del código y el enlace actual, que escribe el actualizador y leen los demás.
+  install -d -m 0755 -o buoh-actualizador -g buoh-actualizador "$PRODUCCION" "$PRODUCCION/versiones"
+  install -d -m 0700 -o buoh-actualizador -g buoh-actualizador "$PRODUCCION/hogar"
 }
 
 direccion() {
@@ -317,12 +345,27 @@ readonly CLAVE='^[A-Za-z0-9+/]{43}=$'
 readonly HEALTHCHECKS='^https://hc-ping\.com/[0-9a-f-]{36}$'
 readonly POSTGRES=(buoh ingesta api api-lectura salud agente publicacion lotes)
 readonly TOKENS=(ingesta operaciones salud lotes api api-investigacion copias)
-readonly VIGILANCIAS=(operaciones salud web copias sistema agente)
+readonly VIGILANCIAS=(operaciones salud web copias sistema agente actualizador)
+
+vigilancias() {
+  # $1: si, para pedirlas todas; no, solo las que faltan, como la del actualizador en un VPS que se
+  # preparó con el PR 1.
+  local nombre primera=si
+  for nombre in "${VIGILANCIAS[@]}"; do
+    if [ "$1" = si ] || [ ! -f "$CREDENCIALES/hc-$nombre.cred" ]; then
+      if [ "$primera" = si ]; then
+        aviso "Healthchecks.io: la dirección de cada vigilancia (https://hc-ping.com/…)"
+        primera=no
+      fi
+      pedir "hc-$nombre" "Vigilancia $nombre" "$HEALTHCHECKS"
+    fi
+  done
+}
 
 credenciales() {
   local nombre faltan=no identificador vistos=() visto clave confirmacion requeridas=()
   requeridas+=("${POSTGRES[@]/#/postgres-}" r2-endpoint copias-clave api-password-pepper)
-  requeridas+=(api-totp-key api-token-key api-motor-ips "${VIGILANCIAS[@]/#/hc-}")
+  requeridas+=(api-totp-key api-token-key api-motor-ips)
   for nombre in "${TOKENS[@]}"; do
     requeridas+=("r2-$nombre-id" "r2-$nombre-secreto")
   done
@@ -330,6 +373,7 @@ credenciales() {
     [ -f "$CREDENCIALES/$nombre.cred" ] || faltan=si
   done
   if [ "$faltan" = no ] && [ "$pedir_credenciales" = no ]; then
+    vigilancias no
     return
   fi
   aviso "credenciales, cifradas con systemd-creds"
@@ -357,10 +401,7 @@ credenciales() {
   pedir api-totp-key BUOH_API_TOTP_KEY "$CLAVE"
   pedir api-token-key BUOH_API_TOKEN_KEY "$CLAVE"
   pedir api-motor-ips BUOH_API_MOTOR_IPS '^[0-9A-Fa-f:.]+(,[0-9A-Fa-f:.]+)*$'
-  aviso "Healthchecks.io: la dirección de cada vigilancia (https://hc-ping.com/…)"
-  for nombre in "${VIGILANCIAS[@]}"; do
-    pedir "hc-$nombre" "Vigilancia $nombre" "$HEALTHCHECKS"
-  done
+  vigilancias si
   if [ ! -f "$CREDENCIALES/copias-clave.cred" ]; then
     # La clave de cifrado de las copias (§8): sin ella, las copias no se pueden leer. Se muestra una
     # sola vez, en tu terminal, para que la guardes fuera del VPS.
@@ -443,9 +484,11 @@ registros() {
 unidades() {
   aviso "scripts, unidades de systemd y Caddy"
   install -m 0755 -o root -g root "$aqui/arrancar.sh" "$aqui/vigilar.sh" "$aqui/copias.sh" "$LIB/"
-  install -m 0644 -o root -g root "$aqui/vigilar-operaciones.mjs" \
+  install -m 0644 -o root -g root "$aqui/vigilar-operaciones.mjs" "$aqui/actualizador.py" \
     "$aqui/sistema/postgresql-copias.conf" "$LIB/"
   install -m 0644 -o root -g root "$aqui"/systemd/* /etc/systemd/system/
+  install -m 0644 -o root -g root "$aqui/polkit/50-buoh-produccion.rules" /etc/polkit-1/rules.d/
+  systemctl try-reload-or-restart polkit.service
   cambiado=no
   instalar -m 0644 -o root -g root "$aqui/caddy/Caddyfile" /etc/caddy/Caddyfile
   instalar -m 0644 -o root -g root "$aqui/caddy/buoh-api.caddy" /etc/caddy/buoh-api.caddy
@@ -458,13 +501,14 @@ unidades() {
 }
 
 arrancar() {
-  aviso "arranque de Caddy y de las vigilancias del sistema y de la entrada del agente"
+  aviso "arranque de Caddy, del actualizador y de las vigilancias del sistema y de la entrada del agente"
   systemctl enable caddy.service
   # Solo si cambió su configuración: reiniciar Caddy deja la web unos segundos sin responder.
   if [ "$caddy_cambiado" = si ] || ! systemctl is-active --quiet caddy.service; then
     systemctl restart caddy.service
   fi
   systemctl enable --now buoh-vigilar-sistema.timer buoh-vigilar-agente.timer buoh-reiniciar.timer
+  systemctl enable --now buoh-actualizar.timer
   aviso "listo con el commit $(git_repo rev-parse HEAD)."
   aviso "Para Kiro, el secreto BUOH_AGENTE_VPS_HUELLA es esta línea:"
   printf '%s %s\n' "$direccion_ip" "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
@@ -480,9 +524,10 @@ if [ "$pedir_agente" = si ]; then
 fi
 paquetes
 instalar_caddy
+instalar_pnpm
 actualizaciones
-carpetas
 usuarios
+carpetas
 llave_agente
 direccion
 credenciales

@@ -1,10 +1,10 @@
 # Runbook de producción en el VPS
 
-Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
+Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 y 2 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
 
 Lo que corre en el VPS está en [`infra/vps-produccion/`](../../infra/vps-produccion/): el script `preparar.sh`, las unidades de systemd, la configuración de PostgreSQL, pgBackRest y Caddy, y los scripts de las vigilancias y de las copias.
 
-Con este PR, el VPS queda preparado, pero producción sigue en Render. La captura, las operaciones, la API, la vigilancia de la web y las copias se encienden en la mudanza, con los PR 2 y 3 de ADR-0028 §15: el actualizador, que instala el código, y la herramienta de la mudanza (ADR-0028 §12).
+Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el PR 2, el actualizador arma en el VPS el código de cada commit de `main` («El actualizador»). La captura, las operaciones, la API, la vigilancia de la web y las copias se encienden en la mudanza, con el PR 3 de ADR-0028 §15, la herramienta de la mudanza (ADR-0028 §12).
 
 > **No arranques la captura ni las operaciones en el VPS antes de la mudanza.** Con los tokens de producción, `buoh-ingesta@` y `buoh-operaciones` escribirían en `buoh-captura` a la vez que Render: dos escritores en los mismos logs. `preparar.sh` los instala sin activarlos, y solo los arranca la mudanza.
 
@@ -17,6 +17,7 @@ Con este PR, el VPS queda preparado, pero producción sigue en Render. La captur
 | SSH y el cortafuegos | solo llaves, sin `root`, solo tu usuario y `agente`; entran el 22, el 80 y el 443 | este PR |
 | `buoh-vigilar-sistema.timer` y `buoh-vigilar-agente.timer` | las vigilancias «sistema» y «entrada del agente» | este PR |
 | `buoh-reiniciar.timer` | el reinicio que pide una actualización, los sábados a las 04:00 UTC | este PR |
+| `buoh-actualizar.timer` | el actualizador, cada 15 minutos, con la vigilancia «actualizador» | el PR 2 |
 | `buoh-ingesta@`, `buoh-operaciones.timer` y `buoh-api` | la captura, las operaciones y la API, con las mismas órdenes y variables que en Render | la mudanza |
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
@@ -56,7 +57,7 @@ Cuando pida la frase de paso, pulsa **Enter** dos veces, sin escribir nada: el a
 
 En [healthchecks.io](https://healthchecks.io), crea una cuenta con tu correo, en el plan gratuito, y activa la verificación en dos pasos (**Account Settings**, **Two-factor Authentication**). Healthchecks.io te escribe cuando una vigilancia recibe una señal de fallo o deja de recibir señales a tiempo (ADR-0028 §10). Solo recibe esas señales, sin datos ni llaves de buoh.
 
-Crea estas seis vigilancias con **Add Check**, cada una con su nombre, su **Period** y su **Grace Time**:
+Crea estas siete vigilancias con **Add Check**, cada una con su nombre, su **Period** y su **Grace Time**:
 
 | Nombre | Period | Grace Time | Falla si |
 |---|---|---|---|
@@ -66,8 +67,9 @@ Crea estas seis vigilancias con **Add Check**, cada una con su nombre, su **Peri
 | `copias` | 5 minutos | 25 minutos | un WAL o una copia fallan, o no llegan en 30 minutos |
 | `sistema` | 1 hora | 1 hora | el disco pasa del 70 %, la hora no está sincronizada o hay un reinicio pendiente de más de 7 días |
 | `entrada del agente` | 1 hora | 1 hora | entra el agente |
+| `actualizador` | 15 minutos | 45 minutos | un commit de `main` no pasa sus comprobaciones, su versión no se arma o no se despliega, o el actualizador no da una vuelta en una hora |
 
-La séptima, la del actualizador, llega con el PR 2. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
+Si preparaste el VPS antes del PR 2, crea solo `actualizador`: al repetir el paso 6 sin `--ensayo` (`sudo infra/vps-produccion/preparar.sh`, con el commit nuevo), solo te pide su **Ping URL**. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
 
 Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si la vigilancia ya estaba en fallo, porque había otra sesión del agente abierta o porque salió hace menos de 5 minutos, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
 
@@ -123,18 +125,18 @@ git checkout <commit>
 sudo infra/vps-produccion/preparar.sh --ensayo
 ```
 
-El script instala PostgreSQL, pgBackRest y Caddy; después pide, en este orden (los secretos, sin mostrarlos; en la terminal de Windows, pega con el botón derecho):
+El script instala PostgreSQL, pgBackRest, Caddy y pnpm; después pide, en este orden (los secretos, sin mostrarlos; en la terminal de Windows, pega con el botón derecho):
 
 1. la **llave pública del agente**: abre `agente-buoh.pub` con el Bloc de notas y pega su única línea, que empieza por `ssh-ed25519`;
 2. la **IPv4** del VPS, del paso 1;
 3. el **endpoint de R2**: el valor de `BUOH_API_S3_ENDPOINT`, del paso 5;
 4. el **Access Key ID** y la **Secret Access Key** de cada token del paso 4, en el orden de la tabla: `ingesta-vps`, `operaciones-vps`, `salud-vps`, `lotes-vps`, `api-vps`, `api-investigacion-vps` y `copias`;
 5. las tres claves y las direcciones del motor, del paso 5;
-6. la **Ping URL** de cada vigilancia del paso 3: `operaciones`, `salud`, `web`, `copias`, `sistema` y `entrada del agente`;
+6. la **Ping URL** de cada vigilancia del paso 3: `operaciones`, `salud`, `web`, `copias`, `sistema`, `entrada del agente` y `actualizador`;
 7. después te muestra una sola vez la **clave de las copias**, que genera: guárdala con las claves del paso 5 y escribe `guardada`. Sin ella, ninguna copia se puede leer (ADR-0028 §8);
 8. por último, por `--ensayo`, el token `ensayo`.
 
-Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy. Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
+Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy y el actualizador («El actualizador»). Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
 
 Repetirlo no rompe nada y no vuelve a pedir lo que ya está, salvo las credenciales con `--credenciales` (las contraseñas de PostgreSQL no cambian) y el token `ensayo` con `--ensayo`. Con `--agente` solo añade otra llave del agente («La llave del agente»). Solo reinicia PostgreSQL, journald o Caddy si cambió su configuración, y no actualiza ningún paquete ya instalado.
 
@@ -161,6 +163,23 @@ El agente entra con una sola conexión, con la llave cargada en `ssh-agent` desd
 5. **Las copias contra `buoh-ensayo`.** `sudo infra/vps-produccion/comprobar-copias.sh`, en un clúster de PostgreSQL aparte: crea la stanza, guarda el WAL, hace una copia completa y una diferencial, comprueba que R2 se niega a borrar un WAL y el manifiesto de la copia con el token `ensayo`, y restaura y compara las filas (ADR-0028 §9). Termina con `bien:` o con `FALLO:` y su motivo. Si falla por la regla de bloqueo, el agente te presenta las opciones antes de seguir, porque sin la regla un `root` comprometido podría borrar las copias. Lo guardado en `buoh-ensayo` queda bloqueado un día: para repetirla, o antes del ensayo, el agente lo borra con `sudo /usr/local/lib/buoh-produccion/copias.sh ensayo borrar` cuando vence la regla. Solo acepta un 409 de R2 como prueba de la regla: un 403 sería un error de firma o de permisos.
 
 El agente registra el resultado en el PR siguiente, sin la IPv4 ni ningún secreto.
+
+## El actualizador
+
+`buoh-actualizar.timer` da una vuelta cada 15 minutos (ADR-0028 §11). Mira el último commit de `main` y solo sigue si cada commit nuevo es la fusión de un PR que fusionaste tú y si CI terminó en verde. Entonces arma esa versión en `/var/lib/buoh-produccion/versiones/<commit>/`, cambia el enlace `actual` y despliega lo que cambió de lo que está en marcha. Cada vuelta manda su señal a la vigilancia «actualizador». Su registro se lee con `journalctl -u 'buoh-actualizar@*'`, sin `sudo`, y cada vuelta termina con una línea `buoh-actualizar:` con su resultado:
+
+| Resultado | Qué pasó | Qué hacer |
+|---|---|---|
+| `installed <commit>` | armó y desplegó esa versión | nada |
+| `unchanged` | no hay nada nuevo que desplegar, o CI no terminó | nada |
+| `rejected not_merged_by_owner`, `not_first_parent_descendant` o `checks_not_passed` | un commit de `main` no lo fusionaste tú, `main` se reescribió o CI falló. Queda detenido | díselo al agente |
+| `build_failed <commit>` o `deploy_failed <commit>` | la versión no se armó, o lo nuevo no siguió en marcha. Sigue la versión anterior, y no lo reintenta hasta otro commit | díselo al agente |
+| `github_unavailable` | GitHub no respondió: lo reintenta en la vuelta siguiente, sin señal | nada, salvo que «actualizador» avise |
+| `failed <motivo>` | el estado del actualizador no es el suyo: no despliega nada | díselo al agente |
+
+**La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
+
+**Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon.
 
 ## La llave del agente
 
