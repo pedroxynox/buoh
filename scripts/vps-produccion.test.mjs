@@ -729,6 +729,44 @@ test('copias.sh: cada destino con su bucket y sus bloqueos, y borrar solo la sta
   } finally {
     rmSync(carpeta, { force: true, recursive: true });
   }
+  // borrar, como root, no deja credenciales en /run/buoh-copias/ensayo/, salga bien o mal: con id,
+  // install, chown, systemd-creds y runuser de prueba, y la carpeta en un directorio temporal.
+  for (const fallo of [false, true]) {
+    const raiz = mkdtempSync(join(tmpdir(), 'buoh-borrar-'));
+    try {
+      const falsos = join(raiz, 'bin');
+      mkdirSync(falsos);
+      const falso = (nombre, cuerpo) =>
+        writeFileSync(join(falsos, nombre), `#!/bin/sh\n${cuerpo}\n`, { mode: 0o755 });
+      falso('id', 'echo 0');
+      falso('chown', ':');
+      falso('systemd-creds', "printf 'x'");
+      falso('install', 'for a; do case $a in -*|0*|postgres) ;; *) mkdir -p "$a" ;; esac; done');
+      falso('runuser', fallo ? 'exit 1' : 'exit 0');
+      const programa = [
+        'set -euo pipefail',
+        `destino=ensayo; RUN='${raiz}/run'; carpeta='${raiz}/run/ensayo'; CREDENCIALES='${raiz}/cred'`,
+        'fallo() { printf "fallo: %s\\n" "$*" >&2; exit 1; }',
+        'aviso() { :; }',
+        funcion('descifrar'),
+        funcion('preparar'),
+        funcion('borrar'),
+        'borrar',
+      ].join('\n');
+      const result = spawnSync('bash', ['-c', programa], {
+        encoding: 'utf8',
+        env: { PATH: `${falsos}:${process.env.PATH}` },
+      });
+      assert.equal(result.status, fallo ? 1 : 0, result.stderr);
+      assert.deepEqual(
+        readdirSync(join(raiz, 'run')),
+        [],
+        `sin credenciales (falla: ${String(fallo)})`,
+      );
+    } finally {
+      rmSync(raiz, { force: true, recursive: true });
+    }
+  }
   // borrar no toca buoh-copias, y la configuración de producción usa los bloqueos de su destino.
   const copias = spawnSync(join(vps, 'copias.sh'), ['copias', 'borrar'], { encoding: 'utf8' });
   assert.equal(copias.status, 1);
