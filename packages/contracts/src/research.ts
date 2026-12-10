@@ -1234,7 +1234,8 @@ export const researchEngineNoteStructuralSchema = z
       )
       .max(64),
     /**
-     * Una muestra por hora de las últimas 48, en orden: las candidatas evaluadas en la hora que
+     * Una muestra por hora de las últimas 48, en orden y con una hora entre dos seguidas como
+     * mínimo: las candidatas evaluadas en la hora que
      * termina en `at_utc`, la memoria anónima y el disco usado (ADR-0027 §1, puntos 6 y 7).
      */
     hourly: z
@@ -1296,10 +1297,12 @@ export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.super
     }
     const hours = note.hourly.map((item) => item.at_utc);
     if (
-      hours.some((at, index) => index > 0 && at <= (hours[index - 1] ?? '')) ||
+      hours.some(
+        (at, index) => index > 0 && Date.parse(at) - Date.parse(hours[index - 1] ?? '') < HOUR_MS,
+      ) ||
       hours.some((at) => at > written || Date.parse(at) <= writtenMs - NOTE_SAMPLE_HOURS * HOUR_MS)
     ) {
-      issue('Las muestras son de las últimas 48 horas, en orden.', ['hourly']);
+      issue('Las muestras son de las últimas 48 horas, en orden y una por hora.', ['hourly']);
     }
     if (note.hourly.some((item) => item.disk_used_bytes > note.disk.total_bytes)) {
       issue('El disco usado no pasa del total.', ['hourly']);
@@ -1314,6 +1317,13 @@ export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.super
       }
     }
     note.agenda.forEach((item, index) => {
+      if (item.state === 'done' && item.search_id === null) {
+        issue('Una entrada hecha es la de una búsqueda ya resumida.', [
+          'agenda',
+          index,
+          'search_id',
+        ]);
+      }
       if ((item.state === 'waiting') !== (item.reason !== null)) {
         issue('Solo una entrada que espera lleva su motivo, y siempre.', [
           'agenda',
@@ -1371,6 +1381,8 @@ function searchIssues(
   };
   let previous = -1;
   let previousAt = '';
+  const anchored = (item: { phase: string; started_at_utc: string }) =>
+    item.phase === 'registration' || item.started_at_utc >= search.started_at_utc;
   search.phases.forEach((item, index) => {
     const current = rank(item.phase, item.role);
     if (current === null || current <= previous) {
@@ -1382,8 +1394,8 @@ function searchIssues(
     } else {
       previous = current;
     }
-    if (item.started_at_utc < previousAt || item.started_at_utc > written) {
-      issue('Cada fase empieza después de la anterior y no después de la nota.', [
+    if (item.started_at_utc < previousAt || item.started_at_utc > written || !anchored(item)) {
+      issue('Cada fase empieza a la hora de la anterior o después, y no después de la nota.', [
         'search',
         'phases',
         index,

@@ -488,7 +488,7 @@
         "name": "r-100-final-fijo",
         "state": "done",
         "reason": null,
-        "search_id": null
+        "search_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       }
     ],
     "hourly": [

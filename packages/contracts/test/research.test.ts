@@ -710,6 +710,15 @@ describe('ResearchEngineNote', () => {
     expect(
       rejected(researchEngineNoteSchema, note({ last_checkpoint_utc: '2026-11-24T12:00:00.001Z' })),
     ).toEqual(['last_checkpoint_utc']);
+    const errors = [
+      { code: 'internal', count: 1, last_at_utc: '2026-11-24T11:30:00.000Z' },
+      { code: 'api_unavailable', count: 1, last_at_utc: '2026-11-24T11:30:00.000Z' },
+    ];
+    expect(rejected(researchEngineNoteSchema, note({ errors }))).toEqual(['errors']);
+    const excluded = fixtures.note['excluded_datasets'] as Json[];
+    expect(
+      rejected(researchEngineNoteSchema, note({ excluded_datasets: [...excluded, ...excluded] })),
+    ).toEqual(['excluded_datasets']);
   });
 
   it('da las fases en el orden del motor, cada una de su serie', () => {
@@ -792,6 +801,28 @@ describe('ResearchEngineNote', () => {
         search({ phases: [phase('registration', null, '2026-11-24T12:00:00.001Z')] }),
       ),
     ).toEqual(['search.phases.0.started_at_utc']);
+    // Solo el registro va antes de la búsqueda.
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [phase('data', null, '2026-11-23T00:59:59.999Z')] }),
+      ),
+    ).toEqual(['search.phases.0.started_at_utc']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ started_at_utc: '2026-11-24T12:00:00.001Z', phases: [] }),
+      ),
+    ).toEqual(['search.phases']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({
+          started_at_utc: '2026-11-24T12:00:00.001Z',
+          phases: [phase('registration', null, '2026-11-24T11:00:00.000Z')],
+        }),
+      ),
+    ).toEqual(['search.started_at_utc']);
   });
 
   it('da las series como una especificación: mercado, barajada y, si hay, R_100', () => {
@@ -863,6 +894,12 @@ describe('ResearchEngineNote', () => {
         agenda((list) => (at(list, 0)['search_id'] = null)),
       ),
     ).toEqual(['agenda.0.search_id']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 2)['search_id'] = null)),
+      ),
+    ).toEqual(['agenda.2.search_id']);
     expect(rejected(researchEngineNoteSchema, note({ search: null }))).toEqual([
       'agenda.0.search_id',
     ]);
@@ -912,6 +949,12 @@ describe('ResearchEngineNote', () => {
       rejected(
         researchEngineNoteSchema,
         hourly([sample('2026-11-24T11:00:00.000Z'), sample('2026-11-24T11:00:00.000Z')]),
+      ),
+    ).toEqual(['hourly']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        hourly([sample('2026-11-24T10:00:00.001Z'), sample('2026-11-24T11:00:00.000Z')]),
       ),
     ).toEqual(['hourly']);
     expect(
