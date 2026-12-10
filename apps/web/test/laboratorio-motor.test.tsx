@@ -387,6 +387,14 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     'market',
     'shuffled',
     'optuna',
+    'registration',
+    'replay',
+    'waiting',
+    'queued',
+    '2.0.0',
+    '2026-11-24T12',
+    '2026-11-24T24',
+    'entrada-del-oro',
     'completed',
     'running',
     'api_rejected',
@@ -491,8 +499,8 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
 
   /**
    * Lo que el esquema rechaza y la web acepta solo pueden ser las reglas entre los campos de los
-   * cuatro documentos, que comprueba la API y no la web: fallos `custom` dentro de un estado, una
-   * especificación, un resumen o un informe.
+   * documentos, que comprueba la API y no la web: fallos `custom` dentro de una nota, un estado,
+   * una especificación, un resumen o un informe.
    */
   function onlyRulesInsideDocuments(
     issues: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[],
@@ -558,7 +566,7 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     ];
     let accepted = 0;
     let onlyByTheWeb = 0;
-    for (let round = 0; round < 6000; round += 1) {
+    for (let round = 0; round < 7200; round += 1) {
       const current = cases[round % cases.length];
       if (current === undefined) {
         continue;
@@ -794,7 +802,7 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       data: { ...ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' },
     });
     expect(html).toContain('Sin noticias desde el 24 nov 2026, 12:00:00 UTC');
-    expect(html).toContain('El motor no deja estados nuevos');
+    expect(html).toContain('El motor no deja notas ni estados nuevos');
     expect(html).not.toContain('En marcha');
   });
 

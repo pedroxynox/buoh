@@ -61,7 +61,7 @@ function StatusDetail({
         )}
       </p>
       {fresh ? null : (
-        <Callout tone="naranja" icon="clock" title="El motor no deja estados nuevos">
+        <Callout tone="naranja" icon="clock" title="El motor no deja notas ni estados nuevos">
           {`Escribe una nota cada minuto y un estado cada hora, y lo último que dejó tiene más de ${String(ENGINE_STALE_MS / 3_600_000)} horas. Puede estar parado o sin acceso al almacenamiento: pide al VPS un diagnóstico (runbook del motor, «El diagnóstico»).`}
         </Callout>
       )}

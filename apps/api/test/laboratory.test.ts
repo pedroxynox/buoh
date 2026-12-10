@@ -705,6 +705,16 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       await laboratory.engine(SESSION);
       expect(bucket.reads).toHaveLength(9);
 
+      // La guardada no se la lleva una cuenta sin la credencial: la regla de cuenta va antes.
+      const stranger = { ...SESSION, accountId: '01900000-0000-7000-8000-00000000a002' };
+      expect(await laboratory.engine(stranger)).toEqual({
+        read_at_utc: new Date(now).toISOString(),
+        latest: null,
+        too_many_objects: false,
+        future_notes: false,
+      });
+      expect(bucket.reads).toHaveLength(9);
+
       const failing = memoryBucket();
       failing.fail(Object.assign(new Error('sin respuesta'), { name: 'TimeoutError' }));
       const flaky = createResearchLaboratory({

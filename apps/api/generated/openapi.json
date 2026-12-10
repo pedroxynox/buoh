@@ -1619,7 +1619,7 @@
     "/api/v1/laboratorio/motor": {
       "get": {
         "operationId": "getLaboratorioMotor",
-        "summary": "El último estado del motor de investigación en estado/estados/ de buoh-investigacion, por la hora en que lo guardó R2, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10).",
+        "summary": "Lo más nuevo del motor de investigación en buoh-investigacion, por la hora en que lo guardó R2: la nota de cada minuto de estado/notas/ o, si no hay o tiene más de 5 minutos y es más nuevo, el estado de cada hora de estado/estados/, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10; ADR-0027 §6).",
         "parameters": [],
         "responses": {
           "200": {

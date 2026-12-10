@@ -103,7 +103,7 @@ export interface LaboratoryObjects extends ResearchObjects {
 }
 
 export interface ResearchLaboratory {
-  /** El último estado del motor (`GET /api/v1/laboratorio/motor`). */
+  /** Lo más nuevo del motor: su nota o su estado (`GET /api/v1/laboratorio/motor`). */
   engine(session: AuthenticatedSession): Promise<LaboratoryEngine>;
   /** Las búsquedas de la cuenta (`GET /api/v1/laboratorio/busquedas`). */
   searches(session: AuthenticatedSession): Promise<LaboratorySearches>;
@@ -353,17 +353,19 @@ export function createResearchLaboratory(deps: {
   return {
     async engine(session) {
       const store = objects();
-      const now = deps.clock();
       if (!(await seesEngine(session))) {
         return {
-          read_at_utc: utcOf(now),
+          read_at_utc: utcOf(deps.clock()),
           latest: null,
           too_many_objects: false,
           future_notes: false,
         };
       }
       // La lectura de R2 no depende de la cuenta: dos pestañas, o dos cuentas, en 20 s comparten
-      // una, también la que todavía no terminó. Una que falla no se guarda.
+      // una, también la que todavía no terminó. Una que falla no se guarda. La hora se lee después
+      // de la consulta, para que dos peticiones que la terminan en otro orden compartan igual la
+      // lectura.
+      const now = deps.clock();
       if (
         cachedEngine !== null &&
         now >= cachedEngine.atMs &&
