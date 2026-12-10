@@ -1395,12 +1395,10 @@ function searchIssues(
       previous = current;
     }
     if (item.started_at_utc < previousAt || item.started_at_utc > written || !anchored(item)) {
-      issue('Cada fase empieza a la hora de la anterior o después, y no después de la nota.', [
-        'search',
-        'phases',
-        index,
-        'started_at_utc',
-      ]);
+      issue(
+        'Cada fase empieza a la hora de la anterior o después, no antes de la búsqueda salvo el registro, y no después de la nota.',
+        ['search', 'phases', index, 'started_at_utc'],
+      );
     } else {
       previousAt = item.started_at_utc;
     }

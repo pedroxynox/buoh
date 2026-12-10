@@ -801,7 +801,12 @@ describe('ResearchEngineNote', () => {
         search({ phases: [phase('registration', null, '2026-11-24T12:00:00.001Z')] }),
       ),
     ).toEqual(['search.phases.0.started_at_utc']);
-    // Solo el registro va antes de la búsqueda.
+    // Solo el registro va antes de la búsqueda; las demás, a su hora o después.
+    expect(
+      researchEngineNoteSchema.safeParse(
+        search({ phases: [phase('data', null, '2026-11-23T01:00:00.000Z')] }),
+      ).success,
+    ).toBe(true);
     expect(
       rejected(
         researchEngineNoteSchema,
