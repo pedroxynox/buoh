@@ -949,13 +949,20 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
     };
     return { reader: reader as never, queries };
   }
-  const EMPTY = { dataset_count: 0, from_utc: null, to_utc: null, verified: null };
+  const EMPTY = { dataset_count: 0, from_utc: null, to_utc: null, intervals: [] };
+  const interval = (
+    first_log: number,
+    last_log: number,
+    dataset_count: number,
+    from_utc: string | null,
+    to_utc: string | null,
+  ) => ({ first_log, last_log, dataset_count, from_utc, to_utc });
 
   it('cada secuencia del motor, por su nombre y también sin datasets: lo publicado y hasta dónde está verificada', async () => {
     const day = (date: string) => `${date}T00:00:00.000Z`;
     const { reader, queries } = fakeReader([
-      // El tercero solo pasó un modo: corta lo verificado y deja fuera el resto de su log, aunque el
-      // log siguiente esté verificado.
+      // El tercero solo pasó un modo: corta el tramo y deja fuera el resto de su log; el log
+      // siguiente, desde su segmento 0, empieza otro.
       datasetRow('lotes_historia_r_100', 1, [0, 9], {
         ticks: [day('2025-11-01'), day('2025-11-02')],
       }),
@@ -979,10 +986,10 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
       datasetRow('lotes_historia_velas', 3, [0, 0], {
         candles: [day('2025-11-28'), '2025-11-28T23:59:00.000Z'],
       }),
-      // Sin ninguna verificación, el primero: nada verificado.
+      // Sin ninguna verificación, el primero: deja fuera su log entero.
       datasetRow('R_100', 1, [0, 3], { ticks: [day('2026-11-01'), day('2026-11-02')] }, 'none'),
       datasetRow('R_100', 1, [4, 7], { ticks: [day('2026-11-02'), day('2026-11-03')] }),
-      // Un tramo verificado que no empieza en el primer dataset no cuenta: el motor lee desde él.
+      // Un tramo verificado que empieza en el log siguiente.
       datasetRow('frxXAUUSD', 1, [0, 0], { ticks: [day('2026-11-25'), day('2026-11-26')] }, 'none'),
       datasetRow('frxXAUUSD', 2, [0, 0], { ticks: [day('2026-11-26'), day('2026-11-27')] }),
       // Los registros, sin instantes.
@@ -1007,7 +1014,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
           dataset_count: 2,
           from_utc: day('2026-11-01'),
           to_utc: day('2026-11-03'),
-          verified: null,
+          intervals: [],
         },
         {
           sequence: 'frxXAUUSD',
@@ -1015,7 +1022,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
           dataset_count: 2,
           from_utc: day('2026-11-25'),
           to_utc: day('2026-11-27'),
-          verified: null,
+          intervals: [interval(2, 2, 1, day('2026-11-26'), day('2026-11-27'))],
         },
         { sequence: 'lotes_cotizaciones', data: 'records', ...EMPTY },
         { sequence: 'lotes_historia_frxxauusd', data: 'ticks', ...EMPTY },
@@ -1025,7 +1032,10 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
           dataset_count: 4,
           from_utc: day('2025-11-01'),
           to_utc: day('2025-11-05'),
-          verified: { dataset_count: 2, to_utc: day('2025-11-03') },
+          intervals: [
+            interval(1, 1, 2, day('2025-11-01'), day('2025-11-03')),
+            interval(2, 2, 1, day('2025-11-04'), day('2025-11-05')),
+          ],
         },
         {
           sequence: 'lotes_historia_velas',
@@ -1033,7 +1043,10 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
           dataset_count: 2,
           from_utc: '2025-11-26T00:01:00.000Z',
           to_utc: day('2025-11-29'),
-          verified: { dataset_count: 1, to_utc: day('2025-11-27') },
+          intervals: [
+            interval(1, 1, 1, '2025-11-26T00:01:00.000Z', day('2025-11-27')),
+            interval(3, 3, 1, '2025-11-28T00:01:00.000Z', day('2025-11-29')),
+          ],
         },
         {
           sequence: 'lotes_horarios',
@@ -1041,7 +1054,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
           dataset_count: 1,
           from_utc: null,
           to_utc: null,
-          verified: { dataset_count: 1, to_utc: null },
+          intervals: [interval(1, 1, 1, null, null)],
         },
         { sequence: 'lotes_velas', data: 'candles', ...EMPTY },
       ],
@@ -1051,7 +1064,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
     expect(queries[0]?.[1]).toBe('production');
   });
 
-  it('guarda los datos 5 minutos, aparte de la nota; un fallo da null sin guardarse ni tumbar la respuesta', async () => {
+  it('guarda los datos 5 minutos, aparte de la nota, también un fallo, que da null sin tumbar la respuesta', async () => {
     const bucket = memoryBucket();
     bucket.put(
       `${LABORATORY_NOTE_PREFIX}2026-12-05T14/${NOTE_SHA256}`,
@@ -1088,17 +1101,23 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
     );
     expect(queries).toHaveLength(2);
 
+    // Con la base caída, como mucho una consulta cada 5 minutos.
     const failing = fakeReader(new Error('statement timeout'));
+    let then = NOW;
     const flaky = createResearchLaboratory({
       pool: fakePool({ credential: true }).pool,
       reader: failing.reader,
       environment: 'test',
       objects: bucket.store,
-      clock: () => NOW,
+      clock: () => then,
     });
     const answer = await flaky.engine(SESSION);
     expect(answer.datasets).toBeNull();
     expect(answer.latest).toMatchObject({ source: 'note', object_sha256: NOTE_SHA256 });
+    then = NOW + LABORATORY_DATASETS_CACHE_MS - 1;
+    expect((await flaky.engine(SESSION)).datasets).toBeNull();
+    expect(failing.queries).toHaveLength(1);
+    then = NOW + LABORATORY_DATASETS_CACHE_MS;
     await flaky.engine(SESSION);
     expect(failing.queries).toHaveLength(2);
   });

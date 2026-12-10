@@ -93,10 +93,11 @@ export const LABORATORY_NOTE_FRESH_MS = 5 * 60_000;
 /** Lo que se guarda en memoria la última lectura del motor (ADR-0027 §6). */
 export const LABORATORY_ENGINE_CACHE_MS = 20_000;
 /**
- * Lo que se guarda en memoria la última lectura de los datos del motor (PR 2b de ADR-0027 §9). La
- * verificación de `buoh-operaciones` corre cada 5 minutos, una publicación cada vez (ADR-0020 §8),
- * así que leer más a menudo no da más, y la consulta lee todos los datasets publicados de las
- * secuencias del motor en una base pequeña (`datasets-reader.ts`).
+ * Lo que se guarda en memoria la última lectura de los datos del motor (PR 2b de ADR-0027 §9),
+ * también la que falla. `buoh-operaciones` corre cada 5 minutos (ADR-0018 §11) y verifica una
+ * publicación por ejecución (ADR-0020 §8), así que leer más a menudo no da más, y la consulta lee
+ * todos los datasets publicados de las secuencias del motor en una base pequeña
+ * (`datasets-reader.ts`): así hace como mucho una cada 5 minutos, también con la base caída.
  */
 export const LABORATORY_DATASETS_CACHE_MS = 5 * 60_000;
 
@@ -353,10 +354,9 @@ interface Cached<T> {
 
 /**
  * Una lectura guardada `ttlMs` en memoria desde la hora en que empezó, compartida también mientras
- * no termina. `read` da `null` en lugar de guardarse si `failed` dice que su resultado es un fallo,
- * y una lectura que rechaza tampoco se guarda. Un reloj que vuelve atrás no usa la guardada.
+ * no termina. Una lectura que rechaza no se guarda, y un reloj que vuelve atrás no usa la guardada.
  */
-function cachedRead<T>(ttlMs: number, failed: (value: T) => boolean = () => false) {
+function cachedRead<T>(ttlMs: number) {
   let cached: Cached<T> | null = null;
   return (now: number, read: (now: number) => Promise<T>): Promise<T> => {
     if (cached !== null && now >= cached.atMs && now - cached.atMs < ttlMs) {
@@ -369,11 +369,7 @@ function cachedRead<T>(ttlMs: number, failed: (value: T) => boolean = () => fals
         cached = null;
       }
     };
-    entry.value.then((value) => {
-      if (failed(value)) {
-        forget();
-      }
-    }, forget);
+    entry.value.catch(forget);
     return entry.value;
   };
 }
@@ -404,13 +400,11 @@ export function createResearchLaboratory(deps: {
   /** La última lectura del motor, con la hora en que empezó (ADR-0027 §6). */
   const cachedEngine = cachedRead<Omit<LaboratoryEngine, 'datasets'>>(LABORATORY_ENGINE_CACHE_MS);
   /**
-   * La última lectura de los datos del motor (PR 2b de ADR-0027 §9). Una que falla da `null`, sin
-   * guardarse y sin tumbar la respuesta, para que la nota se siga viendo con la base lenta.
+   * La última lectura de los datos del motor (PR 2b de ADR-0027 §9). Una que falla da `null`, que
+   * se guarda como las demás, sin tumbar la respuesta, para que la nota se siga viendo con la base
+   * lenta.
    */
-  const cachedDatasets = cachedRead<LaboratoryEngine['datasets']>(
-    LABORATORY_DATASETS_CACHE_MS,
-    (value) => value === null,
-  );
+  const cachedDatasets = cachedRead<LaboratoryEngine['datasets']>(LABORATORY_DATASETS_CACHE_MS);
   const readDatasets = async (now: number): Promise<LaboratoryEngine['datasets']> => {
     if (deps.reader === null) {
       return null;
@@ -436,9 +430,10 @@ export function createResearchLaboratory(deps: {
         };
       }
       // Las lecturas de R2 y de la base no dependen de la cuenta: dos pestañas, o dos cuentas, en
-      // 20 s (5 minutos los datos) comparten una, también la que todavía no terminó. Una que falla
-      // no se guarda. La hora se lee después de la consulta, para que dos peticiones que la terminan
-      // en otro orden compartan igual la lectura.
+      // 20 s (5 minutos los datos) comparten una, también la que todavía no terminó. Una de R2 que
+      // falla no se guarda; una de los datos que falla da `null`, que sí. La hora se lee después de
+      // la consulta, para que dos peticiones que la terminan en otro orden compartan igual la
+      // lectura.
       const now = deps.clock();
       const [engine, datasets] = await Promise.all([
         cachedEngine(now, (at) => readEngine(store, at)),

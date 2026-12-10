@@ -152,6 +152,24 @@ function bySequence(
   return groups;
 }
 
+/** Los tramos de los datasets de una secuencia, como los da `ResearchDatasets`. */
+function intervalViews(
+  datasets: readonly ResearchStoredDataset[],
+  data: ResearchSequenceData,
+): ResearchDatasets['sequences'][number]['intervals'] {
+  return intervalsOf(datasets).map((interval) => {
+    const logs = interval.datasets.map((dataset) => dataset.log);
+    const bounds = boundsOf(interval.datasets, data);
+    return {
+      first_log: Math.min(...logs),
+      last_log: Math.max(...logs),
+      dataset_count: interval.datasets.length,
+      from_utc: bounds?.from_utc ?? null,
+      to_utc: bounds?.to_utc ?? null,
+    };
+  });
+}
+
 /**
  * La respuesta de `GET /api/v1/investigacion/datasets` (`ResearchDatasets`): los tramos de cada
  * secuencia de `RESEARCH_SEQUENCES` que tiene datasets, por su nombre.
@@ -167,17 +185,7 @@ export function researchDatasetsOf(datasets: readonly ResearchStoredDataset[]): 
       return {
         sequence: name,
         data,
-        intervals: intervalsOf(groups.get(name) ?? []).map((interval) => {
-          const logs = interval.datasets.map((dataset) => dataset.log);
-          const bounds = boundsOf(interval.datasets, data);
-          return {
-            first_log: Math.min(...logs),
-            last_log: Math.max(...logs),
-            dataset_count: interval.datasets.length,
-            from_utc: bounds?.from_utc ?? null,
-            to_utc: bounds?.to_utc ?? null,
-          };
-        }),
+        intervals: intervalViews(groups.get(name) ?? [], data),
       };
     }),
   };
@@ -186,8 +194,8 @@ export function researchDatasetsOf(datasets: readonly ResearchStoredDataset[]): 
 /**
  * Los datos que puede usar el motor, para el Laboratorio (`LaboratoryEngine.datasets`; ADR-0027 §1,
  * punto 10; PR 2b de su §9): de cada secuencia de `RESEARCH_SEQUENCES`, por su nombre y también sin
- * datasets, cuántos tiene publicados, el primer y el último instante de sus datos y hasta dónde está
- * verificada: el primer tramo de `intervalsOf`, si empieza en su primer dataset.
+ * datasets, cuántos tiene publicados, el primer y el último instante de sus datos y sus tramos
+ * verificados, los de `ResearchDatasets`: hasta dónde está verificada.
  */
 export function laboratoryDatasetsOf(
   datasets: readonly ResearchStoredDataset[],
@@ -199,21 +207,13 @@ export function laboratoryDatasetsOf(
       const { data } = RESEARCH_SEQUENCES[name] as { data: ResearchSequenceData };
       const group = groups.get(name) ?? [];
       const bounds = boundsOf(group, data);
-      const first = intervalsOf(group)[0];
-      const verified =
-        first === undefined || first.datasets[0] !== group[0]
-          ? null
-          : {
-              dataset_count: first.datasets.length,
-              to_utc: boundsOf(first.datasets, data)?.to_utc ?? null,
-            };
       return {
         sequence: name,
         data,
         dataset_count: group.length,
         from_utc: bounds?.from_utc ?? null,
         to_utc: bounds?.to_utc ?? null,
-        verified,
+        intervals: intervalViews(group, data),
       };
     }),
   };

@@ -644,72 +644,68 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
         lastActivityMs: 0,
       })
     ).datasets;
+    const tramo = (
+      logs: readonly [number, number],
+      count: number,
+      span: readonly [string, string] | null,
+    ) => ({
+      first_log: logs[0],
+      last_log: logs[1],
+      dataset_count: count,
+      from_utc: span?.[0] ?? null,
+      to_utc: span?.[1] ?? null,
+    });
     const sequence = (
       name: string,
       data: string,
       count: number,
       span: readonly [string, string] | null,
-      verified: { readonly dataset_count: number; readonly to_utc: string | null } | null,
+      intervals: readonly ReturnType<typeof tramo>[],
     ) => ({
       sequence: name,
       data,
       dataset_count: count,
       from_utc: span?.[0] ?? null,
       to_utc: span?.[1] ?? null,
-      verified,
+      intervals,
     });
+    const r100 = ['2026-01-06T00:00:02.000Z', '2026-01-11T00:00:00.000Z'] as const;
+    const gold = ['2026-01-05T00:00:01.000Z', '2026-01-12T00:00:00.000Z'] as const;
+    const goldHistory = ['2025-12-30T00:00:00.000Z', '2026-01-05T00:00:00.000Z'] as const;
+    const r100History = ['2025-12-31T00:00:00.000Z', '2026-01-06T00:00:00.000Z'] as const;
+    const candles = ['2026-01-05T00:01:00.000Z', '2026-01-06T00:00:00.000Z'] as const;
     expect(datasets).toEqual({
       read_at_utc: '2026-12-05T15:00:00.000Z',
       sequences: [
         // La recomputación del log 2 falló al volver a verificarse; el log 7 es de otro entorno.
-        sequence('R_100', 'ticks', 2, ['2026-01-06T00:00:02.000Z', '2026-01-12T00:00:00.000Z'], {
-          dataset_count: 1,
-          to_utc: '2026-01-11T00:00:00.000Z',
-        }),
         sequence(
-          'frxXAUUSD',
-          'ticks',
-          1,
-          ['2026-01-05T00:00:01.000Z', '2026-01-12T00:00:00.000Z'],
-          {
-            dataset_count: 1,
-            to_utc: '2026-01-12T00:00:00.000Z',
-          },
-        ),
-        sequence('lotes_cotizaciones', 'records', 2, null, { dataset_count: 2, to_utc: null }),
-        sequence(
-          'lotes_historia_frxxauusd',
+          'R_100',
           'ticks',
           2,
-          ['2025-12-30T00:00:00.000Z', '2026-01-05T00:00:00.000Z'],
-          { dataset_count: 2, to_utc: '2026-01-05T00:00:00.000Z' },
+          [r100[0], '2026-01-12T00:00:00.000Z'],
+          [tramo([1, 1], 1, r100)],
         ),
-        sequence(
-          'lotes_historia_r_100',
-          'ticks',
-          1,
-          ['2025-12-31T00:00:00.000Z', '2026-01-06T00:00:00.000Z'],
-          { dataset_count: 1, to_utc: '2026-01-06T00:00:00.000Z' },
-        ),
-        // El segundo dataset del log 1, sin ninguna verificación, corta lo verificado.
+        sequence('frxXAUUSD', 'ticks', 1, gold, [tramo([1, 1], 1, gold)]),
+        sequence('lotes_cotizaciones', 'records', 2, null, [tramo([1, 1], 2, null)]),
+        sequence('lotes_historia_frxxauusd', 'ticks', 2, goldHistory, [
+          tramo([1, 2], 2, goldHistory),
+        ]),
+        sequence('lotes_historia_r_100', 'ticks', 1, r100History, [tramo([1, 1], 1, r100History)]),
+        // El segundo dataset de los logs 1 a 3, sin verificar en los dos modos, corta su tramo.
         sequence(
           'lotes_historia_velas',
           'candles',
           7,
           ['2026-01-01T00:01:00.000Z', '2026-01-04T12:00:00.000Z'],
-          { dataset_count: 1, to_utc: '2026-01-01T12:00:00.000Z' },
+          [1, 2, 3, 4].map((log) =>
+            tramo([log, log], 1, [
+              `2026-01-0${String(log)}T00:01:00.000Z`,
+              `2026-01-0${String(log)}T12:00:00.000Z`,
+            ]),
+          ),
         ),
-        sequence('lotes_horarios', 'records', 3, null, { dataset_count: 3, to_utc: null }),
-        sequence(
-          'lotes_velas',
-          'candles',
-          1,
-          ['2026-01-05T00:01:00.000Z', '2026-01-06T00:00:00.000Z'],
-          {
-            dataset_count: 1,
-            to_utc: '2026-01-06T00:00:00.000Z',
-          },
-        ),
+        sequence('lotes_horarios', 'records', 3, null, [tramo([1, 2], 3, null)]),
+        sequence('lotes_velas', 'candles', 1, candles, [tramo([1, 1], 1, candles)]),
       ],
     });
   });

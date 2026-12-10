@@ -1619,7 +1619,7 @@
     "/api/v1/laboratorio/motor": {
       "get": {
         "operationId": "getLaboratorioMotor",
-        "summary": "Lo más nuevo del motor de investigación en buoh-investigacion, por la hora en que lo guardó R2: la nota de cada minuto de estado/notas/ o, si no hay o tiene más de 5 minutos y es más nuevo, el estado de cada hora de estado/estados/, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10; ADR-0027 §6).",
+        "summary": "Lo más nuevo del motor de investigación en buoh-investigacion, por la hora en que lo guardó R2: la nota de cada minuto de estado/notas/ o, si no hay o tiene más de 5 minutos y es más nuevo, el estado de cada hora de estado/estados/, validado con su contrato y su nombre, y los datos que puede usar el motor de buoh_datasets, con sus tramos verificados (null si su lectura falla), para la cuenta que tuvo la credencial del motor (ADR-0023 §10; ADR-0027 §6).",
         "parameters": [],
         "responses": {
           "200": {
@@ -7063,39 +7063,61 @@
                             }
                           ]
                         },
-                        "verified": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "dataset_count": {
-                                  "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 9007199254740991
-                                },
-                                "to_utc": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string",
-                                      "format": "date-time",
-                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                }
+                        "intervals": {
+                          "maxItems": 10000,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "first_log": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 999999
                               },
-                              "required": [
-                                "dataset_count",
-                                "to_utc"
-                              ],
-                              "additionalProperties": false
+                              "last_log": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 999999
+                              },
+                              "dataset_count": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "from_utc": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "to_utc": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
                             },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                            "required": [
+                              "first_log",
+                              "last_log",
+                              "dataset_count",
+                              "from_utc",
+                              "to_utc"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -7104,7 +7126,7 @@
                         "dataset_count",
                         "from_utc",
                         "to_utc",
-                        "verified"
+                        "intervals"
                       ],
                       "additionalProperties": false
                     }

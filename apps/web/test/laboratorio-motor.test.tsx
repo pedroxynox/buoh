@@ -93,7 +93,7 @@ const OTHER_ID = `sha256:${'7'.repeat(64)}`;
 /** Una hora de lectura una hora después del estado del ejemplo, escrito a las 12:00. */
 const READ_AT = '2026-11-24T13:00:00.000Z';
 
-/** Los datos del motor (PR 2b de ADR-0027 §9): una historia verificada en parte, registros y nada. */
+/** Los datos del motor (PR 2b de ADR-0027 §9): una historia verificada en dos tramos, registros y nada. */
 const DATASETS = {
   read_at_utc: READ_AT,
   sequences: [
@@ -103,7 +103,22 @@ const DATASETS = {
       dataset_count: 4,
       from_utc: '2025-11-01T00:06:08.000Z',
       to_utc: '2026-11-01T00:06:08.000Z',
-      verified: { dataset_count: 2, to_utc: '2026-05-25T00:00:00.000Z' },
+      intervals: [
+        {
+          first_log: 1,
+          last_log: 1,
+          dataset_count: 2,
+          from_utc: '2025-11-01T00:06:08.000Z',
+          to_utc: '2026-05-25T00:00:00.000Z',
+        },
+        {
+          first_log: 2,
+          last_log: 3,
+          dataset_count: 1,
+          from_utc: '2026-06-01T00:00:00.000Z',
+          to_utc: '2026-11-01T00:06:08.000Z',
+        },
+      ],
     },
     {
       sequence: 'lotes_horarios',
@@ -111,7 +126,7 @@ const DATASETS = {
       dataset_count: 1,
       from_utc: null,
       to_utc: null,
-      verified: { dataset_count: 1, to_utc: null },
+      intervals: [{ first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null }],
     },
     {
       sequence: 'lotes_velas',
@@ -119,7 +134,7 @@ const DATASETS = {
       dataset_count: 0,
       from_utc: null,
       to_utc: null,
-      verified: null,
+      intervals: [],
     },
   ],
 };
@@ -301,10 +316,19 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
           (sequences: Three) => sequences.reverse(),
           (sequences: Three) => sequences.push({ ...sequences[0] }),
           (sequences: Three) => {
-            sequences[0].to_utc = null;
+            Object.assign(sequences[0], { to_utc: null, intervals: [] });
           },
           (sequences: Three) => {
-            sequences[0].to_utc = '2025-10-31T00:00:00.000Z';
+            Object.assign(sequences[0], { to_utc: '2025-10-31T00:00:00.000Z', intervals: [] });
+          },
+          (sequences: Three) => {
+            sequences[0].dataset_count = -1;
+          },
+          (sequences: Three) => {
+            sequences[0].dataset_count = 3.5;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].first_log = 0;
           },
           (sequences: Three) => {
             Object.assign(sequences[1], {
@@ -319,28 +343,55 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
             });
           },
           (sequences: Three) => {
-            sequences[0].verified = { dataset_count: 5, to_utc: null };
-          },
-          (sequences: Three) => {
-            sequences[0].verified = { dataset_count: 0, to_utc: null };
-          },
-          (sequences: Three) => {
-            sequences[0].verified = {
-              dataset_count: 1,
-              to_utc: '2026-11-02T00:00:00.000Z',
-            };
-          },
-          (sequences: Three) => {
-            sequences[1].verified = {
-              dataset_count: 1,
-              to_utc: '2026-05-25T00:00:00.000Z',
-            };
-          },
-          (sequences: Three) => {
             sequences[0].data = 'velas';
           },
           (sequences: Three) => {
             sequences[0].extra = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as Json[]).reverse();
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].first_log = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].last_log = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].dataset_count = 3;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].dataset_count = 0;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].from_utc = '2025-10-31T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-11-02T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-11-01';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = null;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].from_utc = '2026-11-01T00:06:08.000Z';
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-06-01T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].extra = 1;
+          },
+          (sequences: Three) => {
+            Object.assign((sequences[1].intervals as [Json])[0], {
+              from_utc: '2025-11-01T00:06:08.000Z',
+              to_utc: '2026-11-01T00:06:08.000Z',
+            });
+          },
+          (sequences: Three) => {
+            sequences[2].intervals = [
+              { first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null },
+            ];
           },
         ] as ((sequences: Three) => unknown)[]
       ).map((change) =>

@@ -899,20 +899,49 @@ function isNoteHour(value: unknown): boolean {
 export const LABORATORY_DATASETS_SEQUENCES_MAX = 64;
 
 const SEQUENCE_DATA = { candles: true, records: true, ticks: true } as const;
+/** El tope de tramos de una secuencia (`RESEARCH_DATASET_SET_MAX`). */
+const DATASETS_INTERVALS_MAX = 10_000;
+
+/**
+ * Un tramo verificado de una secuencia, como en `ResearchDatasets`: sus logs, sus datasets y sus
+ * instantes, los dos o ninguno y en orden, sin ellos en una de registros.
+ */
+function isDatasetsInterval(value: unknown, data: unknown): boolean {
+  if (
+    !isStrict(value, ['first_log', 'last_log', 'dataset_count', 'from_utc', 'to_utc']) ||
+    !isInteger(value.first_log, 1, 999_999) ||
+    !isInteger(value.last_log, value.first_log, 999_999) ||
+    !isInteger(value.dataset_count, 1, Number.MAX_SAFE_INTEGER) ||
+    !isNullOr(value.from_utc, isUtc) ||
+    !isNullOr(value.to_utc, isUtc)
+  ) {
+    return false;
+  }
+  const from = value.from_utc as string | null;
+  const to = value.to_utc as string | null;
+  return (
+    (from === null) === (to === null) &&
+    (from === null || to === null || to >= from) &&
+    (data !== 'records' || from === null)
+  );
+}
 
 /**
  * Una secuencia de los datos del motor (PR 2b de ADR-0027 §9), con las reglas de su esquema: los
- * instantes, los dos o ninguno y en orden, sin ellos en una de registros o sin datasets; lo
- * verificado, sin pasar de lo publicado, con instante solo si lo tiene la secuencia y dentro de ella.
+ * instantes, los dos o ninguno y en orden, sin ellos en una de registros o sin datasets; los tramos,
+ * por sus logs y sin solaparse, sin pasar de lo publicado y dentro de los instantes de la secuencia.
  */
 function isDatasetsSequence(value: unknown): boolean {
   if (
-    !isStrict(value, ['sequence', 'data', 'dataset_count', 'from_utc', 'to_utc', 'verified']) ||
+    !isStrict(value, ['sequence', 'data', 'dataset_count', 'from_utc', 'to_utc', 'intervals']) ||
     !matches(SEQUENCE, value.sequence) ||
     !isKeyOf(SEQUENCE_DATA, value.data) ||
     !isCount(value.dataset_count) ||
     !isNullOr(value.from_utc, isUtc) ||
-    !isNullOr(value.to_utc, isUtc)
+    !isNullOr(value.to_utc, isUtc) ||
+    !isListOf(value.intervals, 0, DATASETS_INTERVALS_MAX, (item) =>
+      isDatasetsInterval(item, value.data),
+    )
   ) {
     return false;
   }
@@ -925,21 +954,24 @@ function isDatasetsSequence(value: unknown): boolean {
   ) {
     return false;
   }
-  const { verified } = value;
-  if (verified === null) {
-    return true;
-  }
-  if (
-    !isStrict(verified, ['dataset_count', 'to_utc']) ||
-    !isInteger(verified.dataset_count, 1, Number.MAX_SAFE_INTEGER) ||
-    !isNullOr(verified.to_utc, isUtc)
-  ) {
-    return false;
-  }
-  const end = verified.to_utc as string | null;
+  const intervals = value.intervals as {
+    first_log: number;
+    last_log: number;
+    dataset_count: number;
+    from_utc: string | null;
+    to_utc: string | null;
+  }[];
+  const verified = intervals.reduce((sum, interval) => sum + interval.dataset_count, 0);
   return (
-    verified.dataset_count <= value.dataset_count &&
-    (end === null || (from !== null && to !== null && end >= from && end <= to))
+    verified <= value.dataset_count &&
+    intervals.every((interval, index) => {
+      const previous = index === 0 ? undefined : intervals[index - 1];
+      const inside =
+        interval.from_utc === null ||
+        interval.to_utc === null ||
+        (from !== null && to !== null && interval.from_utc >= from && interval.to_utc <= to);
+      return (previous === undefined || interval.first_log > previous.last_log) && inside;
+    })
   );
 }
 

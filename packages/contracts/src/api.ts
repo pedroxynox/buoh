@@ -1199,6 +1199,44 @@ const researchDatasetsIntervalSchema = z.strictObject({
 });
 
 /**
+ * Las reglas de los tramos de una secuencia: van por sus logs, sin solaparse, con sus instantes los
+ * dos o ninguno y en orden, y sin ellos en una de registros.
+ */
+function checkIntervals(
+  data: z.infer<typeof researchSequenceDataSchema>,
+  intervals: readonly z.infer<typeof researchDatasetsIntervalSchema>[],
+  path: readonly (number | string)[],
+  context: z.core.$RefinementCtx,
+): void {
+  const issue = (message: string, index: number) => {
+    context.addIssue({ code: 'custom', message, path: [...path, index] });
+  };
+  let previous: number | null = null;
+  for (const [index, interval] of intervals.entries()) {
+    if (
+      interval.last_log < interval.first_log ||
+      (previous !== null && interval.first_log <= previous)
+    ) {
+      issue('Los tramos van por sus logs, sin solaparse.', index);
+    }
+    previous = interval.last_log;
+    if ((interval.from_utc === null) !== (interval.to_utc === null)) {
+      issue('from_utc y to_utc van los dos o ninguno.', index);
+    }
+    if (data === 'records' && interval.from_utc !== null) {
+      issue('Un tramo de registros no lleva instantes.', index);
+    }
+    if (
+      interval.from_utc !== null &&
+      interval.to_utc !== null &&
+      interval.to_utc < interval.from_utc
+    ) {
+      issue('Un tramo no termina antes de empezar.', index);
+    }
+  }
+}
+
+/**
  * La respuesta de `GET /api/v1/investigacion/datasets` (ADR-0023 §4 y §5): de cada secuencia de
  * buoh con datasets publicados en el entorno de la API, la clase de sus datos y sus tramos, en orden.
  * Las secuencias van por su nombre, sin repetir.
@@ -1221,30 +1259,7 @@ export const researchDatasetsSchema = z
       issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
     }
     for (const [at, item] of value.sequences.entries()) {
-      let previous: number | null = null;
-      for (const [index, interval] of item.intervals.entries()) {
-        const path = ['sequences', at, 'intervals', index];
-        if (
-          interval.last_log < interval.first_log ||
-          (previous !== null && interval.first_log <= previous)
-        ) {
-          issue('Los tramos van por sus logs, sin solaparse.', path);
-        }
-        previous = interval.last_log;
-        if ((interval.from_utc === null) !== (interval.to_utc === null)) {
-          issue('from_utc y to_utc van los dos o ninguno.', path);
-        }
-        if (item.data === 'records' && interval.from_utc !== null) {
-          issue('Un tramo de registros no lleva instantes.', path);
-        }
-        if (
-          interval.from_utc !== null &&
-          interval.to_utc !== null &&
-          interval.to_utc < interval.from_utc
-        ) {
-          issue('Un tramo no termina antes de empezar.', path);
-        }
-      }
+      checkIntervals(item.data, item.intervals, ['sequences', at, 'intervals'], context);
     }
   })
   .meta({ id: 'ResearchDatasets', title: 'ResearchDatasets' });
@@ -1601,9 +1616,8 @@ export const LABORATORY_DATASETS_SEQUENCES_MAX = 64;
  * Una secuencia de los datos que puede usar el motor, en el Laboratorio (ADR-0027 §1, punto 10; PR
  * 2b de su §9): cuántos datasets tiene publicados en el entorno de la API, el primer y el último
  * instante de sus datos, como en `ResearchDatasets` (`null` en una de registros o sin datasets), y
- * hasta dónde está verificada (`verified`): el tramo que empieza en su primer dataset publicado, con
- * sus datasets, verificados en los dos modos y seguidos, como los tramos de `ResearchDatasets`, y el
- * último instante de sus datos. `verified` es `null` si su primer dataset no está verificado.
+ * sus tramos verificados (`intervals`), los mismos de `ResearchDatasets`, en orden: hasta dónde está
+ * verificada. Sin datasets verificados, ninguno.
  */
 const laboratoryDatasetsSequenceSchema = z.strictObject({
   sequence: logSequenceNameSchema,
@@ -1611,12 +1625,7 @@ const laboratoryDatasetsSequenceSchema = z.strictObject({
   dataset_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   from_utc: utcTimestampMsSchema.nullable(),
   to_utc: utcTimestampMsSchema.nullable(),
-  verified: z
-    .strictObject({
-      dataset_count: positiveCountSchema,
-      to_utc: utcTimestampMsSchema.nullable(),
-    })
-    .nullable(),
+  intervals: z.array(researchDatasetsIntervalSchema).max(RESEARCH_DATASET_SET_MAX),
 });
 
 /**
@@ -1648,23 +1657,23 @@ const laboratoryDatasetsSchema = z
       if ((item.data === 'records' || item.dataset_count === 0) && item.from_utc !== null) {
         issue('Una secuencia de registros, o sin datasets, no lleva instantes.', path);
       }
-      const { verified } = item;
-      if (verified === null) {
-        continue;
+      checkIntervals(item.data, item.intervals, [...path, 'intervals'], context);
+      let verified = 0;
+      for (const [index, interval] of item.intervals.entries()) {
+        verified += interval.dataset_count;
+        if (
+          interval.from_utc !== null &&
+          interval.to_utc !== null &&
+          (item.from_utc === null ||
+            item.to_utc === null ||
+            interval.from_utc < item.from_utc ||
+            interval.to_utc > item.to_utc)
+        ) {
+          issue('Un tramo cae dentro de la secuencia.', [...path, 'intervals', index]);
+        }
       }
-      if (verified.dataset_count > item.dataset_count) {
-        issue('Lo verificado no pasa de lo publicado.', [...path, 'verified']);
-      }
-      if (verified.to_utc !== null && item.to_utc === null) {
-        issue('Lo verificado lleva instante solo si lo lleva la secuencia.', [...path, 'verified']);
-      }
-      if (
-        verified.to_utc !== null &&
-        item.from_utc !== null &&
-        item.to_utc !== null &&
-        (verified.to_utc < item.from_utc || verified.to_utc > item.to_utc)
-      ) {
-        issue('Lo verificado termina dentro de la secuencia.', [...path, 'verified']);
+      if (verified > item.dataset_count) {
+        issue('Lo verificado no pasa de lo publicado.', [...path, 'intervals']);
       }
     }
   });
