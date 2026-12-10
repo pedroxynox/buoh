@@ -21,6 +21,7 @@ import {
   deriveResearchSearchId,
   researchDatasetSetSchema,
   researchDocumentSha256,
+  researchEngineNoteSchema,
   researchEngineStatusSchema,
   researchSearchSpecSchema,
   researchSearchSpecStructuralSchema,
@@ -1581,38 +1582,74 @@ function checkObjectName(
 /** Las reglas entre campos corren solo sin otros errores: sin la forma, el JCS puede lanzar. */
 const LABORATORY_RULES = { when: (payload: z.core.ParsePayload) => payload.issues.length === 0 };
 
+/** La carpeta de una hora UTC de las notas del motor: `2026-12-20T14` (ADR-0027 §3). */
+export const LABORATORY_NOTE_HOUR_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}$/u;
+
+/** Si `hour` es la carpeta de una hora UTC que existe, como la escribe el motor (`note.py`). */
+export function isNoteHour(hour: string): boolean {
+  if (!LABORATORY_NOTE_HOUR_PATTERN.test(hour)) {
+    return false;
+  }
+  const ms = Date.parse(`${hour}:00:00.000Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 13) === hour;
+}
+
 /**
- * La respuesta de `GET /api/v1/laboratorio/motor` (ADR-0023 §10; PR 6a de su §14): el último estado
- * del motor en `estado/estados/` de `buoh-investigacion`, por la hora en que lo guardó R2, con su
- * nombre, esa hora y el estado (`ResearchEngineStatus`), o `null` en `status` si ese objeto no es el
- * JCS de un estado válido con ese nombre. `latest` es `null` sin ningún estado guardado, que vencen
- * a los 8 días, o si la cuenta de la sesión nunca tuvo la credencial del motor; también, con
- * `too_many_objects`, si el prefijo tiene más objetos que su tope. `read_at_utc` es la hora de la
- * lectura, para que la web diga desde cuándo no hay noticias comparándola con `written_at_utc` del
- * estado, la hora del motor; `stored_at_utc` es la de R2 (`LastModified`), que en producción llega
- * con milisegundos.
+ * La respuesta de `GET /api/v1/laboratorio/motor` (ADR-0023 §10, PR 6a de su §14; ADR-0027 §6, su
+ * PR 2): lo más nuevo que dejó el motor en `buoh-investigacion`, con su nombre, la hora en que lo
+ * guardó R2 y el documento, o `null` en él si ese objeto no es el JCS de uno válido con ese nombre.
+ * Es la nota de cada minuto (`source: 'note'`, `ResearchEngineNote`, de `estado/notas/<hora>/`,
+ * con la carpeta de su hora) o, si no hay notas o la más nueva tiene más de 5 minutos en la hora de
+ * la API y un estado de cada hora es más nuevo, ese estado (`source: 'status'`,
+ * `ResearchEngineStatus`, de `estado/estados/`). `latest` es `null` sin notas ni estados, que
+ * vencen a los 8 días, o si la cuenta de la sesión nunca tuvo la credencial del motor; también, con
+ * `too_many_objects`, si un listado tiene más objetos que su tope. `future_notes` dice que la API
+ * dejó fuera una carpeta de notas con una hora posterior a la suya más 5 minutos, por un reloj
+ * desajustado o una nota falsa. `read_at_utc` es la hora de la lectura, para que la web diga desde
+ * cuándo no hay noticias comparándola con `written_at_utc` del documento, la hora del motor;
+ * `stored_at_utc` es la de R2 (`LastModified`), que en producción llega con milisegundos.
  */
 export const laboratoryEngineSchema = z
   .strictObject({
     read_at_utc: utcTimestampMsSchema,
     latest: z
-      .strictObject({
-        object_sha256: sha256HexSchema,
-        stored_at_utc: utcTimestampMsSchema,
-        status: researchEngineStatusSchema.nullable(),
-      })
+      .discriminatedUnion('source', [
+        z.strictObject({
+          source: z.literal('note'),
+          hour: z.string().regex(LABORATORY_NOTE_HOUR_PATTERN),
+          object_sha256: sha256HexSchema,
+          stored_at_utc: utcTimestampMsSchema,
+          note: researchEngineNoteSchema.nullable(),
+        }),
+        z.strictObject({
+          source: z.literal('status'),
+          object_sha256: sha256HexSchema,
+          stored_at_utc: utcTimestampMsSchema,
+          status: researchEngineStatusSchema.nullable(),
+        }),
+      ])
       .nullable(),
     too_many_objects: z.boolean(),
+    future_notes: z.boolean(),
   })
   .superRefine((value, context) => {
     if (value.too_many_objects && value.latest !== null) {
       context.addIssue({
         code: 'custom',
-        message: 'Con too_many_objects no hay último estado.',
+        message: 'Con too_many_objects no hay último documento.',
         path: ['latest'],
       });
     }
-    if (value.latest !== null) {
+    if (value.latest?.source === 'note' && !isNoteHour(value.latest.hour)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'La carpeta de la nota es una hora UTC que existe.',
+        path: ['latest', 'hour'],
+      });
+    }
+    if (value.latest?.source === 'note') {
+      checkObjectName(value.latest.note, value.latest.object_sha256, ['latest'], context);
+    } else if (value.latest?.source === 'status') {
       checkObjectName(value.latest.status, value.latest.object_sha256, ['latest'], context);
     }
   }, LABORATORY_RULES)

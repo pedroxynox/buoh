@@ -31,7 +31,7 @@ import {
   type ResearchSearchSummary,
 } from '@buoh/contracts';
 import { DATASETS_SCHEMA, loadConfig, migrateDatasets } from '@buoh/market-data-worker';
-import { createS3Client, S3ObjectStore } from '@buoh/market-data-worker/lectura';
+import { createS3Client, ObjectReadError, S3ObjectStore } from '@buoh/market-data-worker/lectura';
 import pg, { type Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -1877,5 +1877,27 @@ describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14
       report: fixture.report,
     });
     expect(await laboratory().report(own, 'f'.repeat(64))).toBeNull();
+  });
+});
+
+describe('las carpetas de las notas contra el S3 local (PR 2 de ADR-0027 §9)', () => {
+  it('listFolders da las carpetas directas del prefijo, sin sus objetos ni las de más abajo', async () => {
+    const bytes = randomBytes(16);
+    for (const key of [
+      'notas-carpetas/2026-12-05T10/a',
+      'notas-carpetas/2026-12-05T10/b',
+      'notas-carpetas/2026-12-05T11/sub/c',
+      'notas-carpetas/raiz',
+    ]) {
+      await researchObjects.putIfAbsent(key, bytes, 'application/json');
+    }
+    expect(await researchObjects.listFolders('notas-carpetas/', 10)).toEqual([
+      'notas-carpetas/2026-12-05T10/',
+      'notas-carpetas/2026-12-05T11/',
+    ]);
+    await expect(researchObjects.listFolders('notas-carpetas/', 1)).rejects.toSatisfy(
+      (error: unknown) => error instanceof ObjectReadError && error.reason === 'too_large',
+    );
+    expect(await researchObjects.listFolders('notas-carpetas/2026-12-05T10/', 10)).toEqual([]);
   });
 });

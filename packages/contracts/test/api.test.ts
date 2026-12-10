@@ -1710,22 +1710,25 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
   const fixtures = researchFixtures as {
     spec: ResearchSearchSpec;
     status: unknown;
+    note: unknown;
     report: unknown;
     summary: { search_id: string };
     search_id: string;
   };
   const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+  const NOTE_SHA256 = '075bd5ec5161b409d0712651fe1699b3dec8da3130ba4da0b6db2c55e2417064';
   const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
   const SUMMARY_ID = 'sha256:afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1';
   const READ = '2026-11-24T12:30:00.000Z';
 
-  it('LaboratoryEngine: el último estado con su nombre, uno ilegible o ninguno', () => {
+  it('LaboratoryEngine: la nota o el estado de cada hora con su nombre, uno ilegible o ninguno', () => {
     const latest = {
+      source: 'status',
       object_sha256: STATUS_SHA256,
       stored_at_utc: '2026-11-24T12:00:01.000Z',
       status: fixtures.status,
     };
-    const engine = { read_at_utc: READ, latest, too_many_objects: false };
+    const engine = { read_at_utc: READ, latest, too_many_objects: false, future_notes: false };
     expect(accepts(laboratoryEngineSchema, engine)).toBe(true);
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status: null } }),
@@ -1734,21 +1737,66 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: null, too_many_objects: true }),
     ).toBe(true);
-    // El nombre es el SHA-256 del JCS del estado.
+    expect(accepts(laboratoryEngineSchema, { ...engine, future_notes: true })).toBe(true);
+    // La nota, con la carpeta de su hora.
+    const note = {
+      source: 'note',
+      hour: '2026-11-24T12',
+      object_sha256: NOTE_SHA256,
+      stored_at_utc: '2026-11-24T12:00:01.000Z',
+      note: fixtures.note,
+    };
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: note })).toBe(true);
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, note: null } })).toBe(
+      true,
+    );
+    // Cada fuente con su documento: un estado no es una nota, ni al revés.
     expect(
       accepts(laboratoryEngineSchema, {
         ...engine,
-        latest: { ...latest, object_sha256: 'a'.repeat(64) },
+        latest: { ...note, object_sha256: STATUS_SHA256, note: fixtures.status },
       }),
     ).toBe(false);
-    // Con too_many_objects no hay último estado; un estado que no cumple su contrato no entra.
+    expect(
+      accepts(laboratoryEngineSchema, {
+        ...engine,
+        latest: { ...latest, object_sha256: NOTE_SHA256, status: fixtures.note },
+      }),
+    ).toBe(false);
+    expect(
+      accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, hour: '2026-11-24T12' } }),
+    ).toBe(false);
+    // La carpeta es una hora UTC que existe.
+    for (const hour of ['2026-11-24T24', '2026-02-30T12', '2026-11-24', '2026-11-24T12:00']) {
+      expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, hour } }), hour).toBe(
+        false,
+      );
+    }
+    // El nombre es el SHA-256 del JCS del documento.
+    for (const item of [latest, note]) {
+      expect(
+        accepts(laboratoryEngineSchema, {
+          ...engine,
+          latest: { ...item, object_sha256: 'a'.repeat(64) },
+        }),
+      ).toBe(false);
+    }
+    // Con too_many_objects no hay último documento; uno que no cumple su contrato no entra.
     expect(accepts(laboratoryEngineSchema, { ...engine, too_many_objects: true })).toBe(false);
     const status = structuredClone(fixtures.status) as { disk: { used_bytes: number } };
     status.disk.used_bytes = 10 ** 12;
     expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status } })).toBe(
       false,
     );
+    const badNote = structuredClone(fixtures.note) as { disk: { used_bytes: number } };
+    badNote.disk.used_bytes = 10 ** 12;
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, note: badNote } })).toBe(
+      false,
+    );
     expect(accepts(laboratoryEngineSchema, { ...engine, extra: 1 })).toBe(false);
+    const withoutFuture: Partial<typeof engine> = { ...engine };
+    delete withoutFuture.future_notes;
+    expect(accepts(laboratoryEngineSchema, withoutFuture)).toBe(false);
   });
 
   it('LaboratorySearches: de la más nueva a la más vieja, cada una una vez, con su resumen o sin él', () => {
