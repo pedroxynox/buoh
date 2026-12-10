@@ -15,7 +15,10 @@ import {
   researchCandidateRowSchema,
   researchDatasetSetSchema,
   researchDocumentSha256,
+  RESEARCH_AGENDA_REASONS,
+  RESEARCH_SEARCH_REJECTIONS,
   researchEngineDiagnosticSchema,
+  researchEngineNoteSchema,
   researchEngineStatusSchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
@@ -25,6 +28,7 @@ import {
   type ResearchSearchSpec,
   type ResearchSearchSummary,
 } from '../src/index.js';
+import { RESEARCH_ENGINE_ERRORS } from '../src/research.js';
 
 // Los contratos del motor de investigación (ADR-0023 §5, §6 y §10; ADR-0025 §2 y §3; contratos de
 // dominio, «Investigación»). Los ejemplos válidos están en un JSON aparte, y sus hashes se
@@ -39,6 +43,7 @@ const fixtures = JSON.parse(
   diagnostic: Json;
   list: Json;
   list_sha256: string;
+  note: Json;
   report: Json;
   rows: Json[];
   search_id: string;
@@ -106,6 +111,7 @@ describe('los ejemplos válidos', () => {
     ['list', researchCandidateListSchema, 'research-candidate-list', fixtures.list],
     ['summary', researchSearchSummarySchema, 'research-search-summary', fixtures.summary],
     ['status', researchEngineStatusSchema, 'research-engine-status', fixtures.status],
+    ['note', researchEngineNoteSchema, 'research-engine-note', fixtures.note],
     [
       'diagnostic',
       researchEngineDiagnosticSchema,
@@ -606,6 +612,246 @@ describe('ResearchEngineStatus', () => {
     for (const code of ['La API no responde', 'API_UNAVAILABLE', 'token=abc', '']) {
       expect(researchEngineStatusSchema.safeParse(error(code)).success, code).toBe(false);
     }
+  });
+});
+
+describe('ResearchEngineNote', () => {
+  // Las reglas de ADR-0027 §2 y §1 (puntos 2, 3, 5, 6 y 7), sobre el ejemplo, escrito desde la ADR:
+  // una nota de las 12:00, con la búsqueda en la etapa de Optuna de su mercado.
+  const note = (changes: Json) => ({ ...clone(fixtures.note), ...changes });
+  const search = (changes: Json) =>
+    note({ search: { ...(fixtures.note['search'] as Json), ...changes } });
+  const phase = (name: string, role: string | null, at: string) => ({
+    phase: name,
+    role,
+    started_at_utc: at,
+  });
+  const phases = defined((fixtures.note['search'] as { phases: Json[] } | null)?.phases ?? null);
+  const agenda = (edit: (list: Json[]) => void) => {
+    const list = clone(fixtures.note['agenda'] as Json[]);
+    edit(list);
+    return note({ agenda: list });
+  };
+  const sample = (at: string) => ({
+    at_utc: at,
+    candidates: 1,
+    anon_bytes: 1,
+    disk_used_bytes: 1,
+  });
+
+  it('cuenta los errores de la última hora, y solo esos', () => {
+    const error = (at: string) =>
+      note({ errors: [{ code: 'internal', count: 1, last_at_utc: at }] });
+    expect(researchEngineNoteSchema.safeParse(error('2026-11-24T11:00:00.001Z')).success).toBe(
+      true,
+    );
+    expect(rejected(researchEngineNoteSchema, error('2026-11-24T11:00:00.000Z'))).toEqual([
+      'errors',
+    ]);
+    expect(rejected(researchEngineNoteSchema, error('2026-11-24T12:00:00.001Z'))).toEqual([
+      'errors',
+    ]);
+    for (const code of ['La API no responde', 'token=abc']) {
+      expect(
+        researchEngineNoteSchema.safeParse(
+          note({ errors: [{ code, count: 1, last_at_utc: '2026-11-24T11:30:00.000Z' }] }),
+        ).success,
+      ).toBe(false);
+    }
+  });
+
+  it('lleva el último aviso del proceso principal y un plazo posterior para el siguiente', () => {
+    const main = (last: string, next: string) =>
+      note({ main: { last_at_utc: last, next_by_utc: next } });
+    // Un plazo largo, anunciado antes de un tramo que no puede avisar cada minuto (ADR-0027 §2).
+    expect(
+      researchEngineNoteSchema.safeParse(
+        main('2026-11-24T11:00:00.000Z', '2026-11-24T14:00:00.000Z'),
+      ).success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        main('2026-11-24T11:00:00.000Z', '2026-11-24T11:00:00.000Z'),
+      ),
+    ).toEqual(['main.next_by_utc']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        main('2026-11-24T12:00:00.001Z', '2026-11-24T12:01:00.000Z'),
+      ),
+    ).toEqual(['main.last_at_utc']);
+  });
+
+  it('da las fases en el orden del motor, cada una de su serie', () => {
+    const market = phases.slice(0, 3);
+    const full = [
+      ...phases,
+      phase('validation', 'market', '2026-11-24T11:00:00.000Z'),
+      phase('random', 'shuffled', '2026-11-24T11:10:00.000Z'),
+      phase('validation', 'shuffled', '2026-11-24T11:20:00.000Z'),
+      phase('summary', null, '2026-11-24T11:30:00.000Z'),
+      phase('replay', null, '2026-11-24T11:40:00.000Z'),
+    ];
+    expect(researchEngineNoteSchema.safeParse(search({ phases: full })).success).toBe(true);
+    // Tras un reinicio, el motor puede empezar a contar las fases en la que sigue.
+    expect(researchEngineNoteSchema.safeParse(search({ phases: phases.slice(4) })).success).toBe(
+      true,
+    );
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [...market, at(phases, 4), at(phases, 3)] }),
+      ),
+    ).toEqual(['search.phases.4', 'search.phases.4.started_at_utc']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [...market, phase('random', null, '2026-11-23T02:00:00.000Z')] }),
+      ),
+    ).toEqual(['search.phases.3']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [...market, phase('random', 'r_100', '2026-11-23T02:00:00.000Z')] }),
+      ),
+    ).toEqual(['search.phases.3']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [phase('study', 'market', '2026-11-23T02:00:00.000Z')] }),
+      ),
+    ).toEqual(['search.phases.0']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [...phases, phase('optuna', 'market', '2026-11-24T11:00:00.000Z')] }),
+      ),
+    ).toEqual(['search.phases.6']);
+    // La serie de control va después del mercado, también su azar después de la validación.
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({
+          phases: [
+            phase('random', 'shuffled', '2026-11-23T02:00:00.000Z'),
+            phase('random', 'market', '2026-11-23T03:00:00.000Z'),
+          ],
+        }),
+      ),
+    ).toEqual(['search.phases.1']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [phase('registration', null, '2026-11-23T00:59:59.999Z')] }),
+      ),
+    ).toEqual(['search.phases.0.started_at_utc']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [phase('registration', null, '2026-11-24T12:00:00.001Z')] }),
+      ),
+    ).toEqual(['search.phases.0.started_at_utc']);
+  });
+
+  it('da cada serie una vez, la del mercado primero', () => {
+    const series = (roles: string[]) =>
+      search({ series: roles.map((role) => ({ role, budget: 10, candidates_evaluated: 0 })) });
+    expect(
+      researchEngineNoteSchema.safeParse(series(['market', 'shuffled', 'r_100'])).success,
+    ).toBe(true);
+    expect(rejected(researchEngineNoteSchema, series(['shuffled', 'market']))).toEqual([
+      'search.series',
+    ]);
+    expect(rejected(researchEngineNoteSchema, series(['market', 'market']))).toEqual([
+      'search.series',
+    ]);
+  });
+
+  it('da la agenda con una entrada corriendo y otra siguiente como mucho, y el motivo de las que esperan', () => {
+    expect(
+      researchEngineNoteSchema.safeParse(
+        agenda((list) => {
+          at(list, 1)['state'] = 'next';
+          at(list, 1)['reason'] = null;
+        }),
+      ).success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 1)['reason'] = null)),
+      ),
+    ).toEqual(['agenda.1.reason']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 0)['reason'] = 'queued')),
+      ),
+    ).toEqual(['agenda.0.reason']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 2)['state'] = 'running')),
+      ),
+    ).toEqual(['agenda']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 2)['name'] = at(list, 0)['name'])),
+      ),
+    ).toEqual(['agenda']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        agenda((list) => (at(list, 1)['reason'] = 'La API dice no')),
+      ),
+    ).toEqual(['agenda.1.reason']);
+  });
+
+  it('acepta como motivo cada rechazo de la API a un registro y cada error del motor', () => {
+    for (const reason of [...RESEARCH_SEARCH_REJECTIONS, ...RESEARCH_ENGINE_ERRORS]) {
+      expect(RESEARCH_AGENDA_REASONS).toContain(reason);
+    }
+  });
+
+  it('da las muestras de cada hora de las últimas 48, en orden', () => {
+    const hourly = (list: Json[]) => note({ hourly: list });
+    expect(
+      researchEngineNoteSchema.safeParse(
+        hourly([sample('2026-11-22T12:00:00.001Z'), sample('2026-11-24T12:00:00.000Z')]),
+      ).success,
+    ).toBe(true);
+    expect(
+      rejected(researchEngineNoteSchema, hourly([sample('2026-11-22T12:00:00.000Z')])),
+    ).toEqual(['hourly']);
+    expect(
+      rejected(researchEngineNoteSchema, hourly([sample('2026-11-24T12:00:00.001Z')])),
+    ).toEqual(['hourly']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        hourly([sample('2026-11-24T11:00:00.000Z'), sample('2026-11-24T11:00:00.000Z')]),
+      ),
+    ).toEqual(['hourly']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        hourly([{ ...sample('2026-11-24T11:00:00.000Z'), disk_used_bytes: 75000000001 }]),
+      ),
+    ).toEqual(['hourly']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        hourly(
+          Array.from({ length: 49 }, (_, hour) =>
+            sample(
+              new Date(Date.parse('2026-11-22T13:00:00.000Z') + hour * 3_540_000).toISOString(),
+            ),
+          ),
+        ),
+      ),
+    ).toEqual(['hourly']);
   });
 });
 
