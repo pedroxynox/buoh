@@ -394,9 +394,9 @@ export function MotorView({
       ) : state.kind === 'failed' ? (
         state.failure.code === 'unauthenticated' ? (
           <Callout tone="naranja" icon="lock" title="La sesión se cerró">
-            La sesión ya no vale: se cierra tras 1 hora sin actividad tuya, a las 24 horas o si la
-            cierras desde otra. Las actualizaciones solas no la renuevan, y el panel dejó de pedir
-            el estado del motor.
+            La sesión ya no vale, por ejemplo tras 1 hora sin actividad tuya o a las 24 horas de
+            empezar. Las actualizaciones solas no la renuevan, y el panel dejó de pedir el estado
+            del motor.
             <p>
               <Link className="w-link" href="/acceso">
                 Iniciar sesión

@@ -156,11 +156,24 @@ describe('la salud en una frase (ADR-0027 §5), regla por regla', () => {
     });
   });
 
-  it('regla 2: si callan la nota y el proceso principal, cuenta desde el más viejo', () => {
-    // La nota tiene 1 h 59 min, y el proceso principal, que avisó 30 s antes, pasa de 2 h.
-    const both = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 20_000);
-    expect(both.title).toBe('Sin noticias desde hace 2 h');
+  it('regla 2: con la nota callada, el proceso principal cuenta solo si ya callaba en ella', () => {
+    // En el ejemplo, el proceso principal avisó 30 s antes de la nota: no callaba al escribirla.
+    const fine = health(note(), WRITTEN + DIAGNOSTIC_AFTER_MS - 5 * MINUTE);
+    expect(fine.title).toBe('Sin noticias desde hace 1 h 55 min');
+    expect(fine.reasons).toHaveLength(1);
+    // Aquí ya callaba 10 minutos al escribirla: la frase cuenta desde su último aviso.
+    const already = note((copy) => {
+      copy.main = {
+        last_at_utc: '2026-11-24T11:50:00.000Z',
+        next_by_utc: '2026-11-24T11:51:00.000Z',
+      };
+    });
+    const both = health(already, WRITTEN + DIAGNOSTIC_AFTER_MS - 5 * MINUTE);
+    expect(both.title).toBe('Sin noticias desde hace 2 h 5 min');
     expect(both.reasons[0]).toContain('Su última nota es del 24 nov 2026, 12:00:00 UTC');
+    expect(both.reasons[1]).toContain(
+      'Ya en esa nota, el proceso principal no avisa desde el 24 nov 2026, 11:50:00 UTC',
+    );
     expect(both.reasons.at(-1)).toContain('El agente puede pedirte el diagnóstico del VPS');
   });
 
@@ -344,7 +357,7 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     expect(engineProgress(search((copy) => phase(copy, 'summary', null))).remaining).toBe(0);
     expect(forecast((copy) => phase(copy, 'summary', null))).toEqual({ kind: 'done' });
     expect(forecastText({ kind: 'done' })).toBe(
-      'Ya evaluó todas las candidatas que iba a evaluar: el pronóstico no cubre lo que queda de la búsqueda.',
+      'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.',
     );
   });
 
@@ -385,6 +398,17 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     expect(forecastText(late)).toBe(
       'A este ritmo no llega: el tope es el 25 nov 2026, 01:00:00 UTC, y la búsqueda quedará interrumpida, con su resumen.',
     );
+  });
+
+  it('un resumen que empieza pasado el tope es el de una búsqueda cortada; en el tope justo, no', () => {
+    const summaryAt = (at: string) => (copy: NoteSearch) =>
+      copy.phases.push({ phase: 'summary', role: null, started_at_utc: at });
+    const capped = forecast(summaryAt('2026-11-25T01:00:00.001Z'));
+    expect(capped).toEqual({ kind: 'capped', capAtUtc: '2026-11-25T01:00:00.000Z' });
+    expect(forecastText(capped)).toBe(
+      'Su resumen empezó después del tope de 48 horas, el 25 nov 2026, 01:00:00 UTC: la búsqueda quedó interrumpida, con lo que llegó a evaluar.',
+    );
+    expect(forecast(summaryAt('2026-11-25T01:00:00.000Z'))).toEqual({ kind: 'done' });
   });
 
   it('sin ritmo medido no da final', () => {

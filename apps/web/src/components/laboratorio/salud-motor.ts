@@ -142,18 +142,26 @@ export function engineHealth(data: LaboratoryEngine): EngineHealth {
   }
   const noteAge = readMs - Date.parse(note.written_at_utc);
   const mainAge = readMs - Date.parse(note.main.last_at_utc);
-  const mainLate = mainAge > NOTE_SILENT_MS && readMs > Date.parse(note.main.next_by_utc);
-  if (noteAge > NOTE_SILENT_MS || mainLate) {
-    // Si callan los dos, cuenta desde el más viejo.
-    const age = noteAge > NOTE_SILENT_MS && !mainLate ? noteAge : Math.max(noteAge, mainAge);
-    const reasons =
-      noteAge > NOTE_SILENT_MS
-        ? [
-            `Su última nota es del ${formatUtc(note.written_at_utc)}, y escribe una cada minuto. Puede estar parado o sin acceso al almacenamiento.`,
-          ]
-        : [
-            `Las notas llegan, pero el proceso principal no avisa desde el ${formatUtc(note.main.last_at_utc)}, y había anunciado su siguiente aviso para el ${formatUtc(note.main.next_by_utc)}: puede estar colgado.`,
-          ];
+  // El proceso principal calla en `atMs` si su último aviso tiene más de 5 minutos y ya pasó el
+  // plazo que anunció.
+  const mainSilentAt = (atMs: number) =>
+    atMs - Date.parse(note.main.last_at_utc) > NOTE_SILENT_MS &&
+    atMs > Date.parse(note.main.next_by_utc);
+  const noteSilent = noteAge > NOTE_SILENT_MS;
+  // Con la nota callada, solo se sabe del proceso principal lo que dice ella: cuenta si ya callaba
+  // al escribirla, y entonces lleva más tiempo callado que la nota.
+  const mainSilent = noteSilent
+    ? mainSilentAt(Date.parse(note.written_at_utc))
+    : mainSilentAt(readMs);
+  if (noteSilent || mainSilent) {
+    const age = mainSilent ? mainAge : noteAge;
+    const mainText = `el proceso principal no avisa desde el ${formatUtc(note.main.last_at_utc)}, y había anunciado su siguiente aviso para el ${formatUtc(note.main.next_by_utc)}: puede estar colgado.`;
+    const reasons = noteSilent
+      ? [
+          `Su última nota es del ${formatUtc(note.written_at_utc)}, y escribe una cada minuto. Puede estar parado o sin acceso al almacenamiento.`,
+          ...(mainSilent ? [`Ya en esa nota, ${mainText}`] : []),
+        ]
+      : [`Las notas llegan, pero ${mainText}`];
     return {
       rule: 'silent',
       title: sinceText(age),
@@ -275,12 +283,20 @@ export function engineProgress(search: NoteSearch): {
  * pasa del tope, la hora de inicio más 48 horas, o no llega.
  */
 export type EngineForecast =
+  | { readonly kind: 'capped'; readonly capAtUtc: string }
   | { readonly kind: 'done' }
   | { readonly kind: 'no_rate' }
   | { readonly kind: 'in_time'; readonly finishAtUtc: string; readonly capAtUtc: string }
   | { readonly kind: 'late'; readonly finishAtUtc: string; readonly capAtUtc: string };
 
 export function engineForecast(note: Note & { readonly search: NoteSearch }): EngineForecast {
+  const capMs = Date.parse(note.search.started_at_utc) + SEARCH_CAP_MS;
+  // El motor corta la búsqueda pasado su tope y la resume interrumpida (ADR-0023 §6): un resumen que
+  // empieza después del tope es el de una búsqueda cortada, con lo que llegó a evaluar.
+  const summary = note.search.phases.find((item) => item.phase === 'summary');
+  if (summary !== undefined && Date.parse(summary.started_at_utc) > capMs) {
+    return { kind: 'capped', capAtUtc: new Date(capMs).toISOString() };
+  }
   const { remaining } = engineProgress(note.search);
   if (remaining === 0) {
     return { kind: 'done' };
@@ -290,7 +306,6 @@ export function engineForecast(note: Note & { readonly search: NoteSearch }): En
   }
   const finishMs =
     Date.parse(note.written_at_utc) + Math.ceil((remaining * HOUR_MS) / note.candidates_per_hour);
-  const capMs = Date.parse(note.search.started_at_utc) + SEARCH_CAP_MS;
   const times = {
     finishAtUtc: new Date(finishMs).toISOString(),
     capAtUtc: new Date(capMs).toISOString(),
@@ -301,8 +316,10 @@ export function engineForecast(note: Note & { readonly search: NoteSearch }): En
 /** El pronóstico en palabras, siempre como una estimación (§4). */
 export function forecastText(forecast: EngineForecast): string {
   switch (forecast.kind) {
+    case 'capped':
+      return `Su resumen empezó después del tope de 48 horas, el ${formatUtc(forecast.capAtUtc)}: la búsqueda quedó interrumpida, con lo que llegó a evaluar.`;
     case 'done':
-      return 'Ya evaluó todas las candidatas que iba a evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
+      return 'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
     case 'no_rate':
       return 'Todavía no hay un ritmo medido en la última hora, así que no doy un final.';
     case 'in_time':

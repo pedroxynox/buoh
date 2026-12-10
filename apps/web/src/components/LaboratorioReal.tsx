@@ -23,8 +23,9 @@ function failureOf(caught: unknown, fallback: string) {
 }
 
 /**
- * Lo que se pide al abrir la página y, con `generation`, otra vez cada vez que cambia: leyendo, la respuesta con la hora de su lectura o el
- * fallo con su texto fijo. Una respuesta que llega después de cerrar la página no se usa.
+ * Lo que se pide al abrir la página y, con `generation`, otra vez cada vez que cambia: leyendo, la
+ * respuesta con la hora de su lectura o el fallo con su texto fijo. Una respuesta que llega después
+ * de cerrar la página no se usa.
  */
 function useLoaded<T>(load: () => Promise<T>, fallback: string, generation = 0) {
   type State =
@@ -39,14 +40,8 @@ function useLoaded<T>(load: () => Promise<T>, fallback: string, generation = 0) 
         if (active) setState({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
       })
       .catch((caught: unknown) => {
-        if (!active) return;
-        const failure = failureOf(caught, fallback);
-        // Al volver a pedirla, un fallo que no es de sesión conserva la lista ya leída.
-        setState((previous) =>
-          previous.kind === 'ready' && !failure.unauthenticated
-            ? previous
-            : { kind: 'error', ...failure },
-        );
+        // También al volver a pedirla: el fallo se dice, no se esconde detrás de la lista anterior.
+        if (active) setState({ kind: 'error', ...failureOf(caught, fallback) });
       });
     return () => {
       active = false;
