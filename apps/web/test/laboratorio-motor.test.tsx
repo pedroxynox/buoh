@@ -57,6 +57,7 @@ import {
   binaryBytesText,
   bytesText,
   engineIsFresh,
+  engineView,
   percentText,
   specRows,
 } from '../src/components/laboratorio/textos-motor';
@@ -70,6 +71,7 @@ const FIXTURE = JSON.parse(
 ) as {
   spec: ResearchSearchSpec;
   status: Json;
+  note: Json;
   report: Json;
   summary: ResearchSearchSummary;
   search_id: string;
@@ -78,6 +80,8 @@ const FIXTURE = JSON.parse(
 
 /** Los SHA-256 de los JCS del estado y del informe del ejemplo, calculados con Python. */
 const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+/** El de la nota del ejemplo (ADR-0027 §2), también calculado con Python. */
+const NOTE_SHA256 = '075bd5ec5161b409d0712651fe1699b3dec8da3130ba4da0b6db2c55e2417064';
 const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
 const SEARCH_ID = FIXTURE.search_id;
 const SUMMARY_ID = `sha256:${FIXTURE.summary_sha256}`;
@@ -88,11 +92,27 @@ const READ_AT = '2026-11-24T13:00:00.000Z';
 const ENGINE = {
   read_at_utc: READ_AT,
   latest: {
+    source: 'status',
     object_sha256: STATUS_SHA256,
     stored_at_utc: '2026-11-24T12:00:01.585Z',
     status: FIXTURE.status,
   },
   too_many_objects: false,
+  future_notes: false,
+} as unknown as LaboratoryEngine;
+
+/** La misma lectura con la nota de cada minuto del ejemplo, escrita también a las 12:00. */
+const NOTE_ENGINE = {
+  read_at_utc: READ_AT,
+  latest: {
+    source: 'note',
+    hour: '2026-11-24T12',
+    object_sha256: NOTE_SHA256,
+    stored_at_utc: '2026-11-24T12:00:00.912Z',
+    note: FIXTURE.note,
+  },
+  too_many_objects: false,
+  future_notes: false,
 } as unknown as LaboratoryEngine;
 
 const ENTRY = {
@@ -160,15 +180,21 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
 
   it('los ejemplos cumplen el esquema, con sus identidades, y la web los acepta tal cual', () => {
     expect(researchDocumentSha256(FIXTURE.status as never)).toBe(STATUS_SHA256);
+    expect(researchDocumentSha256(FIXTURE.note as never)).toBe(NOTE_SHA256);
     expect(researchDocumentSha256(FIXTURE.report as never)).toBe(REPORT_SHA256);
     expect(deriveResearchSearchId(FIXTURE.spec)).toBe(SEARCH_ID);
 
     const engines = [
       ENGINE,
-      { read_at_utc: READ_AT, latest: null, too_many_objects: false },
-      { read_at_utc: READ_AT, latest: null, too_many_objects: true },
+      NOTE_ENGINE,
+      { ...NOTE_ENGINE, future_notes: true },
+      { read_at_utc: READ_AT, latest: null, too_many_objects: false, future_notes: false },
+      { read_at_utc: READ_AT, latest: null, too_many_objects: true, future_notes: true },
       edit(ENGINE, (copy) => {
         (copy.latest as Json).status = null;
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).note = null;
       }),
     ];
     for (const sample of engines) {
@@ -214,6 +240,39 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
       }),
       edit(ENGINE, (copy) => {
         (copy.latest as Json).object_sha256 = 'A'.repeat(64);
+      }),
+      { ...NOTE_ENGINE, too_many_objects: true },
+      { read_at_utc: READ_AT, latest: null, too_many_objects: false },
+      // Cada fuente con su documento y sus claves.
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).source = 'status';
+      }),
+      edit(ENGINE, (copy) => {
+        (copy.latest as Json).source = 'note';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).note = FIXTURE.status;
+      }),
+      // La carpeta, una hora UTC que existe.
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).hour = '2026-11-24T24';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).hour = '2026-02-30T12';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        ((copy.latest as Json).note as Json).main = { last_at_utc: READ_AT };
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (((copy.latest as Json).note as Json).agenda as Json[]).push({
+          name: 'Con Mayusculas',
+          state: 'waiting',
+          reason: 'queued',
+          search_id: null,
+        });
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (((copy.latest as Json).note as Json).search as Json).phases = [];
       }),
     ];
     for (const sample of engines) {
@@ -406,8 +465,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     }
     const record = value as Json;
     const latest = record.latest as Json | null | undefined;
-    if (typeof latest === 'object' && latest !== null && latest.status !== null) {
-      latest.object_sha256 = hashOf(latest.status) ?? latest.object_sha256;
+    if (typeof latest === 'object' && latest !== null) {
+      const document = 'note' in latest ? latest.note : latest.status;
+      if (document !== null && document !== undefined) {
+        latest.object_sha256 = hashOf(document) ?? latest.object_sha256;
+      }
     }
     if ('report' in record && record.report !== null) {
       record.object_sha256 = hashOf(record.report) ?? record.object_sha256;
@@ -436,7 +498,7 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     issues: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[],
   ) {
     const inside = (path: readonly PropertyKey[]) =>
-      (path[0] === 'latest' && path[1] === 'status' && path.length > 2) ||
+      (path[0] === 'latest' && (path[1] === 'status' || path[1] === 'note') && path.length > 2) ||
       (path[0] === 'spec' && path.length > 1) ||
       (path[0] === 'summary' && path[1] === 'summary' && path.length > 2) ||
       (path[0] === 'report' && path.length > 1);
@@ -467,6 +529,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
         read: (value) => readLaboratoryEngine(value) !== null,
         schema: laboratoryEngineSchema,
         base: ENGINE,
+      },
+      {
+        read: (value) => readLaboratoryEngine(value) !== null,
+        schema: laboratoryEngineSchema,
+        base: NOTE_ENGINE,
       },
       {
         read: (value) => readLaboratorySearches(value) !== null,
@@ -516,10 +583,42 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
 });
 
 describe('el motor en palabras', () => {
-  it('en marcha hasta dos horas después de su último estado, y sin noticias desde entonces', () => {
-    const status = FIXTURE.status as never;
-    expect(engineIsFresh(status, '2026-11-24T14:00:00.000Z')).toBe(true);
-    expect(engineIsFresh(status, '2026-11-24T14:00:00.001Z')).toBe(false);
+  it('en marcha hasta dos horas después de su último estado o de su última nota, y sin noticias desde entonces', () => {
+    for (const document of [FIXTURE.status, FIXTURE.note]) {
+      const view = engineView(document as never);
+      expect(engineIsFresh(view, '2026-11-24T14:00:00.000Z')).toBe(true);
+      expect(engineIsFresh(view, '2026-11-24T14:00:00.001Z')).toBe(false);
+    }
+  });
+
+  it('de la nota, la fase actual con su serie y lo evaluado de esa serie, o de todas en una fase de la búsqueda', () => {
+    const note = structuredClone(FIXTURE.note) as never as Parameters<typeof engineView>[0] & {
+      search: {
+        phases: { phase: string; role: string | null; started_at_utc: string }[];
+        series: { candidates_evaluated: number }[];
+      };
+    };
+    expect(engineView(note).search).toMatchObject({
+      step: 'Optuna',
+      role: 'market',
+      candidates_evaluated: 41000,
+    });
+    note.search.series[1] = { ...note.search.series[1], candidates_evaluated: 9 };
+    note.search.phases.push({
+      phase: 'summary',
+      role: null,
+      started_at_utc: '2026-11-24T11:00:00.000Z',
+    });
+    expect(engineView(note).search).toMatchObject({
+      step: 'Resumen',
+      role: null,
+      candidates_evaluated: 41009,
+    });
+    expect(engineView({ ...FIXTURE.note, search: null } as never).search).toBeNull();
+    expect(engineView(FIXTURE.status as never)).toMatchObject({
+      source: 'status',
+      search: { step: 'Optuna', role: 'market', candidates_evaluated: 41000 },
+    });
   });
 
   it('bytes, porcentajes y la especificación del ejemplo, sin interpretarla', () => {
@@ -592,24 +691,48 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(
       renderEngine({
         kind: 'ready',
-        data: { read_at_utc: READ_AT, latest: null, too_many_objects: false },
+        data: { read_at_utc: READ_AT, latest: null, too_many_objects: false, future_notes: false },
       }),
     ).toContain('si ya corría, puede llevar más de 8 días parado');
     expect(
       renderEngine({
         kind: 'ready',
-        data: { read_at_utc: READ_AT, latest: null, too_many_objects: true },
+        data: { read_at_utc: READ_AT, latest: null, too_many_objects: true, future_notes: false },
       }),
-    ).toContain('Demasiados estados guardados');
+    ).toContain('Demasiadas notas o estados guardados');
     const invalid = renderEngine({
       kind: 'ready',
       data: {
         ...ENGINE,
-        latest: { object_sha256: STATUS_SHA256, stored_at_utc: READ_AT, status: null },
+        latest: {
+          source: 'status',
+          object_sha256: STATUS_SHA256,
+          stored_at_utc: READ_AT,
+          status: null,
+        },
       },
     });
     expect(invalid).toContain('El último estado guardado no es válido');
     expect(invalid).toContain('ba2ee57f5d64…');
+    const invalidNote = renderEngine({
+      kind: 'ready',
+      data: {
+        ...NOTE_ENGINE,
+        latest: {
+          source: 'note',
+          hour: '2026-11-24T12',
+          object_sha256: NOTE_SHA256,
+          stored_at_utc: READ_AT,
+          note: null,
+        },
+      },
+    });
+    expect(invalidNote).toContain('La última nota guardada no es válida');
+    expect(invalidNote).toContain('075bd5ec5161…');
+    expect(invalidNote).not.toContain('Notas con una hora futura');
+    expect(renderEngine({ kind: 'ready', data: { ...NOTE_ENGINE, future_notes: true } })).toContain(
+      'Notas con una hora futura',
+    );
   });
 
   it('el motor en marcha, con sus cifras, sus errores y los datasets que dejó fuera', () => {
@@ -628,6 +751,23 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('el hash del manifiesto no coincide');
     expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; la página no se actualiza sola.');
     expect(html).not.toMatch(NO_CONTROLS);
+  });
+
+  it('la nota en marcha, con lo mismo que el estado: su fase, su serie y los errores de la última hora', () => {
+    const html = renderEngine({ kind: 'ready', data: NOTE_ENGINE });
+    expect(html).toContain('En marcha');
+    expect(html).toContain('Nota escrita');
+    expect(html).toContain('Optuna · Mercado · 41000 candidatas evaluadas');
+    expect(html).toContain('Errores de la última hora');
+    expect(html).not.toContain('Errores desde el estado anterior');
+    expect(html).toContain('21,0 GB usados de 75,0 GB');
+    expect(html).toContain('el hash del manifiesto no coincide');
+    expect(html).not.toMatch(NO_CONTROLS);
+    const stale = renderEngine({
+      kind: 'ready',
+      data: { ...NOTE_ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' },
+    });
+    expect(stale).toContain('Sin noticias desde el 24 nov 2026, 12:00:00 UTC');
   });
 
   it('un commit rechazado por el actualizador se avisa: el motor ya no se actualiza solo', () => {

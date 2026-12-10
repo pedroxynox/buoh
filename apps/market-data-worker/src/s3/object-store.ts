@@ -338,6 +338,66 @@ export class S3ObjectStore implements ObjectStore {
     return listed;
   }
 
+  /**
+   * Las carpetas directas de `prefix`, en el orden de sus claves, con `ListObjectsV2` y el
+   * delimitador `/` por páginas: cada una sin el prefijo de la configuración y con su `/` final, sin
+   * los objetos que están en la raíz de `prefix`. Con más de `maxFolders`, `ObjectReadError`
+   * (`too_large`). La usa la API para encontrar la hora de la última nota del motor en
+   * `estado/notas/` sin listar todas las notas (PR 2 de ADR-0027 §9). Las páginas, la señal y los
+   * rechazos, como `list`.
+   */
+  async listFolders(prefix: string, maxFolders: number): Promise<readonly string[]> {
+    const folders: string[] = [];
+    let token: string | undefined;
+    do {
+      const signal = this.#readSignal?.();
+      let page: FolderPage;
+      try {
+        if (signal?.aborted === true) {
+          throw abortReason(signal);
+        }
+        page = (await this.#client.send(
+          new ListObjectsV2Command({
+            Bucket: this.bucket,
+            Prefix: this.keyPrefix + prefix,
+            Delimiter: '/',
+            ...(token === undefined ? {} : { ContinuationToken: token }),
+          }),
+          signal === undefined ? undefined : { abortSignal: signal },
+        )) as FolderPage;
+      } catch (error) {
+        if (signal?.aborted === true) {
+          throw abortReason(signal);
+        }
+        throw error;
+      }
+      for (const item of page.CommonPrefixes ?? []) {
+        const { Prefix: folder } = item;
+        if (
+          typeof folder !== 'string' ||
+          !folder.startsWith(this.keyPrefix + prefix) ||
+          folder.length <= (this.keyPrefix + prefix).length ||
+          !folder.endsWith('/')
+        ) {
+          throw new TypeError('La página de ListObjectsV2 no tiene la forma esperada.');
+        }
+        folders.push(folder.slice(this.keyPrefix.length));
+        if (folders.length > maxFolders) {
+          throw new ObjectReadError('too_large', this.keyPrefix + prefix);
+        }
+      }
+      if (page.IsTruncated === true) {
+        if (typeof page.NextContinuationToken !== 'string' || page.NextContinuationToken === '') {
+          throw new TypeError('La página de ListObjectsV2 no tiene la forma esperada.');
+        }
+        token = page.NextContinuationToken;
+      } else {
+        token = undefined;
+      }
+    } while (token !== undefined);
+    return folders;
+  }
+
   destroy(): void {
     this.#client.destroy();
   }
@@ -355,6 +415,13 @@ export interface ListedObject {
 /** Lo que `list` lee de cada página, sin confiar en sus tipos. */
 interface ListPage {
   readonly Contents?: readonly { Key?: unknown; LastModified?: unknown; Size?: unknown }[];
+  readonly IsTruncated?: unknown;
+  readonly NextContinuationToken?: unknown;
+}
+
+/** Lo que `listFolders` lee de cada página, sin confiar en sus tipos. */
+interface FolderPage {
+  readonly CommonPrefixes?: readonly { Prefix?: unknown }[];
   readonly IsTruncated?: unknown;
   readonly NextContinuationToken?: unknown;
 }
