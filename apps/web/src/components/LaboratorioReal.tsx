@@ -99,9 +99,9 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
- * §14; ADR-0024 §10, PR 6b de su §12; concepto de interfaz §15 a §17): pide al abrir la página el
- * última nota o el último estado del motor de investigación, sus búsquedas, las repeticiones de sus finalistas, sus
- * informes semanales y las versiones de estrategia de la cuenta y, al elegir una búsqueda, una
+ * §14; ADR-0024 §10, PR 6b de su §12; concepto de interfaz §15 a §17): pide al abrir la página la
+ * última nota o el último estado del motor de investigación, sus búsquedas, las repeticiones de
+ * sus finalistas, sus informes semanales y las versiones de estrategia de la cuenta y, al elegir una búsqueda, una
  * repetición, un informe o una versión, su detalle, y guarda la hora de cada lectura, porque no se
  * actualiza sola. No aprueba, no rechaza, no arranca ni para nada: la aprobación llega
  * con la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.

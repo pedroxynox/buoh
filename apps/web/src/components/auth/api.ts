@@ -276,8 +276,8 @@ export const api = {
     return version;
   },
   /**
-   * Lo más nuevo del motor de investigación, su nota o su estado (ADR-0023 §10; ADR-0027 §6), para el Laboratorio, sin el token
-   * CSRF, como la salud. Una respuesta sin la forma de `LaboratoryEngine` es `unexpected`.
+   * Lo más nuevo del motor de investigación, su nota o su estado (ADR-0023 §10; ADR-0027 §6), para
+   * el Laboratorio, sin el token CSRF, como la salud. Una respuesta sin la forma de `LaboratoryEngine` es `unexpected`.
    */
   laboratoryEngine: async (): Promise<LaboratoryEngine> => {
     const engine = readLaboratoryEngine(await request<unknown>('GET', '/api/v1/laboratorio/motor'));

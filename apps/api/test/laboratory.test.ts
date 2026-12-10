@@ -705,6 +705,33 @@ describe('GET /api/v1/laboratorio/motor: lo más nuevo del motor (ADR-0027 §6)'
       await laboratory.engine(SESSION);
       expect(bucket.reads).toHaveLength(9);
 
+      // La hora se lee después de la consulta de la cuenta: dos peticiones que la terminan en otro
+      // orden comparten una lectura.
+      const answers: (() => void)[] = [];
+      const slowPool = {
+        query: () =>
+          new Promise((resolve) => {
+            answers.push(() => {
+              resolve({ rows: [{ found: true }] });
+            });
+          }),
+      };
+      let tick = NOW;
+      const ordered = memoryBucket();
+      ordered.put(noteKey('2026-12-05T14', NOTE_SHA256), statusBytes(FIXTURE.note), NOW);
+      const crossed = createResearchLaboratory({
+        pool: slowPool as never,
+        objects: ordered.store,
+        clock: () => (tick += 1),
+      });
+      const early = crossed.engine(SESSION);
+      const late = crossed.engine(SESSION);
+      answers[1]?.();
+      const lateResult = await late;
+      answers[0]?.();
+      expect(await early).toBe(lateResult);
+      expect(ordered.reads).toHaveLength(3);
+
       // La guardada no se la lleva una cuenta sin la credencial: la regla de cuenta va antes.
       const stranger = { ...SESSION, accountId: '01900000-0000-7000-8000-00000000a002' };
       expect(await laboratory.engine(stranger)).toEqual({

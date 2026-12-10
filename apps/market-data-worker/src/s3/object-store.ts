@@ -276,7 +276,8 @@ export class S3ObjectStore implements ObjectStore {
    * sin el prefijo de la configuración, su tamaño y su hora de escritura en el almacenamiento
    * (`LastModified`), en milisegundos UTC. Con más de `maxObjects`, `ObjectReadError` (`too_large`),
    * para no listar sin tope. La usa la API para encontrar el último estado del motor y sus informes
-   * en `buoh-investigacion` (PR 6a de ADR-0023 §14). Con `readSignal`, cada página lleva una señal
+   * en `buoh-investigacion` (PR 6a de ADR-0023 §14) y, desde el PR 2a de ADR-0027 §9, la última nota
+   * de la carpeta más nueva de `estado/notas/`. Con `readSignal`, cada página lleva una señal
    * nueva, y si se aborta rechaza con su motivo. Una página sin la forma de `ListObjectsV2` rechaza
    * con `TypeError`.
    */
