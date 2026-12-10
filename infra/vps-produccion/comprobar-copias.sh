@@ -79,11 +79,13 @@ trap limpiar EXIT
 aviso "1. el clúster $CLUSTER, con el WAL continuo en buoh-ensayo"
 "$LIB/copias.sh" ensayo preparar
 pg_createcluster 18 "$CLUSTER" -p "$PUERTO" >/dev/null
+# El comentario «# pgbackrest» del final de archive_command es el de postgresql-copias.conf: sin él,
+# pgBackRest rechaza check y backup.
 cat >"$CONFIG/conf.d/60-comprobacion.conf" <<FIN
 listen_addresses = ''
 wal_level = replica
 archive_mode = on
-archive_command = 'PGBACKREST_PG1_PATH=$DATOS PGBACKREST_PG1_PORT=$PUERTO $LIB/copias.sh ensayo archivar %p'
+archive_command = 'PGBACKREST_PG1_PATH=$DATOS PGBACKREST_PG1_PORT=$PUERTO $LIB/copias.sh ensayo archivar %p # pgbackrest'
 archive_timeout = 60
 FIN
 pg_ctlcluster 18 "$CLUSTER" start

@@ -498,7 +498,25 @@ test('PostgreSQL escucha solo en localhost, con TLS, y pgBackRest cifra y no rea
   const copias = read('infra/vps-produccion/sistema/postgresql-copias.conf');
   assert.match(copias, /^archive_mode = on$/mu);
   assert.match(copias, /^archive_timeout = 60$/mu);
+  // pgBackRest rechaza check y backup si archive_command no contiene «pgbackrest»
+  // (checkArchiveCommand, en src/command/check/common.c): así falló comprobar-copias.sh el 2026-12-10.
+  const comprobar = read('infra/vps-produccion/comprobar-copias.sh');
+  for (const [name, text] of [
+    ['postgresql-copias.conf', copias],
+    ['comprobar-copias.sh', comprobar],
+  ]) {
+    const command = /^archive_command = '([^']*)'$/mu.exec(text)?.[1];
+    assert.ok(
+      command?.includes('/usr/local/lib/buoh-produccion/copias.sh') ||
+        command?.includes('$LIB/copias.sh'),
+      name,
+    );
+    assert.ok(command.includes('pgbackrest'), name);
+  }
   const backrest = read('infra/vps-produccion/sistema/pgbackrest.conf');
+  // En info, la línea «command begin» muestra el endpoint de R2, que también es secreto: salió así
+  // en la pantalla el 2026-12-10.
+  assert.match(backrest, /^log-level-console=(?:warn|error)$/mu);
   for (const line of [
     'repo1-s3-bucket=buoh-copias',
     'repo1-path=/pgbackrest',
