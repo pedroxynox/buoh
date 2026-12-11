@@ -2,7 +2,7 @@
 
 - **Estado:** Aceptada
 - **Fecha:** 2026-12-11
-- **Ámbito:** Fase 2: la captura en vivo de `ingest` (`F2-DEPLOY-001`), para que una detención por datos degradados no dure más que el hueco (`F2-STOP-001`). Es la primera parte de «Huecos de la captura» ([decisiones vigentes](../../gobierno/decisiones-vigentes.md)); la segunda, que la captura siga recibiendo ticks mientras falla una escritura en R2, tendrá su propia ADR. No crea directorios ni dependencias.
+- **Ámbito:** Fase 2: la captura en vivo de `ingest` (`F2-DEPLOY-001`), para que una detención por datos degradados no dure más que el hueco (`F2-STOP-001`). Es la primera parte de «Huecos de la captura» ([decisiones vigentes](../../gobierno/decisiones-vigentes.md)); la segunda, que la captura siga recibiendo ticks mientras falla una escritura en R2, tiene su propia ADR, [ADR-0030](0030-captura-durante-un-fallo-de-r2.md). No crea directorios ni dependencias.
 - **Decisores:** Propietario de buoh (arreglar los huecos de la captura, con el panel del motor, decidido el 2026-12-08, y hacerlo ya, decidido el 2026-12-11), a propuesta de la dirección técnica (lo demás).
 - **Complementa:** [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md) §4 y «Consecuencias», [ADR-0018](0018-sistema-de-datos-en-produccion.md) §6, [ADR-0020](0020-datasets-vivos.md) §3 y §7 y [ADR-0024](0024-semantica-del-backtest.md) §5, que dejaban una recuperación agotada sin volver a intentar, y `F2-STOP-001` del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md), con un puntero; y la lectura de [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md) §1 sobre la versión del conector (§5). Respeta el dominio de la equivalencia de [ADR-0017](0017-punto-de-control-de-la-derivacion-en-vivo.md) §3 (§4).
 
