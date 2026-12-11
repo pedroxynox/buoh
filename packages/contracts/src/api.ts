@@ -2150,9 +2150,9 @@ export const laboratorySearchFinalistsSchema = z
     if (value.shown.length !== Math.min(LABORATORY_FINALISTS_SHOWN, value.eligible)) {
       issue('La tarjeta muestra las 5 que entran, o todas si entran menos.', ['shown']);
     }
+    // Dos finalistas con la misma definición, que el resumen admite, comparten su repetición.
     const numbers = new Set(value.shown.map((item) => item.candidate_number));
-    const versions = new Set(value.shown.map((item) => item.backtest.strategy_version_id));
-    if (numbers.size !== value.shown.length || versions.size !== value.shown.length) {
+    if (numbers.size !== value.shown.length) {
       issue('Cada finalista sale una vez.', ['shown']);
     }
     value.shown.forEach((item, index) => {

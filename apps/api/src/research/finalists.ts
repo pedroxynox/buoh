@@ -155,6 +155,23 @@ export function createLaboratoryFinalistsReader(
   const cache = new LruCache<CachedValue>(cacheBytes, (value) =>
     value.kind === 'rank' ? SMALL_WEIGHT : value.weight,
   );
+  /**
+   * Las lecturas de R2 en curso, por su clave: dos respuestas que piden a la vez el mismo objeto,
+   * como dos pestañas que abren la misma búsqueda, lo leen una sola vez.
+   */
+  const inFlight = new Map<string, Promise<unknown>>();
+
+  function shared<T>(key: string, read: () => Promise<T>): Promise<T> {
+    const running = inFlight.get(key) as Promise<T> | undefined;
+    if (running !== undefined) {
+      return running;
+    }
+    const promise = read().finally(() => {
+      inFlight.delete(key);
+    });
+    inFlight.set(key, promise);
+    return promise;
+  }
 
   /** Un documento guardado, o leído con `read` y guardado si está o no vale. */
   async function documentOf<T extends object>(
@@ -165,7 +182,7 @@ export function createLaboratoryFinalistsReader(
     if (cached?.kind === 'document') {
       return cached.document as T | null;
     }
-    const document = (await read()) ?? null;
+    const document = (await shared(key, read)) ?? null;
     remember(key, document);
     return document;
   }
@@ -174,7 +191,10 @@ export function createLaboratoryFinalistsReader(
     cache.set(key, {
       kind: 'document',
       document,
-      weight: document === null ? SMALL_WEIGHT : canonicalJson(document as never).length,
+      weight:
+        document === null
+          ? SMALL_WEIGHT
+          : Buffer.byteLength(canonicalJson(document as never), 'utf8'),
     });
   }
 
@@ -218,7 +238,10 @@ export function createLaboratoryFinalistsReader(
           if (cached?.kind === 'rank') {
             rank = cached.rank;
           } else {
-            result = (await run(() => documents.result(entry))) ?? null;
+            result =
+              (await shared(`result:${entry.result_sha256}`, () =>
+                run(() => documents.result(entry)),
+              )) ?? null;
             rank = rankOf(entry, result);
             cache.set(key, { kind: 'rank', rank });
           }

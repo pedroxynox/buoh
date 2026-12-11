@@ -2085,6 +2085,34 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/finalistas: las 5 con menor ca�
     expect(bucket.reads).toHaveLength(2 * (7 + 2 * 5));
   });
 
+  it('dos finalistas con la misma definición comparten su repetición, y dos aperturas a la vez leen R2 una vez', async () => {
+    const item = finalistOf({ n: 3 });
+    const bucket = memoryBucket();
+    put(bucket, item);
+    const twin = { ...item, n: 8 };
+    const pool = fakePool({ searches: [searchWith([item, twin])], backtests: [item.row] });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: bucket.store,
+      clock: () => NOW,
+    });
+    const { app } = appWith({ bucket, pool, laboratory });
+    const [first, second] = await Promise.all([finalistsOf(app), finalistsOf(app)]);
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({ finalists: 2, eligible: 2 });
+    expect(
+      first.shown.map((shown) => [shown.candidate_number, shown.backtest.backtest_id]),
+    ).toEqual([
+      [3, item.backtestId],
+      [8, item.backtestId],
+    ]);
+    // Un resultado, un BacktestSpec y una definición, una vez cada uno.
+    expect([...bucket.reads].sort()).toEqual(
+      [resultRead(item), get(item.keys.spec), get(item.keys.definition)].sort(),
+    );
+  });
+
   it('lee de cuatro en cuatro como mucho, y desde que R2 falla no empieza otra lectura', async () => {
     const items = Array.from({ length: 12 }, (_, index) => finalistOf({ n: index + 1 }));
     const bucket = memoryBucket();

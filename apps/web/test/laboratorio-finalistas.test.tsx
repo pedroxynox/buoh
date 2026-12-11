@@ -164,6 +164,14 @@ describe('la respuesta de las finalistas, como el contrato', () => {
         eligible: 1,
         excluded: NONE,
       },
+      // Dos finalistas con la misma definición comparten su repetición.
+      {
+        ...FINALISTS,
+        shown: [finalist(3), { ...finalist(3), candidate_number: 12 }],
+        finalists: 2,
+        eligible: 2,
+        excluded: NONE,
+      },
     ];
     for (const sample of samples) {
       expect(laboratorySearchFinalistsSchema.safeParse(sample).success).toBe(true);

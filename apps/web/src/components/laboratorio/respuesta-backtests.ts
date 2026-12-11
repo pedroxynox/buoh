@@ -609,12 +609,10 @@ export function readLaboratorySearchFinalists(
   const shown = value.shown as Finalist[];
   const out = EXCLUDED_KEYS.reduce((sum, key) => sum + excluded[key], 0);
   const numbers = new Set(shown.map((item) => item.candidate_number));
-  const versions = new Set(shown.map((item) => item.backtest.strategy_version_id));
   const valid =
     value.eligible + out === value.finalists &&
     shown.length === Math.min(LABORATORY_FINALISTS_SHOWN, value.eligible) &&
     numbers.size === shown.length &&
-    versions.size === shown.length &&
     shown.every((item, index) => {
       const before = shown[index - 1];
       return (

@@ -350,9 +350,8 @@ export const api = {
     return backtests;
   },
   /**
-   * Una repetición con su `BacktestSpec` y su resultado (ADR-0024 §10), sin el token CSRF. La
-   * identidad va codificada en la ruta (`:` es `%3A`). Una respuesta de otra repetición es
-   * `unexpected`.
+   * Las 5 finalistas con menor caída de una búsqueda con resumen (ADR-0027 §6), sin el token CSRF.
+   * La identidad va codificada en la ruta. Una respuesta de otra búsqueda es `unexpected`.
    */
   laboratorySearchFinalists: async (searchId: string): Promise<LaboratorySearchFinalists> => {
     const finalists = readLaboratorySearchFinalists(
@@ -367,6 +366,11 @@ export const api = {
     }
     return finalists;
   },
+  /**
+   * Una repetición con su `BacktestSpec` y su resultado (ADR-0024 §10), sin el token CSRF. La
+   * identidad va codificada en la ruta (`:` es `%3A`). Una respuesta de otra repetición es
+   * `unexpected`.
+   */
   laboratoryBacktest: async (backtestId: string): Promise<LaboratoryBacktest> => {
     const backtest = readLaboratoryBacktest(
       await request<unknown>(

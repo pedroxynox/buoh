@@ -2287,6 +2287,13 @@ describe('las 5 finalistas de cada búsqueda (ADR-0027 §6; PR 5b de su §9)', (
       ),
     ).toBe(true);
     expect(accepts(laboratorySearchFinalistsSchema, response([]))).toBe(true);
+    // Dos finalistas con la misma definición, que admite el resumen, comparten su repetición.
+    expect(
+      accepts(
+        laboratorySearchFinalistsSchema,
+        response([first, { ...first, candidate_number: 12 }]),
+      ),
+    ).toBe(true);
     expect(
       accepts(laboratorySearchFinalistsSchema, response([finalist(1, '1.000000', 450, 30)])),
     ).toBe(true);

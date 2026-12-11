@@ -195,11 +195,13 @@ export function LaboratorioReal() {
     },
     [selectSearch, selectFinalists],
   );
-  // El botón de una finalista elige su repetición y lleva a su tarjeta.
+  // El botón de una finalista elige su repetición y lleva a su tarjeta, después de pintarla.
   const openBacktest = useCallback(
     (id: string) => {
       selectBacktest(id);
-      document.getElementById(BACKTEST_CARD_ID)?.scrollIntoView({ block: 'start' });
+      window.setTimeout(() => {
+        document.getElementById(BACKTEST_CARD_ID)?.scrollIntoView({ block: 'start' });
+      }, 0);
     },
     [selectBacktest],
   );
@@ -234,6 +236,8 @@ export function LaboratorioReal() {
   const hasBacktests = backtests.kind === 'ready' && backtests.data.backtests.length > 0;
   const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
+  const showFinalists =
+    search.kind === 'ready' && search.data.summary !== null && finalistsId === search.id;
 
   return (
     <>
@@ -259,12 +263,12 @@ export function LaboratorioReal() {
       {hasSearches || (searches.kind === 'error' && searchId !== null) ? (
         <BusquedaView state={searchState} />
       ) : null}
-      {search.kind === 'ready' && search.data.summary !== null && finalistsId === search.id ? (
-        <FinalistasView state={finalistsState} onOpen={openBacktest} />
-      ) : null}
+      {showFinalists ? <FinalistasView state={finalistsState} onOpen={openBacktest} /> : null}
       <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
-      {/* También la que abre una finalista, aunque falle la lista de repeticiones. */}
-      {hasBacktests || backtestId !== null ? <BacktestView state={backtestState} /> : null}
+      {/* También con las finalistas a la vista, cuyos botones la abren, aunque falle la lista. */}
+      {hasBacktests || showFinalists || backtestId !== null ? (
+        <BacktestView state={backtestState} />
+      ) : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />
