@@ -357,7 +357,8 @@ export function BacktestView({ state }: { readonly state: BacktestState }) {
       <div id={BACKTEST_CARD_ID} aria-live="polite">
         {state.kind === 'none' ? (
           <p className="b-secondary">
-            Elige una repetición de la lista para ver su resultado con su contexto.
+            Elige una repetición de la lista, o una finalista de la búsqueda elegida, para ver su
+            resultado con su contexto.
           </p>
         ) : state.kind === 'loading' ? (
           <p className="b-secondary">Cargando la repetición…</p>

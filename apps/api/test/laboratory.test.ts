@@ -45,6 +45,7 @@ import {
   type LaboratoryObjects,
   type ResearchLaboratory,
 } from '../src/research/laboratory.js';
+import { createLaboratoryFinalistsReader } from '../src/research/finalists.js';
 import { apiRoutes } from '../src/routes.js';
 import {
   EXPECTED_JSON_HEADERS,
@@ -2111,6 +2112,131 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/finalistas: las 5 con menor caÃ
     expect([...bucket.reads].sort()).toEqual(
       [resultRead(item), get(item.keys.spec), get(item.keys.definition)].sort(),
     );
+  });
+
+  it('otra respuesta que llega mientras la primera lee los BacktestSpec no vuelve a leer los resultados', async () => {
+    const items = Array.from({ length: 7 }, (_, index) =>
+      finalistOf({ n: index + 1, drawdown: `${String(index + 1)}.000000` }),
+    );
+    const bucket = memoryBucket();
+    for (const item of items) {
+      put(bucket, item);
+    }
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const specKeys = new Set(items.map((item) => item.keys.spec));
+    const gated: LaboratoryObjects = {
+      ...bucket.store,
+      get: async (key, maxBytes) => {
+        const bytes = bucket.store.get(key, maxBytes);
+        if (specKeys.has(key)) {
+          await gate;
+        }
+        return bytes;
+      },
+    };
+    const pool = fakePool({
+      searches: [searchWith(items)],
+      backtests: items.map((item) => item.row),
+    });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: gated,
+      clock: () => NOW,
+    });
+    const { app } = appWith({ bucket, pool, laboratory });
+    const first = finalistsOf(app);
+    while (!bucket.reads.some((read) => specKeys.has(read.split(' ')[1] ?? ''))) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const second = finalistsOf(app);
+    for (let tick = 0; tick < 20; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    release();
+    expect(await second).toEqual(await first);
+    expect(bucket.reads).toHaveLength(7 + 2 * 5);
+  });
+
+  it('si falla una lectura que esperaba de otra respuesta, sus lecturas en espera no empiezan', async () => {
+    const reader = createLaboratoryFinalistsReader();
+    const entryOf = (n: number) => {
+      const item = finalistOf({ n });
+      return {
+        backtest_id: item.row.backtest_id,
+        search_id: item.row.search_id,
+        strategy_version_id: item.row.strategy_version_id,
+        window: 'validation' as const,
+        variant: null,
+        status: 'completed' as const,
+        error_code: null,
+        parity: 'match' as const,
+        result_sha256: item.row.result_sha256,
+        registered_at_utc: item.row.registered_at_utc,
+      };
+    };
+    const shared = entryOf(1);
+    const own = Array.from({ length: 8 }, (_, index) => entryOf(index + 2));
+    const failure = new Error('R2 no responde');
+    let failShared: () => void = () => undefined;
+    const sharedGate = new Promise<void>((resolve) => {
+      failShared = resolve;
+    });
+    let releaseOwn: () => void = () => undefined;
+    const ownGate = new Promise<void>((resolve) => {
+      releaseOwn = resolve;
+    });
+    const none = { spec: () => Promise.resolve(null), definition: () => Promise.resolve(null) };
+    const first = reader.read(
+      FIXTURE.search_id,
+      { finalists: [{ candidate_number: 1, strategy_version_id: shared.strategy_version_id }] },
+      [shared],
+      {
+        ...none,
+        result: async () => {
+          await sharedGate;
+          throw failure;
+        },
+      },
+    );
+    const started: string[] = [];
+    const second = reader.read(
+      FIXTURE.search_id,
+      {
+        finalists: [shared, ...own].map((entry, index) => ({
+          candidate_number: index + 1,
+          strategy_version_id: entry.strategy_version_id,
+        })),
+      },
+      [shared, ...own],
+      {
+        ...none,
+        result: async (entry) => {
+          started.push(entry.backtest_id);
+          await ownGate;
+          return null;
+        },
+      },
+    );
+    const settled = Promise.allSettled([first, second]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toHaveLength(4);
+    failShared();
+    for (let tick = 0; tick < 5; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    releaseOwn();
+    const [a, b] = await settled;
+    for (let tick = 0; tick < 5; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(a).toMatchObject({ status: 'rejected', reason: failure });
+    expect(b).toMatchObject({ status: 'rejected', reason: failure });
+    // Las cuatro que ya leÃ­an terminan; las otras cuatro no empiezan.
+    expect(started).toHaveLength(4);
   });
 
   it('lee de cuatro en cuatro como mucho, y desde que R2 falla no empieza otra lectura', async () => {

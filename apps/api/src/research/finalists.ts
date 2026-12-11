@@ -73,7 +73,7 @@ function limiter(max: number) {
   let active = 0;
   let failure: { readonly error: unknown } | null = null;
   const waiting: (() => void)[] = [];
-  return async <T>(task: () => Promise<T>): Promise<T> => {
+  const run = async <T>(task: () => Promise<T>): Promise<T> => {
     if (active >= max) {
       // La que termina le pasa su turno: así nunca hay más de `max` a la vez.
       await new Promise<void>((resolve) => waiting.push(resolve));
@@ -97,6 +97,11 @@ function limiter(max: number) {
       }
     }
   };
+  /** Anota el fallo de una lectura que hizo otra respuesta y esta esperaba. */
+  const fail = (error: unknown): void => {
+    failure ??= { error };
+  };
+  return { run, fail };
 }
 
 /** Lo que ordena el resultado de una repetición terminada, o `null` si no es de ella. */
@@ -182,7 +187,7 @@ export function createLaboratoryFinalistsReader(
     if (cached?.kind === 'document') {
       return cached.document as T | null;
     }
-    const document = (await shared(key, read)) ?? null;
+    const document = (await read()) ?? null;
     remember(key, document);
     return document;
   }
@@ -200,7 +205,16 @@ export function createLaboratoryFinalistsReader(
 
   return {
     async read(searchId, summary, entries, documents) {
-      const run = limiter(LABORATORY_FINALISTS_READS);
+      const limit = limiter(LABORATORY_FINALISTS_READS);
+      /**
+       * Una lectura de R2, con su turno, o la que ya hace otra respuesta; si esa falla, tampoco
+       * empiezan las que esperan aquí su turno.
+       */
+      const read = <T>(key: string, task: () => Promise<T>): Promise<T> =>
+        shared(key, () => limit.run(task)).catch((error: unknown) => {
+          limit.fail(error);
+          throw error;
+        });
       // La repetición de cada versión de estrategia: la más nueva, si el motor registró más de una.
       const byVersion = new Map<string, LaboratoryBacktestEntry>();
       for (const entry of entries) {
@@ -239,9 +253,7 @@ export function createLaboratoryFinalistsReader(
             rank = cached.rank;
           } else {
             result =
-              (await shared(`result:${entry.result_sha256}`, () =>
-                run(() => documents.result(entry)),
-              )) ?? null;
+              (await read(`result:${entry.result_sha256}`, () => documents.result(entry))) ?? null;
             rank = rankOf(entry, result);
             cache.set(key, { kind: 'rank', rank });
           }
@@ -262,18 +274,23 @@ export function createLaboratoryFinalistsReader(
         top.map(async (item) => {
           const { entry } = item;
           const resultKey = `result:${entry.result_sha256}`;
-          const [result, spec, definition] = await Promise.all([
-            item.result === null
-              ? documentOf(resultKey, () => run(() => documents.result(entry)))
-              : Promise.resolve(item.result),
-            documentOf(`spec:${entry.backtest_id}`, () => run(() => documents.spec(entry))),
-            documentOf(`definition:${entry.strategy_version_id}`, () =>
-              run(() => documents.definition(entry.strategy_version_id)),
-            ),
-          ]);
+          // Antes de esperar lo demás, para que otra respuesta que llega ahora no lo vuelva a leer.
           if (item.result !== null) {
             remember(resultKey, item.result);
           }
+          const [result, spec, definition] = await Promise.all([
+            item.result === null
+              ? documentOf(resultKey, () => read(resultKey, () => documents.result(entry)))
+              : Promise.resolve(item.result),
+            documentOf(`spec:${entry.backtest_id}`, () =>
+              read(`spec:${entry.backtest_id}`, () => documents.spec(entry)),
+            ),
+            documentOf(`definition:${entry.strategy_version_id}`, () =>
+              read(`definition:${entry.strategy_version_id}`, () =>
+                documents.definition(entry.strategy_version_id),
+              ),
+            ),
+          ]);
           // Lo que ya ordenó la finalista no cambia: el objeto no se reescribe.
           if (rankOf(entry, result) === null || result === null) {
             throw new Error('El resultado de una finalista que entra ya no vale.');

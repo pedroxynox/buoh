@@ -238,6 +238,8 @@ export function LaboratorioReal() {
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
   const showFinalists =
     search.kind === 'ready' && search.data.summary !== null && finalistsId === search.id;
+  const hasFinalistButtons =
+    showFinalists && finalists.kind === 'ready' && finalists.data.shown.length > 0;
 
   return (
     <>
@@ -265,8 +267,8 @@ export function LaboratorioReal() {
       ) : null}
       {showFinalists ? <FinalistasView state={finalistsState} onOpen={openBacktest} /> : null}
       <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
-      {/* También con las finalistas a la vista, cuyos botones la abren, aunque falle la lista. */}
-      {hasBacktests || showFinalists || backtestId !== null ? (
+      {/* También con finalistas a la vista, cuyos botones la abren, aunque falle la lista. */}
+      {hasBacktests || hasFinalistButtons || backtestId !== null ? (
         <BacktestView state={backtestState} />
       ) : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
