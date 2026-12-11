@@ -57,7 +57,8 @@ function SessionLink({ show }: { readonly show: boolean }) {
  * más nueva a la más vieja, con su mercado, sus ventanas y lo esencial de su resumen. El botón de cada
  * fila elige la búsqueda que se muestra debajo; no cambia nada. El resultado de cada una va en
  * palabras (ADR-0027 §1, punto 8), que dice si el motor la tiene en curso con `currentSearchId`, la
- * de su última respuesta (`store-motor.ts`). Recibe el estado y no pide nada.
+ * de su última nota o su último estado válidos (`knownSearchId` de `store-motor.ts`). Recibe el
+ * estado y no pide nada.
  */
 export function BusquedasView({
   state,

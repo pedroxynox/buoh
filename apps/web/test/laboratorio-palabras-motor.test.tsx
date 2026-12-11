@@ -6,10 +6,13 @@
  */
 import { readFileSync } from 'node:fs';
 
-import type {
-  LaboratorySearch,
-  ResearchSearchSummary,
-  ResearchWeeklyReport,
+import {
+  researchSearchSummarySchema,
+  researchWeeklyReportSchema,
+  type LaboratoryEngine,
+  type LaboratorySearch,
+  type ResearchSearchSummary,
+  type ResearchWeeklyReport,
 } from '@buoh/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -25,6 +28,7 @@ import {
   searchResultText,
   summarySentences,
 } from '../src/components/laboratorio/palabras-motor';
+import { knownSearchId, type EngineReadState } from '../src/components/laboratorio/store-motor';
 import {
   FILTER_NAMES,
   PATTERN_NAMES,
@@ -51,6 +55,31 @@ const READ_AT = '2026-11-25T00:00:00.000Z';
 
 const clone = <T,>(value: T): T => structuredClone(value);
 
+/** Una lectura buena del motor con lo último que entrega la API (`latest`). */
+function engineWith(latest: unknown): EngineReadState {
+  return {
+    kind: 'ready',
+    data: {
+      read_at_utc: READ_AT,
+      latest,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: null,
+    } as unknown as LaboratoryEngine,
+    receivedAtMs: 0,
+    checkedAtMs: 0,
+    refreshFailure: null,
+  };
+}
+
+/** Lo último del motor: un estado de cada hora, válido con su búsqueda o sin ella, o uno que no vale. */
+const statusWith = (status: unknown) => ({
+  source: 'status',
+  object_sha256: '3'.repeat(64),
+  stored_at_utc: '2026-11-24T23:00:00.000Z',
+  status,
+});
+
 function summaryOf(outcome: 'completed' | 'interrupted', finalists: number) {
   return {
     summary_id: `sha256:${FIXTURE.summary_sha256}`,
@@ -61,30 +90,41 @@ function summaryOf(outcome: 'completed' | 'interrupted', finalists: number) {
 }
 
 describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
-  it('sin resumen: en curso, sin respuesta del motor todavía, o ni en curso ni resumida', () => {
+  it('sin resumen: en curso, ni en curso ni resumida, y sin una nota o un estado válidos no lo afirma', () => {
     const entry = { search_id: SEARCH_ID, summary: null };
-    expect(searchResultText(entry, SEARCH_ID)).toBe(
+    const text = (state: EngineReadState) => searchResultText(entry, knownSearchId(state));
+    const status = (search: unknown) => statusWith({ schema_version: '1.0.0', search });
+    expect(text(engineWith(status({ search_id: SEARCH_ID })))).toBe(
       'En curso: el resultado llega con su resumen, al terminar.',
     );
-    expect(searchResultText(entry, undefined)).toBe(
-      'Sin resumen todavía: en curso o sin terminar.',
-    );
     // El motor sin búsqueda, o con otra: esta no llegó a registrar su resumen.
-    for (const current of [null, OTHER_ID]) {
-      expect(searchResultText(entry, current)).toBe(
+    for (const latest of [status(null), status({ search_id: OTHER_ID })]) {
+      expect(text(engineWith(latest))).toBe(
         'Sin resumen, y el motor no la tiene en curso: no llegó a registrarlo.',
       );
+    }
+    // Sin respuesta, sin nota ni estado, o con uno que no vale, no se sabe qué tiene en curso.
+    for (const state of [
+      { kind: 'loading' } as const,
+      { kind: 'failed', failure: { code: 'unexpected' } } as unknown as EngineReadState,
+      engineWith(null),
+      engineWith(statusWith(null)),
+    ]) {
+      expect(text(state)).toBe('Sin resumen todavía: en curso o sin terminar.');
     }
   });
 
   it('con resumen: cómo terminó y sus finalistas, y sin ninguna, que no encontró nada', () => {
     const text = (outcome: 'completed' | 'interrupted', finalists: number) =>
       searchResultText({ search_id: SEARCH_ID, summary: summaryOf(outcome, finalists) }, null);
-    expect(text('completed', 0)).toBe('Terminó sin ninguna finalista: no encontró nada.');
+    // Las finalistas son las mejores del entrenamiento, sin umbral: sin ninguna, no midió su validación.
+    expect(text('completed', 0)).toBe(
+      'Terminó sin finalistas: no llegó a medir ninguna candidata en validación.',
+    );
     expect(text('completed', 1)).toBe('Terminó con 1 finalista medida en validación.');
     expect(text('completed', 50)).toBe('Terminó con 50 finalistas medidas en validación.');
     expect(text('interrupted', 0)).toBe(
-      'Se interrumpió en el tope de 48 horas sin ninguna finalista: no encontró nada.',
+      'Se interrumpió en el tope de 48 horas sin finalistas: no llegó a medir ninguna candidata en validación.',
     );
     expect(text('interrupted', 3)).toBe(
       'Se interrumpió en el tope de 48 horas con 3 finalistas medidas en validación.',
@@ -112,7 +152,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       'Cuántas pasaron todos los filtros a la vez no lo dice el resumen.',
       'El control con la serie barajada no aprobó ninguna, como se espera sobre datos sin patrón.',
       'El control con R_100 no aprobó ninguna, como se espera sobre datos sin patrón.',
-      'La probabilidad de sobreajuste (PBO) es del 31,25 %: cuanto más alta, más probable es que lo mejor del entrenamiento sea suerte.',
+      'La probabilidad de sobreajuste (PBO) es del 31,25 %: cuanto más alta, más probable es que lo mejor del entrenamiento sea suerte, y por encima del 50 % la búsqueda no congela nada.',
     ]);
   });
 
@@ -126,13 +166,17 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     if (market === undefined || shuffled === undefined || r100 === undefined) {
       throw new Error('El ejemplo tiene tres series.');
     }
+    // La lista tiene una fila por candidata, también las repetidas.
     market.duplicates = 0;
+    market.list.row_count -= 1;
     shuffled.duplicates = 3;
+    shuffled.list.row_count += 2;
     shuffled.control = 'approved';
     r100.control = 'not_computed';
+    expect(researchSearchSummarySchema.safeParse(interrupted).success).toBe(true);
     const sentences = summarySentences(interrupted);
     expect(sentences[0]).toBe(
-      'Llegó al tope de 48 horas y se interrumpió el 25 nov 2026, 01:00:00 UTC, después de 48 h: el resumen cuenta lo que llegó a evaluar.',
+      'Se interrumpió por el tope de 48 horas: el resumen cuenta lo que llegó a evaluar hasta el 25 nov 2026, 01:00:00 UTC, después de 48 h.',
     );
     expect(sentences[1]).toBe(
       'En la serie del mercado, Oro (frxXAUUSD), evaluó 50002 candidatas: 50000 al azar, 2 evolutivas y 0 de Optuna. Midió 2 en validación.',
@@ -140,7 +184,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     expect(sentences[2]).toContain('; otras 3 salieron repetidas y no se evaluaron otra vez.');
     // Sin finalistas no hay filtros que contar.
     expect(sentences.slice(4)).toEqual([
-      'No dejó ninguna finalista: no encontró nada.',
+      'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.',
       'El control con la serie barajada aprobó alguna candidata sobre datos sin patrón: es una mala señal, y el informe semanal dice si los controles fallan.',
       'El control con R_100 no tiene resultado: no se calculó.',
       'La probabilidad de sobreajuste (PBO) no se calculó.',
@@ -190,7 +234,9 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     );
     expect(list).toContain('<th scope="col">Resultado</th>');
     expect(list).toContain('En curso: el resultado llega con su resumen, al terminar.');
-    expect(list).toContain('Terminó sin ninguna finalista: no encontró nada.');
+    expect(list).toContain(
+      'Terminó sin finalistas: no llegó a medir ninguna candidata en validación.',
+    );
     expect(list).toContain('no una estrategia que funcione');
 
     const detail = renderToStaticMarkup(
@@ -222,11 +268,11 @@ describe('el informe semanal en frases (punto 9)', () => {
   it('el informe del ejemplo: búsquedas, finalistas, lo que no encontró, la propuesta, controles, paridad y patrones', () => {
     expect(reportSentences(FIXTURE.report)).toEqual([
       'Esa semana el motor corrió 2 búsquedas: 1 terminada y 1 en curso al cerrar la semana, con 51002 candidatas evaluadas en total.',
-      'Entre todas dejaron 1 finalista, medida en validación.',
+      'Las que terminaron dejaron 1 finalista, medida en validación.',
       'No encontró ninguna finalista en EUR/USD (frxEURUSD) con velas de Deriv.',
-      'Propone congelar 1 candidata: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario.',
+      'Propone congelar 1 candidata: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.',
       'Los controles no fallan: 0 de los últimos 2 de la versión 1.0.0 aprobaron alguna candidata sobre datos sin patrón, y fallan con 4 o más.',
-      'Ninguna versión del motor tuvo diferencias de paridad con el evaluador de buoh.',
+      'No registró ninguna diferencia de paridad con el evaluador de buoh.',
       'El estudio midió 2 patrones en la ventana de entrenamiento: describen los datos y no son evidencia ni una señal.',
     ]);
   });
@@ -241,11 +287,12 @@ describe('el informe semanal en frases (punto 9)', () => {
       not_found: [],
       patterns: [],
     };
+    expect(researchWeeklyReportSchema.safeParse(empty).success).toBe(true);
     expect(reportSentences(empty)).toEqual([
       'Esa semana el motor no corrió ninguna búsqueda.',
       'No propone congelar ninguna estrategia.',
       'Todavía no hay controles de la versión 1.0.0 que contar.',
-      'Ninguna versión del motor tuvo diferencias de paridad con el evaluador de buoh.',
+      'No registró ninguna diferencia de paridad con el evaluador de buoh.',
       'El estudio no midió patrones esa semana.',
     ]);
   });
@@ -272,9 +319,10 @@ describe('el informe semanal en frases (punto 9)', () => {
       ],
       not_found: [],
     };
+    expect(researchWeeklyReportSchema.safeParse(bad).success).toBe(true);
     expect(reportSentences(bad)).toEqual([
       'Esa semana el motor corrió 2 búsquedas: 2 interrumpidas en el tope de 48 horas, con 51002 candidatas evaluadas en total.',
-      'Entre todas dejaron 2 finalistas, medidas en validación.',
+      'Las que terminaron dejaron 2 finalistas, medidas en validación.',
       'No propone congelar ninguna estrategia.',
       'Encontró 2 candidatas en otros mercados o en velas, que no se congelan: solo se proponen las de los ticks de R_100 y del oro, lo que buoh captura en vivo.',
       'Los controles fallan: 4 de los últimos 20 de la versión 1.0.0 aprobaron alguna candidata sobre datos sin patrón, así que el motor no congela nada, de ningún mercado, hasta una versión nueva.',
@@ -289,6 +337,33 @@ describe('el informe semanal en frases (punto 9)', () => {
     const notFailing = { ...bad, controls: { ...bad.controls, approved: 1, failing: false } };
     expect(reportSentences(notFailing)).toContain(
       'Los controles no fallan: 1 de los últimos 20 de la versión 1.0.0 aprobó alguna candidata sobre datos sin patrón, y fallan con 4 o más.',
+    );
+  });
+
+  it('una semana solo con búsquedas en curso no cuenta finalistas, y las terminadas sin ninguna lo dicen', () => {
+    const [completed, running] = FIXTURE.report.searches;
+    if (completed === undefined || running === undefined) {
+      throw new Error('El informe del ejemplo tiene dos búsquedas.');
+    }
+    const onlyRunning: ResearchWeeklyReport = {
+      ...clone(FIXTURE.report),
+      searches: [running],
+      candidates_evaluated: running.candidates_evaluated,
+      proposals: [],
+    };
+    expect(researchWeeklyReportSchema.safeParse(onlyRunning).success).toBe(true);
+    const sentences = reportSentences(onlyRunning);
+    expect(sentences.slice(0, 2)).toEqual([
+      'Esa semana el motor corrió 1 búsqueda: 1 en curso al cerrar la semana, con 1000 candidatas evaluadas en total.',
+      'Ninguna terminó esa semana, así que todavía no hay finalistas que contar.',
+    ]);
+    const none: ResearchWeeklyReport = {
+      ...clone(FIXTURE.report),
+      searches: [{ ...completed, finalists: 0 }, running],
+      proposals: [],
+    };
+    expect(reportSentences(none)).toContain(
+      'Las que terminaron no dejaron finalistas medidas en validación.',
     );
   });
 
@@ -351,6 +426,9 @@ describe('la ayuda de una línea para cada término (punto 11)', () => {
       'Validación',
       'Probabilidad de sobreajuste (PBO)',
       'Sharpe diario',
+      'CI',
+      'Historia',
+      'Lotes',
       'Paridad',
       'Búsqueda inconsistente',
       'Tramo verificado',

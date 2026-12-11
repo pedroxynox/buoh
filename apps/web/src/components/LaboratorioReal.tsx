@@ -11,6 +11,7 @@ import { InformesView, InformeView, type ReportState } from './laboratorio/Infor
 import { MotorView } from './laboratorio/Motor';
 import {
   currentSearchId,
+  knownSearchId,
   nextSearchGeneration,
   useLaboratoryEngine,
 } from './laboratorio/store-motor';
@@ -151,8 +152,7 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
   const nowMs = useNowMs();
-  const engineSearchId = currentSearchId(engine);
-  const generation = useSearchGeneration(engineSearchId);
+  const generation = useSearchGeneration(currentSearchId(engine));
   const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.', generation);
   const backtests = useLoaded(loadBacktests, 'No se pudieron cargar las repeticiones.');
   const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.', generation);
@@ -206,7 +206,7 @@ export function LaboratorioReal() {
         state={searches}
         selectedId={searchId}
         onSelect={selectSearch}
-        currentSearchId={engineSearchId}
+        currentSearchId={knownSearchId(engine)}
       />
       {/* Un detalle elegido sigue a la vista aunque falle la lista al volver a pedirla. */}
       {hasSearches || (searches.kind === 'error' && searchId !== null) ? (

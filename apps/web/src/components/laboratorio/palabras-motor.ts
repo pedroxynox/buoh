@@ -33,9 +33,11 @@ export function elapsedText(ms: number): string {
 
 /**
  * El resultado de una búsqueda de la lista, en palabras (punto 8). Sin resumen, dice si el motor la
- * tiene en curso, con su última respuesta (`currentSearchId`: `undefined` si todavía no la hay, y
- * `null` si no tiene ninguna). Con resumen, cómo terminó y cuántas finalistas midió en validación, y
- * sin ninguna, que no encontró nada.
+ * tiene en curso, con su última nota o su último estado válidos (`knownSearchId` de
+ * `store-motor.ts`: `undefined` si no hay ninguno, y `null` si no tiene búsqueda). Con resumen, cómo
+ * terminó y cuántas finalistas midió en validación. Las finalistas son las mejores del
+ * entrenamiento, sin umbral, así que una sin ninguna no llegó a medir su validación: no es una que
+ * no encontró nada, y lo que encontró lo dicen sus filtros, en su detalle.
  */
 export function searchResultText(
   entry: Pick<LaboratorySearchEntry, 'search_id' | 'summary'>,
@@ -52,7 +54,7 @@ export function searchResultText(
   }
   const end = summary.outcome === 'completed' ? 'Terminó' : 'Se interrumpió en el tope de 48 horas';
   return summary.finalists === 0
-    ? `${end} sin ninguna finalista: no encontró nada.`
+    ? `${end} sin finalistas: no llegó a medir ninguna candidata en validación.`
     : `${end} con ${counted(summary.finalists, 'finalista medida', 'finalistas medidas')} en validación.`;
 }
 
@@ -124,10 +126,10 @@ export function summarySentences(summary: Summary): string[] {
   const sentences = [
     summary.outcome === 'completed'
       ? `Terminó el ${finished}, después de ${elapsed}.`
-      : `Llegó al tope de 48 horas y se interrumpió el ${finished}, después de ${elapsed}: el resumen cuenta lo que llegó a evaluar.`,
+      : `Se interrumpió por el tope de 48 horas: el resumen cuenta lo que llegó a evaluar hasta el ${finished}, después de ${elapsed}.`,
     ...summary.series.map(seriesSentence),
     summary.finalists.length === 0
-      ? 'No dejó ninguna finalista: no encontró nada.'
+      ? 'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.'
       : summary.finalists.length === 1
         ? 'Dejó 1 finalista, una candidata de la serie del mercado medida en validación.'
         : `Dejó ${String(summary.finalists.length)} finalistas, candidatas de la serie del mercado medidas en validación.`,
@@ -145,7 +147,7 @@ export function summarySentences(summary: Summary): string[] {
   sentences.push(
     summary.pbo === null
       ? 'La probabilidad de sobreajuste (PBO) no se calculó.'
-      : `La probabilidad de sobreajuste (PBO) es del ${percentText(summary.pbo)}: cuanto más alta, más probable es que lo mejor del entrenamiento sea suerte.`,
+      : `La probabilidad de sobreajuste (PBO) es del ${percentText(summary.pbo)}: cuanto más alta, más probable es que lo mejor del entrenamiento sea suerte, y por encima del 50 % la búsqueda no congela nada.`,
   );
   return sentences;
 }
@@ -190,14 +192,17 @@ function controlsSentence(controls: Report['controls']): string {
  */
 export function reportSentences(report: Report): string[] {
   const sentences = [searchesSentence(report)];
-  if (report.searches.length > 0) {
-    const finalists = report.searches.reduce((total, search) => total + search.finalists, 0);
+  const finished = report.searches.filter((search) => search.status !== 'running');
+  if (report.searches.length > 0 && finished.length === 0) {
+    sentences.push('Ninguna terminó esa semana, así que todavía no hay finalistas que contar.');
+  } else if (finished.length > 0) {
+    const finalists = finished.reduce((total, search) => total + search.finalists, 0);
     sentences.push(
       finalists === 0
-        ? 'Ninguna dejó finalistas medidas en validación.'
+        ? 'Las que terminaron no dejaron finalistas medidas en validación.'
         : finalists === 1
-          ? 'Entre todas dejaron 1 finalista, medida en validación.'
-          : `Entre todas dejaron ${String(finalists)} finalistas, medidas en validación.`,
+          ? 'Las que terminaron dejaron 1 finalista, medida en validación.'
+          : `Las que terminaron dejaron ${String(finalists)} finalistas, medidas en validación.`,
     );
   }
   if (report.not_found.length > 0) {
@@ -208,7 +213,7 @@ export function reportSentences(report: Report): string[] {
   sentences.push(
     report.proposals.length === 0
       ? 'No propone congelar ninguna estrategia.'
-      : `Propone congelar ${counted(report.proposals.length, 'candidata', 'candidatas')}: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario.`,
+      : `Propone congelar ${counted(report.proposals.length, 'candidata', 'candidatas')}: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.`,
   );
   if (report.not_live_findings.length > 0) {
     sentences.push(
@@ -218,7 +223,7 @@ export function reportSentences(report: Report): string[] {
   sentences.push(controlsSentence(report.controls));
   sentences.push(
     report.parity_mismatch_versions.length === 0
-      ? 'Ninguna versión del motor tuvo diferencias de paridad con el evaluador de buoh.'
+      ? 'No registró ninguna diferencia de paridad con el evaluador de buoh.'
       : `${report.parity_mismatch_versions.length === 1 ? 'La versión' : 'Las versiones'} ${spanishList(report.parity_mismatch_versions)} ${report.parity_mismatch_versions.length === 1 ? 'tuvo' : 'tuvieron'} diferencias de paridad con el evaluador de buoh: no se congela nada de ${report.parity_mismatch_versions.length === 1 ? 'ella' : 'ellas'}.`,
   );
   if (report.inconsistent_searches.length > 0) {

@@ -41,9 +41,9 @@ const CONTROL_HELP: Readonly<Record<Exclude<keyof typeof ROLE_NAMES, 'market'>, 
 
 const FILTER_HELP: Readonly<Record<keyof typeof FILTER_NAMES, string>> = {
   costs_and_latency:
-    'La finalista tiene que seguir ganando en validación con costos un 50 % más altos y 2 segundos de retraso.',
+    'La finalista tiene que seguir ganando en validación con costos un 50 % más altos, y también con 2 segundos de retraso.',
   deflated_sharpe:
-    'La probabilidad de que su Sharpe no sea suerte, contando todas las mediciones en validación de su familia; tiene que llegar a 0,95.',
+    'El Sharpe de validación, corregido por todas las mediciones en validación de su familia; tiene que dar al menos 0,95.',
   min_sample: 'En validación, al menos 30 días con el mercado abierto y 30 operaciones.',
   neighbors:
     'Las versiones que cambian un solo parámetro de la finalista: al menos 2 de cada 3 tienen que ganar en validación.',
@@ -104,6 +104,10 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       { term: 'Commit', help: 'Una versión del código guardada en GitHub, con su identificador.' },
       {
+        term: 'CI',
+        help: 'Las pruebas automáticas que GitHub corre sobre cada commit; «en verde» es que pasaron todas.',
+      },
+      {
         term: 'Memoria anónima',
         help: 'La memoria que el motor usa para trabajar, sin la copia de los archivos que el sistema guarda por su cuenta.',
       },
@@ -152,7 +156,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Validación',
-        help: 'Un tramo posterior, que no sirvió para elegir, en que el motor mide una sola vez sus finalistas.',
+        help: 'Un tramo posterior al entrenamiento, en que el motor mide una sola vez sus finalistas y aplica sus filtros.',
       },
       {
         term: 'Finalista',
@@ -201,7 +205,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       ...fromNames(FILTER_NAMES, FILTER_HELP),
       {
         term: 'Probabilidad de sobreajuste (PBO)',
-        help: 'Cuán probable es que lo mejor del entrenamiento sea suerte; cuanto más alta, peor.',
+        help: 'Cuán probable es que lo mejor del entrenamiento sea suerte: por encima del 50 %, la búsqueda no congela nada.',
       },
       {
         term: 'Familia',
@@ -260,6 +264,14 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
         help: 'Un paquete de datos publicado, con la huella de cada objeto y su verificación.',
       },
       {
+        term: 'Historia',
+        help: 'Un año de datos hacia atrás, que buoh bajó de Deriv antes de su captura en vivo: los ticks de R_100 y del oro y las velas.',
+      },
+      {
+        term: 'Lotes',
+        help: 'Los procesos que bajan de Deriv, por partes, la historia, las velas de cada día, las cotizaciones y los horarios.',
+      },
+      {
         term: 'Secuencia',
         help: 'Una cadena de datasets de la misma fuente, como la captura en vivo del oro.',
       },
@@ -277,7 +289,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Cotizaciones y horarios',
-        help: 'Lo que cobraba Deriv y cuándo abría cada mercado, que el motor usa para calcular los costos.',
+        help: 'Lo que cobraba Deriv y cuándo abría cada mercado: el motor los usa para los costos y para saber qué días hubo mercado.',
       },
       {
         term: 'Hash (SHA-256)',
@@ -304,7 +316,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       { term: 'Take profit', help: 'La ganancia con la que una operación se cierra sola.' },
       {
         term: 'Caída máxima',
-        help: 'La mayor bajada del capital desde un máximo; en buoh, la de una estrategia no puede pasar del 50 %.',
+        help: 'La mayor bajada del capital desde un máximo; una estrategia se detiene al llegar a la suya, que es como mucho del 50 %.',
       },
       {
         term: 'Shadow',

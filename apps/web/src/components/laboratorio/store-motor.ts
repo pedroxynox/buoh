@@ -193,6 +193,21 @@ export function currentSearchId(state: EngineReadState): string | null | undefin
 }
 
 /**
+ * La búsqueda en curso que dice el motor, para el resultado de cada búsqueda en palabras (ADR-0027
+ * §1, punto 8): la de su última nota o su último estado válidos, `null` si no tiene ninguna, y
+ * `undefined` si no hay una respuesta buena o la API no entregó un documento válido. A diferencia de
+ * `currentSearchId`, un motor que no se puede leer no dice que no tenga búsqueda.
+ */
+export function knownSearchId(state: EngineReadState): string | null | undefined {
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  const { latest } = state.data;
+  const document = latest === null ? null : latest.source === 'note' ? latest.note : latest.status;
+  return document === null ? undefined : (document.search?.search_id ?? null);
+}
+
+/**
  * Cuántas veces cambió la búsqueda en curso desde la primera respuesta (ADR-0027 §6): las búsquedas
  * y los informes se vuelven a pedir cada vez que cambia, no al llegar la primera, porque ya se
  * pidieron al abrir la página. Sin respuesta (`undefined`), no cambia nada.
