@@ -1,4 +1,9 @@
-import { connectionClosedSchema, connectionOpenedSchema, type SourceEvent } from '@buoh/contracts';
+import {
+  connectionClosedSchema,
+  connectionOpenedSchema,
+  historyRecoveryResultSchema,
+  type SourceEvent,
+} from '@buoh/contracts';
 import { vi } from 'vitest';
 
 import type { HistoryRecoveryRequest } from '../../src/deriv/history-recovery.js';
@@ -119,6 +124,54 @@ export function stoppedBeforeRecoveryEvents(): SourceEvent[] {
       source: DERIV_SOURCE,
     }),
   ];
+}
+
+/** El hueco de `stoppedBeforeRecoveryEvents`: desde S + 1 ms hasta S + 50 s − 1 ms. */
+export const STOPPED_GAP = {
+  from_event_time_utc: '2026-03-02T09:59:00.001Z',
+  to_event_time_utc: '2026-03-02T09:59:49.999Z',
+} as const;
+
+/** Hora del resultado que deja el hueco sin resolver: desde ahí cuenta la agenda (ADR-0029 §2). */
+export const UNRESOLVED_AT = '2026-03-02T09:59:55.000Z';
+
+/**
+ * El log de una ejecución anterior cuya recuperación dejó el hueco sin resolver (ADR-0029): el de
+ * `stoppedBeforeRecoveryEvents` con un `HistoryRecoveryResult` `unavailable`, con `reason`, a las
+ * 09:59:55 (`UNRESOLVED_AT`), antes del cierre. Su incidencia `event_gap_unresolved` cita los dos
+ * extremos: el tick de S (100.25) y el de S + 50 (100.5). Con `remoteClose`, la conexión termina con
+ * un cierre no pedido, y deja además un hueco nuevo pendiente desde S + 50.
+ */
+export function unresolvedGapEvents(
+  reason = 'history_error_response',
+  options: { readonly remoteClose?: boolean } = {},
+): SourceEvent[] {
+  const events = stoppedBeforeRecoveryEvents();
+  const close = events.pop();
+  if (close?.kind !== 'connection_closed') {
+    throw new TypeError('El log de la ejecución anterior termina con su cierre.');
+  }
+  const result = historyRecoveryResultSchema.parse({
+    connection_id: STOPPED,
+    event_id: uuid(9105),
+    ...STOPPED_GAP,
+    kind: 'history_recovery_result',
+    occurred_at_utc: UNRESOLVED_AT,
+    reason,
+    schema_version: '1.0.0',
+    source: DERIV_SOURCE,
+    status: 'unavailable',
+    symbol: 'SYNTH_100',
+  });
+  const closed =
+    options.remoteClose === true
+      ? connectionClosedSchema.parse({
+          ...close,
+          closure_type: 'remote',
+          reason: 'close_code_1001',
+        })
+      : close;
+  return [...events, result, closed];
 }
 
 /**

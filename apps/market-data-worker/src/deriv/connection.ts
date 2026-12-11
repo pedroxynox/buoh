@@ -38,6 +38,7 @@ import {
   type HistoryRecoveryDecision,
   type HistoryRecoveryOutcome,
   type HistoryRecoveryRequest,
+  type HistoryRetryOutcome,
 } from './history-recovery.js';
 import { IngestQueue } from './ingest-queue.js';
 import type {
@@ -371,6 +372,25 @@ export class DerivConnection {
    * recuperación en curso son errores de programación (`TypeError`).
    */
   recoverHistory(request: HistoryRecoveryRequest): Promise<HistoryRecoveryOutcome> {
+    // Sin `completeOnly`, la recuperación nunca termina `discarded` (`HistoryRecovery.outcome`).
+    return this.#startRecovery(request, false) as Promise<HistoryRecoveryOutcome>;
+  }
+
+  /**
+   * Reintenta la historia de un hueco que quedó sin resolver (ADR-0029 §2 a §4), como
+   * `recoverHistory`, con sus mismas páginas, intentos y esperas, sus mismos casos `abandoned` y sus
+   * mismos errores de programación. La diferencia está en el último intento: si no da `complete`, no
+   * persiste ningún resultado y termina `discarded`, con su decisión. Sus respuestas ya quedaron en
+   * el log, como las de cualquier página.
+   */
+  retryHistory(request: HistoryRecoveryRequest): Promise<HistoryRetryOutcome> {
+    return this.#startRecovery(request, true);
+  }
+
+  #startRecovery(
+    request: HistoryRecoveryRequest,
+    completeOnly: boolean,
+  ): Promise<HistoryRetryOutcome> {
     const range = historyRange(request);
     if (request.symbol !== this.#input.symbol) {
       throw new TypeError(`La conexión recupera ${this.#input.symbol}, no ${request.symbol}.`);
@@ -383,6 +403,7 @@ export class DerivConnection {
       return Promise.resolve({ status: 'abandoned' });
     }
     const recovery: HistoryRecovery = new HistoryRecovery({
+      completeOnly,
       hooks: {
         queueResult: (decision) => {
           this.#queueRecoveryResult(recovery, connectionId, decision);

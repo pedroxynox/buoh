@@ -172,6 +172,11 @@ export class InMemorySourceLogStore implements SourceLogStore, ClosedSegmentFind
     );
   }
 
+  sourceEventSegment(source: string, eventId: string): Promise<number | null> {
+    const row = this.rows.find((item) => item.source === source && item.event_id === eventId);
+    return Promise.resolve(row?.segment_index ?? null);
+  }
+
   insertLiveCheckpoint(row: StoredLiveCheckpoint): Promise<LiveCheckpointInsert> {
     const existing = this.checkpoints.find(
       (item) =>
