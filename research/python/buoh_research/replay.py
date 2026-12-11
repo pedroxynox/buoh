@@ -20,7 +20,9 @@ credenciales, desde la caché del motor. Después de cada búsqueda con finalist
    Lo que deja `buoh-backtest` es dato no confiable: comprueba cada `BacktestResult` y cada parte
    por su SHA-256 y su tamaño;
 4. sube a `permanente/` de `buoh-investigacion` las partes, el resultado y el `BacktestSpec`, cada
-   uno con su SHA-256 por nombre, y registra cada backtest en la API
+   uno con su SHA-256 por nombre, y antes del primer registro de cada finalista, su definición en
+   JCS, en `permanente/estrategias/`, con el nombre de su `strategy_version_id` (ADR-0027 §6, «Las
+   5 finalistas», PR 5a); después registra cada backtest en la API
    (`POST /api/v1/investigacion/backtests`) con su paridad: `match` si el hash lógico de las
    decisiones de `apps/backtest` (`decisions.result_decisions_logical_sha256`) es el de Python,
    `mismatch` si no, también si Python pasó de sus límites y `apps/backtest` no, y `not_compared`
@@ -75,6 +77,8 @@ RESULT_MAX_BYTES: Final = 1024 * 1024
 #: Una parte de un resultado, en gzip, como mucho (ADR-0024 §10).
 PART_MAX_BYTES: Final = 16 * 1024 * 1024
 PERMANENT: Final = "permanente/"
+#: La definición de cada finalista, por el SHA-256 de su JCS (ADR-0027 §6, «Las 5 finalistas»).
+STRATEGIES: Final = PERMANENT + "estrategias/"
 #: Las versiones de `BacktestSpec` 1.0.0 (`BACKTEST_VERSIONS`).
 BACKTEST_VERSIONS: Final = {
     "backtest": "backtest-1.0.0",
@@ -451,6 +455,8 @@ class Replayer:
     #: Se llama con cada repetición `mismatch`, antes de registrarla: la diferencia es un hecho de
     #: la versión del motor, se registre o no.
     on_mismatch: Callable[[], None] | None = None
+    #: Las definiciones ya subidas por esta repetición, por su SHA-256: una vez por finalista.
+    _strategies: set[str] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._job_validator = load_validator("research-backtest-job")
@@ -625,14 +631,26 @@ class Replayer:
     def _put(self, sha256: str, data: bytes) -> None:
         retry(lambda: self.bucket.put_if_absent(PERMANENT + sha256, data), self.retrying)
 
+    def _put_strategy(self, definition: Mapping[str, Any]) -> None:
+        """Sube la definición de la finalista en JCS, con su SHA-256 por nombre, el de su
+        `strategy_version_id`. La API la lee para dar sus reglas (PR 5b de ADR-0027 §9)."""
+        data = canonical_json(definition)
+        sha256 = _sha256(data)
+        if sha256 in self._strategies:
+            return
+        retry(lambda: self.bucket.put_if_absent(STRATEGIES + sha256, data), self.retrying)
+        self._strategies.add(sha256)
+
     def _register(
         self, plan: ReplayPlan, item: Backtest, result_sha256: str, parity: Parity
     ) -> None:
-        """Sube el `BacktestSpec` y registra el backtest. Un rechazo de la API con un 422, como
+        """Sube la definición de la finalista, si esta repetición no la subió ya, y el
+        `BacktestSpec`, y registra el backtest. Un rechazo de la API con un 422, como
         `already_registered` u otro que no se arregla repitiendo, ya contado como `api_rejected`,
         deja el backtest sin registrar y sigue con el siguiente."""
         if parity == "mismatch" and self.on_mismatch is not None:
             self.on_mismatch()
+        self._put_strategy(item.definition)
         self._put(item.backtest_id.removeprefix("sha256:"), canonical_json(item.spec))
         body = {
             "backtest_id": item.backtest_id,
