@@ -1267,3 +1267,74 @@ describe('HistoryRecovery: una página que no sale (invariante de sendPage)', ()
     expect(clock.pendingDelays()).toEqual([]);
   });
 });
+
+describe('HistoryRecovery con completeOnly: un reintento del hueco (ADR-0029 §4)', () => {
+  function retryOf() {
+    const clock = new ManualClock(START);
+    let reqId = 0;
+    const sendPage = vi.fn<HistoryRecoveryHooks['sendPage']>(() => (reqId += 1));
+    const queueResult = vi.fn<HistoryRecoveryHooks['queueResult']>();
+    const recovery = new HistoryRecovery({
+      completeOnly: true,
+      hooks: { queueResult, scheduler: clock.scheduler, sendPage },
+      range: historyRange(REQUEST),
+      request: REQUEST,
+    });
+    recovery.start();
+    return { clock, queueResult, recovery, reqId: () => reqId };
+  }
+
+  it('un complete pasa por la cola, como el de una recuperación', () => {
+    const run = retryOf();
+    run.recovery.onPage(run.reqId(), {
+      status: 'valid',
+      ticks: [
+        { quote: REQUEST.start_quote, time: S },
+        { quote: REQUEST.end_quote, time: E },
+      ],
+    });
+    expect(run.queueResult.mock.calls).toEqual([
+      [{ recovered_event_count: 0, status: 'complete' }],
+    ]);
+  });
+
+  it('tres intentos con error terminan discarded, sin encolar nada ni dejar tiempos pendientes', async () => {
+    const run = retryOf();
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+      run.recovery.onPage(run.reqId(), { incident: null, status: 'error_response' });
+      if (attempt < ATTEMPTS) {
+        await run.clock.advance(RETRY_WAIT_MS);
+      }
+    }
+    expect(await run.recovery.outcome).toEqual({
+      attempts: 3,
+      decision: { reason: 'history_error_response', status: 'unavailable' },
+      pages: 1,
+      status: 'discarded',
+    });
+    expect(run.queueResult).not.toHaveBeenCalled();
+    expect(run.clock.pendingDelays()).toEqual([]);
+  });
+
+  it('un extremo con otra cotización termina discarded con partial, sin otro intento', async () => {
+    const run = retryOf();
+    run.recovery.onPage(run.reqId(), {
+      status: 'valid',
+      ticks: [
+        { quote: '1.00', time: S },
+        { quote: REQUEST.end_quote, time: E },
+      ],
+    });
+    expect(await run.recovery.outcome).toEqual({
+      attempts: 1,
+      decision: {
+        reason: 'history_boundary_mismatch',
+        recovered_event_count: 0,
+        status: 'partial',
+      },
+      pages: 1,
+      status: 'discarded',
+    });
+    expect(run.queueResult).not.toHaveBeenCalled();
+  });
+});

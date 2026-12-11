@@ -40,6 +40,7 @@ import {
   type DerivConnectionResult,
   type DerivSessionEnd,
 } from './connection.js';
+import { GapRetry, GapRetryAgenda, readBoundaryQuotes } from './gap-retry.js';
 import { GapWatch, type GapWatchFailure } from './gap-watch.js';
 import type { HistoryRecoveryOutcome } from './history-recovery.js';
 import {
@@ -449,6 +450,10 @@ class SessionRun {
   #firstTickAt: number | null = null;
   /** La vigilancia del hueco pendiente durante la conexión en curso (ADR-0015 §4). */
   #watch: GapWatch | null = null;
+  /** El reintento de los huecos sin resolver durante la conexión en curso (ADR-0029 §2). */
+  #retry: GapRetry | null = null;
+  /** La agenda de esos reintentos, que dura toda la sesión, es decir, todo el log (ADR-0029 §2). */
+  readonly #retryAgenda = new GapRetryAgenda();
   /** Los resultados de las recuperaciones pedidas, en orden. */
   readonly #recoveries: Promise<HistoryRecoveryOutcome>[] = [];
   /**
@@ -524,6 +529,7 @@ class SessionRun {
     this.#stopped = true;
     this.#cancelTimers();
     this.#watch?.cancel();
+    this.#retry?.cancel();
     this.#cancelWait?.();
     this.#abort?.abort();
     this.#connection?.stop();
@@ -675,6 +681,8 @@ class SessionRun {
           input.sink.tick(tick);
           // Ya durable: si es posterior al high-watermark del hueco, la sesión vuelve a derivar.
           this.#watch?.onTick(tick);
+          // Y la conexión está suscrita: los huecos sin resolver se pueden reintentar.
+          this.#retry?.onTick(tick.symbol);
         },
       },
     });
@@ -1003,9 +1011,12 @@ class SessionRun {
       return integrityEnd(error);
     } finally {
       this.#connection = null;
-      // Con la conexión terminada, la recuperación pendiente la pide la siguiente (ADR-0015 §4).
+      // Con la conexión terminada, la recuperación pendiente la pide la siguiente (ADR-0015 §4), y
+      // también el reintento que tocaba (ADR-0029 §2).
       this.#watch?.cancel();
       this.#watch = null;
+      this.#retry?.cancel();
+      this.#retry = null;
     }
     this.#connections.push({
       closure: result.closure,
@@ -1054,7 +1065,10 @@ class SessionRun {
    * como mucho (ADR-0015 §4, «Cuándo»; ver `GapWatch`). Lee el estado vivo del log del ingestor de
    * la sesión, ya con el cierre reparado del intento, desde su último punto de control válido y con
    * el perfil de medición (`readLiveState`, ADR-0017 §4); cada lectura sube también el
-   * high-watermark del cursor. Cada recuperación pedida entra en el resultado de la sesión.
+   * high-watermark del cursor. Cada recuperación pedida entra en el resultado de la sesión. Cuando
+   * ya no queda recuperación pendiente en la conexión, reintenta por ella los huecos sin resolver
+   * del log, con la agenda de la sesión (ADR-0029 §2; ver `GapRetry`). Los reintentos no entran en
+   * el resultado: lo que dejan está en el log y, si no resuelven su hueco, en una alerta.
    */
   #watchGap(
     connection: DerivConnection,
@@ -1065,6 +1079,31 @@ class SessionRun {
     if (lookup === null) {
       throw new TypeError('La vigilancia del hueco necesita la búsqueda de puntos de control.');
     }
+    const read = () =>
+      ingestor.readLog(async (log) => {
+        const view = liveDerivationView(await readLiveState(log, lookup));
+        // Todo lo leído es durable, también un tick que el log adoptó al reabrirse, que no pasó
+        // por el sink: el high-watermark del cursor sale también del log (ADR-0015 §3).
+        this.#raiseWatermark(liveWatermark(view, preparation.symbol));
+        return view;
+      });
+    const retry: GapRetry = new GapRetry({
+      agenda: this.#retryAgenda,
+      alert: (payload) => {
+        this.#alert(payload);
+      },
+      now: this.#input.now,
+      onFailure: (failure) => {
+        this.#onRetryFailure(retry, failure);
+      },
+      quotes: (target) =>
+        ingestor.readLog((log) => readBoundaryQuotes(log, lookup.profile, target)),
+      read,
+      retry: (request) => connection.retryHistory(request),
+      scheduler: this.#input.scheduler,
+      symbol: preparation.symbol,
+    });
+    this.#retry = retry;
     const watch: GapWatch = new GapWatch({
       alert: (payload) => {
         this.#alert(payload);
@@ -1074,15 +1113,11 @@ class SessionRun {
       },
       onSettled: () => {
         this.#onSettled(watch);
+        // Sin recuperación pendiente en la conexión, los huecos sin resolver se reintentan
+        // (ADR-0029 §2).
+        retry.onWatchSettled();
       },
-      read: () =>
-        ingestor.readLog(async (log) => {
-          const view = liveDerivationView(await readLiveState(log, lookup));
-          // Todo lo leído es durable, también un tick que el log adoptó al reabrirse, que no pasó
-          // por el sink: el high-watermark del cursor sale también del log (ADR-0015 §3).
-          this.#raiseWatermark(liveWatermark(view, preparation.symbol));
-          return view;
-        }),
+      read,
       recover: (request) => {
         const outcome = connection.recoverHistory(request);
         this.#recoveries.push(outcome);
@@ -1093,6 +1128,18 @@ class SessionRun {
     });
     this.#watch = watch;
     watch.start();
+  }
+
+  /**
+   * El reintento de los huecos no puede seguir: como la vigilancia del hueco, para la conexión, y la
+   * sesión termina cuando esa conexión termine (`#onWatchFailure`).
+   */
+  #onRetryFailure(retry: GapRetry, failure: GapWatchFailure): void {
+    if (this.#retry !== retry) {
+      return;
+    }
+    this.#failure ??= failure;
+    this.#connection?.stop();
   }
 
   /**

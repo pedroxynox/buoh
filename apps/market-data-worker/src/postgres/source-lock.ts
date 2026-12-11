@@ -246,6 +246,7 @@ export function lockedSourceLogStore(
       });
     }
   };
+  const eventSegment = store.sourceEventSegment?.bind(store);
   return {
     insertClosedSegment: async (segment) => {
       assertHeld(segment.source);
@@ -263,6 +264,7 @@ export function lockedSourceLogStore(
     },
     hasSourceEvent: (source, eventId) => store.hasSourceEvent(source, eventId),
     listClosedSegments: (source, from, to) => store.listClosedSegments(source, from, to),
+    ...(eventSegment === undefined ? {} : { sourceEventSegment: eventSegment }),
     readLiveCheckpoint: (source, versionsSha256, below) =>
       store.readLiveCheckpoint(source, versionsSha256, below),
     readLogState: (source) => store.readLogState(source),

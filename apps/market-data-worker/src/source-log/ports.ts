@@ -146,6 +146,13 @@ export interface SourceLogStore {
    */
   hasSourceEvent(source: string, eventId: string): Promise<boolean>;
   /**
+   * El segmento del source event `eventId` en el índice de la fuente, cerrado o abierto, o `null`
+   * si no está, comparando el ID como `hasSourceEvent`. Con ella el reintento de un hueco lee solo
+   * el segmento de cada frame de sus extremos (ADR-0029 §3). Solo la necesita la captura: los
+   * almacenes de solo lectura de `data:health` y de la API no la ofrecen.
+   */
+  sourceEventSegment?(source: string, eventId: string): Promise<number | null>;
+  /**
    * Inserta un punto de control (ADR-0017 §5). Su clave es la fuente, el segmento y
    * `versions_sha256`, y nunca reemplaza una fila.
    */

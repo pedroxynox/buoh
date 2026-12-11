@@ -559,6 +559,46 @@ export class SourceEventLog {
   }
 
   /**
+   * El source event `eventId` (`sourceEventId`) de este log, o `null` si su índice no lo tiene. Busca
+   * su segmento en el índice (`SourceLogStore.sourceEventSegment`) y lee solo ese: el abierto desde
+   * las líneas de esta instancia, como `openSegment`, o uno cerrado desde su objeto, verificado como
+   * en `readClosedSegments`. `open` es la foto del segmento abierto (`openSegment`), que quien la
+   * llama toma antes de esperar nada, como los lectores desde el punto de control: así un fallo de
+   * persistencia mientras espera no la hace fallar. También `null` si el evento está en el segmento
+   * de la foto o en uno posterior y la foto no lo tiene, como con un log desactualizado o un
+   * segmento que rotó después de la foto. El reintento de un hueco lee así los frames de sus
+   * extremos (ADR-0029 §3). Lanza `LogReadError` si un almacén no responde y `LogIntegrityError` si
+   * el contenido no pasa sus comprobaciones, también si el segmento cerrado que da el índice no tiene
+   * el evento.
+   */
+  async readEvent(
+    eventId: string,
+    open: ReturnType<SourceEventLog['openSegment']>,
+  ): Promise<SourceEvent | null> {
+    const lookup = this.#store.sourceEventSegment?.bind(this.#store);
+    if (lookup === undefined) {
+      throw new TypeError('El almacén de este log no busca eventos sueltos en el índice.');
+    }
+    const index = await fromStore(() => lookup(this.source, eventId));
+    if (index === null) {
+      return null;
+    }
+    if (index >= open.segment_index) {
+      const events = index === open.segment_index ? open.events : [];
+      return events.find((event) => sourceEventId(event) === eventId) ?? null;
+    }
+    const found = (await this.readClosedSegment(index)).events.find(
+      (event) => sourceEventId(event) === eventId,
+    );
+    if (found === undefined) {
+      throw new LogIntegrityError(
+        `El segmento ${String(index)} no tiene el evento que le asigna el índice.`,
+      );
+    }
+    return found;
+  }
+
+  /**
    * La foto del segmento abierto: su índice y sus eventos, desde las líneas que esta instancia
    * releyó al abrirse o escribió. Se toma al llamarla, sin esperar, así que nada de lo que se
    * escriba después entra. Con ella, un lector que parte de un punto de control lee los segmentos
