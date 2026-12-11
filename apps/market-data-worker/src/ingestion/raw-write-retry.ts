@@ -56,7 +56,9 @@ export function nextRawWriteAttempt(
 /**
  * Un error que no se reintenta: la relectura encontró otros bytes (`object_verification_failed`) o
  * un objeto mayor (`ObjectReadError` con `too_large`). Son problemas de integridad (§1; ADR-0004
- * §12), y repetir la escritura daría lo mismo: `putIfAbsent` nunca reemplaza una clave.
+ * §12), y repetir la escritura daría lo mismo: `putIfAbsent` nunca reemplaza una clave. La sesión
+ * lo usa también con el esquema de fuente guardado: con su clave con otros bytes, esperar no lo
+ * arregla.
  */
 export function holdsOtherBytes(error: unknown): boolean {
   return (

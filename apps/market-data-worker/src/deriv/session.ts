@@ -1,9 +1,8 @@
 import type { IngestionCursor, SourceEvent } from '@buoh/contracts';
 import { liveDerivationView, sourceEventTime, type LiveDerivationView } from '@buoh/domain';
 
-import { ObjectReadError } from '../errors.js';
 import { RawFirstIngestor } from '../ingestion/raw-first-ingestor.js';
-import { RawWriteRetry } from '../ingestion/raw-write-retry.js';
+import { holdsOtherBytes, RawWriteRetry } from '../ingestion/raw-write-retry.js';
 import {
   INGESTION_CURSOR_SCHEMA_VERSION,
   type IngestionHeartbeat,
@@ -399,19 +398,6 @@ const SOURCE_SCHEMA_MISMATCH = 'source_schema_mismatch';
 const isSchemaMismatch = (end: SessionEnd): boolean =>
   end.status === 'failed' && end.reason === SOURCE_SCHEMA_MISMATCH;
 
-/**
- * La escritura verificada del esquema de fuente falló porque su clave ya tiene otros bytes, que
- * `putIfAbsent` nunca reemplaza, así que esperar no lo arregla. Con el mismo tamaño o menos, la
- * relectura no coincide (`object_verification_failed`); con más, la lectura, limitada al tamaño
- * del esquema, lo rechaza (`ObjectReadError` con `too_large`).
- */
-function holdsOtherBytes(error: unknown): boolean {
-  return (
-    failureReason(error) === 'object_verification_failed' ||
-    (error instanceof ObjectReadError && error.reason === 'too_large')
-  );
-}
-
 /** El último cursor del símbolo y los símbolos con algún cursor de la fuente. */
 async function readCursors(
   status: IngestionStatusStore,
@@ -541,9 +527,7 @@ class SessionRun {
     this.#retry?.cancel();
     this.#cancelWait?.();
     this.#abort?.abort();
-    this.#connection?.stop();
-    // Una escritura del log que espera para repetirse ya no espera (ADR-0030 §2).
-    this.#ingestor?.endWait();
+    this.#stopConnection();
   }
 
   /**
@@ -554,10 +538,18 @@ class SessionRun {
   async liveView(): Promise<LiveDerivationView | null> {
     const ingestor = this.#ingestor;
     const lookup = this.#lookup;
-    if (ingestor === null || lookup === null || this.#stopped || ingestor.waiting) {
+    if (ingestor === null || lookup === null) {
       return null;
     }
-    return ingestor.readLog(async (log) => liveDerivationView(await readLiveState(log, lookup)));
+    const unclean = (): boolean => this.#stopped || ingestor.waiting;
+    if (unclean()) {
+      return null;
+    }
+    const view = await ingestor.readLog(async (log) =>
+      liveDerivationView(await readLiveState(log, lookup)),
+    );
+    // Una espera que empezó mientras se leía, o una parada, tampoco dejan cortar: lo leído es de antes.
+    return unclean() ? null : view;
   }
 
   /** `DerivSession.running`. */
@@ -682,7 +674,7 @@ class SessionRun {
               alert: (payload) => {
                 this.#alert(payload);
               },
-              canWait: () => !this.#stopped && this.#lock?.held === true,
+              canWait: () => !this.#stopped && this.#failure === null && this.#lock?.held === true,
               now: input.now,
               scheduler: input.scheduler,
             }),
@@ -1168,7 +1160,7 @@ class SessionRun {
       return;
     }
     this.#failure ??= failure;
-    this.#connection?.stop();
+    this.#stopConnection();
   }
 
   /**
@@ -1181,7 +1173,7 @@ class SessionRun {
       return;
     }
     this.#failure ??= failure;
-    this.#connection?.stop();
+    this.#stopConnection();
   }
 
   /**
@@ -1194,8 +1186,15 @@ class SessionRun {
     this.#failure ??= failure;
     this.#cancelWait?.();
     this.#abort?.abort();
+    this.#stopConnection();
+  }
+
+  /**
+   * Para la conexión en curso, y la escritura del log que espera para repetirse, si la hay: la
+   * sesión se para o va a terminar, así que ya no espera (ADR-0030 §2).
+   */
+  #stopConnection(): void {
     this.#connection?.stop();
-    // Una escritura del log que espera para repetirse ya no espera (ADR-0030 §2).
     this.#ingestor?.endWait();
   }
 

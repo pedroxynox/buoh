@@ -8,7 +8,14 @@ import { LOG_CUT_CHECK_MS, LogCutWatch, logLocation, type LogCutDecision } from 
 import { REQUEST_TIMEOUT_MS } from '../src/deriv/connection.js';
 import { settle, START_EPOCH, uuid } from './support/connection-harness.js';
 import { derivMessages } from './support/deriv-fixtures.js';
-import { E, pagesSent, recovering, REQUEST, S } from './support/recovery-harness.js';
+import {
+  E,
+  pagesSent,
+  previousConnectionEvents,
+  recovering,
+  REQUEST,
+  S,
+} from './support/recovery-harness.js';
 import { sessionHarness, type SessionRun } from './support/session-harness.js';
 
 // La captura durante un fallo de R2 (ADR-0030 §2 a §4), en la sesión de ingesta: la escritura del
@@ -393,6 +400,49 @@ describe('el corte y las páginas de historia durante una espera (ADR-0030 §2 y
     expect(decisions).toEqual([{ forced: false, log: logLocation(2), next: logLocation(3) }]);
     expect(run.session.running()).toBe(false);
     watch.stop();
+  });
+
+  it('una espera que empieza mientras se lee la vista tampoco deja cortar: lo leído es de antes del fallo', async () => {
+    // El log ya tiene un segmento cerrado, así que la vista lo lee del índice; la lectura espera a
+    // `gate` mientras `hold`.
+    const gate = Promise.withResolvers<undefined>();
+    let hold = false;
+    let held = 0;
+    const run = await sessionHarness({
+      beforeStart: ({ sourceLog }) => {
+        const list = sourceLog.listClosedSegments.bind(sourceLog);
+        vi.spyOn(sourceLog, 'listClosedSegments').mockImplementation(async (...args) => {
+          const value = await list(...args);
+          if (hold) {
+            held += 1;
+            await gate.promise;
+          }
+          return value;
+        });
+      },
+      closeSegment: true,
+      events: previousConnectionEvents(),
+      rawWriteRetry: true,
+    });
+    await run.subscribe(run.socket(1), E, '100.75');
+    expect(await run.session.liveView()).not.toBeNull();
+
+    hold = true;
+    const reading = run.session.liveView();
+    await settle();
+    expect(held).toBe(1);
+    // Mientras se lee, falla la escritura del tick siguiente y empieza la espera.
+    run.objects.armNextPutFailure('ServiceUnavailable');
+    run.socket(1).text(derivMessages.tick(2, E + 1, '100.8'));
+    await settle();
+    expect(retryAlerts(run)).toHaveLength(1);
+    hold = false;
+    gate.resolve(undefined);
+    expect(await reading).toBeNull();
+    // Al terminar la espera, la vista vuelve.
+    await run.clock.advance(1000);
+    expect(await run.session.liveView()).not.toBeNull();
+    run.session.stop();
   });
 
   it('una página de historia que llega durante la espera no vence: se interpreta cuando es durable, sin pedirla otra vez', async () => {

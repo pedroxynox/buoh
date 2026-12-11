@@ -1,9 +1,12 @@
 import { Readable } from 'node:stream';
 
 import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { SEGMENT_POLICY } from '@buoh/domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDerivMeasurementProfile, DERIV_SOURCE } from '../src/deriv/profile.js';
 import { ObjectReadError } from '../src/errors.js';
+import { buildRawSourceFrame, RawFirstIngestor } from '../src/ingestion/raw-first-ingestor.js';
 import {
   nextRawWriteAttempt,
   RAW_OBJECT_WRITE_RETRY,
@@ -11,10 +14,22 @@ import {
   RAW_WRITE_RETRY_LIMIT_MS,
   RawWriteRetry,
 } from '../src/ingestion/raw-write-retry.js';
-import type { OperationalAlert } from '../src/operational/registry.js';
+import { OperationalRegistry, type OperationalAlert } from '../src/operational/registry.js';
+import { HEALTH_REQUEST_TIMEOUT_MS } from '../src/runtime.js';
 import { S3ObjectStore } from '../src/s3/object-store.js';
-import { failureReason, writeVerified } from '../src/source-log/source-event-log.js';
-import { ManualClock } from './support/deriv-fixtures.js';
+import {
+  failureReason,
+  SourceEventLog,
+  writeVerified,
+} from '../src/source-log/source-event-log.js';
+import { syntheticSchemas, uuid } from './support/connection-harness.js';
+import { derivMessages, ManualClock } from './support/deriv-fixtures.js';
+import {
+  MemoryObjectStore,
+  MemoryOperationalStore,
+  MemorySourceLogStore,
+} from './support/memory-stores.js';
+import { PREVIOUS, previousConnectionEvents, S } from './support/recovery-harness.js';
 
 // El reintento de la escritura de un objeto del log (ADR-0030 §1 y §2): la agenda, el plazo de cada
 // intento, el tope y la alerta. Reloj y temporizador manuales; los almacenes S3 usan un cliente
@@ -447,4 +462,120 @@ describe('el reintento con S3ObjectStore (ADR-0030 §1 y §2)', () => {
     ).rejects.toMatchObject({ name: 'TimeoutError' });
     expect(received).toHaveLength(1);
   });
+});
+
+describe('el objeto de un segmento que se cierra (ADR-0030 §1)', () => {
+  const profile = createDerivMeasurementProfile({
+    schemas: syntheticSchemas(),
+    symbol: 'SYNTH_100',
+  });
+
+  /**
+   * Un log en memoria con la apertura y el tick de la conexión anterior, que rota antes de cada
+   * frame después del primero, y un reintento con reloj manual.
+   */
+  async function rotatingLog() {
+    const clock = new ManualClock('2026-03-02T10:00:00.000Z');
+    const objects = new MemoryObjectStore();
+    const store = new MemorySourceLogStore();
+    const alerts: Parameters<OperationalAlert>[0][] = [];
+    const retry = new RawWriteRetry({
+      alert: (payload) => alerts.push(payload),
+      canWait: () => true,
+      now: clock.now,
+      scheduler: clock.scheduler,
+    });
+    const openLog = () =>
+      SourceEventLog.open({
+        objects,
+        policy: { ...SEGMENT_POLICY, maximum_raw_frames: 1 },
+        source: DERIV_SOURCE,
+        store,
+        zlibVersion: 'test',
+      });
+    const log = await openLog();
+    const [opened, frame] = previousConnectionEvents();
+    if (opened === undefined || frame === undefined) {
+      throw new TypeError('Faltan los eventos de la conexión anterior.');
+    }
+    await log.append(opened);
+    await log.append(frame);
+    return { alerts, clock, log, objects, openLog, retry, store };
+  }
+
+  it('al rotar antes de un evento, la escritura del segmento se repite con la agenda y después se escribe el evento', async () => {
+    const run = await rotatingLog();
+    const second = buildRawSourceFrame(
+      {
+        connection_id: PREVIOUS,
+        observation_id: uuid(9010),
+        payload_utf8: derivMessages.tick(2, S + 2, '100.5'),
+        received_at_utc: '2026-03-02T09:59:02.000Z',
+      },
+      profile,
+    );
+    // La primera escritura del append es la del segmento que cierra.
+    run.objects.armNextPutFailure('ServiceUnavailable');
+    const waits: string[] = [];
+    const appending = run.log.append(
+      second,
+      run.retry.writer({
+        observedRef: () => second.observation_id,
+        onWait: (reason) => {
+          waits.push(reason);
+          return Promise.resolve();
+        },
+      }),
+    );
+    await flush();
+    expect(waits).toEqual(['ServiceUnavailable']);
+    expect(run.store.closed).toEqual([]);
+    await run.clock.advance(1000);
+    const result = await appending;
+    expect(result.closed?.segment_index).toBe(0);
+    expect(result).toMatchObject({ position: 0, segment_index: 1 });
+    expect(run.store.closed).toHaveLength(1);
+    expect(run.alerts.map((alert) => alert['attempt'])).toEqual(['1']);
+  });
+
+  it('el cierre a pedido del ingestor (rotate) se repite, con una sola incidencia y el ID del cierre pedido solo con el fallo', async () => {
+    const run = await rotatingLog();
+    let sequence = 0;
+    const operational = new MemoryOperationalStore();
+    const registry = await OperationalRegistry.open({
+      alert: (payload) => run.alerts.push(payload),
+      source: DERIV_SOURCE,
+      store: operational,
+    });
+    const ingestor = new RawFirstIngestor({
+      log: run.log,
+      nextId: () => uuid((sequence += 1)),
+      now: run.clock.now,
+      profile,
+      rawWrites: run.retry,
+      registry,
+      reopenLog: run.openLog,
+      sink: { invalidFrame: () => undefined, tick: () => undefined },
+    });
+    run.objects.armNextPutFailure('ServiceUnavailable');
+    const rotating = ingestor.rotate('requested');
+    await flush();
+    expect(registry.openConditionTypes()).toEqual(['persistence_unavailable']);
+    expect(operational.incidents).toEqual([
+      expect.objectContaining({
+        evidence: { reason: 'ServiceUnavailable', stage: 'raw_object_write' },
+        observed_ref: uuid(1),
+      }),
+    ]);
+    expect(ingestor.waiting).toBe(true);
+    await run.clock.advance(1000);
+    expect(await rotating).toMatchObject({ segment: { segment_index: 0 }, status: 'closed' });
+    expect(ingestor.waiting).toBe(false);
+    expect(operational.incidents).toHaveLength(1);
+    expect(sequence).toBe(1);
+  });
+});
+
+it('el plazo de cada intento es el plazo por petición de data:health (ADR-0030 §2)', () => {
+  expect(RAW_WRITE_ATTEMPT_TIMEOUT_MS).toBe(HEALTH_REQUEST_TIMEOUT_MS);
 });
