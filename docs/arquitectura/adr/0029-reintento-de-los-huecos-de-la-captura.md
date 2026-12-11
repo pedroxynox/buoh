@@ -4,7 +4,7 @@
 - **Fecha:** 2026-12-11
 - **Ámbito:** Fase 2: la captura en vivo de `ingest` (`F2-DEPLOY-001`), para que una detención por datos degradados no dure más que el hueco (`F2-STOP-001`). Es la primera parte de «Huecos de la captura» ([decisiones vigentes](../../gobierno/decisiones-vigentes.md)); la segunda, que la captura siga recibiendo ticks mientras falla una escritura en R2, tendrá su propia ADR. No crea directorios ni dependencias.
 - **Decisores:** Propietario de buoh (arreglar los huecos de la captura, con el panel del motor, decidido el 2026-12-08, y hacerlo ya, decidido el 2026-12-11), a propuesta de la dirección técnica (lo demás).
-- **Complementa:** [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md) §4 y «Consecuencias», dentro del dominio de [ADR-0017](0017-punto-de-control-de-la-derivacion-en-vivo.md) §3, [ADR-0018](0018-sistema-de-datos-en-produccion.md) §6 y [ADR-0020](0020-datasets-vivos.md) §3 y §7, que dejaban una recuperación agotada sin volver a intentar; y la lectura de [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md) §1 sobre la versión del conector (§5).
+- **Complementa:** [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md) §4 y «Consecuencias», [ADR-0018](0018-sistema-de-datos-en-produccion.md) §6, [ADR-0020](0020-datasets-vivos.md) §3 y §7 y [ADR-0024](0024-semantica-del-backtest.md) §5, que dejaban una recuperación agotada sin volver a intentar, y `F2-STOP-001` del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md), con un puntero; y la lectura de [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md) §1 sobre la versión del conector (§5). Respeta el dominio de la equivalencia de [ADR-0017](0017-punto-de-control-de-la-derivacion-en-vivo.md) §3 (§4).
 
 ## Resumen para el propietario
 
@@ -36,10 +36,11 @@ Una condición `event_gap_unresolved` abierta en el log activo cuya incidencia d
 ### 2. Cuándo
 
 - **La agenda.** Desde la hora de la incidencia de apertura (`observed_at_utc`): a los 5 minutos, a los 15, a los 60, a los 180 y después cada 360. Cada reintento es una recuperación como las de ADR-0015 §4, con sus tres intentos.
-- **Con una conexión suscrita.** El reintento sale en la conexión que está suscrita a ese símbolo, sea cual sea la conexión del hueco. Si su hora pasó sin conexión, o con el proceso parado, sale una sola vez en cuanto haya una, y la agenda sigue con la hora siguiente. Ningún reintento sale mientras otra recuperación del mismo símbolo está en curso.
+- **Con una conexión suscrita.** El reintento sale en la conexión que está suscrita a ese símbolo, sea cual sea la conexión del hueco. Si su hora pasó sin conexión, o con el proceso parado, sale una sola vez en cuanto haya una, y la agenda sigue con la hora siguiente. Ningún reintento sale mientras el símbolo tiene una continuidad pendiente, la de un hueco nuevo cuya recuperación todavía espera o corre (ADR-0015 §4): la recuperación de ese hueco va primero, y el reintento sale cuando termine.
 - **Sin estado nuevo.** La agenda sale del estado vivo, que ya guarda cada condición abierta con su incidencia de apertura (`open_conditions` de `LiveDerivationState`, en `packages/contracts/src/live-checkpoint.ts`), y del reloj. Un proceso que arranca, como el de un despliegue, la retoma desde ese estado.
-- **Hasta el corte.** La condición es de su log, y el log siguiente empieza sin ella (ADR-0018 §6). Un log deja de recibir escrituras como mucho 8 días después de la primera, salvo con `log_cut_blocked` (ADR-0018 §6): son, como mucho, unos 35 reintentos por hueco. El informe final del log terminado sigue registrando lo que quedó abierto.
+- **Hasta el corte.** La condición es de su log, y el log siguiente empieza sin ella (ADR-0018 §6). Un log deja de recibir escrituras como mucho 8 días después de la primera, salvo con `log_cut_blocked` (ADR-0018 §6): son, como mucho, unos 35 reintentos por hueco, más uno por cada arranque. El informe final del log terminado sigue registrando lo que quedó abierto.
 - **Un arranque** no sabe si el reintento de la hora pasada ya salió, así que puede enviar uno de más. Es una petición más, y su resultado sigue las reglas de §4.
+- **Un reintento que falla por otro motivo**, como `history_boundary_mismatch`, no se persiste (§4), así que la agenda sigue hasta el corte. Se acepta: cuesta lo que la agenda (§8).
 
 ### 3. Qué pide
 
@@ -64,6 +65,8 @@ Nada en los contratos ni en las reglas:
 
 No cambian. Una `event_gap_unresolved` abierta sigue sin bloquear el corte (ADR-0018 §6) ni el final limpio de un dataset (ADR-0020 §7): un reintento puede llegar horas después, y ni el corte ni la publicación lo esperan. Si el `complete` cae en un dataset posterior, allí no resuelve nada, porque ese dataset empieza desde el estado vacío (ADR-0020 §7), y el dataset del hueco sigue diciendo en `dataset_log_ranges` que lo dejó abierto. Lo que resuelve es la condición del log, la que ven la salud y la vista.
 
+El `recovered_event_count` de ese `complete` cuenta para el techo de 16 000 elementos (ADR-0020 §7; `elementsOf` en `apps/market-data-worker/src/datasets/plan.ts`) aunque sus ticks no entren. Con un hueco de horas, el dataset termina antes, y con uno de más de unas 8 horas y media de R_100, la publicación del log se detiene con `publication_segment_too_large`, como con una recuperación inmediata de ese tamaño. Se acepta, porque un hueco así es un fallo largo de Deriv que el runbook ya trata como urgente.
+
 ### 7. El hueco del 2026-11-30
 
 No se rellena:
@@ -82,7 +85,7 @@ No se rellena:
 ### 9. Secuencia de entrega
 
 1. Esta ADR, con la decisión del propietario en las decisiones vigentes y en `PROJECT_STATUS.md`.
-2. El código en `apps/market-data-worker`: la agenda de §2 sobre el estado vivo, los extremos de §3 y el runbook de ingesta. Sus pruebas salen de esta ADR: la agenda con un reloj inyectado, el arranque a mitad de agenda, los motivos que no se reintentan, el `complete` que resuelve la condición, en la derivación completa, en el pliegue y en la vista, el `partial` y el `unavailable` que no se persisten, el reintento que no sale sin conexión suscrita ni con otra recuperación en curso, y el corte que termina la agenda.
+2. El código en `apps/market-data-worker`: la agenda de §2 sobre el estado vivo, los extremos de §3 y el runbook de ingesta. Sus pruebas salen de esta ADR: la agenda con un reloj inyectado, el arranque a mitad de agenda, los motivos que no se reintentan, el `complete` que resuelve la condición, en la derivación completa, en el pliegue y en la vista, el `partial` y el `unavailable` que no se persisten, el reintento que no sale sin conexión suscrita ni con una continuidad pendiente del símbolo, y el corte que termina la agenda.
 
 La segunda parte de «Huecos de la captura» va después, con su propia ADR.
 
@@ -103,6 +106,7 @@ La segunda parte de «Huecos de la captura» va después, con su propia ADR.
 
 - Si un reintento no resuelve en la práctica huecos de fallos pasajeros, se revisa la agenda con lo medido.
 - Si los ticks que llegan tarde se necesitan en un dataset, se revisa §4 con otra versión de las reglas.
+- Si un `complete` tardío detiene una publicación por el techo (§6), se revisa cómo lo cuenta el plan de los datasets.
 - Si el propietario quiere rellenar el hueco del 2026-11-30, se revisa §7 antes del 2026-11-30 de 2027, mientras Deriv guarde esos ticks.
 
 ## Referencias verificadas
