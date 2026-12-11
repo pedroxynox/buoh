@@ -178,6 +178,7 @@ if (config !== undefined) {
         environment: config.environment,
         objects: researchObjects,
         clock,
+        log,
       }),
     }),
     rateLimit: (address) => limiter.requestWait(address, clock()),

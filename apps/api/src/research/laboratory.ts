@@ -39,6 +39,7 @@ import type { ZodType } from 'zod';
 
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import { ApiRequestError, NOT_READY_FAILURE, StorageUnavailableError } from '../errors.js';
+import { errorName, type ApiLog } from '../log.js';
 import { laboratoryDatasetsOf } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
 import {
@@ -387,6 +388,11 @@ export function createResearchLaboratory(deps: {
   readonly objects: LaboratoryObjects | null;
   /** Milisegundos de pared: la hora de la lectura del estado. */
   readonly clock: () => number;
+  /**
+   * El registro de la API, donde queda, con el nombre de su error, la lectura de los datos que falla
+   * (`api_laboratory_datasets_failed`; PR 3b de ADR-0027 §9).
+   */
+  readonly log: ApiLog;
 }): ResearchLaboratory {
   const objects = (): LaboratoryObjects => {
     if (deps.objects === null) {
@@ -402,7 +408,7 @@ export function createResearchLaboratory(deps: {
   /**
    * La última lectura de los datos del motor (PR 2b de ADR-0027 §9). Una que falla da `null`, que
    * se guarda como las demás, sin tumbar la respuesta, para que la nota se siga viendo con la base
-   * lenta.
+   * lenta, y deja una línea en el registro con el nombre de su error (PR 3b), una por lectura.
    */
   const cachedDatasets = cachedRead<LaboratoryEngine['datasets']>(LABORATORY_DATASETS_CACHE_MS);
   const readDatasets = async (now: number): Promise<LaboratoryEngine['datasets']> => {
@@ -412,7 +418,8 @@ export function createResearchLaboratory(deps: {
     try {
       const datasets = await readResearchDatasets(deps.reader, deps.environment);
       return { read_at_utc: utcOf(now), ...laboratoryDatasetsOf(datasets) };
-    } catch {
+    } catch (error) {
+      deps.log({ event: 'api_laboratory_datasets_failed', error: errorName(error) });
       return null;
     }
   };

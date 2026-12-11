@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AuthenticatedSession, SessionService } from '../src/accounts/sessions.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session-token.js';
+import type { ApiLogLine } from '../src/log.js';
 import {
   createResearchLaboratory,
   LABORATORY_DATASETS_CACHE_MS,
@@ -101,7 +102,12 @@ const SESSION: AuthenticatedSession = {
 const COOKIE = { cookie: `${SESSION_COOKIE_NAME}=${SID}` };
 const NOW = Date.parse('2026-12-05T15:00:00.000Z');
 /** Sin el pool de `buoh_api_lectura`: sin los datos del motor (PR 2b de ADR-0027 §9). */
-const NO_READER = { reader: null, environment: 'test' } as const;
+const NO_READER = { reader: null, environment: 'test', log: () => undefined } as const;
+/** Un registro que guarda sus líneas. */
+function memoryLog() {
+  const lines: ApiLogLine[] = [];
+  return { lines, log: (line: ApiLogLine) => lines.push(line) };
+}
 const encode = (text: string) => new TextEncoder().encode(text);
 
 /** Las sesiones falsas: solo vale la cookie `SID` y el token `CSRF`; anotan cada llamada. */
@@ -1001,6 +1007,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
       environment: 'production',
       objects: memoryBucket().store,
       clock: () => NOW,
+      log: () => undefined,
     });
     const { app } = appWith({ laboratory });
     const response = await app.inject({ method: 'GET', url: MOTOR, headers: COOKIE });
@@ -1083,6 +1090,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
       environment: 'test',
       objects: bucket.store,
       clock: () => now,
+      log: () => undefined,
     });
     const [first] = await Promise.all([laboratory.engine(SESSION), laboratory.engine(SESSION)]);
     expect(queries).toHaveLength(1);
@@ -1101,8 +1109,13 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
     );
     expect(queries).toHaveLength(2);
 
-    // Con la base caída, como mucho una consulta cada 5 minutos.
-    const failing = fakeReader(new Error('statement timeout'));
+    // Con la base caída, como mucho una consulta cada 5 minutos, y una línea en el registro por
+    // cada una que falla, con el código del error y nunca su mensaje (PR 3b de ADR-0027 §9).
+    const timeout = Object.assign(new Error('canceling statement due to statement timeout'), {
+      code: '57014',
+    });
+    const failing = fakeReader(timeout);
+    const { lines, log } = memoryLog();
     let then = NOW;
     const flaky = createResearchLaboratory({
       pool: fakePool({ credential: true }).pool,
@@ -1110,26 +1123,33 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
       environment: 'test',
       objects: bucket.store,
       clock: () => then,
+      log,
     });
     const answer = await flaky.engine(SESSION);
     expect(answer.datasets).toBeNull();
     expect(answer.latest).toMatchObject({ source: 'note', object_sha256: NOTE_SHA256 });
+    expect(lines).toEqual([{ event: 'api_laboratory_datasets_failed', error: '57014' }]);
     then = NOW + LABORATORY_DATASETS_CACHE_MS - 1;
     expect((await flaky.engine(SESSION)).datasets).toBeNull();
     expect(failing.queries).toHaveLength(1);
+    expect(lines).toHaveLength(1);
     then = NOW + LABORATORY_DATASETS_CACHE_MS;
     await flaky.engine(SESSION);
     expect(failing.queries).toHaveLength(2);
+    expect(lines).toHaveLength(2);
+    expect(JSON.stringify(lines)).not.toContain('statement timeout');
   });
 
   it('sin el pool de lectura, o para una cuenta sin la credencial, datasets es null sin consultar la base', async () => {
     const { reader, queries } = fakeReader([]);
+    const { lines, log } = memoryLog();
     const stranger = createResearchLaboratory({
       pool: fakePool({ credential: false }).pool,
       reader,
       environment: 'test',
       objects: memoryBucket().store,
       clock: () => NOW,
+      log,
     });
     expect((await stranger.engine(SESSION)).datasets).toBeNull();
     expect(queries).toEqual([]);
@@ -1138,8 +1158,11 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
       pool: fakePool({ credential: true }).pool,
       objects: memoryBucket().store,
       clock: () => NOW,
+      log,
     });
     expect((await withoutReader.engine(SESSION)).datasets).toBeNull();
+    // No es un fallo de la lectura: no deja línea en el registro.
+    expect(lines).toEqual([]);
   });
 });
 

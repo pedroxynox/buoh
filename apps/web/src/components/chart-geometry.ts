@@ -137,3 +137,82 @@ export function gapBand(
   const to = scale.x(Math.min(gap.end, length - 1));
   return { width: to - from, x: from };
 }
+
+/** Un punto con su hora, en milisegundos UTC, y su valor, que no baja de cero. */
+export interface TimedPoint {
+  readonly timeMs: number;
+  readonly value: number;
+}
+
+/**
+ * La escala de un gráfico de una cuenta en el tiempo (concepto de interfaz §9, «Velocidad»): `x`
+ * recibe milisegundos de la ventana `[fromMs, toMs]`, y el eje vertical va de cero al máximo con un
+ * 10 % de margen arriba, o hasta 1 si todo es cero. Sin puntos, o con la ventana vacía, no hay
+ * escala: devuelve `null`, y el gráfico muestra su alternativa en lugar del dibujo.
+ */
+export function timedScaleFor(
+  fromMs: number,
+  toMs: number,
+  points: readonly TimedPoint[],
+): Scale | null {
+  if (points.length === 0 || toMs <= fromMs) {
+    return null;
+  }
+  const max = points.reduce((top, point) => Math.max(top, point.value), 0);
+  const high = max === 0 ? 1 : max * 1.1;
+  return {
+    max: high,
+    min: 0,
+    x: (timeMs) => ((timeMs - fromMs) / (toMs - fromMs)) * CHART_WIDTH,
+    y: (value) => (1 - value / high) * CHART_HEIGHT,
+  };
+}
+
+/**
+ * Los cortes de una serie de muestras de cada hora: entre dos seguidas con más de `maxStepMs` falta
+ * al menos una, y ese período no tiene muestras. Rechaza unas muestras fuera de orden.
+ */
+export function timedGaps(
+  points: readonly TimedPoint[],
+  maxStepMs: number,
+): readonly { readonly fromMs: number; readonly toMs: number }[] {
+  const gaps: { readonly fromMs: number; readonly toMs: number }[] = [];
+  points.forEach((point, index) => {
+    const previous = points[index - 1];
+    if (previous === undefined) {
+      return;
+    }
+    if (point.timeMs <= previous.timeMs) {
+      throw new RangeError('Las muestras van en orden, una después de otra.');
+    }
+    if (point.timeMs - previous.timeMs > maxStepMs) {
+      gaps.push({ fromMs: previous.timeMs, toMs: point.timeMs });
+    }
+  });
+  return gaps;
+}
+
+/**
+ * El trazo de unas muestras con hora, en el lenguaje de rutas de SVG: une cada una con la siguiente
+ * salvo si entre las dos hay un corte de `timedGaps`. Una muestra sin vecinas es un trazo de largo
+ * cero, que el extremo redondo de la línea dibuja como un punto.
+ */
+export function timedLinePath(
+  points: readonly TimedPoint[],
+  scale: Scale,
+  maxStepMs: number,
+): string {
+  let d = '';
+  points.forEach((point, index) => {
+    const xy = `${scale.x(point.timeMs).toFixed(2)} ${scale.y(point.value).toFixed(2)}`;
+    const previous = points[index - 1];
+    const next = points[index + 1];
+    const opens = previous === undefined || point.timeMs - previous.timeMs > maxStepMs;
+    const closes = next === undefined || next.timeMs - point.timeMs > maxStepMs;
+    d += `${opens ? 'M' : 'L'}${xy}`;
+    if (opens && closes) {
+      d += `L${xy}`;
+    }
+  });
+  return d;
+}
