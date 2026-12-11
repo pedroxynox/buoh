@@ -5,9 +5,10 @@
  * compone sus series (contratos de dominio, «Mensajes de la API»). Son funciones puras, sin React ni
  * reloj.
  *
- * Lo que `datasets` no dice (PR 2b de ADR-0027 §9): si un corte es un dataset cuya verificación
- * falló, uno que todavía la espera o un log que falta. Por eso las frases nombran las tres causas
- * posibles sin elegir una, y Datos muestra la verificación de cada dataset.
+ * Lo que `datasets` no dice (PR 2b de ADR-0027 §9): si un dataset fuera de los tramos está fuera
+ * porque su verificación falló, porque todavía la espera o porque falta otro de su log. Por eso las
+ * frases nombran las causas posibles sin elegir una, y Datos muestra la verificación de cada
+ * dataset; solo cuando ninguno queda fuera, el corte es un log sin datasets (`causesText`).
  */
 import type { LaboratoryEngine } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
@@ -55,7 +56,8 @@ export interface SequenceView {
   readonly sequence: string;
   readonly name: string;
   readonly published: string;
-  readonly verified: string;
+  /** Cuántos están en tramos verificados y hasta cuándo. */
+  readonly inIntervals: string;
   /** Cada tramo verificado, en orden: hasta dónde está verificada. */
   readonly intervals: readonly string[];
   /** Lo que la corta y lo que eso deja fuera; vacío si nada. */
@@ -75,6 +77,20 @@ function intervalText(interval: Interval): string {
   return interval.from_utc === null || interval.to_utc === null
     ? capitalized(where)
     : `Del ${formatUtc(interval.from_utc)} al ${formatUtc(interval.to_utc)} (${where})`;
+}
+
+/**
+ * Por qué se corta una secuencia, con lo que `datasets` deja saber. La API lee todos los datasets
+ * publicados, también los que no están verificados, y un tramo empieza en el segmento 0 de un log y
+ * sigue mientras cada dataset sigue al anterior (`intervalsOf`). Así, un dataset fuera de los tramos
+ * lo deja fuera uno sin verificar, porque su verificación falló o todavía la espera, o uno que falta
+ * dentro de su log, que no se publicó: los dos dejan fuera el resto de ese log, y `datasets` no dice
+ * cuál. Si ninguno queda fuera, lo que corta es un log sin ningún dataset publicado.
+ */
+function causesText(outside: boolean): string {
+  return outside
+    ? 'Los deja fuera un dataset sin verificar, porque su verificación falló o todavía la espera, o uno que falta dentro de su log, y cualquiera de los dos deja fuera el resto de ese log; también puede cortarla un log sin ningún dataset publicado. Esta lista no dice cuál, y Datos muestra la verificación de cada dataset.'
+    : 'Como todos sus datasets publicados están en tramos verificados, lo que la corta es un log sin ningún dataset publicado.';
 }
 
 /**
@@ -103,9 +119,7 @@ function cutsOf(item: Sequence): string[] {
         ? `su tramo empieza en el log ${String(first.first_log)}, no en el 1`
         : null,
     ].filter((part): part is string => part !== null);
-    cuts.push(
-      `${capitalized(spanishList(parts))}. Lo corta un dataset cuya verificación falló, uno que todavía la espera o un log que falta: esta lista no dice cuál, y Datos muestra la verificación de cada dataset.`,
-    );
+    cuts.push(`${capitalized(spanishList(parts))}. ${causesText(outside > 0)}`);
   }
   if (records) {
     const whole =
@@ -143,13 +157,15 @@ function cutsOf(item: Sequence): string[] {
   return cuts;
 }
 
-/** Hasta dónde llega lo verificado, en una frase corta: el final de su último tramo. */
-function verifiedText(item: Sequence): string {
+/** Cuántos están en tramos verificados y hasta dónde llegan: el final de su último tramo. */
+function inIntervalsText(item: Sequence): string {
   const verified = item.intervals.reduce((total, interval) => total + interval.dataset_count, 0);
   const last = item.intervals.at(-1);
   if (item.dataset_count === 0) {
     return '—';
   }
+  // Los datasets de los tramos, no los verificados: uno sin verificar deja fuera el resto de su log,
+  // también los verificados que vienen detrás.
   const count = `${String(verified)} de ${String(item.dataset_count)}`;
   return last?.to_utc === null || last?.to_utc === undefined
     ? count
@@ -177,7 +193,7 @@ export function datasetsView(datasets: Datasets): readonly SequenceView[] {
           : item.from_utc === null || item.to_utc === null
             ? datasetsText(item.dataset_count)
             : `${datasetsText(item.dataset_count)}, del ${formatUtc(item.from_utc)} al ${formatUtc(item.to_utc)}`,
-      verified: verifiedText(item),
+      inIntervals: inIntervalsText(item),
       intervals: item.intervals.map(intervalText),
       cuts: cutsOf(item),
     }));

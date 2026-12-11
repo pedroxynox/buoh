@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { CANDLE_MARKETS_TEXT, datasetsView } from '../src/components/laboratorio/datos-motor';
 import {
   candidatesText,
+  speedAxisText,
   speedLabels,
   speedPoints,
   speedWindow,
@@ -112,6 +113,32 @@ describe('la velocidad, de las muestras de cada hora (ADR-0027 §1, punto 7)', (
     ]);
     expect(candidatesText(52_000)).toBe('52000 candidatas');
   });
+
+  it('las cifras del eje no se repiten con un máximo pequeño: sin candidatas, de 0 a 1', () => {
+    // La rejilla reparte el rango en cinco cifras por igual (`Frame`): de 0 a 1, de 0 a 55 y de 0
+    // a 57 200 con muestras de 0, 50 y 52 000.
+    expect([0, 0.25, 0.5, 0.75, 1].map(speedAxisText)).toEqual([
+      '0,00',
+      '0,25',
+      '0,50',
+      '0,75',
+      '1,00',
+    ]);
+    expect([0, 13.75, 27.5, 41.25, 55].map(speedAxisText)).toEqual([
+      '0,00',
+      '13,8',
+      '27,5',
+      '41,3',
+      '55,0',
+    ]);
+    expect([0, 14_300, 28_600, 42_900, 57_200].map(speedAxisText)).toEqual([
+      '0,00',
+      '14300',
+      '28600',
+      '42900',
+      '57200',
+    ]);
+  });
 });
 
 const A = '2025-12-01T00:00:00.000Z';
@@ -148,9 +175,15 @@ const interval = (
 });
 const view = (...sequences: Sequence[]) => datasetsView({ read_at_utc: C, sequences });
 
-/** El principio de la frase de los cortes: las causas, que `datasets` no separa. */
+/**
+ * Las causas de un dataset fuera de los tramos, que `datasets` no separa: la API lee todos los
+ * publicados, y uno sin verificar, o uno que falta dentro de su log, deja fuera el resto del log.
+ */
 const CAUSES =
-  'Lo corta un dataset cuya verificación falló, uno que todavía la espera o un log que falta: esta lista no dice cuál, y Datos muestra la verificación de cada dataset.';
+  'Los deja fuera un dataset sin verificar, porque su verificación falló o todavía la espera, o uno que falta dentro de su log, y cualquiera de los dos deja fuera el resto de ese log; también puede cortarla un log sin ningún dataset publicado. Esta lista no dice cuál, y Datos muestra la verificación de cada dataset.';
+/** Sin ninguno fuera de los tramos, lo único que corta es un log sin datasets publicados. */
+const MISSING_LOG =
+  'Como todos sus datasets publicados están en tramos verificados, lo que la corta es un log sin ningún dataset publicado.';
 const REJECTS =
   'Así, la API rechaza todas las búsquedas: cada serie lleva las cotizaciones y los horarios, verificados enteros desde el log 1, sin ningún corte.';
 
@@ -161,7 +194,7 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
         sequence: 'R_100',
         name: 'Captura en vivo de R_100',
         published: '3 datasets, del 1 nov 2026, 00:00:00 UTC al 1 dic 2026, 00:00:00 UTC',
-        verified: '3 de 3, hasta el 1 dic 2026, 00:00:00 UTC',
+        inIntervals: '3 de 3, hasta el 1 dic 2026, 00:00:00 UTC',
         intervals: [
           'Del 1 nov 2026, 00:00:00 UTC al 1 dic 2026, 00:00:00 UTC (logs 1 a 2, 3 datasets)',
         ],
@@ -197,6 +230,20 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
     ]);
   });
 
+  it('cortada en dos tramos sin ningún dataset fuera: lo corta un log sin datasets publicados', () => {
+    const [history] = view(
+      sequence(
+        'lotes_historia_frxxauusd',
+        'ticks',
+        2,
+        [A, C],
+        [interval(1, 1, 1, [A, A]), interval(3, 3, 1, [B, C])],
+      ),
+    );
+    expect(history?.cuts).toEqual([`Está cortada en 2 tramos. ${MISSING_LOG}`]);
+    expect(history?.inIntervals).toBe('2 de 2, hasta el 1 dic 2026, 00:00:00 UTC');
+  });
+
   it('lo que sigue a una historia se une a ella solo desde su log 1', () => {
     const [gold] = view(sequence('frxXAUUSD', 'ticks', 2, [B, C], [interval(2, 2, 1, [B, C])]));
     expect(gold?.cuts).toEqual([
@@ -215,10 +262,11 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
         `1 dataset de 3 queda fuera de los tramos verificados y está cortada en 2 tramos. ${CAUSES}`,
         REJECTS,
       ],
-      [`Su tramo empieza en el log 2, no en el 1. ${CAUSES}`, REJECTS],
+      // Sin ninguno fuera, falta su log 1 entero.
+      [`Su tramo empieza en el log 2, no en el 1. ${MISSING_LOG}`, REJECTS],
     ]);
     expect(items[0]?.intervals).toEqual(['Log 1, 1 dataset', 'Log 3, 1 dataset']);
-    expect(items[0]?.verified).toBe('2 de 3');
+    expect(items[0]?.inIntervals).toBe('2 de 3');
     // Enteros desde el log 1, sin cortes; y sin ningún dataset, también rechaza.
     expect(
       view(
@@ -233,7 +281,7 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
       sequence('lotes_velas', 'candles', 0, null, []),
       sequence('R_100', 'ticks', 2, [B, C], []),
     );
-    expect(items.map((item) => [item.published, item.verified, item.cuts])).toEqual([
+    expect(items.map((item) => [item.published, item.inIntervals, item.cuts])).toEqual([
       [
         '2 datasets, del 1 nov 2026, 00:00:00 UTC al 1 dic 2026, 00:00:00 UTC',
         '0 de 2',

@@ -36,6 +36,7 @@ import {
   candidatesText,
   SAMPLE_GAP_MS,
   speedLabels,
+  speedAxisText,
   speedPoints,
   speedWindow,
   vpsResources,
@@ -232,14 +233,14 @@ function VpsDetail({ note }: { readonly note: Note }) {
         toMs={span.toMs}
         points={speedPoints(note)}
         maxStepMs={SAMPLE_GAP_MS}
-        format={(value) => String(Math.round(value))}
+        format={speedAxisText}
         valueText={candidatesText}
         timeLabels={speedLabels(span)}
       />
       <p className="b-secondary w-small">
         Cada punto cuenta las candidatas evaluadas en la hora que termina en él, en las 48 horas
-        hasta la nota. Tras un reinicio, la primera cuenta solo la parte de la hora en que ya
-        corría. Una banda marca dónde no hay muestras.
+        hasta la nota. Tras un reinicio, la primera muestra cuenta solo desde que volvió a correr, y
+        puede valer 0. Una banda marca dónde no hay muestras.
       </p>
     </>
   );
@@ -272,7 +273,7 @@ function DatasetsDetail({ datasets }: { readonly datasets: LaboratoryEngine['dat
               <tr>
                 <th scope="col">Datos</th>
                 <th scope="col">Publicados</th>
-                <th scope="col">Verificados</th>
+                <th scope="col">En tramos verificados</th>
                 <th scope="col">Tramos verificados</th>
                 <th scope="col">Lo que la corta</th>
               </tr>
@@ -284,7 +285,7 @@ function DatasetsDetail({ datasets }: { readonly datasets: LaboratoryEngine['dat
                     {view.name} <code>{view.sequence}</code>
                   </td>
                   <td className="w-small">{view.published}</td>
-                  <td className="w-small">{view.verified}</td>
+                  <td className="w-small">{view.inIntervals}</td>
                   <td className="w-small">
                     {view.intervals.length === 0 ? (
                       'Ninguno'

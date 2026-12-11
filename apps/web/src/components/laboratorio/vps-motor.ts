@@ -120,7 +120,17 @@ export function speedLabels(window: {
   }));
 }
 
-/** Una cifra de candidatas por hora, entera, para el eje y la alternativa. */
+/** Una cifra de candidatas por hora, entera, para la alternativa: las muestras son cuentas. */
 export function candidatesText(value: number): string {
   return `${String(Math.round(value))} candidatas`;
+}
+
+/**
+ * Una cifra del eje de la velocidad: las de la rejilla reparten el rango por igual y no son
+ * redondas, así que con un máximo pequeño llevan decimales, para que dos no se lean iguales; por
+ * ejemplo, sin candidatas el eje va de 0 a 1.
+ */
+export function speedAxisText(value: number): string {
+  const digits = value < 10 ? 2 : value < 100 ? 1 : 0;
+  return value.toFixed(digits).replace('.', ',');
 }
