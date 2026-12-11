@@ -635,6 +635,7 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       environment: 'test',
       objects: researchObjects,
       clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
     });
     const datasets = (
       await laboratory.engine({
@@ -1490,6 +1491,7 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       environment: 'test',
       objects: researchObjects,
       clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
     });
     const session = (accountId: string): AuthenticatedSession => ({
       sessionId: nextUuid(),
@@ -1831,6 +1833,7 @@ describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14
       environment: 'test',
       objects: researchObjects,
       clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
     });
 
   it('las búsquedas de la cuenta, de la más nueva a la más vieja, con su resumen; otra cuenta no las ve', async () => {

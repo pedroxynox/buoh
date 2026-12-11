@@ -9,6 +9,7 @@ Cómo funcionan hoy los gráficos de buoh, desde los datos hasta la pantalla. Se
 - Son **SVG propios** dibujados en el servidor durante la exportación estática de Next.js. No llevan JavaScript de cliente ni interacción.
 - La app de escritorio muestra los mismos dos gráficos porque carga la exportación de la web. El móvil y el sitio no tienen gráficos.
 - Los datos reales de Fase 1 (`market-data-worker` y `packages/domain`) **no están conectados** a estos dos gráficos: no hay dependencia entre ellos.
+- Desde el PR 3b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, el Laboratorio de `out-api` tiene otro con **datos reales**, la velocidad del motor: `TimedChart` de `Charts.tsx`, con su geometría en `chart-geometry.ts` y su alternativa en `chart-text.ts`, sobre las muestras de cada hora de la nota del motor, cada una en su hora ([concepto de interfaz](concepto-de-interfaz.md) §9, «Velocidad»). Corre en el navegador, dentro de la tarjeta del motor.
 - Desde F2.4, Mercados de `out-api`, la web que sirve la API, tiene otros dos con **datos reales**, el de ticks y el de velas de R_100, que lee de la API en el navegador ([concepto de interfaz](concepto-de-interfaz.md) §11). Su eje va en el tiempo, cada tick en su hora de fuente, y su código está aparte, en `apps/web/src/components/mercados/`: `grafico.ts` (los ticks, la línea, las bandas, las velas y las alternativas), `MarketCharts.tsx` (el SVG, que reutiliza el marco `Frame` de `Charts.tsx`), `respuesta.ts` y `store.ts`. Este documento describe los dos gráficos ficticios.
 
 ## 2. Diagrama
@@ -178,6 +179,6 @@ Son hechos del código actual, no fallos confirmados. Las propuestas están en l
 - **Ancho de la banda del hueco.** Faltan 6 ticks (12 s), pero la banda va de un tick vecino al otro y abarca 14 s. Así se ven los dos bordes del corte.
 - **Formato distinto en cada gráfico:** punto decimal en precios y coma en resultados.
 - **El eje horizontal va por índices.** Los ticks ficticios llegan cada 2 s exactos, así que un índice es un instante y un hueco ocupa lo que duró, como pide el concepto de interfaz §9. Los datos reales no siempre llegan a intervalos exactos: con ellos, cada tick tiene que ir en su hora, como en los gráficos de Mercados de `out-api`.
-- **Dependencia del paquete de prototipo.** `Charts.tsx` y `chart-text.ts` importan `worstDrawdown` de `@buoh/prototype-data`; ADR-0009 §2 acepta este acoplamiento hasta que la Fase 2 traiga datos reales.
+- **Dependencia del paquete de prototipo.** `Charts.tsx` y `chart-text.ts` importan `worstDrawdown` de `@buoh/prototype-data`, y desde el PR 3b de ADR-0027, `chart-text.ts` también `formatUtc`, para las horas de la alternativa de la velocidad; ADR-0009 §2 acepta este acoplamiento hasta que la Fase 2 traiga datos reales.
 
 Antes de `F2-CHART-001` también había estos, ya resueltos: la peor caída decía «3,6 pts» en el gráfico y «−3,6 %» en su contexto; una serie vacía o toda `null` daba coordenadas inválidas, y un hueco en el índice 0 salía del dibujo; y la descripción accesible de cada gráfico se escribía a mano en su página.

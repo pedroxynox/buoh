@@ -3,7 +3,9 @@ import { Badge, Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { describeFailure } from '../auth/api';
+import { TimedChart } from '../Charts';
 import { DataMeta } from '../Pieces';
+import { CANDLE_MARKETS_TEXT, datasetsView } from './datos-motor';
 import {
   AGENDA_REASON_NAMES,
   AGENDA_STATE_NAMES,
@@ -30,6 +32,15 @@ import {
   UPDATE_CODE_NAMES,
   UPDATE_RESULT_NAMES,
 } from './textos-motor';
+import {
+  candidatesText,
+  SAMPLE_GAP_MS,
+  speedLabels,
+  speedAxisFormat,
+  speedPoints,
+  speedWindow,
+  vpsResources,
+} from './vps-motor';
 
 /** Lo que se sabe del motor: lo que guarda la lectura que se actualiza sola (`store-motor.ts`). */
 export type EngineState = EngineReadState;
@@ -181,6 +192,136 @@ function Agenda({ agenda }: { readonly agenda: Note['agenda'] }) {
   );
 }
 
+/**
+ * El VPS: la memoria y el disco con su tope y su tendencia, y el gráfico de la velocidad, de las
+ * muestras de cada hora de la nota (ADR-0027 §1, puntos 6 y 7).
+ */
+function VpsDetail({ note }: { readonly note: Note }) {
+  const span = speedWindow(note);
+  const points = speedPoints(note);
+  return (
+    <>
+      <h3>Memoria y disco del VPS</h3>
+      <div className="w-table-wrap">
+        <table className="b-table">
+          <thead>
+            <tr>
+              <th scope="col">Qué</th>
+              <th scope="col">Ahora</th>
+              <th scope="col">Tendencia en las muestras de cada hora</th>
+            </tr>
+          </thead>
+          <tbody>
+            {vpsResources(note).map((item) => (
+              <tr key={item.name}>
+                <td className="w-small">{item.name}</td>
+                <td className="b-num w-small">{item.now}</td>
+                <td className="w-small">{item.trend}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="b-secondary w-small">
+        La memoria es la anónima del servicio del motor, frente al tope de memoria del servicio; el
+        disco, el del sistema de archivos donde guarda su estado. El motor guarda una muestra cada
+        hora y conserva las de las últimas 48.
+      </p>
+      <h3>Velocidad</h3>
+      <TimedChart
+        title="Candidatas evaluadas en cada hora"
+        fromMs={span.fromMs}
+        toMs={span.toMs}
+        points={points}
+        maxStepMs={SAMPLE_GAP_MS}
+        format={speedAxisFormat(points)}
+        valueText={candidatesText}
+        timeLabels={speedLabels(span)}
+      />
+      <p className="b-secondary w-small">
+        Cada punto cuenta las candidatas evaluadas en la hora que termina en él, en las 48 horas
+        hasta la nota. Tras un reinicio, la primera muestra cuenta solo desde que volvió a correr, y
+        puede valer 0. Una banda marca dónde no hay muestras.
+      </p>
+    </>
+  );
+}
+
+/** Los datos que puede usar el motor, por secuencia: hasta dónde están verificados (punto 10). */
+function DatasetsDetail({ datasets }: { readonly datasets: LaboratoryEngine['datasets'] }) {
+  if (datasets === null) {
+    return (
+      <>
+        <h3>Datos que puede usar el motor</h3>
+        <p className="b-secondary">
+          La API no entregó estos datos: no pudo leerlos de la base, no tiene su credencial de
+          lectura o esta cuenta nunca tuvo la del motor. Los vuelve a leer como mucho cada 5
+          minutos, y un fallo queda en su registro.
+        </p>
+      </>
+    );
+  }
+  const views = datasetsView(datasets);
+  return (
+    <>
+      <h3>Datos que puede usar el motor</h3>
+      {views.length === 0 ? (
+        <p className="b-secondary">La API no trae ninguna secuencia.</p>
+      ) : (
+        <div className="w-table-wrap">
+          <table className="b-table">
+            <thead>
+              <tr>
+                <th scope="col">Datos</th>
+                <th scope="col">Publicados</th>
+                <th scope="col">En tramos verificados</th>
+                <th scope="col">Tramos verificados</th>
+                <th scope="col">Lo que la corta</th>
+              </tr>
+            </thead>
+            <tbody>
+              {views.map((view) => (
+                <tr key={view.sequence}>
+                  <td className="w-small">
+                    {view.name} <code>{view.sequence}</code>
+                  </td>
+                  <td className="w-small">{view.published}</td>
+                  <td className="w-small">{view.inIntervals}</td>
+                  <td className="w-small">
+                    {view.intervals.length === 0 ? (
+                      'Ninguno'
+                    ) : (
+                      <ul className="w-stack">
+                        {view.intervals.map((text) => (
+                          <li key={text}>{text}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </td>
+                  <td className="w-small">
+                    {view.cuts.length === 0 ? (
+                      'Nada'
+                    ) : (
+                      <ul className="w-stack">
+                        {view.cuts.map((text) => (
+                          <li key={text}>{text}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="b-secondary w-small">
+        {`Un tramo son datasets publicados, verificados en los dos modos y seguidos desde el principio de un log: son los mismos con que la API acepta o rechaza una búsqueda y con que el motor compone sus series. ${CANDLE_MARKETS_TEXT} Leído de la base el ${formatUtc(datasets.read_at_utc)}; la API lo vuelve a leer como mucho cada 5 minutos.`}
+      </p>
+    </>
+  );
+}
+
 /** Las cifras de la última nota o del último estado, con sus errores y sus datasets dejados fuera. */
 function StatusDetail({ status }: { readonly status: EngineView }) {
   const note = status.source === 'note';
@@ -211,14 +352,19 @@ function StatusDetail({ status }: { readonly status: EngineView }) {
             'Última actualización',
             status.last_update === null ? 'Ninguna comprobada' : updateText(status.last_update),
           ],
-          [
-            'Disco',
-            `${bytesText(status.disk.used_bytes)} usados de ${bytesText(status.disk.total_bytes)}`,
-          ],
-          [
-            'Memoria',
-            `${binaryBytesText(status.memory.anon_bytes)} de un tope de ${binaryBytesText(status.memory.max_bytes)}`,
-          ],
+          // De la nota, la memoria y el disco van arriba, con su tendencia (`VpsDetail`).
+          ...(note
+            ? []
+            : ([
+                [
+                  'Disco',
+                  `${bytesText(status.disk.used_bytes)} usados de ${bytesText(status.disk.total_bytes)}`,
+                ],
+                [
+                  'Memoria',
+                  `${binaryBytesText(status.memory.anon_bytes)} de un tope de ${binaryBytesText(status.memory.max_bytes)}`,
+                ],
+              ] as const)),
         ]}
       />
       <h3>{note ? 'Errores de la última hora' : 'Errores desde el estado anterior'}</h3>
@@ -318,6 +464,7 @@ function LatestDetail({ data }: { readonly data: LaboratoryEngine }) {
         </>
       )}
       <Agenda agenda={document.agenda} />
+      <VpsDetail note={document} />
       <StatusDetail status={view} />
     </>
   );
@@ -355,6 +502,7 @@ function ReadyView({
         </Callout>
       ) : null}
       <LatestDetail data={data} />
+      <DatasetsDetail datasets={data.datasets} />
       {data.future_notes ? (
         <Callout tone="naranja" icon="alertTriangle" title="Notas con una hora futura">
           buoh dejó fuera una carpeta de notas con una hora posterior a la de la lectura: el reloj
@@ -370,11 +518,13 @@ function ReadyView({
 }
 
 /**
- * El panel del motor de investigación (ADR-0023 §10; ADR-0027 §1, puntos 1 a 5, y §4 a §6, PR 3a
- * de su §9; concepto de interfaz §16): arriba, su salud en una frase; debajo, el camino de las
- * fases, el avance con su pronóstico, la agenda y las cifras de su última nota de cada minuto o, si
- * es más nuevo, de su último estado de cada hora. Recibe la lectura y la hora del navegador, que
- * solo dice hace cuánto llegó, y no pide nada.
+ * El panel del motor de investigación (ADR-0023 §10; ADR-0027 §1, puntos 1 a 7 y 10, y §4 a §6, PR
+ * 3a y 3b de su §9; concepto de interfaz §9 y §16): arriba, su salud en una frase; debajo, el camino
+ * de las fases, el avance con su pronóstico, la agenda, la memoria y el disco del VPS con su
+ * tendencia, el gráfico de la velocidad y las cifras de su última nota de cada minuto o, si es más
+ * nuevo, de su último estado de cada hora; y los datos que puede usar, hasta dónde están
+ * verificados. Recibe la lectura y la hora del navegador, que solo dice hace cuánto llegó, y no pide
+ * nada.
  */
 export function MotorView({
   state,

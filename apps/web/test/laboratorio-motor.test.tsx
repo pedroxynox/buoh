@@ -987,6 +987,44 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(renderEngine(ready(NOTE_ENGINE))).toContain('Sin noticias desde hace 1 h');
   });
 
+  it('la nota: la memoria y el disco con su tendencia, el gráfico de la velocidad y los datos que usa (PR 3b)', () => {
+    const html = renderEngine(
+      ready({ ...NOTE_FRESH, datasets: DATASETS as LaboratoryEngine['datasets'] }),
+    );
+    expect(html).toContain('Memoria y disco del VPS');
+    expect(html).toContain('3,0 GiB de un tope de 6,0 GiB (49,7 %)');
+    expect(html).toContain(
+      'Desde el 24 nov 2026, 10:00:00 UTC, entre 20,9 GB y 21,0 GB; sube 100,0 MB hasta ahora.',
+    );
+    // De la nota, la memoria y el disco solo van con su tendencia, no también en las cifras.
+    expect(html.split('21,0 GB usados de 75,0 GB')).toHaveLength(2);
+    expect(html.indexOf('Memoria y disco del VPS')).toBeLessThan(html.indexOf('Nota escrita'));
+    // El gráfico de la velocidad, con su alternativa como nombre.
+    expect(html).toContain(
+      'role="img" aria-label="Candidatas evaluadas en cada hora, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: 2 muestras, la primera de 50000 candidatas, el 24 nov 2026, 10:00:00 UTC, y la última de 52000 candidatas, el 24 nov 2026, 11:00:00 UTC, entre 50000 candidatas y 52000 candidatas. Sin cortes entre muestras."',
+    );
+    expect(html).toContain('22 nov 12:00');
+    // El eje, con los decimales de su tope: 52 000 y un 10 %, sin decimales, también en el cero.
+    expect(html).toContain('style="top:100.00%">0</span>');
+    expect(html).toContain('>14300</span>');
+    expect(html).toContain('<th scope="col">En tramos verificados</th>');
+    // Los datos, por secuencia, con lo que los corta.
+    expect(html).toContain('Datos que puede usar el motor');
+    expect(html).toContain('Historia de R_100 <code>lotes_historia_r_100</code>');
+    expect(html).toContain('1 dataset de 4 queda fuera de los tramos verificados');
+    expect(html).toContain('Velas de cada día de los siete mercados');
+    expect(html).toContain('Todavía no tiene datasets publicados.');
+    expect(html).toContain('van en las mismas secuencias');
+    expect(html).toContain('Leído de la base el 24 nov 2026, 13:00:00 UTC');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Sin los datos, lo dice; con el estado de cada hora, los datos sí y el VPS con su tendencia, no.
+    expect(renderEngine(ready(NOTE_FRESH))).toContain('La API no entregó estos datos');
+    const status = renderEngine(ready(ENGINE));
+    expect(status).toContain('Datos que puede usar el motor');
+    expect(status).not.toContain('Memoria y disco del VPS');
+    expect(status).not.toContain('role="img"');
+  });
+
   it('un commit rechazado: en la frase con la nota (regla 3) y en su aviso con el estado de cada hora', () => {
     const rejected = {
       checked_at_utc: '2026-11-24T11:45:00.000Z',

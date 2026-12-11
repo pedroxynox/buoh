@@ -7,13 +7,18 @@ import {
   gapBand,
   linePath,
   scaleFor,
+  timedGaps,
+  timedLinePath,
+  timedScaleFor,
   type Scale,
   type SeriesValue,
+  type TimedPoint,
 } from './chart-geometry';
 import {
   decimalComma,
   describeEquityChart,
   describePriceChart,
+  describeTimedChart,
   gapLabel,
   percentText,
   priceText,
@@ -27,9 +32,9 @@ import {
  * en escritorio. La geometría está en `chart-geometry.ts`, y la alternativa en texto de cada
  * gráfico, calculada de sus datos, en `chart-text.ts`.
  *
- * Es un componente de servidor: se renderiza en la exportación estática y no lleva JavaScript de
- * cliente ni interacción. Hoy solo lo alimentan los datos ficticios de @buoh/prototype-data. El
- * flujo completo está en docs/diseno/flujo-de-graficas.md.
+ * No lleva interacción. El de ticks y la curva de resultados los alimentan los datos ficticios de
+ * @buoh/prototype-data, y el de muestras con hora (`TimedChart`), la velocidad del motor en el
+ * Laboratorio (ADR-0027 §1, punto 7). El flujo completo está en docs/diseno/flujo-de-graficas.md.
  */
 
 // Convierten coordenadas del dibujo en porcentajes del contenedor, para colocar las etiquetas HTML.
@@ -250,6 +255,88 @@ export function EquityChart({
             vectorEffect="non-scaling-stroke"
           />
         ) : null}
+      </Frame>
+    </div>
+  );
+}
+
+/**
+ * Gráfico de una cuenta en el tiempo, con una muestra por hora, como la velocidad del motor
+ * (concepto de interfaz §9, «Velocidad»). El eje horizontal es la ventana UTC `[fromMs, toMs]`, y el
+ * vertical empieza en cero. Dos muestras seguidas con más de `maxStepMs` entre ellas cortan la
+ * línea, con una banda que dice que ahí no hay muestras. Su alternativa en texto es su nombre para el
+ * lector de pantalla (`role="img"`); sin muestras, en su lugar se lee esa alternativa.
+ */
+export function TimedChart({
+  title,
+  fromMs,
+  toMs,
+  points,
+  maxStepMs,
+  format,
+  valueText,
+  timeLabels,
+  height = 200,
+}: {
+  readonly title: string;
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly points: readonly TimedPoint[];
+  readonly maxStepMs: number;
+  /** Las cifras del eje vertical. */
+  readonly format: (value: number) => string;
+  /** Una cifra con su unidad, en la alternativa. */
+  readonly valueText: (value: number) => string;
+  readonly timeLabels: readonly AxisLabel[];
+  readonly height?: number;
+}) {
+  const gaps = timedGaps(points, maxStepMs);
+  const description = describeTimedChart({
+    format: valueText,
+    fromMs,
+    gaps,
+    points,
+    title,
+    toMs,
+  });
+  const s = timedScaleFor(fromMs, toMs, points);
+  if (s === null) {
+    return <EmptyChart text={description} />;
+  }
+  return (
+    <div className="w-chart" role="img" aria-label={description}>
+      <Frame
+        s={s}
+        height={height}
+        format={format}
+        timeLabels={timeLabels}
+        overlay={gaps.map((gap) => (
+          <span key={gap.fromMs} className="w-chart__note" style={{ left: pctX(s.x(gap.fromMs)) }}>
+            Sin muestras
+          </span>
+        ))}
+      >
+        {gaps.map((gap) => (
+          <rect
+            key={gap.fromMs}
+            x={s.x(gap.fromMs)}
+            y={0}
+            width={s.x(gap.toMs) - s.x(gap.fromMs)}
+            height={CHART_HEIGHT}
+            fill="color-mix(in srgb, var(--b-chart-gap) 14%, transparent)"
+            stroke="var(--b-chart-gap)"
+            strokeDasharray="4 4"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+        <path
+          d={timedLinePath(points, s, maxStepMs)}
+          fill="none"
+          stroke="var(--b-chart-line)"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
       </Frame>
     </div>
   );
