@@ -50,7 +50,7 @@ El driver de prueba no forma parte del dataset. `input-frames.ndjson` contiene e
 
 `RawSourceFrame` conserva exactamente el texto UTF-8 recibido y metadatos de recepción. `MarketTick` es una proyección regenerable. Una incidencia referencia eventos; nunca cambia el log fuente.
 
-La pérdida de persistencia raw detiene normalización y cierra la conexión para aplicar backpressure. No se descartan frames para mantener el proceso vivo. (Precisión de [ADR-0030](0030-captura-durante-un-fallo-de-r2.md) §2 a §4.) Desde su PR de código, un fallo de la escritura del objeto de un evento o de un segmento se reintenta hasta 300 000 ms con la entrada abierta, y la conexión se cierra si no se confirma.
+La pérdida de persistencia raw detiene normalización y cierra la conexión para aplicar backpressure. No se descartan frames para mantener el proceso vivo. (Precisión de [ADR-0030](0030-captura-durante-un-fallo-de-r2.md) §2 a §4.) Desde su PR de código, un fallo de la escritura del objeto de un evento o de un segmento se reintenta con la entrada abierta, el último intento a los 300 000 ms, y la conexión se cierra si no se confirma.
 
 ### 4. Representaciones canónicas
 
