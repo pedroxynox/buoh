@@ -1098,6 +1098,29 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
   }
   // Volver atrás escribe en Render: solo con el cerrojo en el VPS y sin el de Render.
   assert.match(script, /systemctl is-active --quiet buoh-cerrojo@vps\.service \|\|/u);
+  // Los roles de copiar con privilegios son los de ROLE_ATTRIBUTES (roles.ts), y Render con TLS
+  // verificado (ADR-0018 §9).
+  const roles = read('apps/market-data-worker/src/postgres/roles.ts');
+  const attributes =
+    /^const ROLE_ATTRIBUTES = \{\n([\s\S]*?)\n\} as const;$/mu.exec(roles)?.[1] ?? '';
+  const constants = {
+    ...Object.fromEntries(
+      [...roles.matchAll(/^export const ([A-Z_]+_ROLE) = '([a-z_]+)'/gmu)].map((m) => [m[1], m[2]]),
+    ),
+  };
+  const names = [...attributes.matchAll(/^ {2}\[([A-Za-z_.]+)\]:/gmu)].map((m) => m[1]);
+  assert.equal(names.length, 9);
+  const listed =
+    /^readonly ROLES=\(([^)]*)\)$/mu.exec(script)?.[1].split(/\s+/u).filter(Boolean) ?? [];
+  assert.equal(listed.length, names.length);
+  const block = /^export const POSTGRES_ROLES = \{\n([\s\S]*?)\n\}/mu.exec(roles)?.[1] ?? '';
+  for (const m of block.matchAll(/^ {2}([a-z]+): '([a-z_]+)',$/gmu)) {
+    constants[`POSTGRES_ROLES.${m[1]}`] = m[2];
+  }
+  assert.deepEqual(names.map((name) => constants[name]).sort(), [...listed].sort());
+  assert.match(script, /export PGSSLMODE=verify-full PGSSLROOTCERT=system /u);
+  assert.doesNotMatch(script, /PGSSLMODE=require PGCONNECT_TIMEOUT=10 PGAPPNAME=buoh-mudanza/u);
+  assert.match(script, /^GRANT buoh_dueno TO buoh WITH ADMIN TRUE, SET TRUE;$/mu);
   // Los errores de Render no salen: van al registro de root.
   assert.match(script, /^readonly REGISTRO=\/var\/log\/buoh-mudanza\.log$/mu);
   assert.match(

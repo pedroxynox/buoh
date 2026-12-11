@@ -112,8 +112,8 @@ render_entorno() {
   [[ $url =~ $forma ]] || fallo "la credencial dueña de Render no tiene su forma."
   export PGUSER=${BASH_REMATCH[2]} PGPASSWORD=${BASH_REMATCH[3]} PGHOST=${BASH_REMATCH[4]}
   export PGPORT=${BASH_REMATCH[6]:-5432} PGDATABASE=${BASH_REMATCH[7]}
-  # La dirección externa de Render valida su certificado con las autoridades del sistema (ADR-0018
-  # §9, precisión del PR 7b): verify-full, como el agente.
+  # verify-full, como el agente desde el PR 7b de ADR-0018 §9, que validó el certificado de la
+  # dirección externa con las autoridades de Node; aquí, con las del sistema, que el ensayo comprueba.
   export PGSSLMODE=verify-full PGSSLROOTCERT=system PGCONNECT_TIMEOUT=10 PGAPPNAME=buoh-mudanza
   export PGOPTIONS='-c client_min_messages=warning'
   url=
@@ -172,14 +172,16 @@ con_privilegios() {
 roles_previos() {
   # $1: la base. El dueño de los esquemas, buoh_dueno, tiene que existir antes de restaurarlos, como
   # lo deja ensureRuntimeRoles (roles.ts). Sin los demás roles, los privilegios los pone la primera
-  # ejecución de buoh-operaciones, que vuelve a dar los de cada log (ADR-0018 §8).
+  # ejecución de buoh-operaciones, que vuelve a dar los de cada log (ADR-0018 §8). buoh necesita
+  # ADMIN sobre buoh_dueno, como quien lo crea en Render: sin él, ensureRuntimeRoles no puede volver
+  # a fijar sus atributos (ALTER ROLE, desde PostgreSQL 16).
   local_psql postgres <<FIN
 DO \$\$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'buoh_dueno') THEN
     CREATE ROLE buoh_dueno NOLOGIN CREATEROLE;
   END IF;
 END \$\$;
-GRANT buoh_dueno TO buoh WITH SET TRUE;
+GRANT buoh_dueno TO buoh WITH ADMIN TRUE, SET TRUE;
 GRANT CREATE ON DATABASE $1 TO buoh_dueno;
 FIN
 }
