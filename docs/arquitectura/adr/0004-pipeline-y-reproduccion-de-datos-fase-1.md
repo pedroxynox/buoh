@@ -1,6 +1,6 @@
 # ADR-0004: Pipeline y reproducción de datos de Fase 1
 
-- **Estado:** Aceptada; §6–§9 complementadas por [ADR-0005](0005-persistencia-local-y-formato-fisico-f1-3.md) (servicios locales, formato físico transitorio y log raw-first de F1.3); §2, §6, §7, §12 y §13 complementadas por [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md) (catálogo, adaptador público y smoke de F1.4b); §10, §12 y §13 complementadas por [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md) (reconexión, recuperación de historia, salud y captura viva continua de F1.5)
+- **Estado:** Aceptada; §6–§9 complementadas por [ADR-0005](0005-persistencia-local-y-formato-fisico-f1-3.md) (servicios locales, formato físico transitorio y log raw-first de F1.3); §2, §6, §7, §12 y §13 complementadas por [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md) (catálogo, adaptador público y smoke de F1.4b); §10, §12 y §13 complementadas por [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md) (reconexión, recuperación de historia, salud y captura viva continua de F1.5); §3 y §12 complementadas por [ADR-0030](0030-captura-durante-un-fallo-de-r2.md), con la que la captura reintenta la escritura de un objeto del log sin cerrar la entrada
 - **Fecha:** 2026-10-17
 - **Ámbito:** Fase 1
 - **Decisores:** Dirección técnica de buoh
@@ -50,7 +50,7 @@ El driver de prueba no forma parte del dataset. `input-frames.ndjson` contiene e
 
 `RawSourceFrame` conserva exactamente el texto UTF-8 recibido y metadatos de recepción. `MarketTick` es una proyección regenerable. Una incidencia referencia eventos; nunca cambia el log fuente.
 
-La pérdida de persistencia raw detiene normalización y cierra la conexión para aplicar backpressure. No se descartan frames para mantener el proceso vivo.
+La pérdida de persistencia raw detiene normalización y cierra la conexión para aplicar backpressure. No se descartan frames para mantener el proceso vivo. (Precisión de [ADR-0030](0030-captura-durante-un-fallo-de-r2.md) §2 a §4.) Desde su PR de código, un fallo de la escritura del objeto de un evento o de un segmento se reintenta con la entrada abierta, el último intento a los 300 000 ms, y la conexión se cierra si no se confirma.
 
 ### 4. Representaciones canónicas
 
@@ -197,6 +197,8 @@ Ante pérdida de almacenamiento o límites recuperables de frame/cola, el worker
 4. registra incidencia/condición si existe persistencia;
 5. recupera desde último evento confirmado;
 6. verifica continuidad antes de `healthy`.
+
+(Precisión de [ADR-0030](0030-captura-durante-un-fallo-de-r2.md) §3 y §4.) Desde su PR de código, ante un fallo de la escritura del objeto de un evento o de un segmento del log, el paso 3 espera: la entrada sigue abierta mientras se reintenta la escritura, y solo se cierra, con los pasos 5 y 6, si no se confirma.
 
 Un esquema que excede límites o no coincide con digest deja el servicio `failed`; no reintenta con contenido no confiable. Los umbrales de rotación solo cierran segmento y no cambian salud.
 

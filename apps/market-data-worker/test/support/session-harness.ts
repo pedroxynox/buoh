@@ -163,6 +163,8 @@ let archive: ReturnType<typeof syntheticSchemaArchive> | null = null;
 export interface SessionHarnessOptions {
   /** El servidor responde enseguida cada `ping`: para conexiones de más de 45 000 ms. */
   readonly answerPings?: boolean;
+  /** La hora del reloj manual al arrancar; por defecto, `START`. */
+  readonly start?: string;
   /** Las primeras `n` llamadas a `connect` lanzan, como un host que no responde. */
   readonly failingConnects?: number;
   /**
@@ -230,6 +232,11 @@ export interface SessionHarnessOptions {
    * (ADR-0017 §5); por defecto, no, como el smoke.
    */
   readonly writeLiveCheckpoints?: boolean;
+  /**
+   * La sesión repite las escrituras de objeto del log con la conexión abierta, como `ingest`
+   * (ADR-0030); por defecto, no, como el smoke.
+   */
+  readonly rawWriteRetry?: boolean;
 }
 
 /**
@@ -239,7 +246,7 @@ export interface SessionHarnessOptions {
  * `connect`.
  */
 export async function sessionHarness(options: SessionHarnessOptions = {}) {
-  const clock = new ManualClock(START);
+  const clock = new ManualClock(options.start ?? START);
   let sequence = 0;
   const nextId = () => uuid((sequence += 1));
   const objects = new MemoryObjectStore();
@@ -380,6 +387,7 @@ export async function sessionHarness(options: SessionHarnessOptions = {}) {
     },
     symbol: 'SYNTH_100',
     ...(options.writeLiveCheckpoints === true ? { writeLiveCheckpoints: true } : {}),
+    ...(options.rawWriteRetry === true ? { rawWriteRetry: true } : {}),
   });
   stopSession = () => {
     session.stop();

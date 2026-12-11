@@ -19,6 +19,11 @@ export type ApiLogLine =
     }
   | { readonly event: 'api_error'; readonly request_id: string; readonly error: string }
   | { readonly event: 'api_client_error'; readonly request_id: string; readonly error: string }
+  /**
+   * La lectura de `buoh_datasets` de los datos del motor en el Laboratorio falló, y su respuesta
+   * lleva `datasets: null` (PR 3b de ADR-0027 §9): una vez por lectura, como mucho cada 5 minutos.
+   */
+  | { readonly event: 'api_laboratory_datasets_failed'; readonly error: string }
   /** Los nombres de las variables de entorno rechazadas, nunca sus valores. */
   | { readonly event: 'api_config_error'; readonly variables: readonly string[] }
   /** La API todavía no tiene sus migraciones (ADR-0019 §7), con el código del error, si lo hay. */

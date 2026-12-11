@@ -39,13 +39,13 @@ class Bucket:
             raise ObjectReadError("not_found")
         return self.objects[key][: max_bytes + 1]
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         if self.failing:
             raise StorageUnavailableError("ListObjectsV2")
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
-            if key.startswith(prefix)
+            if key.startswith(prefix) and not (delimiter and "/" in key[len(prefix) :])
         )
 
 

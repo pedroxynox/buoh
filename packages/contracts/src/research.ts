@@ -1107,6 +1107,306 @@ export const researchEngineStatusSchema = researchEngineStatusStructuralSchema.s
 
 export type ResearchEngineStatus = z.infer<typeof researchEngineStatusStructuralSchema>;
 
+/** La versión de `ResearchEngineStatus` de la nota de cada minuto (ADR-0027 §2). */
+export const RESEARCH_NOTE_SCHEMA_VERSION = '2.0.0';
+
+/**
+ * Las fases de una búsqueda, en el orden del motor (ADR-0027 §1, punto 2): el registro, la lectura
+ * de los datos y el estudio, de toda la búsqueda; las etapas y la validación, de cada serie, en el
+ * orden de sus series; y el resumen y la repetición de las finalistas (ADR-0024).
+ */
+export const RESEARCH_PHASES = [
+  'registration',
+  'data',
+  'study',
+  ...RESEARCH_STAGES,
+  'validation',
+  'summary',
+  'replay',
+] as const;
+
+const SERIES_PHASES: readonly string[] = [...RESEARCH_STAGES, 'validation'];
+
+/** El estado de cada entrada de la agenda en la nota (ADR-0027 §1, punto 5). */
+export const RESEARCH_AGENDA_STATES = ['running', 'next', 'waiting', 'done'] as const;
+
+/**
+ * Por qué espera una entrada de la agenda: su turno (`queued`), datos que todavía no la cubren
+ * (`not_enough_data`), una búsqueda suya en curso con otro commit del motor
+ * (`other_engine_commit`), el rechazo de la API a su registro, por su motivo
+ * (`RESEARCH_SEARCH_REJECTIONS` de los mensajes de la API), o el último error que la paró, por su
+ * código (`RESEARCH_ENGINE_ERRORS`).
+ */
+export const RESEARCH_AGENDA_REASONS = [
+  'queued',
+  'not_enough_data',
+  'other_engine_commit',
+  'datasets_not_covered',
+  'sequence_mismatch',
+  'sequence_unknown',
+  'too_many_datasets',
+  ...RESEARCH_ENGINE_ERRORS,
+] as const;
+
+const HOUR_MS = 3_600_000;
+/** Las muestras de cada hora cubren las últimas 48 (ADR-0027 §2). */
+const NOTE_SAMPLE_HOURS = 48;
+/** El plazo más largo que puede anunciar el proceso principal: el tope de una búsqueda. */
+const NOTE_MAX_NEXT_MS = 48 * HOUR_MS;
+/** Las series de una búsqueda, en su orden (ADR-0023 §6). */
+const NOTE_SERIES = ['market,shuffled', 'market,shuffled,r_100'];
+
+const statusShape = researchEngineStatusStructuralSchema.shape;
+
+/**
+ * `ResearchEngineNote`, la versión 2.0.0 de `ResearchEngineStatus` (ADR-0027 §2): la nota que el
+ * motor escribe cada minuto en `estado/notas/<hora UTC>/`. Es mayor porque sus errores son los de la
+ * última hora, no los desde el estado anterior, y suma campos obligatorios: el último aviso del
+ * proceso principal y el plazo del siguiente, las fases de la búsqueda con la hora en que empezó
+ * cada una, el presupuesto y lo evaluado de cada serie, la agenda y las muestras de cada hora. El
+ * estado de cada hora sigue en la 1.0.0. Deja de llevar `search.stage`, `search.role` y
+ * `search.candidates_evaluated`, que pasan a `search.phases` y `search.series`. Como la 1.0.0, solo
+ * lleva campos de listas cerradas, números, fechas UTC y hashes, salvo el nombre de cada entrada de
+ * la agenda, con su patrón.
+ */
+export const researchEngineNoteStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(RESEARCH_NOTE_SCHEMA_VERSION),
+    written_at_utc: statusShape.written_at_utc,
+    engine_version: statusShape.engine_version,
+    /**
+     * El último aviso del proceso principal y la hora hasta la que puede tardar el siguiente: el
+     * proceso que escribe las notas no esconde uno principal colgado (ADR-0027 §2 y §5).
+     */
+    main: z.strictObject({
+      last_at_utc: utcTimestampMsSchema,
+      next_by_utc: utcTimestampMsSchema,
+    }),
+    search: z
+      .strictObject({
+        search_id: prefixedSha256Schema,
+        started_at_utc: utcTimestampMsSchema,
+        /** Las fases empezadas, en el orden del motor; la última es la actual. */
+        phases: z
+          .array(
+            z.strictObject({
+              phase: z.enum(RESEARCH_PHASES),
+              /** La serie de una etapa o de su validación; `null` en las fases de la búsqueda. */
+              role: z.enum(RESEARCH_SERIES_ROLES).nullable(),
+              started_at_utc: utcTimestampMsSchema,
+            }),
+          )
+          .min(1)
+          .max(3 + SERIES_PHASES.length * RESEARCH_SERIES_ROLES.length + 2),
+        /** Cada serie en el orden de la especificación, con su presupuesto (ADR-0027 §4). */
+        series: z
+          .array(
+            z.strictObject({
+              role: z.enum(RESEARCH_SERIES_ROLES),
+              budget: countSchema,
+              candidates_evaluated: countSchema,
+            }),
+          )
+          .min(2)
+          .max(RESEARCH_SERIES_ROLES.length),
+      })
+      .nullable(),
+    candidates_per_hour: statusShape.candidates_per_hour,
+    last_checkpoint_utc: statusShape.last_checkpoint_utc,
+    last_update: statusShape.last_update,
+    disk: statusShape.disk,
+    memory: statusShape.memory,
+    excluded_datasets: statusShape.excluded_datasets,
+    /** Las entradas de la agenda, en su orden (ADR-0027 §1, punto 5). */
+    agenda: z
+      .array(
+        z.strictObject({
+          name: z
+            .string()
+            .max(64)
+            .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+          state: z.enum(RESEARCH_AGENDA_STATES),
+          /** Solo una entrada que espera lleva su motivo. */
+          reason: z.enum(RESEARCH_AGENDA_REASONS).nullable(),
+          /** La búsqueda que compone, si los datos la cubren. */
+          search_id: prefixedSha256Schema.nullable(),
+        }),
+      )
+      .max(64),
+    /**
+     * Una muestra por hora de las últimas 48, en orden y con una hora entre dos seguidas como
+     * mínimo: las candidatas evaluadas en la hora que
+     * termina en `at_utc`, la memoria anónima y el disco usado (ADR-0027 §1, puntos 6 y 7).
+     */
+    hourly: z
+      .array(
+        z.strictObject({
+          at_utc: utcTimestampMsSchema,
+          candidates: countSchema,
+          anon_bytes: countSchema,
+          disk_used_bytes: countSchema,
+        }),
+      )
+      .max(NOTE_SAMPLE_HOURS),
+    /** Los errores de la última hora, por su código, en orden, con su cuenta y su última vez. */
+    errors: statusShape.errors,
+  })
+  .meta({ id: 'ResearchEngineNote', title: 'ResearchEngineNote' });
+
+export const researchEngineNoteSchema = researchEngineNoteStructuralSchema.superRefine(
+  (note, context) => {
+    const issue = issuer(context);
+    const written = note.written_at_utc;
+    const writtenMs = Date.parse(written);
+    if (note.disk.used_bytes > note.disk.total_bytes) {
+      issue('El disco usado no pasa del total.', ['disk']);
+    }
+    if (note.last_update !== null) {
+      updateIssues(note.last_update, issue);
+    }
+    if (!isSortedUnique(note.excluded_datasets.map((item) => item.dataset_id))) {
+      issue('excluded_datasets va por dataset_id, sin repetirlo.', ['excluded_datasets']);
+    }
+    if (!isSortedUnique(note.errors.map((item) => item.code))) {
+      issue('errors va por su código, sin repetirlo.', ['errors']);
+    }
+    if (note.main.last_at_utc > written) {
+      issue('La nota no cuenta nada posterior a su hora.', ['main', 'last_at_utc']);
+    }
+    const nextMs = Date.parse(note.main.next_by_utc) - Date.parse(note.main.last_at_utc);
+    if (nextMs <= 0 || nextMs > NOTE_MAX_NEXT_MS) {
+      issue('El siguiente aviso llega después del último, en 48 horas como mucho.', [
+        'main',
+        'next_by_utc',
+      ]);
+    }
+    for (const [name, value] of [
+      ['last_checkpoint_utc', note.last_checkpoint_utc],
+      ['last_update', note.last_update?.checked_at_utc],
+    ] as const) {
+      if (value !== undefined && value !== null && value > written) {
+        issue('La nota no cuenta nada posterior a su hora.', [name]);
+      }
+    }
+    if (
+      note.errors.some(
+        (item) => item.last_at_utc > written || Date.parse(item.last_at_utc) <= writtenMs - HOUR_MS,
+      )
+    ) {
+      issue('Los errores son los de la última hora.', ['errors']);
+    }
+    const hours = note.hourly.map((item) => item.at_utc);
+    if (
+      hours.some(
+        (at, index) => index > 0 && Date.parse(at) - Date.parse(hours[index - 1] ?? '') < HOUR_MS,
+      ) ||
+      hours.some((at) => at > written || Date.parse(at) <= writtenMs - NOTE_SAMPLE_HOURS * HOUR_MS)
+    ) {
+      issue('Las muestras son de las últimas 48 horas, en orden y una por hora.', ['hourly']);
+    }
+    if (note.hourly.some((item) => item.disk_used_bytes > note.disk.total_bytes)) {
+      issue('El disco usado no pasa del total.', ['hourly']);
+    }
+    const names = note.agenda.map((item) => item.name);
+    if (new Set(names).size !== names.length) {
+      issue('Cada entrada de la agenda va una vez.', ['agenda']);
+    }
+    for (const state of ['running', 'next'] as const) {
+      if (note.agenda.filter((item) => item.state === state).length > 1) {
+        issue(`Como mucho una entrada está en ${state}.`, ['agenda']);
+      }
+    }
+    note.agenda.forEach((item, index) => {
+      if (item.state === 'done' && item.search_id === null) {
+        issue('Una entrada hecha es la de una búsqueda ya resumida.', [
+          'agenda',
+          index,
+          'search_id',
+        ]);
+      }
+      if ((item.state === 'waiting') !== (item.reason !== null)) {
+        issue('Solo una entrada que espera lleva su motivo, y siempre.', [
+          'agenda',
+          index,
+          'reason',
+        ]);
+      }
+    });
+    note.agenda.forEach((item, index) => {
+      if (
+        item.state === 'running' &&
+        (item.search_id === null || item.search_id !== note.search?.search_id)
+      ) {
+        issue('La entrada que corre es la búsqueda en curso.', ['agenda', index, 'search_id']);
+      }
+    });
+    if (note.search !== null) {
+      searchIssues(note.search, written, issue);
+    }
+  },
+  WHEN_VALID,
+);
+
+/**
+ * Las reglas de la búsqueda de una nota: sus series, en el orden de una especificación, y sus fases
+ * en el orden del motor, cada una de su serie y no antes de la anterior ni después de la nota. El
+ * registro puede ser anterior a `started_at_utc`, que es la hora desde la que cuenta el tope.
+ */
+function searchIssues(
+  search: NonNullable<z.infer<typeof researchEngineNoteStructuralSchema>['search']>,
+  written: string,
+  issue: Issue,
+): void {
+  const roles: readonly string[] = search.series.map((item) => item.role);
+  if (!NOTE_SERIES.includes(roles.join())) {
+    issue('Las series van como en una especificación: mercado, barajada y, si hay, R_100.', [
+      'search',
+      'series',
+    ]);
+  }
+  if (search.started_at_utc > written) {
+    issue('La nota no cuenta nada posterior a su hora.', ['search', 'started_at_utc']);
+  }
+  const rank = (phase: string, role: string | null): number | null => {
+    const series = SERIES_PHASES.indexOf(phase);
+    if (series < 0) {
+      if (role !== null) {
+        return null;
+      }
+      const index = RESEARCH_PHASES.indexOf(phase as (typeof RESEARCH_PHASES)[number]);
+      return index < 3 ? index : 1000 + index;
+    }
+    const position = role === null ? -1 : roles.indexOf(role);
+    return position < 0 ? null : 3 + position * SERIES_PHASES.length + series;
+  };
+  let previous = -1;
+  let previousAt = '';
+  const anchored = (item: { phase: string; started_at_utc: string }) =>
+    item.phase === 'registration' || item.started_at_utc >= search.started_at_utc;
+  search.phases.forEach((item, index) => {
+    const current = rank(item.phase, item.role);
+    if (current === null || current <= previous) {
+      issue('Las fases van en el orden del motor, cada una de su serie.', [
+        'search',
+        'phases',
+        index,
+      ]);
+    } else {
+      previous = current;
+    }
+    if (item.started_at_utc < previousAt || item.started_at_utc > written || !anchored(item)) {
+      issue(
+        'Cada fase empieza a la hora de la anterior o después, no antes de la búsqueda salvo el registro, y no después de la nota.',
+        ['search', 'phases', index, 'started_at_utc'],
+      );
+    } else {
+      previousAt = item.started_at_utc;
+    }
+  });
+}
+
+export type ResearchEngineNote = z.infer<typeof researchEngineNoteStructuralSchema>;
+
 const commitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 
 /**

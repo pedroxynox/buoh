@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { reportSentences } from './palabras-motor';
 import { decimalText, spanishList, SYMBOL_NAMES } from './reglas';
 import { LABORATORY_REPORTS_MAX } from './respuesta-motor';
 import {
@@ -123,7 +124,7 @@ export function InformesView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );
@@ -174,6 +175,12 @@ function ReportDetail({
   return (
     <div className="w-stack">
       <h3>{`Semana ${intervalText(report.week)}`}</h3>
+      <h4>En palabras</h4>
+      <ul className="w-small w-stack">
+        {reportSentences(report).map((sentence, index) => (
+          <li key={index}>{sentence}</li>
+        ))}
+      </ul>
       {controls.failing ? (
         <Callout tone="rojo" icon="alertTriangle" title="Los controles fallan">
           {`En la versión ${controls.engine_version}, ${String(controls.approved)} de sus últimos ${String(controls.considered)} controles aprobaron alguna candidata sobre datos sin patrón, y con 4 o más fallan: el motor no congela nada, de ningún mercado, hasta una versión nueva.`}
@@ -303,7 +310,7 @@ function ReportDetail({
         </div>
       )}
       <p className="b-secondary w-small">
-        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );

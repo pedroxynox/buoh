@@ -4,10 +4,17 @@ import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
+import { AyudaView } from './laboratorio/Ayuda';
 import { BacktestsView, BacktestView, type BacktestState } from './laboratorio/Backtests';
 import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
-import { MotorView, type EngineState } from './laboratorio/Motor';
+import { MotorView } from './laboratorio/Motor';
+import {
+  currentSearchId,
+  knownSearchId,
+  nextSearchGeneration,
+  useLaboratoryEngine,
+} from './laboratorio/store-motor';
 import { VersionesView, VersionView, type VersionState } from './laboratorio/Versiones';
 
 function failureOf(caught: unknown, fallback: string) {
@@ -18,29 +25,70 @@ function failureOf(caught: unknown, fallback: string) {
 }
 
 /**
- * Lo que se pide una vez al abrir la página: leyendo, la respuesta con la hora de su lectura o el
- * fallo con su texto fijo. Una respuesta que llega después de cerrar la página no se usa.
+ * Lo que se pide al abrir la página y, con `generation`, otra vez cada vez que cambia: leyendo, la
+ * respuesta con la hora de su lectura o el fallo con su texto fijo. Una respuesta que llega después
+ * de cerrar la página no se usa.
  */
-function useLoaded<T>(load: () => Promise<T>, fallback: string) {
+function useLoaded<T>(load: () => Promise<T>, fallback: string, generation = 0) {
   type State =
     | { readonly kind: 'loading' }
     | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
-    | { readonly kind: 'ready'; readonly data: T; readonly readAtUtc: string };
+    | {
+        readonly kind: 'ready';
+        readonly data: T;
+        readonly readAtUtc: string;
+        /** La de la petición que la trajo: mientras llega la siguiente, sigue a la vista esta. */
+        readonly generation: number;
+      };
   const [state, setState] = useState<State>({ kind: 'loading' });
   useEffect(() => {
     let active = true;
     load()
       .then((data) => {
-        if (active) setState({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
+        if (active) {
+          setState({ kind: 'ready', data, readAtUtc: new Date().toISOString(), generation });
+        }
       })
       .catch((caught: unknown) => {
+        // También al volver a pedirla: el fallo se dice, no se esconde detrás de la lista anterior.
         if (active) setState({ kind: 'error', ...failureOf(caught, fallback) });
       });
     return () => {
       active = false;
     };
-  }, [load, fallback]);
+  }, [load, fallback, generation]);
   return state;
+}
+
+/**
+ * Las veces que cambió la búsqueda en curso del motor desde su primera respuesta: las búsquedas y
+ * los informes se vuelven a pedir con cada cambio (ADR-0027 §6).
+ */
+function useSearchGeneration(id: string | null | undefined): number {
+  const [state, setState] = useState<{
+    readonly id: string | null | undefined;
+    readonly generation: number;
+  }>({ id: undefined, generation: 0 });
+  // Se ajusta al pintar, como recomienda React para un estado que sigue a otro valor.
+  const next = nextSearchGeneration(state, id);
+  if (next !== state) {
+    setState(next);
+  }
+  return next.generation;
+}
+
+/** La hora del navegador cada segundo, para decir hace cuánto llegó el motor, sin pedir nada. */
+function useNowMs(): number | null {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const handle = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(handle);
+    };
+  }, []);
+  return now;
 }
 
 /**
@@ -87,7 +135,6 @@ function useSelected<T>(load: (id: string) => Promise<T>, fallback: string) {
   return [state, select, state.kind === 'none' ? null : state.id] as const;
 }
 
-const loadEngine = () => api.laboratoryEngine();
 const loadSearches = () => api.laboratorySearches();
 const loadSearch = (id: string) => api.laboratorySearch(id);
 const loadBacktests = () => api.laboratoryBacktests();
@@ -99,18 +146,24 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
- * §14; ADR-0024 §10, PR 6b de su §12; concepto de interfaz §15 a §17): pide al abrir la página el
- * último estado del motor de investigación, sus búsquedas, las repeticiones de sus finalistas, sus
- * informes semanales y las versiones de estrategia de la cuenta y, al elegir una búsqueda, una
- * repetición, un informe o una versión, su detalle, y guarda la hora de cada lectura, porque no se
- * actualiza sola. No aprueba, no rechaza, no arranca ni para nada: la aprobación llega
- * con la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
+ * §14; ADR-0024 §10, PR 6b de su §12; ADR-0027 §6, PR 3a y PR 4a de su §9; concepto de interfaz
+ * §15 a §17): pide al abrir la página la última nota o el último estado del motor de
+ * investigación, sus búsquedas, las repeticiones de sus finalistas, sus informes semanales y las
+ * versiones de estrategia de la cuenta y, al elegir una búsqueda, una repetición, un informe o una
+ * versión, su detalle, y guarda la hora de cada lectura. El motor se vuelve a pedir cada 30
+ * segundos con la página a la vista (`store-motor.ts`), y las búsquedas y los informes, cuando
+ * cambia su búsqueda en curso; lo demás no se actualiza solo. El resultado de cada búsqueda y el
+ * informe semanal van también en frases, y la ayuda explica cada término en una línea (ADR-0027
+ * §1, puntos 8, 9 y 11). No aprueba, no rechaza, no arranca ni para nada: la aprobación llega con
+ * la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
-  const engine = useLoaded(loadEngine, 'No se pudo cargar el estado del motor.');
-  const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.');
+  const engine = useLaboratoryEngine();
+  const nowMs = useNowMs();
+  const generation = useSearchGeneration(currentSearchId(engine));
+  const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.', generation);
   const backtests = useLoaded(loadBacktests, 'No se pudieron cargar las repeticiones.');
-  const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.');
+  const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.', generation);
   const versions = useLoaded(loadVersions, 'No se pudieron cargar las versiones de estrategia.');
   const [search, selectSearch, searchId] = useSelected(
     loadSearch,
@@ -126,8 +179,6 @@ export function LaboratorioReal() {
     'No se pudo cargar la versión.',
   );
 
-  const engineState: EngineState =
-    engine.kind === 'ready' ? { kind: 'ready', data: engine.data } : engine;
   const searchState: SearchState =
     search.kind === 'loading' || search.kind === 'error'
       ? { ...search, searchId: search.id }
@@ -158,13 +209,29 @@ export function LaboratorioReal() {
         summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta. Aquí se ven su estado, sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con la evaluación."
       />
 
-      <MotorView state={engineState} />
-      <BusquedasView state={searches} selectedId={searchId} onSelect={selectSearch} />
-      {hasSearches ? <BusquedaView state={searchState} /> : null}
+      <MotorView state={engine} nowMs={nowMs} />
+      <BusquedasView
+        state={searches}
+        selectedId={searchId}
+        onSelect={selectSearch}
+        // Una lista de antes del último cambio de búsqueda no se compara con la búsqueda nueva.
+        currentSearchId={
+          searches.kind === 'ready' && searches.generation === generation
+            ? knownSearchId(engine)
+            : undefined
+        }
+      />
+      {/* Un detalle elegido sigue a la vista aunque falle la lista al volver a pedirla. */}
+      {hasSearches || (searches.kind === 'error' && searchId !== null) ? (
+        <BusquedaView state={searchState} />
+      ) : null}
       <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
       {hasBacktests ? <BacktestView state={backtestState} /> : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
-      {hasReports ? <InformeView state={reportState} /> : null}
+      {hasReports || (reports.kind === 'error' && reportId !== null) ? (
+        <InformeView state={reportState} />
+      ) : null}
+      <AyudaView />
       <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
       {hasVersions ? <VersionView state={versionState} /> : null}
 

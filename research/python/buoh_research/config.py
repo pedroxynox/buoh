@@ -242,6 +242,16 @@ def load_diagnostic_keys(directory: Path) -> tuple[R2Key, R2Key]:
     return capture, research
 
 
+def load_note_key(directory: Path) -> R2Key:
+    """Solo el token `motor-investigacion`, de la carpeta de las tres credenciales del motor: el
+    proceso de la nota de cada minuto (`buoh_research.note`) no lee las otras dos."""
+    _check_credential_names(directory, CREDENTIAL_FILES)
+    return _r2_key(
+        _read(directory / RESEARCH_CREDENTIAL, CREDENTIAL_MAX_BYTES, RESEARCH_CREDENTIAL),
+        RESEARCH_CREDENTIAL,
+    )
+
+
 def load_credentials(directory: Path) -> EngineCredentials:
     """Las tres credenciales de `directory`, la carpeta de `LoadCredentialEncrypted`. Otro archivo
     en ella es un error, así que el motor no admite ninguna otra credencial."""

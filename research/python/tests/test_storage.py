@@ -124,6 +124,19 @@ def test_buoh_investigacion_lee_un_objeto_con_su_tope_y_lista_un_prefijo_por_pag
         stub.add_client_error("list_objects_v2", "AccessDenied", "estado", http_status_code=403)
         with pytest.raises(sg.StorageRejectedError):
             bucket.list_prefix("estado/")
+        # Solo la raíz, sin las carpetas de las notas y de los estados.
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": "estado/a", "Size": 3, "LastModified": first}],
+                "CommonPrefixes": [{"Prefix": "estado/notas/"}],
+                "IsTruncated": False,
+            },
+            {"Bucket": "buoh-investigacion", "Prefix": "estado/", "Delimiter": "/"},
+        )
+        assert bucket.list_prefix("estado/", delimiter=True) == (
+            sg.ListedObject("estado/a", 3, 1_796_173_323_456),
+        )
         stub.assert_no_pending_responses()
     with pytest.raises(ValueError, match="prefijo"):
         bucket.list_prefix("estado")

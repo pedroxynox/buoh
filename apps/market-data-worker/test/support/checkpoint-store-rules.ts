@@ -153,6 +153,32 @@ export function sourceEventLookupRules(open: () => SourceLogStore): void {
       expect(await store.hasSourceEvent(source, other), other).toBe(false);
     }
   });
+
+  it('sourceEventSegment da el segmento de un evento cerrado o abierto, y null en otra fuente, sin el evento o con otra forma del ID', async () => {
+    const store = open();
+    const source = 'rules_lookup_segment';
+    await closeSegments(store, source, 2);
+    const openId = eventId(source, 2, 0);
+    await store.insertIndexRow({
+      byte_length: 100,
+      event_id: openId,
+      event_time_utc: '2026-03-02T10:10:00.000Z',
+      kind: 'raw_source_frame',
+      object_sha256: sha256Hex(`object/${openId}`),
+      position: 0,
+      segment_index: 2,
+      source,
+    });
+
+    expect(await store.sourceEventSegment?.(source, eventId(source, 0, 2))).toBe(0);
+    expect(await store.sourceEventSegment?.(source, eventId(source, 1, 1))).toBe(1);
+    expect(await store.sourceEventSegment?.(source, openId)).toBe(2);
+    expect(await store.sourceEventSegment?.(source, eventId(source, 2, 1))).toBeNull();
+    expect(await store.sourceEventSegment?.('rules_lookup_segment_other', openId)).toBeNull();
+    for (const other of [openId.toUpperCase(), openId.replaceAll('-', ''), 'no-es-un-uuid']) {
+      expect(await store.sourceEventSegment?.(source, other), other).toBeNull();
+    }
+  });
 }
 
 /** Define las pruebas comunes; `open` da el almacén de cada prueba. */

@@ -48,6 +48,20 @@ export type HistoryRecoveryOutcome =
       readonly status: 'finished';
     };
 
+/**
+ * Cómo terminó un reintento del hueco (ADR-0029 §4): como una recuperación, salvo que su último
+ * intento no dé `complete`. Entonces no persiste ningún resultado y termina `discarded`, con su
+ * decisión, los intentos hechos y las páginas pedidas en el último.
+ */
+export type HistoryRetryOutcome =
+  | HistoryRecoveryOutcome
+  | {
+      readonly attempts: number;
+      readonly decision: Exclude<HistoryRecoveryDecision, { readonly status: 'complete' }>;
+      readonly pages: number;
+      readonly status: 'discarded';
+    };
+
 /** Segundos que pide un intento o una página, los dos incluidos: epoch enteros. */
 export interface HistoryRange {
   readonly end: number;
@@ -279,13 +293,16 @@ export interface HistoryRecoveryHooks {
  * `sendPage`, desde la primera, y recibe sus respuestas o vencimientos con `onPage`. Si termina con
  * un motivo que se reintenta y quedan intentos, el siguiente empieza 30 000 ms después; si no, encola
  * su decisión con `queueResult`: solo se persiste la del último intento. Termina con `finish`,
- * cuando el resultado pasó por la cola, o con `abandon`, que también cancela la espera.
+ * cuando el resultado pasó por la cola, o con `abandon`, que también cancela la espera. Un reintento
+ * del hueco (`completeOnly`) cuyo último intento no da `complete` termina solo, sin encolar nada.
  */
 export class HistoryRecovery {
   readonly request: HistoryRecoveryRequest;
   readonly range: HistoryRange;
   readonly #hooks: HistoryRecoveryHooks;
-  readonly #done = Promise.withResolvers<HistoryRecoveryOutcome>();
+  /** Un reintento del hueco: solo persiste un `complete` (ADR-0029 §4). */
+  readonly #completeOnly: boolean;
+  readonly #done = Promise.withResolvers<HistoryRetryOutcome>();
   /** Intentos empezados. */
   #attempts = 0;
   /** Páginas válidas del intento, en orden: cada una termina antes de la anterior. */
@@ -300,6 +317,11 @@ export class HistoryRecovery {
   #state: 'abandoned' | 'finished' | 'queued' | 'running' = 'running';
 
   constructor(input: {
+    /**
+     * Con `true`, es un reintento del hueco (ADR-0029 §4): si su último intento no da `complete`, no
+     * encola nada y termina `discarded`. Por defecto, `false`.
+     */
+    readonly completeOnly?: boolean;
     readonly hooks: HistoryRecoveryHooks;
     /** `historyRange(request)`, ya comprobado. */
     readonly range: HistoryRange;
@@ -308,10 +330,14 @@ export class HistoryRecovery {
     this.request = input.request;
     this.range = input.range;
     this.#hooks = input.hooks;
+    this.#completeOnly = input.completeOnly ?? false;
   }
 
-  /** Se resuelve al terminar: `finished` con el resultado, o `abandoned`. */
-  get outcome(): Promise<HistoryRecoveryOutcome> {
+  /**
+   * Se resuelve al terminar: `finished` con el resultado, o `abandoned`; un reintento, también
+   * `discarded`. Sin `completeOnly`, nunca da `discarded`.
+   */
+  get outcome(): Promise<HistoryRetryOutcome> {
     return this.#done.promise;
   }
 
@@ -412,6 +438,17 @@ export class HistoryRecovery {
       this.#cancelRetry = this.#hooks.scheduler.schedule(HISTORY_RETRY_DELAY_MS, () => {
         this.#cancelRetry = null;
         this.#startAttempt();
+      });
+      return;
+    }
+    if (this.#completeOnly && decision.status !== 'complete') {
+      // Un reintento que no resuelve el hueco no deja resultado en el log (ADR-0029 §4).
+      this.#state = 'finished';
+      this.#done.resolve({
+        attempts: this.#attempts,
+        decision,
+        pages: this.#requested,
+        status: 'discarded',
       });
       return;
     }

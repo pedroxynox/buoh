@@ -1,6 +1,12 @@
-import { worstDrawdown } from '@buoh/prototype-data';
+import { formatUtc, worstDrawdown } from '@buoh/prototype-data';
 
-import { checkGaps, presentValues, type GapRange, type SeriesValue } from './chart-geometry';
+import {
+  checkGaps,
+  presentValues,
+  type GapRange,
+  type SeriesValue,
+  type TimedPoint,
+} from './chart-geometry';
 
 /**
  * Los textos de los gráficos, calculados de los datos que dibujan (concepto de interfaz §9): la
@@ -159,4 +165,42 @@ export function describeEquityChart(data: EquityChartData): string {
       ? `Peor caída: ${percentText(-worst.drop)}, de ${percentText(worst.peak)} a ${percentText(values[worst.at] ?? worst.peak)}.`
       : 'Sin caídas desde un máximo.';
   return `${subject}${period}: empieza en ${percentText(first)} y termina en ${percentText(last)}, con un máximo de ${percentText(max)} y un mínimo de ${percentText(min)}. ${drop}`;
+}
+
+export interface TimedChartData {
+  /** Qué muestra el gráfico, el principio de su alternativa: «Candidatas evaluadas en cada hora». */
+  readonly title: string;
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly points: readonly TimedPoint[];
+  /** Los períodos sin muestras, de `timedGaps`. */
+  readonly gaps: readonly { readonly fromMs: number; readonly toMs: number }[];
+  /** Una cifra de la serie con su unidad. */
+  readonly format: (value: number) => string;
+}
+
+const sampleCount = (count: number) => (count === 1 ? '1 muestra' : `${String(count)} muestras`);
+const utcOf = (timeMs: number) => formatUtc(new Date(timeMs).toISOString());
+
+/**
+ * La alternativa en texto de un gráfico de muestras con hora (concepto de interfaz §9,
+ * «Velocidad»): qué es, su ventana UTC, cuántas muestras tiene, la primera y la última con su hora,
+ * el mínimo y el máximo, y cada período sin muestras. Sin muestras, lo dice.
+ */
+export function describeTimedChart(data: TimedChartData): string {
+  const { format, fromMs, gaps, points, title, toMs } = data;
+  const subject = `${title}, del ${utcOf(fromMs)} al ${utcOf(toMs)}`;
+  const first = points[0];
+  const last = points.at(-1);
+  if (first === undefined || last === undefined) {
+    return `${subject}: todavía no hay muestras.`;
+  }
+  const values = points.map((point) => point.value);
+  const min = values.reduce((a, b) => Math.min(a, b));
+  const max = values.reduce((a, b) => Math.max(a, b));
+  const cuts =
+    gaps.length === 0
+      ? 'Sin cortes entre muestras.'
+      : `Sin muestras ${gaps.map((gap) => `del ${utcOf(gap.fromMs)} al ${utcOf(gap.toMs)}`).join('; ')}.`;
+  return `${subject}: ${sampleCount(points.length)}, la primera de ${format(first.value)}, el ${utcOf(first.timeMs)}, y la última de ${format(last.value)}, el ${utcOf(last.timeMs)}, entre ${format(min)} y ${format(max)}. ${cuts}`;
 }

@@ -373,7 +373,7 @@ const LABORATORIO_MOTOR = {
   url: '/api/v1/laboratorio/motor',
   operationId: 'getLaboratorioMotor',
   summary:
-    'El último estado del motor de investigación en estado/estados/ de buoh-investigacion, por la hora en que lo guardó R2, validado con su contrato y su nombre, para la cuenta que tuvo la credencial del motor (ADR-0023 §10).',
+    'Lo más nuevo del motor de investigación en buoh-investigacion, por la hora en que lo guardó R2: la nota de cada minuto de estado/notas/ o, si no hay o tiene más de 5 minutos y es más nuevo, el estado de cada hora de estado/estados/, validado con su contrato y su nombre, y los datos que puede usar el motor de buoh_datasets, con sus tramos verificados (null si su lectura falla), para la cuenta que tuvo la credencial del motor (ADR-0023 §10; ADR-0027 §6).',
   querystring: NO_QUERY,
   responses: { 200: laboratoryEngineSchema },
   errors: { 401: UNAUTHENTICATED, 503: LABORATORY_R2_NOT_READY },

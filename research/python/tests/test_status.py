@@ -9,6 +9,7 @@ from typing import Any, Final
 
 import pytest
 
+from buoh_research import note as nt
 from buoh_research import status as stt
 from buoh_research.contracts import load_validator
 from buoh_research.datasets import DatasetExclusion
@@ -261,7 +262,7 @@ def test_la_memoria_del_cgroup_y_el_disco(tmp_path: Path) -> None:
     (cgroup / "memory.stat").write_text("file 10\nanon 123456\nanon_thp 0\n", "ascii")
     (cgroup / "memory.max").write_text("6442450944\n", "ascii")
     (cgroup / "memory.events").write_text("low 0\nhigh 0\nmax 3\noom 1\noom_kill 2\n", "ascii")
-    probe = stt.SystemProbe(tmp_path, proc=proc, cgroup_root=tmp_path / "cgroup")
+    probe = nt.SystemProbe(tmp_path, proc=proc, cgroup_root=tmp_path / "cgroup")
     assert probe.memory() == (123456, 6442450944, 2)
     (cgroup / "memory.max").write_text("max\n", "ascii")
     assert probe.memory() == (123456, 8_000_000 * 1024, 2)
@@ -270,6 +271,100 @@ def test_la_memoria_del_cgroup_y_el_disco(tmp_path: Path) -> None:
     # Sin cgroup, sin /proc o con una ruta que sube, cuenta como 0.
     (proc / "self" / "cgroup").write_text("0::/../../etc\n", "ascii")
     assert probe.memory() == (0, 8_000_000 * 1024, 0)
-    empty = stt.SystemProbe(tmp_path / "no", proc=tmp_path / "no", cgroup_root=tmp_path / "no")
+    empty = nt.SystemProbe(tmp_path / "no", proc=tmp_path / "no", cgroup_root=tmp_path / "no")
     assert empty.memory() == (0, 0, 0)
     assert empty.disk() == (0, 0)
+
+
+def test_el_parte_de_la_nota_lleva_las_fases_en_su_orden_y_los_errores_de_la_ultima_hora() -> None:
+    reporter, _bucket = _reporter()
+    reporter.error("api_unavailable", NOW - 1)
+    reporter.registering(NOW)
+    reporter.started(A, NOW + 5, NOW + 5, budgets=[("market", 72), ("shuffled", 72)])
+    reporter.phase("data", None, NOW + 10)
+    reporter.phase("study", None, NOW + 20)
+    reporter.phase("random", "market", NOW + 30)
+    # Lo que la búsqueda vuelve a recorrer, o lo que no es de sus series, no cuenta.
+    reporter.phase("data", None, NOW + 40)
+    reporter.phase("random", "market", NOW + 40)
+    reporter.phase("random", "r_100", NOW + 40)
+    reporter.phase("summary", "market", NOW + 40)
+    reporter.progress(
+        NOW + 50,
+        role="market",
+        stage="random",
+        evaluated=30,
+        measured=30,
+        checkpoint_ms=None,
+        evaluated_by_role={"market": 30},
+    )
+    reporter.error("internal", NOW + 60)
+    parte = reporter.parte(NOW + HOUR - 1, [])
+    assert parte["search"] == {
+        "phases": [
+            {"phase": "registration", "role": None, "started_at_utc": nt.utc_text(NOW)},
+            {"phase": "data", "role": None, "started_at_utc": nt.utc_text(NOW + 10)},
+            {"phase": "study", "role": None, "started_at_utc": nt.utc_text(NOW + 20)},
+            {"phase": "random", "role": "market", "started_at_utc": nt.utc_text(NOW + 30)},
+        ],
+        "search_id": A,
+        "series": [
+            {"budget": 72, "candidates_evaluated": 30, "role": "market"},
+            {"budget": 72, "candidates_evaluated": 0, "role": "shuffled"},
+        ],
+        "started_at_utc": nt.utc_text(NOW + 5),
+    }
+    assert parte["measured"] == 30
+    # El de hace una hora justa ya no cuenta.
+    assert parte["errors"] == {"internal": [NOW + 60]}
+    assert parte["latest_ms"] == NOW + HOUR - 1
+
+
+def test_tras_un_reinicio_la_misma_busqueda_conserva_sus_fases() -> None:
+    first, _bucket = _reporter()
+    first.registering(NOW)
+    first.started(A, NOW, NOW, budgets=[("market", 72), ("shuffled", 72)])
+    first.phase("data", None, NOW + 10)
+    first.phase("evolutionary", "market", NOW + 20)
+    saved = first.parte(NOW + 30, [])
+    again, _bucket = _reporter()
+    again.restore(saved)
+    again.registering(NOW + HOUR)
+    again.started(A, NOW, NOW + HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    again.phase("data", None, NOW + HOUR)
+    again.phase("optuna", "market", NOW + HOUR + 10)
+    phases = again.parte(NOW + HOUR + 20, [])["search"]["phases"]
+    assert [(item["phase"], item["role"]) for item in phases] == [
+        ("registration", None),
+        ("data", None),
+        ("evolutionary", "market"),
+        ("optuna", "market"),
+    ]
+    assert phases[0]["started_at_utc"] == nt.utc_text(NOW)
+    # Con el reloj atrás tras el reinicio, el parte no es anterior a las fases que conserva.
+    behind, _bucket = _reporter()
+    behind.restore(saved)
+    behind.started(A, NOW, NOW - HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    assert behind.parte(NOW - HOUR, [])["latest_ms"] == NOW + 20
+    # La misma búsqueda, si vuelve a empezar con otra hora, como sin punto de control, tampoco las
+    # toma.
+    later, _bucket = _reporter()
+    later.restore(saved)
+    later.registering(NOW + HOUR)
+    later.started(A, NOW + HOUR, NOW + HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    assert later.parte(NOW + HOUR, [])["search"]["phases"] == [
+        {"phase": "registration", "role": None, "started_at_utc": nt.utc_text(NOW + HOUR)}
+    ]
+    # Otra búsqueda empieza con su registro.
+    other, _bucket = _reporter()
+    other.restore(saved)
+    other.registering(NOW + HOUR)
+    other.started(B, NOW + HOUR, NOW + HOUR, budgets=[("market", 72), ("shuffled", 72)])
+    assert other.parte(NOW + HOUR, [])["search"]["phases"] == [
+        {"phase": "registration", "role": None, "started_at_utc": nt.utc_text(NOW + HOUR)}
+    ]
+    # Un parte que no vale no se toma.
+    broken, _bucket = _reporter()
+    broken.restore({"search": {"phases": [{"phase": 1}], "search_id": A}})
+    broken.started(A, NOW, NOW, budgets=[("market", 72), ("shuffled", 72)])
+    assert [item["phase"] for item in broken.parte(NOW, [])["search"]["phases"]] == ["registration"]

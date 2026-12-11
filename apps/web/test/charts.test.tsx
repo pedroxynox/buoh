@@ -10,12 +10,15 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { EquityChart, PriceChart } from '../src/components/Charts';
+import { EquityChart, PriceChart, TimedChart } from '../src/components/Charts';
 import {
   checkGaps,
   gapBand,
   linePath,
   scaleFor,
+  timedGaps,
+  timedLinePath,
+  timedScaleFor,
   type Scale,
 } from '../src/components/chart-geometry';
 import {
@@ -23,6 +26,7 @@ import {
   decimalComma,
   describeEquityChart,
   describePriceChart,
+  describeTimedChart,
   gapLabel,
   percentText,
 } from '../src/components/chart-text';
@@ -374,5 +378,146 @@ describe('SVG de los gráficos (F2-CHART-001)', () => {
     const start = css.indexOf('.w-chart__note {');
     expect(start).toBeGreaterThanOrEqual(0);
     expect(css.slice(start, css.indexOf('}', start))).toContain('color: var(--b-chart-gap);');
+  });
+});
+
+// El gráfico de muestras con hora, el de la velocidad del motor (concepto de interfaz §9,
+// «Velocidad»; ADR-0027 §1, punto 7): una ventana de 48 horas desde las 12:00 UTC del 22 nov 2026.
+const FROM = Date.UTC(2026, 10, 22, 12);
+const TO = FROM + 48 * 3_600_000;
+const at = (hours: number) => FROM + hours * 3_600_000;
+const TWO_HOURS = 2 * 3_600_000;
+/** Cuatro muestras: 0 y 50 seguidas, tres horas sin ninguna, y 100 y 100. */
+const SAMPLES = [
+  { timeMs: at(10), value: 0 },
+  { timeMs: at(11), value: 50 },
+  { timeMs: at(14), value: 100 },
+  { timeMs: at(15), value: 100 },
+];
+
+describe('muestras con hora (F2-CHART-001)', () => {
+  it('la escala va de cero al máximo con un 10 % arriba, con el tiempo de la ventana a lo ancho', () => {
+    const s = timedScaleFor(FROM, TO, SAMPLES);
+    expect(s?.min).toBe(0);
+    expect(s?.max).toBeCloseTo(110);
+    expect(s?.x(FROM)).toBe(0);
+    expect(s?.x(TO)).toBe(1000);
+    expect(s?.y(0)).toBe(100);
+    // Todo a cero: hasta 1, con el cero abajo.
+    expect(timedScaleFor(FROM, TO, [{ timeMs: at(1), value: 0 }])?.max).toBe(1);
+    expect(timedScaleFor(FROM, TO, [])).toBeNull();
+    expect(timedScaleFor(TO, TO, SAMPLES)).toBeNull();
+  });
+
+  it('más de 2 horas entre dos seguidas es un corte; 2 horas justas, no', () => {
+    expect(timedGaps(SAMPLES, TWO_HOURS)).toEqual([{ fromMs: at(11), toMs: at(14) }]);
+    expect(
+      timedGaps(
+        [
+          { timeMs: at(1), value: 1 },
+          { timeMs: at(3), value: 1 },
+        ],
+        TWO_HOURS,
+      ),
+    ).toEqual([]);
+    expect(() =>
+      timedGaps(
+        [
+          { timeMs: at(2), value: 1 },
+          { timeMs: at(2), value: 1 },
+        ],
+        TWO_HOURS,
+      ),
+    ).toThrow(RangeError);
+  });
+
+  it('la línea se corta en el corte, y una muestra sola es un punto', () => {
+    const s = timedScaleFor(FROM, TO, SAMPLES);
+    if (s === null) throw new Error('hay escala');
+    // x = horas / 48 × 1000; y = (1 − valor / 110) × 100.
+    expect(timedLinePath(SAMPLES, s, TWO_HOURS)).toBe(
+      'M208.33 100.00L229.17 54.55M291.67 9.09L312.50 9.09',
+    );
+    expect(timedLinePath([{ timeMs: at(24), value: 100 }], s, TWO_HOURS)).toBe(
+      'M500.00 9.09L500.00 9.09',
+    );
+  });
+
+  it('la alternativa dice la ventana, las muestras, sus extremos y dónde no hay muestras', () => {
+    const format = (value: number) => `${String(value)} c`;
+    expect(
+      describeTimedChart({
+        format,
+        fromMs: FROM,
+        gaps: timedGaps(SAMPLES, TWO_HOURS),
+        points: SAMPLES,
+        title: 'Velocidad',
+        toMs: TO,
+      }),
+    ).toBe(
+      'Velocidad, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: 4 muestras, la primera de 0 c, el 22 nov 2026, 22:00:00 UTC, y la última de 100 c, el 23 nov 2026, 03:00:00 UTC, entre 0 c y 100 c. Sin muestras del 22 nov 2026, 23:00:00 UTC al 23 nov 2026, 02:00:00 UTC.',
+    );
+    expect(
+      describeTimedChart({
+        format,
+        fromMs: FROM,
+        gaps: [],
+        points: [{ timeMs: at(1), value: 7 }],
+        title: 'Velocidad',
+        toMs: TO,
+      }),
+    ).toBe(
+      'Velocidad, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: 1 muestra, la primera de 7 c, el 22 nov 2026, 13:00:00 UTC, y la última de 7 c, el 22 nov 2026, 13:00:00 UTC, entre 7 c y 7 c. Sin cortes entre muestras.',
+    );
+    expect(
+      describeTimedChart({
+        format,
+        fromMs: FROM,
+        gaps: [],
+        points: [],
+        title: 'Velocidad',
+        toMs: TO,
+      }),
+    ).toBe(
+      'Velocidad, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: todavía no hay muestras.',
+    );
+  });
+
+  const timed = (points: typeof SAMPLES) =>
+    renderToStaticMarkup(
+      <TimedChart
+        title="Velocidad"
+        fromMs={FROM}
+        toMs={TO}
+        points={points}
+        maxStepMs={TWO_HOURS}
+        format={String}
+        valueText={(value) => `${String(value)} c`}
+        timeLabels={[]}
+      />,
+    );
+
+  it('el SVG: su nombre es la alternativa, la línea se corta y la banda cubre el período sin muestras', () => {
+    const html = timed(SAMPLES);
+    const expected = describeTimedChart({
+      format: (value) => `${String(value)} c`,
+      fromMs: FROM,
+      gaps: timedGaps(SAMPLES, TWO_HOURS),
+      points: SAMPLES,
+      title: 'Velocidad',
+      toMs: TO,
+    });
+    expect(html).toContain(`role="img" aria-label="${expected}"`);
+    expect(html).toMatch(ROUND_LINE);
+    expect(pathsOf(html)).toEqual(['M208.33 100.00L229.17 54.55M291.67 9.09L312.50 9.09']);
+    expect(html).toMatch(/<rect x="229\.1666[\d]*" y="0" width="62\.5[\d]*" height="100"/);
+    expect(html).toContain('Sin muestras');
+    expect(html).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('el SVG: sin muestras muestra su estado vacío, sin dibujo', () => {
+    const html = timed([]);
+    expect(html).not.toContain('<svg');
+    expect(html).toContain('todavía no hay muestras.');
   });
 });

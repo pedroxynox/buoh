@@ -3,15 +3,18 @@ import {
   backtestResultSchema,
   backtestSpecSchema,
   canonicalJson,
+  isNoteHour,
   LABORATORY_BACKTESTS_MAX,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   RESEARCH_DOCUMENT_MAX_BYTES,
+  researchEngineNoteSchema,
   researchEngineStatusSchema,
   researchWeeklyReportSchema,
   sha256Hex,
   type BacktestResult,
   type BacktestSpec,
+  type DeploymentEnvironment,
   type LaboratoryBacktest,
   type LaboratoryBacktestEntry,
   type LaboratoryBacktests,
@@ -20,6 +23,7 @@ import {
   type LaboratoryReports,
   type LaboratorySearch,
   type LaboratorySearches,
+  type ResearchEngineNote,
   type ResearchEngineStatus,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -35,6 +39,9 @@ import type { ZodType } from 'zod';
 
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import { ApiRequestError, NOT_READY_FAILURE, StorageUnavailableError } from '../errors.js';
+import { errorName, type ApiLog } from '../log.js';
+import { laboratoryDatasetsOf } from './datasets.js';
+import { readResearchDatasets } from './datasets-reader.js';
 import {
   findResearchSearch,
   findResearchSearchSummary,
@@ -56,6 +63,12 @@ import { researchListKey, type ResearchObjects } from './summaries.js';
  * techo de 1 MiB y vale solo si su nombre es el SHA-256 de sus bytes, sus bytes son el JCS de su
  * documento y el documento cumple su contrato; si no, la respuesta lo dice con `null`, sin el objeto.
  *
+ * Desde el PR 2 de ADR-0027 §9, lo más nuevo del motor es su nota de cada minuto, de
+ * `estado/notas/<hora>/`, o el estado de cada hora si es más nuevo que una nota de más de 5 minutos,
+ * con la última lectura guardada 20 segundos en memoria. Desde su PR 2b, también los datos que puede
+ * usar el motor (ADR-0027 §1, punto 10), de `buoh_datasets` con el pool de `buoh_api_lectura`, con
+ * la última lectura guardada 5 minutos.
+ *
  * Desde el PR 6a de ADR-0024 §12, también las repeticiones de las finalistas de la cuenta, de
  * `research_backtests`, y, de una, su `BacktestSpec` y su `BacktestResult` de `permanente/`, que la
  * API ya comprobó al registrarla y vuelve a comprobar igual al leerlos.
@@ -71,14 +84,40 @@ export const LABORATORY_REPORT_PREFIX = 'permanente/informes/';
  */
 export const LABORATORY_LIST_MAX_OBJECTS = 5000;
 
-/** Lo que el Laboratorio lee de `buoh-investigacion`: lo del resumen, y el listado de un prefijo. */
+/** Las notas de cada minuto, en una carpeta por hora UTC (ADR-0027 §3). */
+export const LABORATORY_NOTE_PREFIX = 'estado/notas/';
+/**
+ * La edad de la nota más nueva, en la hora de la API, a partir de la cual se mira también el estado
+ * de cada hora, y lo que una carpeta puede adelantarse a esa hora (ADR-0027 §6): unas cinco notas.
+ */
+export const LABORATORY_NOTE_FRESH_MS = 5 * 60_000;
+/** Lo que se guarda en memoria la última lectura del motor (ADR-0027 §6). */
+export const LABORATORY_ENGINE_CACHE_MS = 20_000;
+/**
+ * Lo que se guarda en memoria la última lectura de los datos del motor (PR 2b de ADR-0027 §9),
+ * también la que falla. `buoh-operaciones` corre cada 5 minutos (ADR-0018 §11) y verifica una
+ * publicación por ejecución (ADR-0020 §8), así que leer más a menudo no da más, y la consulta lee
+ * todos los datasets publicados de las secuencias del motor en una base pequeña
+ * (`datasets-reader.ts`): así hace como mucho una cada 5 minutos, también con la base caída.
+ */
+export const LABORATORY_DATASETS_CACHE_MS = 5 * 60_000;
+
+/**
+ * Lo que el Laboratorio lee de `buoh-investigacion`: lo del resumen, el listado de un prefijo y el
+ * de sus carpetas.
+ */
 export interface LaboratoryObjects extends ResearchObjects {
   /** Rechaza con `ObjectReadError` (`too_large`) si hay más de `maxObjects`. */
   list(prefix: string, maxObjects: number): Promise<readonly ListedObject[]>;
+  /**
+   * Las carpetas directas de `prefix`, con su `/` final. Rechaza con `ObjectReadError`
+   * (`too_large`) si hay más de `maxFolders`.
+   */
+  listFolders(prefix: string, maxFolders: number): Promise<readonly string[]>;
 }
 
 export interface ResearchLaboratory {
-  /** El último estado del motor (`GET /api/v1/laboratorio/motor`). */
+  /** Lo más nuevo del motor: su nota o su estado (`GET /api/v1/laboratorio/motor`). */
   engine(session: AuthenticatedSession): Promise<LaboratoryEngine>;
   /** Las búsquedas de la cuenta (`GET /api/v1/laboratorio/busquedas`). */
   searches(session: AuthenticatedSession): Promise<LaboratorySearches>;
@@ -128,6 +167,35 @@ async function listNamed(
     .sort((a, b) =>
       a.modifiedMs !== b.modifiedMs ? b.modifiedMs - a.modifiedMs : a.name < b.name ? -1 : 1,
     );
+}
+
+/**
+ * Las horas de las carpetas de `estado/notas/`, de la más nueva a la más vieja, sin las que no son
+ * una hora que existe; `future` dice si dejó fuera alguna que empieza después de `latestMs`. `null`
+ * si hay más carpetas que el tope.
+ */
+async function listNoteHours(
+  objects: LaboratoryObjects,
+  latestMs: number,
+): Promise<{ readonly hours: readonly string[]; readonly future: boolean } | null> {
+  let folders: readonly string[];
+  try {
+    folders = await objects.listFolders(LABORATORY_NOTE_PREFIX, LABORATORY_LIST_MAX_OBJECTS);
+  } catch (error) {
+    if (error instanceof ObjectReadError && error.reason === 'too_large') {
+      return null;
+    }
+    throw unavailable(error);
+  }
+  const hours = folders
+    .filter((folder) => folder.startsWith(LABORATORY_NOTE_PREFIX) && folder.endsWith('/'))
+    .map((folder) => folder.slice(LABORATORY_NOTE_PREFIX.length, -1))
+    .filter(isNoteHour);
+  const current = hours.filter((hour) => Date.parse(`${hour}:00:00.000Z`) <= latestMs);
+  return {
+    hours: current.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)),
+    future: current.length < hours.length,
+  };
 }
 
 /**
@@ -195,12 +263,136 @@ function backtestEntryOf(row: ResearchBacktestRow): LaboratoryBacktestEntry {
   };
 }
 
+/**
+ * Lo más nuevo del motor en la hora `nowMs` de la API (ADR-0027 §6): lista las carpetas de las
+ * horas de las notas y la más nueva, sin las que empiezan después de `nowMs` más 5 minutos, y en
+ * ella toma la nota más nueva por la hora de R2. Si no hay notas, o la más nueva tiene más de 5
+ * minutos, lista también los estados de cada hora y se queda con el más nuevo de los dos, también por
+ * la hora de R2, y con la nota si es la misma. Lee solo ese objeto: como mucho tres listados y una
+ * lectura. El objeto elegido decide: si no vale, la web lo dice, sin buscar uno anterior que sí valga.
+ */
+async function readEngine(
+  store: LaboratoryObjects,
+  nowMs: number,
+): Promise<Omit<LaboratoryEngine, 'datasets'>> {
+  const readAt = utcOf(nowMs);
+  const tooMany = (future: boolean): Omit<LaboratoryEngine, 'datasets'> => ({
+    read_at_utc: readAt,
+    latest: null,
+    too_many_objects: true,
+    future_notes: future,
+  });
+  const noteHours = await listNoteHours(store, nowMs + LABORATORY_NOTE_FRESH_MS);
+  if (noteHours === null) {
+    return tooMany(false);
+  }
+  const future = noteHours.future;
+  let note: (ListedObject & { readonly name: string; readonly hour: string }) | null = null;
+  const hour = noteHours.hours[0];
+  if (hour !== undefined) {
+    const listed = await listNamed(store, `${LABORATORY_NOTE_PREFIX}${hour}/`);
+    if (listed === null) {
+      return tooMany(future);
+    }
+    note = listed[0] === undefined ? null : { ...listed[0], hour };
+  }
+  let status: (ListedObject & { readonly name: string }) | null = null;
+  if (note === null || nowMs - note.modifiedMs > LABORATORY_NOTE_FRESH_MS) {
+    const listed = await listNamed(store, LABORATORY_STATUS_PREFIX);
+    if (listed === null) {
+      return tooMany(future);
+    }
+    status = listed[0] ?? null;
+  }
+  if (status !== null && (note === null || status.modifiedMs > note.modifiedMs)) {
+    const document = await readDocument<ResearchEngineStatus>(
+      store,
+      status.key,
+      status.name,
+      researchEngineStatusSchema,
+    );
+    return {
+      read_at_utc: readAt,
+      latest: {
+        source: 'status',
+        object_sha256: status.name,
+        stored_at_utc: utcOf(status.modifiedMs),
+        // Un objeto que desaparece entre el listado y la lectura (vence) tampoco vale.
+        status: document ?? null,
+      },
+      too_many_objects: false,
+      future_notes: future,
+    };
+  }
+  if (note !== null) {
+    const document = await readDocument<ResearchEngineNote>(
+      store,
+      note.key,
+      note.name,
+      researchEngineNoteSchema,
+    );
+    return {
+      read_at_utc: readAt,
+      latest: {
+        source: 'note',
+        hour: note.hour,
+        object_sha256: note.name,
+        stored_at_utc: utcOf(note.modifiedMs),
+        note: document ?? null,
+      },
+      too_many_objects: false,
+      future_notes: future,
+    };
+  }
+  return { read_at_utc: readAt, latest: null, too_many_objects: false, future_notes: future };
+}
+
+/** Lo que se guarda en memoria de una lectura: su hora y su promesa, también sin terminar. */
+interface Cached<T> {
+  readonly atMs: number;
+  readonly value: Promise<T>;
+}
+
+/**
+ * Una lectura guardada `ttlMs` en memoria desde la hora en que empezó, compartida también mientras
+ * no termina. Una lectura que rechaza no se guarda, y un reloj que vuelve atrás no usa la guardada.
+ */
+function cachedRead<T>(ttlMs: number) {
+  let cached: Cached<T> | null = null;
+  return (now: number, read: (now: number) => Promise<T>): Promise<T> => {
+    if (cached !== null && now >= cached.atMs && now - cached.atMs < ttlMs) {
+      return cached.value;
+    }
+    const entry: Cached<T> = { atMs: now, value: read(now) };
+    cached = entry;
+    const forget = () => {
+      if (cached === entry) {
+        cached = null;
+      }
+    };
+    entry.value.catch(forget);
+    return entry.value;
+  };
+}
+
 export function createResearchLaboratory(deps: {
   readonly pool: Pick<Pool, 'query'>;
+  /**
+   * El pool de `buoh_api_lectura`, que lee `buoh_datasets` (ADR-0019 §8): sin su credencial,
+   * `datasets` es `null`.
+   */
+  readonly reader: Pick<Pool, 'query'> | null;
+  /** El entorno de la API, del que son los datasets publicados que lee. */
+  readonly environment: DeploymentEnvironment;
   /** Sin el token `api-investigacion`, el estado y los informes responden `not_ready`. */
   readonly objects: LaboratoryObjects | null;
   /** Milisegundos de pared: la hora de la lectura del estado. */
   readonly clock: () => number;
+  /**
+   * El registro de la API, donde queda, con el nombre de su error, la lectura de los datos que falla
+   * (`api_laboratory_datasets_failed`; PR 3b de ADR-0027 §9).
+   */
+  readonly log: ApiLog;
 }): ResearchLaboratory {
   const objects = (): LaboratoryObjects => {
     if (deps.objects === null) {
@@ -211,39 +403,50 @@ export function createResearchLaboratory(deps: {
   /** Si la cuenta ve el motor del despliegue: la que tuvo su credencial. */
   const seesEngine = (session: AuthenticatedSession) =>
     hasResearchCredential(deps.pool, session.accountId);
+  /** La última lectura del motor, con la hora en que empezó (ADR-0027 §6). */
+  const cachedEngine = cachedRead<Omit<LaboratoryEngine, 'datasets'>>(LABORATORY_ENGINE_CACHE_MS);
+  /**
+   * La última lectura de los datos del motor (PR 2b de ADR-0027 §9). Una que falla da `null`, que
+   * se guarda como las demás, sin tumbar la respuesta, para que la nota se siga viendo con la base
+   * lenta, y deja una línea en el registro con el nombre de su error (PR 3b), una por lectura.
+   */
+  const cachedDatasets = cachedRead<LaboratoryEngine['datasets']>(LABORATORY_DATASETS_CACHE_MS);
+  const readDatasets = async (now: number): Promise<LaboratoryEngine['datasets']> => {
+    if (deps.reader === null) {
+      return null;
+    }
+    try {
+      const datasets = await readResearchDatasets(deps.reader, deps.environment);
+      return { read_at_utc: utcOf(now), ...laboratoryDatasetsOf(datasets) };
+    } catch (error) {
+      deps.log({ event: 'api_laboratory_datasets_failed', error: errorName(error) });
+      return null;
+    }
+  };
 
   return {
     async engine(session) {
       const store = objects();
-      const readAt = utcOf(deps.clock());
       if (!(await seesEngine(session))) {
-        return { read_at_utc: readAt, latest: null, too_many_objects: false };
+        return {
+          read_at_utc: utcOf(deps.clock()),
+          latest: null,
+          too_many_objects: false,
+          future_notes: false,
+          datasets: null,
+        };
       }
-      const listed = await listNamed(store, LABORATORY_STATUS_PREFIX);
-      if (listed === null) {
-        return { read_at_utc: readAt, latest: null, too_many_objects: true };
-      }
-      const newest = listed[0];
-      if (newest === undefined) {
-        return { read_at_utc: readAt, latest: null, too_many_objects: false };
-      }
-      // El más nuevo decide: si no vale, la web lo dice, sin buscar uno anterior que sí valga.
-      const status = await readDocument<ResearchEngineStatus>(
-        store,
-        newest.key,
-        newest.name,
-        researchEngineStatusSchema,
-      );
-      return {
-        read_at_utc: readAt,
-        latest: {
-          object_sha256: newest.name,
-          stored_at_utc: utcOf(newest.modifiedMs),
-          // Un objeto que desaparece entre el listado y la lectura (vence) tampoco vale.
-          status: status ?? null,
-        },
-        too_many_objects: false,
-      };
+      // Las lecturas de R2 y de la base no dependen de la cuenta: dos pestañas, o dos cuentas, en
+      // 20 s (5 minutos los datos) comparten una, también la que todavía no terminó. Una de R2 que
+      // falla no se guarda; una de los datos que falla da `null`, que sí. La hora se lee después de
+      // la consulta, para que dos peticiones que la terminan en otro orden compartan igual la
+      // lectura.
+      const now = deps.clock();
+      const [engine, datasets] = await Promise.all([
+        cachedEngine(now, (at) => readEngine(store, at)),
+        cachedDatasets(now, readDatasets),
+      ]);
+      return { ...engine, datasets };
     },
 
     async searches(session) {

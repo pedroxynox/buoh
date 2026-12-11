@@ -397,6 +397,80 @@ describe('S3ObjectStore.head: solo la cabecera de un objeto (PR 3c de ADR-0023 �
   });
 });
 
+describe('S3ObjectStore.listFolders: las carpetas de un prefijo, con un tope (PR 2 de ADR-0027 §9)', () => {
+  function pagedClient(pages: Record<string, unknown>) {
+    const inputs: unknown[] = [];
+    const client = {
+      send: (command: { input: { ContinuationToken?: string } }) => {
+        inputs.push({ type: command.constructor.name, ...command.input });
+        return Promise.resolve(pages[command.input.ContinuationToken ?? '']);
+      },
+    };
+    return { client: client as never, inputs };
+  }
+
+  it('sigue las páginas con el delimitador y da cada carpeta sin el prefijo de la configuración', async () => {
+    const { client, inputs } = pagedClient({
+      '': {
+        CommonPrefixes: [{ Prefix: 'pruebas/estado/notas/2026-12-05T10/' }],
+        // Los objetos de la raíz del prefijo no son carpetas.
+        Contents: [{ Key: 'pruebas/estado/notas/x', Size: 1, LastModified: new Date(0) }],
+        IsTruncated: true,
+        NextContinuationToken: 'siguiente',
+      },
+      siguiente: {
+        CommonPrefixes: [{ Prefix: 'pruebas/estado/notas/2026-12-05T11/' }],
+        IsTruncated: false,
+      },
+    });
+    const store = new S3ObjectStore(client, 'buoh-investigacion', 'pruebas/');
+    expect(await store.listFolders('estado/notas/', 2)).toEqual([
+      'estado/notas/2026-12-05T10/',
+      'estado/notas/2026-12-05T11/',
+    ]);
+    expect(inputs).toEqual([
+      {
+        type: ListObjectsV2Command.name,
+        Bucket: 'buoh-investigacion',
+        Prefix: 'pruebas/estado/notas/',
+        Delimiter: '/',
+      },
+      {
+        type: ListObjectsV2Command.name,
+        Bucket: 'buoh-investigacion',
+        Prefix: 'pruebas/estado/notas/',
+        Delimiter: '/',
+        ContinuationToken: 'siguiente',
+      },
+    ]);
+  });
+
+  it('sin carpetas da una lista vacía; con más que el tope, too_large; sin la forma, TypeError', async () => {
+    const empty = pagedClient({ '': { IsTruncated: false } });
+    expect(await new S3ObjectStore(empty.client, 'b').listFolders('x/', 5)).toEqual([]);
+    const full = pagedClient({
+      '': { CommonPrefixes: [{ Prefix: 'x/1/' }, { Prefix: 'x/2/' }], IsTruncated: false },
+    });
+    expect(await new S3ObjectStore(full.client, 'b').listFolders('x/', 2)).toHaveLength(2);
+    await expect(new S3ObjectStore(full.client, 'b').listFolders('x/', 1)).rejects.toSatisfy(
+      (error: unknown) => error instanceof ObjectReadError && error.reason === 'too_large',
+    );
+    for (const page of [
+      { CommonPrefixes: [{ Prefix: 7 }], IsTruncated: false },
+      { CommonPrefixes: [{ Prefix: 'y/1/' }], IsTruncated: false },
+      { CommonPrefixes: [{ Prefix: 'x/' }], IsTruncated: false },
+      { CommonPrefixes: [{ Prefix: 'x/1' }], IsTruncated: false },
+      { CommonPrefixes: [{ Prefix: 'x/1/' }], IsTruncated: true },
+      { CommonPrefixes: [{ Prefix: 'x/1/' }], IsTruncated: true, NextContinuationToken: '' },
+    ]) {
+      const { client } = pagedClient({ '': page });
+      await expect(new S3ObjectStore(client, 'b').listFolders('x/', 10)).rejects.toBeInstanceOf(
+        TypeError,
+      );
+    }
+  });
+});
+
 describe('S3ObjectStore.list: los objetos de un prefijo, con un tope (PR 6a de ADR-0023 §14)', () => {
   const at = (iso: string) => new Date(iso);
 

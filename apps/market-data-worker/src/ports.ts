@@ -14,9 +14,24 @@ export interface ObjectStore {
   /** Bucket configurado; toda URI `s3://<bucket>/<key>` leída debe pertenecerle. */
   readonly bucket: string;
   /** Escribe solo si la clave no existe. `exists` indica que ya había un objeto bajo esa clave. */
-  putIfAbsent(key: string, bytes: Uint8Array, contentType: string): Promise<'created' | 'exists'>;
+  putIfAbsent(
+    key: string,
+    bytes: Uint8Array,
+    contentType: string,
+    options?: ObjectRequestOptions,
+  ): Promise<'created' | 'exists'>;
   /** Lee el objeto completo. Rechaza si no existe o si supera `maxBytes`, sin cargar el exceso. */
-  get(key: string, maxBytes: number): Promise<Uint8Array>;
+  get(key: string, maxBytes: number, options?: ObjectRequestOptions): Promise<Uint8Array>;
+}
+
+/**
+ * Opciones de una petición al almacenamiento de objetos. Con `signal`, la petición se corta si la
+ * señal se aborta antes de terminar, también mientras llega el cuerpo de una lectura, y rechaza con
+ * su motivo: así tiene plazo cada intento de la escritura de un objeto del log (ADR-0030 §2). Un
+ * almacén en memoria, que responde enseguida, puede no usarla.
+ */
+export interface ObjectRequestOptions {
+  readonly signal?: AbortSignal;
 }
 
 /**

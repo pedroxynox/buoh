@@ -31,7 +31,7 @@ import {
   type ResearchSearchSummary,
 } from '@buoh/contracts';
 import { DATASETS_SCHEMA, loadConfig, migrateDatasets } from '@buoh/market-data-worker';
-import { createS3Client, S3ObjectStore } from '@buoh/market-data-worker/lectura';
+import { createS3Client, ObjectReadError, S3ObjectStore } from '@buoh/market-data-worker/lectura';
 import pg, { type Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -626,6 +626,89 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
         to_utc: '2026-01-11T00:00:00.000Z',
       },
     ]);
+  });
+
+  it('el Laboratorio da, de cada secuencia, lo publicado y hasta dónde está verificada, con buoh_api_lectura (PR 2b de ADR-0027 §9)', async () => {
+    const laboratory = createResearchLaboratory({
+      pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
+    });
+    const datasets = (
+      await laboratory.engine({
+        sessionId: nextUuid(),
+        sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+        accountId: principal.accountId,
+        lastActivityMs: 0,
+      })
+    ).datasets;
+    const tramo = (
+      logs: readonly [number, number],
+      count: number,
+      span: readonly [string, string] | null,
+    ) => ({
+      first_log: logs[0],
+      last_log: logs[1],
+      dataset_count: count,
+      from_utc: span?.[0] ?? null,
+      to_utc: span?.[1] ?? null,
+    });
+    const sequence = (
+      name: string,
+      data: string,
+      count: number,
+      span: readonly [string, string] | null,
+      intervals: readonly ReturnType<typeof tramo>[],
+    ) => ({
+      sequence: name,
+      data,
+      dataset_count: count,
+      from_utc: span?.[0] ?? null,
+      to_utc: span?.[1] ?? null,
+      intervals,
+    });
+    const r100 = ['2026-01-06T00:00:02.000Z', '2026-01-11T00:00:00.000Z'] as const;
+    const gold = ['2026-01-05T00:00:01.000Z', '2026-01-12T00:00:00.000Z'] as const;
+    const goldHistory = ['2025-12-30T00:00:00.000Z', '2026-01-05T00:00:00.000Z'] as const;
+    const r100History = ['2025-12-31T00:00:00.000Z', '2026-01-06T00:00:00.000Z'] as const;
+    const candles = ['2026-01-05T00:01:00.000Z', '2026-01-06T00:00:00.000Z'] as const;
+    expect(datasets).toEqual({
+      read_at_utc: '2026-12-05T15:00:00.000Z',
+      sequences: [
+        // La recomputación del log 2 falló al volver a verificarse; el log 7 es de otro entorno.
+        sequence(
+          'R_100',
+          'ticks',
+          2,
+          [r100[0], '2026-01-12T00:00:00.000Z'],
+          [tramo([1, 1], 1, r100)],
+        ),
+        sequence('frxXAUUSD', 'ticks', 1, gold, [tramo([1, 1], 1, gold)]),
+        sequence('lotes_cotizaciones', 'records', 2, null, [tramo([1, 1], 2, null)]),
+        sequence('lotes_historia_frxxauusd', 'ticks', 2, goldHistory, [
+          tramo([1, 2], 2, goldHistory),
+        ]),
+        sequence('lotes_historia_r_100', 'ticks', 1, r100History, [tramo([1, 1], 1, r100History)]),
+        // El segundo dataset de los logs 1 a 3, sin verificar en los dos modos, corta su tramo.
+        sequence(
+          'lotes_historia_velas',
+          'candles',
+          7,
+          ['2026-01-01T00:01:00.000Z', '2026-01-04T12:00:00.000Z'],
+          [1, 2, 3, 4].map((log) =>
+            tramo([log, log], 1, [
+              `2026-01-0${String(log)}T00:01:00.000Z`,
+              `2026-01-0${String(log)}T12:00:00.000Z`,
+            ]),
+          ),
+        ),
+        sequence('lotes_horarios', 'records', 3, null, [tramo([1, 2], 3, null)]),
+        sequence('lotes_velas', 'candles', 1, candles, [tramo([1, 1], 1, candles)]),
+      ],
+    });
   });
 
   it('registra la búsqueda una vez, con su conjunto, sus manifiestos y su entrada de auditoría', async () => {
@@ -1404,8 +1487,11 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
     }
     const laboratory = createResearchLaboratory({
       pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
       objects: researchObjects,
       clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
     });
     const session = (accountId: string): AuthenticatedSession => ({
       sessionId: nextUuid(),
@@ -1743,8 +1829,11 @@ describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14
   const laboratory = () =>
     createResearchLaboratory({
       pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
       objects: researchObjects,
       clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
     });
 
   it('las búsquedas de la cuenta, de la más nueva a la más vieja, con su resumen; otra cuenta no las ve', async () => {
@@ -1877,5 +1966,27 @@ describe('el Laboratorio contra PostgreSQL y el S3 local (PR 6a de ADR-0023 §14
       report: fixture.report,
     });
     expect(await laboratory().report(own, 'f'.repeat(64))).toBeNull();
+  });
+});
+
+describe('las carpetas de las notas contra el S3 local (PR 2 de ADR-0027 §9)', () => {
+  it('listFolders da las carpetas directas del prefijo, sin sus objetos ni las de más abajo', async () => {
+    const bytes = randomBytes(16);
+    for (const key of [
+      'notas-carpetas/2026-12-05T10/a',
+      'notas-carpetas/2026-12-05T10/b',
+      'notas-carpetas/2026-12-05T11/sub/c',
+      'notas-carpetas/raiz',
+    ]) {
+      await researchObjects.putIfAbsent(key, bytes, 'application/json');
+    }
+    expect(await researchObjects.listFolders('notas-carpetas/', 10)).toEqual([
+      'notas-carpetas/2026-12-05T10/',
+      'notas-carpetas/2026-12-05T11/',
+    ]);
+    await expect(researchObjects.listFolders('notas-carpetas/', 1)).rejects.toSatisfy(
+      (error: unknown) => error instanceof ObjectReadError && error.reason === 'too_large',
+    );
+    expect(await researchObjects.listFolders('notas-carpetas/2026-12-05T10/', 10)).toEqual([]);
   });
 });

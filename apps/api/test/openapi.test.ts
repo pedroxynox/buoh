@@ -276,6 +276,7 @@ describe('buildOpenApiDocument', () => {
       'ResearchBacktestRegistration',
       'ResearchDatasetSet',
       'ResearchDatasets',
+      'ResearchEngineNote',
       'ResearchEngineStatus',
       'ResearchSearch',
       'ResearchSearchRegistration',

@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   deriveResearchSearchId,
+  LABORATORY_DATASETS_SEQUENCES_MAX as CONTRACT_DATASETS_SEQUENCES_MAX,
   LABORATORY_REPORTS_MAX as CONTRACT_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX as CONTRACT_SEARCHES_MAX,
   laboratoryEngineSchema,
@@ -45,6 +46,7 @@ import {
 } from '../src/components/laboratorio/Informes';
 import { MotorView, type EngineState } from '../src/components/laboratorio/Motor';
 import {
+  LABORATORY_DATASETS_SEQUENCES_MAX,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   readLaboratoryEngine,
@@ -57,11 +59,14 @@ import {
   binaryBytesText,
   bytesText,
   engineIsFresh,
+  engineView,
   percentText,
   specRows,
 } from '../src/components/laboratorio/textos-motor';
 
 type Json = Record<string, unknown>;
+/** Las tres secuencias de `DATASETS`. */
+type Three = [Json, Json, Json];
 const FIXTURE = JSON.parse(
   readFileSync(
     new URL('../../../packages/contracts/test/fixtures/research-contracts.json', import.meta.url),
@@ -70,6 +75,7 @@ const FIXTURE = JSON.parse(
 ) as {
   spec: ResearchSearchSpec;
   status: Json;
+  note: Json;
   report: Json;
   summary: ResearchSearchSummary;
   search_id: string;
@@ -78,6 +84,8 @@ const FIXTURE = JSON.parse(
 
 /** Los SHA-256 de los JCS del estado y del informe del ejemplo, calculados con Python. */
 const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+/** El de la nota del ejemplo (ADR-0027 §2), también calculado con Python. */
+const NOTE_SHA256 = '075bd5ec5161b409d0712651fe1699b3dec8da3130ba4da0b6db2c55e2417064';
 const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
 const SEARCH_ID = FIXTURE.search_id;
 const SUMMARY_ID = `sha256:${FIXTURE.summary_sha256}`;
@@ -85,15 +93,82 @@ const OTHER_ID = `sha256:${'7'.repeat(64)}`;
 /** Una hora de lectura una hora después del estado del ejemplo, escrito a las 12:00. */
 const READ_AT = '2026-11-24T13:00:00.000Z';
 
+/** Los datos del motor (PR 2b de ADR-0027 §9): una historia verificada en dos tramos, registros y nada. */
+const DATASETS = {
+  read_at_utc: READ_AT,
+  sequences: [
+    {
+      sequence: 'lotes_historia_r_100',
+      data: 'ticks',
+      dataset_count: 4,
+      from_utc: '2025-11-01T00:06:08.000Z',
+      to_utc: '2026-11-01T00:06:08.000Z',
+      intervals: [
+        {
+          first_log: 1,
+          last_log: 1,
+          dataset_count: 2,
+          from_utc: '2025-11-01T00:06:08.000Z',
+          to_utc: '2026-05-25T00:00:00.000Z',
+        },
+        {
+          first_log: 2,
+          last_log: 3,
+          dataset_count: 1,
+          from_utc: '2026-06-01T00:00:00.000Z',
+          to_utc: '2026-11-01T00:06:08.000Z',
+        },
+      ],
+    },
+    {
+      sequence: 'lotes_horarios',
+      data: 'records',
+      dataset_count: 1,
+      from_utc: null,
+      to_utc: null,
+      intervals: [{ first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null }],
+    },
+    {
+      sequence: 'lotes_velas',
+      data: 'candles',
+      dataset_count: 0,
+      from_utc: null,
+      to_utc: null,
+      intervals: [],
+    },
+  ],
+};
+
 const ENGINE = {
   read_at_utc: READ_AT,
   latest: {
+    source: 'status',
     object_sha256: STATUS_SHA256,
     stored_at_utc: '2026-11-24T12:00:01.585Z',
     status: FIXTURE.status,
   },
   too_many_objects: false,
+  future_notes: false,
+  datasets: DATASETS,
 } as unknown as LaboratoryEngine;
+
+/** La misma lectura con la nota de cada minuto del ejemplo, escrita también a las 12:00. */
+const NOTE_ENGINE = {
+  read_at_utc: READ_AT,
+  latest: {
+    source: 'note',
+    hour: '2026-11-24T12',
+    object_sha256: NOTE_SHA256,
+    stored_at_utc: '2026-11-24T12:00:00.912Z',
+    note: FIXTURE.note,
+  },
+  too_many_objects: false,
+  future_notes: false,
+  datasets: null,
+} as unknown as LaboratoryEngine;
+
+/** La nota del ejemplo leída 20 segundos después de escribirla: da noticias (ADR-0027 §5). */
+const NOTE_FRESH: LaboratoryEngine = { ...NOTE_ENGINE, read_at_utc: '2026-11-24T12:00:20.000Z' };
 
 const ENTRY = {
   search_id: SEARCH_ID,
@@ -156,19 +231,39 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
   it('los topes son los de los contratos', () => {
     expect(LABORATORY_SEARCHES_MAX).toBe(CONTRACT_SEARCHES_MAX);
     expect(LABORATORY_REPORTS_MAX).toBe(CONTRACT_REPORTS_MAX);
+    expect(LABORATORY_DATASETS_SEQUENCES_MAX).toBe(CONTRACT_DATASETS_SEQUENCES_MAX);
   });
 
   it('los ejemplos cumplen el esquema, con sus identidades, y la web los acepta tal cual', () => {
     expect(researchDocumentSha256(FIXTURE.status as never)).toBe(STATUS_SHA256);
+    expect(researchDocumentSha256(FIXTURE.note as never)).toBe(NOTE_SHA256);
     expect(researchDocumentSha256(FIXTURE.report as never)).toBe(REPORT_SHA256);
     expect(deriveResearchSearchId(FIXTURE.spec)).toBe(SEARCH_ID);
 
     const engines = [
       ENGINE,
-      { read_at_utc: READ_AT, latest: null, too_many_objects: false },
-      { read_at_utc: READ_AT, latest: null, too_many_objects: true },
+      NOTE_ENGINE,
+      { ...NOTE_ENGINE, future_notes: true },
+      {
+        read_at_utc: READ_AT,
+        latest: null,
+        too_many_objects: false,
+        future_notes: false,
+        datasets: null,
+      },
+      {
+        read_at_utc: READ_AT,
+        latest: null,
+        too_many_objects: true,
+        future_notes: true,
+        datasets: DATASETS,
+      },
+      { ...ENGINE, datasets: { read_at_utc: READ_AT, sequences: [] } },
       edit(ENGINE, (copy) => {
         (copy.latest as Json).status = null;
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).note = null;
       }),
     ];
     for (const sample of engines) {
@@ -214,6 +309,147 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
       }),
       edit(ENGINE, (copy) => {
         (copy.latest as Json).object_sha256 = 'A'.repeat(64);
+      }),
+      { ...NOTE_ENGINE, too_many_objects: true },
+      { read_at_utc: READ_AT, latest: null, too_many_objects: false },
+      { read_at_utc: READ_AT, latest: null, too_many_objects: false, future_notes: false },
+      // Los datos del motor, con las reglas de su esquema.
+      ...(
+        [
+          (sequences: Three) => sequences.reverse(),
+          (sequences: Three) => sequences.push({ ...sequences[0] }),
+          (sequences: Three) => {
+            Object.assign(sequences[0], { to_utc: null, intervals: [] });
+          },
+          (sequences: Three) => {
+            Object.assign(sequences[0], { to_utc: '2025-10-31T00:00:00.000Z', intervals: [] });
+          },
+          (sequences: Three) => {
+            sequences[0].dataset_count = -1;
+          },
+          (sequences: Three) => {
+            sequences[0].dataset_count = 3.5;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].first_log = 0;
+          },
+          (sequences: Three) => {
+            Object.assign(sequences[1], {
+              from_utc: '2025-11-01T00:06:08.000Z',
+              to_utc: '2026-11-01T00:06:08.000Z',
+            });
+          },
+          (sequences: Three) => {
+            Object.assign(sequences[2], {
+              from_utc: '2025-11-01T00:06:08.000Z',
+              to_utc: '2026-11-01T00:06:08.000Z',
+            });
+          },
+          (sequences: Three) => {
+            sequences[0].data = 'velas';
+          },
+          (sequences: Three) => {
+            sequences[0].extra = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as Json[]).reverse();
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].first_log = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].last_log = 1;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].dataset_count = 3;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].dataset_count = 0;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].from_utc = '2025-10-31T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-11-02T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-11-01';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].to_utc = null;
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[1].from_utc = '2026-11-01T00:06:08.000Z';
+            (sequences[0].intervals as [Json, Json])[1].to_utc = '2026-06-01T00:00:00.000Z';
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].extra = 1;
+          },
+          (sequences: Three) => {
+            Object.assign((sequences[1].intervals as [Json])[0], {
+              from_utc: '2025-11-01T00:06:08.000Z',
+              to_utc: '2026-11-01T00:06:08.000Z',
+            });
+          },
+          (sequences: Three) => {
+            (sequences[0].intervals as [Json, Json])[0].from_utc = '2026-01-01';
+          },
+          (sequences: Three) => {
+            Object.assign(sequences[0], { from_utc: null, to_utc: null });
+          },
+          (sequences: Three) => {
+            sequences[2].intervals = [
+              { first_log: 1, last_log: 1, dataset_count: 1, from_utc: null, to_utc: null },
+            ];
+          },
+        ] as ((sequences: Three) => unknown)[]
+      ).map((change) =>
+        edit(ENGINE, (copy) => {
+          change((copy.datasets as Json).sequences as Three);
+        }),
+      ),
+      edit(ENGINE, (copy) => {
+        (copy.datasets as Json).sequences = Array.from(
+          { length: LABORATORY_DATASETS_SEQUENCES_MAX + 1 },
+          (_, index) => ({
+            ...DATASETS.sequences[2],
+            sequence: `s${String(index).padStart(3, '0')}`,
+          }),
+        );
+      }),
+      edit(ENGINE, (copy) => {
+        delete (copy.datasets as Json).read_at_utc;
+      }),
+      // Cada fuente con su documento y sus claves.
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).source = 'status';
+      }),
+      edit(ENGINE, (copy) => {
+        (copy.latest as Json).source = 'note';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).note = FIXTURE.status;
+      }),
+      // La carpeta, una hora UTC que existe.
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).hour = '2026-11-24T24';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (copy.latest as Json).hour = '2026-02-30T12';
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        ((copy.latest as Json).note as Json).main = { last_at_utc: READ_AT };
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (((copy.latest as Json).note as Json).agenda as Json[]).push({
+          name: 'Con Mayusculas',
+          state: 'waiting',
+          reason: 'queued',
+          search_id: null,
+        });
+      }),
+      edit(NOTE_ENGINE, (copy) => {
+        (((copy.latest as Json).note as Json).search as Json).phases = [];
       }),
     ];
     for (const sample of engines) {
@@ -328,6 +564,14 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     'market',
     'shuffled',
     'optuna',
+    'registration',
+    'replay',
+    'waiting',
+    'queued',
+    '2.0.0',
+    '2026-11-24T12',
+    '2026-11-24T24',
+    'entrada-del-oro',
     'completed',
     'running',
     'api_rejected',
@@ -406,8 +650,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     }
     const record = value as Json;
     const latest = record.latest as Json | null | undefined;
-    if (typeof latest === 'object' && latest !== null && latest.status !== null) {
-      latest.object_sha256 = hashOf(latest.status) ?? latest.object_sha256;
+    if (typeof latest === 'object' && latest !== null) {
+      const document = 'note' in latest ? latest.note : latest.status;
+      if (document !== null && document !== undefined) {
+        latest.object_sha256 = hashOf(document) ?? latest.object_sha256;
+      }
     }
     if ('report' in record && record.report !== null) {
       record.object_sha256 = hashOf(record.report) ?? record.object_sha256;
@@ -429,14 +676,14 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
 
   /**
    * Lo que el esquema rechaza y la web acepta solo pueden ser las reglas entre los campos de los
-   * cuatro documentos, que comprueba la API y no la web: fallos `custom` dentro de un estado, una
-   * especificación, un resumen o un informe.
+   * documentos, que comprueba la API y no la web: fallos `custom` dentro de una nota, un estado,
+   * una especificación, un resumen o un informe.
    */
   function onlyRulesInsideDocuments(
     issues: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[],
   ) {
     const inside = (path: readonly PropertyKey[]) =>
-      (path[0] === 'latest' && path[1] === 'status' && path.length > 2) ||
+      (path[0] === 'latest' && (path[1] === 'status' || path[1] === 'note') && path.length > 2) ||
       (path[0] === 'spec' && path.length > 1) ||
       (path[0] === 'summary' && path[1] === 'summary' && path.length > 2) ||
       (path[0] === 'report' && path.length > 1);
@@ -469,6 +716,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
         base: ENGINE,
       },
       {
+        read: (value) => readLaboratoryEngine(value) !== null,
+        schema: laboratoryEngineSchema,
+        base: NOTE_ENGINE,
+      },
+      {
         read: (value) => readLaboratorySearches(value) !== null,
         schema: laboratorySearchesSchema,
         base: SEARCHES,
@@ -491,7 +743,7 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     ];
     let accepted = 0;
     let onlyByTheWeb = 0;
-    for (let round = 0; round < 6000; round += 1) {
+    for (let round = 0; round < 7200; round += 1) {
       const current = cases[round % cases.length];
       if (current === undefined) {
         continue;
@@ -516,10 +768,42 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
 });
 
 describe('el motor en palabras', () => {
-  it('en marcha hasta dos horas después de su último estado, y sin noticias desde entonces', () => {
-    const status = FIXTURE.status as never;
-    expect(engineIsFresh(status, '2026-11-24T14:00:00.000Z')).toBe(true);
-    expect(engineIsFresh(status, '2026-11-24T14:00:00.001Z')).toBe(false);
+  it('en marcha hasta dos horas después de su último estado o de su última nota, y sin noticias desde entonces', () => {
+    for (const document of [FIXTURE.status, FIXTURE.note]) {
+      const view = engineView(document as never);
+      expect(engineIsFresh(view, '2026-11-24T14:00:00.000Z')).toBe(true);
+      expect(engineIsFresh(view, '2026-11-24T14:00:00.001Z')).toBe(false);
+    }
+  });
+
+  it('de la nota, la fase actual con su serie y lo evaluado de esa serie, o de todas en una fase de la búsqueda', () => {
+    const note = structuredClone(FIXTURE.note) as never as Parameters<typeof engineView>[0] & {
+      search: {
+        phases: { phase: string; role: string | null; started_at_utc: string }[];
+        series: { candidates_evaluated: number }[];
+      };
+    };
+    expect(engineView(note).search).toMatchObject({
+      step: 'Optuna',
+      role: 'market',
+      candidates_evaluated: 41000,
+    });
+    note.search.series[1] = { ...note.search.series[1], candidates_evaluated: 9 };
+    note.search.phases.push({
+      phase: 'summary',
+      role: null,
+      started_at_utc: '2026-11-24T11:00:00.000Z',
+    });
+    expect(engineView(note).search).toMatchObject({
+      step: 'Resumen',
+      role: null,
+      candidates_evaluated: 41009,
+    });
+    expect(engineView({ ...FIXTURE.note, search: null } as never).search).toBeNull();
+    expect(engineView(FIXTURE.status as never)).toMatchObject({
+      source: 'status',
+      search: { step: 'Optuna', role: 'market', candidates_evaluated: 41000 },
+    });
   });
 
   it('bytes, porcentajes y la especificación del ejemplo, sin interpretarla', () => {
@@ -575,46 +859,73 @@ describe('el motor en palabras', () => {
 const NO_CONTROLS = /<input|<form|Aprobar|Rechazar|Editar|Arrancar|Detener/u;
 
 describe('la vista del motor, de sus búsquedas y de sus informes, en cada estado', () => {
-  const renderEngine = (state: EngineState) => renderToStaticMarkup(<MotorView state={state} />);
+  const renderEngine = (state: EngineState, nowMs: number | null = null) =>
+    renderToStaticMarkup(<MotorView state={state} nowMs={nowMs} />);
+  const ready = (
+    data: LaboratoryEngine,
+    refreshFailure: { readonly code: 'network' } | null = null,
+  ): EngineState => ({
+    kind: 'ready',
+    data,
+    receivedAtMs: Date.parse(READ_AT),
+    checkedAtMs: Date.parse(READ_AT),
+    refreshFailure,
+  });
+  const empty = { read_at_utc: READ_AT, future_notes: false, datasets: null } as const;
 
-  it('el motor: cargando, fallos, vacío, demasiados objetos y un estado que no vale', () => {
+  it('el motor: cargando, fallos, sesión cerrada, vacío, demasiados objetos y lo que no vale', () => {
     expect(renderEngine({ kind: 'loading' })).toContain('Cargando el estado del motor…');
-    const failed = renderEngine({
-      kind: 'error',
-      message: 'El almacenamiento de los datos no responde ahora mismo.',
-      unauthenticated: false,
-    });
+    const failed = renderEngine({ kind: 'failed', failure: { code: 'storage_unavailable' } });
     expect(failed).toContain('No se pudo cargar el estado del motor');
     expect(failed).not.toContain('href="/acceso"');
-    expect(
-      renderEngine({ kind: 'error', message: 'Tu sesión no es válida.', unauthenticated: true }),
-    ).toContain('href="/acceso"');
-    expect(
-      renderEngine({
-        kind: 'ready',
-        data: { read_at_utc: READ_AT, latest: null, too_many_objects: false },
-      }),
-    ).toContain('si ya corría, puede llevar más de 8 días parado');
-    expect(
-      renderEngine({
-        kind: 'ready',
-        data: { read_at_utc: READ_AT, latest: null, too_many_objects: true },
-      }),
-    ).toContain('Demasiados estados guardados');
-    const invalid = renderEngine({
-      kind: 'ready',
-      data: {
+    const closed = renderEngine({ kind: 'failed', failure: { code: 'unauthenticated' } });
+    expect(closed).toContain('La sesión se cerró');
+    expect(closed).toContain('Las actualizaciones solas no la renuevan');
+    expect(closed).toContain('href="/acceso"');
+    const none = renderEngine(ready({ ...empty, latest: null, too_many_objects: false }));
+    expect(none).toContain('No puedo leer el estado del motor');
+    expect(none).toContain('si ya corría, puede llevar más de 8 días parado');
+    const many = renderEngine(ready({ ...empty, latest: null, too_many_objects: true }));
+    expect(many).toContain('No puedo leer el estado del motor');
+    expect(many).toContain('Demasiadas notas o estados guardados');
+    const invalid = renderEngine(
+      ready({
         ...ENGINE,
-        latest: { object_sha256: STATUS_SHA256, stored_at_utc: READ_AT, status: null },
-      },
-    });
+        latest: {
+          source: 'status',
+          object_sha256: STATUS_SHA256,
+          stored_at_utc: READ_AT,
+          status: null,
+        },
+      }),
+    );
+    expect(invalid).toContain('No puedo leer el estado del motor');
     expect(invalid).toContain('El último estado guardado no es válido');
     expect(invalid).toContain('ba2ee57f5d64…');
+    const invalidNote = renderEngine(
+      ready({
+        ...NOTE_ENGINE,
+        latest: {
+          source: 'note',
+          hour: '2026-11-24T12',
+          object_sha256: NOTE_SHA256,
+          stored_at_utc: READ_AT,
+          note: null,
+        },
+      }),
+    );
+    expect(invalidNote).toContain('La última nota guardada no es válida');
+    expect(invalidNote).toContain('075bd5ec5161…');
+    expect(invalidNote).not.toContain('Notas con una hora futura');
+    expect(renderEngine(ready({ ...NOTE_FRESH, future_notes: true }))).toContain(
+      'Notas con una hora futura',
+    );
   });
 
-  it('el motor en marcha, con sus cifras, sus errores y los datasets que dejó fuera', () => {
-    const html = renderEngine({ kind: 'ready', data: ENGINE });
+  it('el estado de cada hora en marcha, con sus cifras, sus errores y los datasets que dejó fuera', () => {
+    const html = renderEngine(ready(ENGINE));
     expect(html).toContain('En marcha');
+    expect(html).toContain('Lo más nuevo es su estado de cada hora');
     expect(html).not.toContain('Sin noticias');
     expect(html).toContain('Optuna');
     expect(html).toContain('41000 candidatas evaluadas');
@@ -626,35 +937,136 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('La API no respondió');
     expect(html).toContain('api_unavailable');
     expect(html).toContain('el hash del manifiesto no coincide');
-    expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; la página no se actualiza sola.');
-    expect(html).not.toMatch(NO_CONTROLS);
-  });
-
-  it('un commit rechazado por el actualizador se avisa: el motor ya no se actualiza solo', () => {
-    const html = renderEngine({
-      kind: 'ready',
-      data: edit(ENGINE, (copy) => {
-        ((copy.latest as Json).status as Json).last_update = {
-          checked_at_utc: '2026-11-24T11:45:00.000Z',
-          commit: null,
-          result: 'rejected',
-          code: 'not_merged_by_owner',
-        };
-      }) as LaboratoryEngine,
-    });
-    expect(html).toContain('El motor no se actualiza solo');
+    // Sin la nota, ni el camino, ni el pronóstico, ni la agenda.
+    expect(html).not.toContain('Camino de la búsqueda');
+    expect(html).not.toContain('Agenda');
     expect(html).toContain(
-      'Rechazó un commit: el commit no lo fusionó el propietario (not_merged_by_owner), 24 nov 2026, 11:45:00 UTC',
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC. La página lo vuelve a pedir cada 30 s',
+    );
+    expect(html).not.toContain('llegó hace');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Con la hora del navegador, cuenta hace cuánto llegó, sin pedir nada.
+    expect(renderEngine(ready(ENGINE), Date.parse(READ_AT) + 12_999)).toContain(
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC; llegó hace 12 s.',
     );
   });
 
-  it('el motor sin noticias: dice desde cuándo', () => {
-    const html = renderEngine({
-      kind: 'ready',
-      data: { ...ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' },
-    });
+  it('la nota: la frase arriba, el camino, el avance con su pronóstico, la agenda y sus cifras', () => {
+    const html = renderEngine(ready(NOTE_FRESH));
+    // El ejemplo trae api_unavailable dos veces en la última hora (regla 4).
+    expect(html).toContain('Con problemas');
+    expect(html).toContain('La API no respondió: 2 veces en la última hora');
+    expect(html.indexOf('Con problemas')).toBeLessThan(html.indexOf('Camino de la búsqueda'));
+    expect(html).toContain('Camino de la búsqueda');
+    expect(html).toContain('Registro: hecha, desde el 23 nov 2026, 01:00:00 UTC');
+    expect(html).toContain(
+      '<li aria-current="step"><strong>Optuna · Mercado: en curso, desde el 24 nov 2026, 10:30:00 UTC</strong></li>',
+    );
+    expect(html).toContain('Medición en validación · Mercado: pendiente');
+    expect(html).toContain('Repetición de las finalistas: pendiente');
+    expect(html).toContain('41000 de un presupuesto de 428000');
+    expect(html).toContain('Tope de 48 horas');
+    expect(html).toContain('25 nov 2026, 01:00:00 UTC');
+    expect(html).toContain(
+      'A este ritmo, las candidatas terminarían hacia el 24 nov 2026, 19:26:32 UTC, sin pasar del tope del 25 nov 2026, 01:00:00 UTC.',
+    );
+    expect(html).toContain('Control: serie barajada');
+    expect(html).toContain('<code>r-100-movil</code>');
+    expect(html).toContain('Corriendo');
+    expect(html).toContain(
+      'la API la rechazó porque sus datos no están publicados y verificados en todo su período, o tienen un hueco <code>datasets_not_covered</code>',
+    );
+    expect(html).toContain('Sin componer');
+    expect(html).toContain('Hecha');
+    expect(html).toContain('Nota escrita');
+    expect(html).toContain('Errores de la última hora');
+    expect(html).not.toContain('Errores desde el estado anterior');
+    expect(html).toContain('el hash del manifiesto no coincide');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Una hora después, la misma nota ya no da noticias (regla 2).
+    expect(renderEngine(ready(NOTE_ENGINE))).toContain('Sin noticias desde hace 1 h');
+  });
+
+  it('la nota: la memoria y el disco con su tendencia, el gráfico de la velocidad y los datos que usa (PR 3b)', () => {
+    const html = renderEngine(
+      ready({ ...NOTE_FRESH, datasets: DATASETS as LaboratoryEngine['datasets'] }),
+    );
+    expect(html).toContain('Memoria y disco del VPS');
+    expect(html).toContain('3,0 GiB de un tope de 6,0 GiB (49,7 %)');
+    expect(html).toContain(
+      'Desde el 24 nov 2026, 10:00:00 UTC, entre 20,9 GB y 21,0 GB; sube 100,0 MB hasta ahora.',
+    );
+    // De la nota, la memoria y el disco solo van con su tendencia, no también en las cifras.
+    expect(html.split('21,0 GB usados de 75,0 GB')).toHaveLength(2);
+    expect(html.indexOf('Memoria y disco del VPS')).toBeLessThan(html.indexOf('Nota escrita'));
+    // El gráfico de la velocidad, con su alternativa como nombre.
+    expect(html).toContain(
+      'role="img" aria-label="Candidatas evaluadas en cada hora, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: 2 muestras, la primera de 50000 candidatas, el 24 nov 2026, 10:00:00 UTC, y la última de 52000 candidatas, el 24 nov 2026, 11:00:00 UTC, entre 50000 candidatas y 52000 candidatas. Sin cortes entre muestras."',
+    );
+    expect(html).toContain('22 nov 12:00');
+    // El eje, con los decimales de su tope: 52 000 y un 10 %, sin decimales, también en el cero.
+    expect(html).toContain('style="top:100.00%">0</span>');
+    expect(html).toContain('>14300</span>');
+    expect(html).toContain('<th scope="col">En tramos verificados</th>');
+    // Los datos, por secuencia, con lo que los corta.
+    expect(html).toContain('Datos que puede usar el motor');
+    expect(html).toContain('Historia de R_100 <code>lotes_historia_r_100</code>');
+    expect(html).toContain('1 dataset de 4 queda fuera de los tramos verificados');
+    expect(html).toContain('Velas de cada día de los siete mercados');
+    expect(html).toContain('Todavía no tiene datasets publicados.');
+    expect(html).toContain('van en las mismas secuencias');
+    expect(html).toContain('Leído de la base el 24 nov 2026, 13:00:00 UTC');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Sin los datos, lo dice; con el estado de cada hora, los datos sí y el VPS con su tendencia, no.
+    expect(renderEngine(ready(NOTE_FRESH))).toContain('La API no entregó estos datos');
+    const status = renderEngine(ready(ENGINE));
+    expect(status).toContain('Datos que puede usar el motor');
+    expect(status).not.toContain('Memoria y disco del VPS');
+    expect(status).not.toContain('role="img"');
+  });
+
+  it('un commit rechazado: en la frase con la nota (regla 3) y en su aviso con el estado de cada hora', () => {
+    const rejected = {
+      checked_at_utc: '2026-11-24T11:45:00.000Z',
+      commit: null,
+      result: 'rejected',
+      code: 'not_merged_by_owner',
+    };
+    const status = renderEngine(
+      ready(
+        edit(ENGINE, (copy) => {
+          ((copy.latest as Json).status as Json).last_update = rejected;
+        }) as LaboratoryEngine,
+      ),
+    );
+    expect(status).toContain('En marcha');
+    expect(status).toContain('El motor no se actualiza solo');
+    expect(status).toContain(
+      'Rechazó un commit: el commit no lo fusionó el propietario (not_merged_by_owner), 24 nov 2026, 11:45:00 UTC',
+    );
+    const note = renderEngine(
+      ready(
+        edit(NOTE_FRESH, (copy) => {
+          ((copy.latest as Json).note as Json).last_update = rejected;
+        }) as LaboratoryEngine,
+      ),
+    );
+    expect(note).toContain('El actualizador está detenido');
+    expect(note).toContain('volver a correr preparar.sh con el commit que revises con el agente');
+    expect(note).not.toContain('El motor no se actualiza solo');
+  });
+
+  it('una actualización que falla conserva la última lectura buena y lo dice', () => {
+    const html = renderEngine(ready(NOTE_FRESH, { code: 'network' }));
+    expect(html).toContain('No se pudo actualizar');
+    expect(html).toContain('Lo que se ve es la última lectura buena');
+    expect(html).toContain('Camino de la búsqueda');
+  });
+
+  it('el estado de cada hora sin noticias: dice desde cuándo y el diagnóstico', () => {
+    const html = renderEngine(ready({ ...ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' }));
     expect(html).toContain('Sin noticias desde el 24 nov 2026, 12:00:00 UTC');
-    expect(html).toContain('El motor no deja estados nuevos');
+    expect(html).toContain('El agente puede pedirte el diagnóstico del VPS');
     expect(html).not.toContain('En marcha');
   });
 
@@ -675,10 +1087,13 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       renderSearches({ kind: 'error', message: 'Tu sesión no es válida.', unauthenticated: true }),
     ).toContain('href="/acceso"');
     const html = renderSearches({ kind: 'ready', data: SEARCHES, readAtUtc: READ_AT }, SEARCH_ID);
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; se vuelve a pedir cuando cambia la búsqueda en curso del motor.',
+    );
     expect(html).toContain('Oro (frxXAUUSD) · ticks de buoh');
     expect(html).toContain('R_100 · ticks de buoh');
-    expect(html).toContain('Terminada · 1 finalista');
-    expect(html).toContain('Sin resumen: en curso o sin terminar');
+    expect(html).toContain('Terminó con 1 finalista medida en validación.');
+    expect(html).toContain('Sin resumen todavía: en curso o sin terminar.');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain('hay otras más viejas');
@@ -697,6 +1112,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       renderSearch({ kind: 'error', searchId: SEARCH_ID, message: 'x', unauthenticated: false }),
     ).toContain('No se pudo cargar la búsqueda');
     const html = renderSearch({ kind: 'ready', data: SEARCH, readAtUtc: READ_AT });
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; este detalle no se actualiza solo.',
+    );
     expect(html).toContain(SEARCH_ID);
     expect(html).toContain('Lo que puede probar');
     expect(html).toContain('×50, ×100 y ×500; stop loss de 1 USD a 9,50 USD');
@@ -737,6 +1155,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       }),
     ).toContain('Demasiados informes guardados');
     const html = renderReports({ kind: 'ready', data: REPORTS, readAtUtc: READ_AT });
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; se vuelve a pedir cuando cambia la búsqueda en curso del motor.',
+    );
     expect(html).toContain('30 nov 2026, 00:00:02 UTC');
     expect(html).toContain('5b4a8a479708…');
     expect(html).toContain('Ver informe');

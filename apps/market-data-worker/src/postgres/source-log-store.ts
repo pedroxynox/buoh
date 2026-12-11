@@ -268,6 +268,18 @@ export class PostgresSourceLogStore implements SourceLogStore, ClosedSegmentFind
     return rows[0]?.found === true;
   }
 
+  /** Con el mismo índice único de `event_id`, y la misma comparación del ID, que `hasSourceEvent`. */
+  async sourceEventSegment(source: string, eventId: string): Promise<number | null> {
+    if (!UUID_TEXT.test(eventId)) {
+      return null;
+    }
+    const { rows } = await this.#pool.query<{ segment_index: number }>(
+      `SELECT segment_index FROM ${this.#index} WHERE source = $1 AND event_id = $2::uuid`,
+      [source, eventId],
+    );
+    return rows[0]?.segment_index ?? null;
+  }
+
   /**
    * `ON CONFLICT DO NOTHING` y, si la clave ya tenía fila, la lee para comparar su
    * `checkpoint_sha256`: como la tabla es append-only, esa fila no puede cambiar entre las dos

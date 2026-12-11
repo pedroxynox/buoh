@@ -56,6 +56,7 @@ import {
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   LABORATORY_BACKTESTS_MAX,
+  LABORATORY_DATASETS_SEQUENCES_MAX,
   laboratoryBacktestParamsSchema,
   laboratoryBacktestSchema,
   laboratoryBacktestsSchema,
@@ -1710,22 +1711,31 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
   const fixtures = researchFixtures as {
     spec: ResearchSearchSpec;
     status: unknown;
+    note: unknown;
     report: unknown;
     summary: { search_id: string };
     search_id: string;
   };
   const STATUS_SHA256 = 'ba2ee57f5d64eb40f8d4a0bb68c032e79059d35b69e0c8af14cff20ca1160c8e';
+  const NOTE_SHA256 = '075bd5ec5161b409d0712651fe1699b3dec8da3130ba4da0b6db2c55e2417064';
   const REPORT_SHA256 = '5b4a8a47970859ce1714e9abcd6dbfd1726cb2ac7533e0336d9c371b45c03c91';
   const SUMMARY_ID = 'sha256:afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1';
   const READ = '2026-11-24T12:30:00.000Z';
 
-  it('LaboratoryEngine: el último estado con su nombre, uno ilegible o ninguno', () => {
+  it('LaboratoryEngine: la nota o el estado de cada hora con su nombre, uno ilegible o ninguno', () => {
     const latest = {
+      source: 'status',
       object_sha256: STATUS_SHA256,
       stored_at_utc: '2026-11-24T12:00:01.000Z',
       status: fixtures.status,
     };
-    const engine = { read_at_utc: READ, latest, too_many_objects: false };
+    const engine = {
+      read_at_utc: READ,
+      latest,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: null,
+    };
     expect(accepts(laboratoryEngineSchema, engine)).toBe(true);
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status: null } }),
@@ -1734,21 +1744,167 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
     expect(
       accepts(laboratoryEngineSchema, { ...engine, latest: null, too_many_objects: true }),
     ).toBe(true);
-    // El nombre es el SHA-256 del JCS del estado.
+    expect(accepts(laboratoryEngineSchema, { ...engine, future_notes: true })).toBe(true);
+    // La nota, con la carpeta de su hora.
+    const note = {
+      source: 'note',
+      hour: '2026-11-24T12',
+      object_sha256: NOTE_SHA256,
+      stored_at_utc: '2026-11-24T12:00:01.000Z',
+      note: fixtures.note,
+    };
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: note })).toBe(true);
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, note: null } })).toBe(
+      true,
+    );
+    // Cada fuente con su documento: un estado no es una nota, ni al revés.
     expect(
       accepts(laboratoryEngineSchema, {
         ...engine,
-        latest: { ...latest, object_sha256: 'a'.repeat(64) },
+        latest: { ...note, object_sha256: STATUS_SHA256, note: fixtures.status },
       }),
     ).toBe(false);
-    // Con too_many_objects no hay último estado; un estado que no cumple su contrato no entra.
+    expect(
+      accepts(laboratoryEngineSchema, {
+        ...engine,
+        latest: { ...latest, object_sha256: NOTE_SHA256, status: fixtures.note },
+      }),
+    ).toBe(false);
+    expect(
+      accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, hour: '2026-11-24T12' } }),
+    ).toBe(false);
+    // La carpeta es una hora UTC que existe.
+    for (const hour of ['2026-11-24T24', '2026-02-30T12', '2026-11-24', '2026-11-24T12:00']) {
+      expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, hour } }), hour).toBe(
+        false,
+      );
+    }
+    // El nombre es el SHA-256 del JCS del documento.
+    for (const item of [latest, note]) {
+      expect(
+        accepts(laboratoryEngineSchema, {
+          ...engine,
+          latest: { ...item, object_sha256: 'a'.repeat(64) },
+        }),
+      ).toBe(false);
+    }
+    // Con too_many_objects no hay último documento; uno que no cumple su contrato no entra.
     expect(accepts(laboratoryEngineSchema, { ...engine, too_many_objects: true })).toBe(false);
     const status = structuredClone(fixtures.status) as { disk: { used_bytes: number } };
     status.disk.used_bytes = 10 ** 12;
     expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...latest, status } })).toBe(
       false,
     );
+    const badNote = structuredClone(fixtures.note) as { disk: { used_bytes: number } };
+    badNote.disk.used_bytes = 10 ** 12;
+    expect(accepts(laboratoryEngineSchema, { ...engine, latest: { ...note, note: badNote } })).toBe(
+      false,
+    );
     expect(accepts(laboratoryEngineSchema, { ...engine, extra: 1 })).toBe(false);
+    const withoutFuture: Partial<typeof engine> = { ...engine };
+    delete withoutFuture.future_notes;
+    expect(accepts(laboratoryEngineSchema, withoutFuture)).toBe(false);
+  });
+
+  it('LaboratoryEngine: los datos del motor, por secuencia, con lo publicado y sus tramos verificados (PR 2b de ADR-0027)', () => {
+    const tramo = (
+      first_log: number,
+      last_log: number,
+      dataset_count: number,
+      from_utc: string | null,
+      to_utc: string | null,
+    ) => ({ first_log, last_log, dataset_count, from_utc, to_utc });
+    const FROM = '2025-11-01T00:00:00.000Z';
+    const TO = '2026-11-01T00:06:08.000Z';
+    const history = {
+      sequence: 'lotes_historia_r_100',
+      data: 'ticks',
+      dataset_count: 4,
+      from_utc: FROM,
+      to_utc: TO,
+      intervals: [
+        tramo(1, 1, 2, FROM, '2026-05-25T00:00:00.000Z'),
+        tramo(2, 3, 1, '2026-06-01T00:00:00.000Z', TO),
+      ],
+    };
+    const records = {
+      sequence: 'lotes_horarios',
+      data: 'records',
+      dataset_count: 1,
+      from_utc: null,
+      to_utc: null,
+      intervals: [tramo(1, 1, 1, null, null)],
+    };
+    const empty = {
+      sequence: 'lotes_velas',
+      data: 'candles',
+      dataset_count: 0,
+      from_utc: null,
+      to_utc: null,
+      intervals: [],
+    };
+    const withDatasets = (sequences: unknown[]) => ({
+      read_at_utc: READ,
+      latest: null,
+      too_many_objects: false,
+      future_notes: false,
+      datasets: { read_at_utc: READ, sequences },
+    });
+    const withIntervals = (intervals: unknown[]) => withDatasets([{ ...history, intervals }]);
+    expect(accepts(laboratoryEngineSchema, withDatasets([history, records, empty]))).toBe(true);
+    expect(accepts(laboratoryEngineSchema, withDatasets([]))).toBe(true);
+    // Sin tramos verificados; uno sin instantes en una secuencia que los tiene; todo verificado.
+    for (const intervals of [[], [tramo(1, 1, 1, null, null)], [tramo(1, 3, 4, FROM, TO)]]) {
+      expect(accepts(laboratoryEngineSchema, withIntervals(intervals))).toBe(true);
+    }
+    const rejected: unknown[][] = [
+      // Por su nombre, sin repetir.
+      [records, history],
+      [history, history],
+      // Los instantes, los dos o ninguno, en orden; sin ellos en los registros o sin datasets.
+      [{ ...history, to_utc: null, intervals: [] }],
+      [{ ...history, to_utc: '2025-10-31T00:00:00.000Z', intervals: [] }],
+      [{ ...records, from_utc: FROM, to_utc: TO }],
+      [{ ...empty, from_utc: FROM, to_utc: TO }],
+      // Lo verificado no pasa de lo publicado, y cada tramo cae dentro de la secuencia.
+      [{ ...history, intervals: [tramo(1, 3, 5, FROM, TO)] }],
+      [{ ...empty, intervals: [tramo(1, 1, 1, null, null)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, FROM, '2026-11-02T00:00:00.000Z')] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, '2025-10-31T00:00:00.000Z', TO)] }],
+      [{ ...records, intervals: [tramo(1, 1, 1, FROM, TO)] }],
+      [{ ...history, from_utc: null, to_utc: null }],
+      // Los tramos, por sus logs y sin solaparse, con sus instantes los dos o ninguno y en orden.
+      [{ ...history, intervals: [...history.intervals].reverse() }],
+      [{ ...history, intervals: [tramo(1, 2, 1, FROM, FROM), tramo(2, 3, 1, TO, TO)] }],
+      [{ ...history, intervals: [tramo(2, 1, 1, FROM, TO)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, FROM, null)] }],
+      [{ ...history, intervals: [tramo(1, 1, 1, TO, FROM)] }],
+      // Formas.
+      [{ ...history, data: 'velas' }],
+      [{ ...history, sequence: 'lotes historia' }],
+      [{ ...history, dataset_count: -1 }],
+      [{ ...history, extra: 1 }],
+      [{ ...history, intervals: [{ ...tramo(1, 1, 1, null, null), extra: 1 }] }],
+      [{ ...history, intervals: [tramo(1, 1, 0, null, null)] }],
+      [{ ...history, intervals: [tramo(0, 1, 1, null, null)] }],
+      Array.from({ length: LABORATORY_DATASETS_SEQUENCES_MAX + 1 }, (_, index) => ({
+        ...empty,
+        sequence: `s${String(index).padStart(3, '0')}`,
+      })),
+    ];
+    for (const sequences of rejected) {
+      expect(
+        accepts(laboratoryEngineSchema, withDatasets(sequences)),
+        JSON.stringify(sequences),
+      ).toBe(false);
+    }
+    const engine = withDatasets([history]);
+    expect(accepts(laboratoryEngineSchema, { ...engine, datasets: { sequences: [history] } })).toBe(
+      false,
+    );
+    const withoutDatasets: Partial<typeof engine> = { ...engine };
+    delete withoutDatasets.datasets;
+    expect(accepts(laboratoryEngineSchema, withoutDatasets)).toBe(false);
   });
 
   it('LaboratorySearches: de la más nueva a la más vieja, cada una una vez, con su resumen o sin él', () => {

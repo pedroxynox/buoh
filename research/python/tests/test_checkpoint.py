@@ -40,11 +40,11 @@ class Bucket:
             raise ObjectReadError("not_found")
         return self.objects[key][: max_bytes + 1]
 
-    def list_prefix(self, prefix: str) -> tuple[ListedObject, ...]:
+    def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         return tuple(
             ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
-            if key.startswith(prefix)
+            if key.startswith(prefix) and not (delimiter and "/" in key[len(prefix) :])
         )
 
 
@@ -190,6 +190,10 @@ def test_en_un_vps_reconstruido_lo_busca_en_estado(tmp_path: Path) -> None:
         lambda _i, start, stop: rows[start:stop],
     )
     bucket.put_if_absent("estado/" + "0" * 64, b"no es un punto de control")
+    # Las notas de cada minuto, más nuevas y más que los objetos que mira, van en su carpeta y no
+    # entran en la búsqueda (ADR-0027 §2).
+    for index in range(ck.SEARCH_MAX_OBJECTS + 1):
+        bucket.put_if_absent(f"estado/notas/2026-12-02T05/{index:064x}", b"{}")
     new = _store(tmp_path / "nuevo", bucket, codes)
     loaded = new.load(SEARCH_ID)
     assert loaded is not None and loaded.record is not None

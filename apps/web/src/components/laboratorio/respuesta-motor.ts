@@ -54,7 +54,10 @@ const CPU_MODEL = /^[\x20-\x7E]{1,256}$/u;
 const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PACKAGE_VERSION = /^[0-9A-Za-z.+!-]{1,64}$/u;
 
-type Status = NonNullable<NonNullable<LaboratoryEngine['latest']>['status']>;
+type Latest = NonNullable<LaboratoryEngine['latest']>;
+type Status = NonNullable<Extract<Latest, { source: 'status' }>['status']>;
+type Note = NonNullable<Extract<Latest, { source: 'note' }>['note']>;
+type NoteSearch = NonNullable<Note['search']>;
 type Spec = LaboratorySearch['spec'];
 type Summary = NonNullable<LaboratorySearch['summary']>['summary'];
 type Report = NonNullable<LaboratoryReport['report']>;
@@ -127,6 +130,25 @@ const STAGES = {
   summary: true,
 } as const satisfies Record<NonNullable<Status['search']>['stage'], true>;
 
+const PHASES = {
+  registration: true,
+  data: true,
+  study: true,
+  random: true,
+  evolutionary: true,
+  optuna: true,
+  validation: true,
+  summary: true,
+  replay: true,
+} as const satisfies Record<NoteSearch['phases'][number]['phase'], true>;
+
+const AGENDA_STATES = {
+  running: true,
+  next: true,
+  waiting: true,
+  done: true,
+} as const satisfies Record<Note['agenda'][number]['state'], true>;
+
 const UPDATE_RESULTS = {
   installed: true,
   unchanged: true,
@@ -161,6 +183,17 @@ const ENGINE_ERRORS = {
   storage_rejected: true,
   storage_unavailable: true,
 } as const satisfies Record<Status['errors'][number]['code'], true>;
+
+const AGENDA_REASONS = {
+  queued: true,
+  not_enough_data: true,
+  other_engine_commit: true,
+  datasets_not_covered: true,
+  sequence_mismatch: true,
+  sequence_unknown: true,
+  too_many_datasets: true,
+  ...ENGINE_ERRORS,
+} as const satisfies Record<NonNullable<Note['agenda'][number]['reason']>, true>;
 
 const FILTERS = {
   costs_and_latency: true,
@@ -605,9 +638,16 @@ function isStatus(value: unknown): value is Status {
   return (
     isStrict(value, STATUS_KEYS) &&
     value.schema_version === '1.0.0' &&
+    isNullOr(value.search, isStatusSearch) &&
+    hasEngineFields(value)
+  );
+}
+
+/** Los campos que la nota comparte con el estado de cada hora, solo su forma. */
+function hasEngineFields(value: Record<string, unknown>): boolean {
+  return (
     isUtc(value.written_at_utc) &&
     matches(SEMVER, value.engine_version) &&
-    isNullOr(value.search, isStatusSearch) &&
     isCount(value.candidates_per_hour) &&
     isNullOr(value.last_checkpoint_utc, isUtc) &&
     isNullOr(value.last_update, isUpdate) &&
@@ -635,6 +675,91 @@ function isStatus(value: unknown): value is Status {
         isKeyOf(ENGINE_ERRORS, item.code) &&
         isInteger(item.count, 1, Number.MAX_SAFE_INTEGER) &&
         isUtc(item.last_at_utc),
+    )
+  );
+}
+
+const NOTE_KEYS = [
+  'schema_version',
+  'written_at_utc',
+  'engine_version',
+  'main',
+  'search',
+  'candidates_per_hour',
+  'last_checkpoint_utc',
+  'last_update',
+  'disk',
+  'memory',
+  'excluded_datasets',
+  'agenda',
+  'hourly',
+  'errors',
+] as const satisfies readonly (keyof Note)[];
+
+const AGENDA_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+function isNoteSearch(value: unknown): boolean {
+  return (
+    isStrict(value, ['search_id', 'started_at_utc', 'phases', 'series']) &&
+    matches(SHA256_ID, value.search_id) &&
+    isUtc(value.started_at_utc) &&
+    // Las tres fases de toda la búsqueda, las cuatro de cada una de sus tres series como mucho, y
+    // el resumen y la repetición.
+    isListOf(
+      value.phases,
+      1,
+      17,
+      (item) =>
+        isStrict(item, ['phase', 'role', 'started_at_utc']) &&
+        isKeyOf(PHASES, item.phase) &&
+        isNullOr(item.role, (role) => isKeyOf(ROLES, role)) &&
+        isUtc(item.started_at_utc),
+    ) &&
+    isListOf(
+      value.series,
+      2,
+      3,
+      (item) =>
+        isStrict(item, ['role', 'budget', 'candidates_evaluated']) &&
+        isKeyOf(ROLES, item.role) &&
+        isCount(item.budget) &&
+        isCount(item.candidates_evaluated),
+    )
+  );
+}
+
+/** `ResearchEngineNote`, la 2.0.0 de `ResearchEngineStatus` (ADR-0027 §2), solo su forma. */
+function isNote(value: unknown): value is Note {
+  return (
+    isStrict(value, NOTE_KEYS) &&
+    value.schema_version === '2.0.0' &&
+    isStrict(value.main, ['last_at_utc', 'next_by_utc']) &&
+    isUtc(value.main.last_at_utc) &&
+    isUtc(value.main.next_by_utc) &&
+    isNullOr(value.search, isNoteSearch) &&
+    hasEngineFields(value) &&
+    isListOf(
+      value.agenda,
+      0,
+      64,
+      (item) =>
+        isStrict(item, ['name', 'state', 'reason', 'search_id']) &&
+        matches(AGENDA_NAME, item.name) &&
+        item.name.length <= 64 &&
+        isKeyOf(AGENDA_STATES, item.state) &&
+        isNullOr(item.reason, (reason) => isKeyOf(AGENDA_REASONS, reason)) &&
+        isNullOr(item.search_id, (id) => matches(SHA256_ID, id)),
+    ) &&
+    isListOf(
+      value.hourly,
+      0,
+      48,
+      (item) =>
+        isStrict(item, ['at_utc', 'candidates', 'anon_bytes', 'disk_used_bytes']) &&
+        isUtc(item.at_utc) &&
+        isCount(item.candidates) &&
+        isCount(item.anon_bytes) &&
+        isCount(item.disk_used_bytes),
     )
   );
 }
@@ -761,12 +886,120 @@ function isUniqueNewestFirst<T>(
   );
 }
 
-/** El último estado del motor como `LaboratoryEngine` si cumple el contrato, o `null`. */
+/** La carpeta de una hora UTC que existe, como `isNoteHour` de `@buoh/contracts`. */
+function isNoteHour(value: unknown): boolean {
+  if (!matches(/^\d{4}-\d{2}-\d{2}T\d{2}$/u, value)) {
+    return false;
+  }
+  const ms = Date.parse(`${value}:00:00.000Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 13) === value;
+}
+
+/** Cuántas secuencias traen como mucho los datos del motor (`LABORATORY_DATASETS_SEQUENCES_MAX`). */
+export const LABORATORY_DATASETS_SEQUENCES_MAX = 64;
+
+const SEQUENCE_DATA = { candles: true, records: true, ticks: true } as const;
+/** El tope de tramos de una secuencia (`RESEARCH_DATASET_SET_MAX`). */
+const DATASETS_INTERVALS_MAX = 10_000;
+
+/**
+ * Un tramo verificado de una secuencia, como en `ResearchDatasets`: sus logs, sus datasets y sus
+ * instantes, los dos o ninguno y en orden, sin ellos en una de registros.
+ */
+function isDatasetsInterval(value: unknown, data: unknown): boolean {
+  if (
+    !isStrict(value, ['first_log', 'last_log', 'dataset_count', 'from_utc', 'to_utc']) ||
+    !isInteger(value.first_log, 1, 999_999) ||
+    !isInteger(value.last_log, value.first_log, 999_999) ||
+    !isInteger(value.dataset_count, 1, Number.MAX_SAFE_INTEGER) ||
+    !isNullOr(value.from_utc, isUtc) ||
+    !isNullOr(value.to_utc, isUtc)
+  ) {
+    return false;
+  }
+  const from = value.from_utc as string | null;
+  const to = value.to_utc as string | null;
+  return (
+    (from === null) === (to === null) &&
+    (from === null || to === null || to >= from) &&
+    (data !== 'records' || from === null)
+  );
+}
+
+/**
+ * Una secuencia de los datos del motor (PR 2b de ADR-0027 §9), con las reglas de su esquema: los
+ * instantes, los dos o ninguno y en orden, sin ellos en una de registros o sin datasets; los tramos,
+ * por sus logs y sin solaparse, sin pasar de lo publicado y dentro de los instantes de la secuencia.
+ */
+function isDatasetsSequence(value: unknown): boolean {
+  if (
+    !isStrict(value, ['sequence', 'data', 'dataset_count', 'from_utc', 'to_utc', 'intervals']) ||
+    !matches(SEQUENCE, value.sequence) ||
+    !isKeyOf(SEQUENCE_DATA, value.data) ||
+    !isCount(value.dataset_count) ||
+    !isNullOr(value.from_utc, isUtc) ||
+    !isNullOr(value.to_utc, isUtc) ||
+    !isListOf(value.intervals, 0, DATASETS_INTERVALS_MAX, (item) =>
+      isDatasetsInterval(item, value.data),
+    )
+  ) {
+    return false;
+  }
+  const from = value.from_utc as string | null;
+  const to = value.to_utc as string | null;
+  if (
+    (from === null) !== (to === null) ||
+    (from !== null && to !== null && to < from) ||
+    ((value.data === 'records' || value.dataset_count === 0) && from !== null)
+  ) {
+    return false;
+  }
+  const intervals = value.intervals as {
+    first_log: number;
+    last_log: number;
+    dataset_count: number;
+    from_utc: string | null;
+    to_utc: string | null;
+  }[];
+  const verified = intervals.reduce((sum, interval) => sum + interval.dataset_count, 0);
+  return (
+    verified <= value.dataset_count &&
+    intervals.every((interval, index) => {
+      const previous = index === 0 ? undefined : intervals[index - 1];
+      const inside =
+        interval.from_utc === null ||
+        interval.to_utc === null ||
+        (from !== null && to !== null && interval.from_utc >= from && interval.to_utc <= to);
+      return (previous === undefined || interval.first_log > previous.last_log) && inside;
+    })
+  );
+}
+
+/** Los datos del motor (`LaboratoryEngine.datasets`), por el nombre de su secuencia, sin repetir. */
+function isDatasets(value: unknown): boolean {
+  if (
+    !isStrict(value, ['read_at_utc', 'sequences']) ||
+    !isUtc(value.read_at_utc) ||
+    !isListOf(value.sequences, 0, LABORATORY_DATASETS_SEQUENCES_MAX, isDatasetsSequence)
+  ) {
+    return false;
+  }
+  const names = value.sequences.map((item) => (item as { sequence: string }).sequence);
+  return names.every((name, index) => index === 0 || (names[index - 1] ?? '') < name);
+}
+
+/**
+ * Lo más nuevo del motor como `LaboratoryEngine` si cumple el contrato, o `null`: la nota de cada
+ * minuto con la carpeta de su hora, o el estado de cada hora (ADR-0027 §6), y los datos que puede
+ * usar el motor (su PR 2b).
+ */
 export function readLaboratoryEngine(value: unknown): LaboratoryEngine | null {
   if (
-    !isStrict(value, ['read_at_utc', 'latest', 'too_many_objects']) ||
+    !isStrict(value, ['read_at_utc', 'latest', 'too_many_objects', 'future_notes', 'datasets']) ||
     !isUtc(value.read_at_utc) ||
-    typeof value.too_many_objects !== 'boolean'
+    typeof value.too_many_objects !== 'boolean' ||
+    typeof value.future_notes !== 'boolean' ||
+    !isNullOr(value.datasets, isDatasets)
   ) {
     return null;
   }
@@ -774,12 +1007,19 @@ export function readLaboratoryEngine(value: unknown): LaboratoryEngine | null {
   if (latest === null) {
     return value as unknown as LaboratoryEngine;
   }
+  const named = (item: Record<string, unknown>) =>
+    matches(SHA256_HEX, item.object_sha256) && isUtc(item.stored_at_utc);
   const valid =
     !value.too_many_objects &&
-    isStrict(latest, ['object_sha256', 'stored_at_utc', 'status']) &&
-    matches(SHA256_HEX, latest.object_sha256) &&
-    isUtc(latest.stored_at_utc) &&
-    isNullOr(latest.status, isStatus);
+    (isStrict(latest, ['source', 'hour', 'object_sha256', 'stored_at_utc', 'note'])
+      ? latest.source === 'note' &&
+        isNoteHour(latest.hour) &&
+        named(latest) &&
+        isNullOr(latest.note, isNote)
+      : isStrict(latest, ['source', 'object_sha256', 'stored_at_utc', 'status']) &&
+        latest.source === 'status' &&
+        named(latest) &&
+        isNullOr(latest.status, isStatus));
   return valid ? (value as unknown as LaboratoryEngine) : null;
 }
 

@@ -9,7 +9,9 @@ import type { LaboratoryEngine, LaboratoryReport, LaboratorySearch } from '@buoh
 import { formatUtc } from '@buoh/prototype-data';
 import { decimalText, durationText, spanishList, SYMBOL_NAMES, timeframeText } from './reglas';
 
-type Status = NonNullable<NonNullable<LaboratoryEngine['latest']>['status']>;
+type Latest = NonNullable<LaboratoryEngine['latest']>;
+type Status = NonNullable<Extract<Latest, { source: 'status' }>['status']>;
+type Note = NonNullable<Extract<Latest, { source: 'note' }>['note']>;
 type Spec = LaboratorySearch['spec'];
 type Grammar = Spec['grammar'];
 type Summary = NonNullable<LaboratorySearch['summary']>['summary'];
@@ -17,14 +19,96 @@ type SummarySeries = Summary['series'][number];
 type Report = NonNullable<LaboratoryReport['report']>;
 
 /**
- * Cuánto puede pasar sin un estado nuevo antes de decir «sin noticias»: el motor escribe uno cada
- * hora (ADR-0023 §10), así que dos horas dejan pasar uno que llegue tarde sin dar la alarma.
+ * Cuánto puede pasar sin un estado de cada hora nuevo antes de decir «sin noticias»: el motor
+ * escribe uno cada hora (ADR-0023 §10), así que dos horas dejan pasar uno que llegue tarde sin dar
+ * la alarma. Vale cuando lo más nuevo es un estado; la nota tiene sus reglas de 5 minutos
+ * (ADR-0027 §5; `salud-motor.ts`).
  */
 export const ENGINE_STALE_MS = 2 * 3_600_000;
 
-/** Si el motor da noticias: su último estado no tiene más de `ENGINE_STALE_MS` en la lectura. */
-export function engineIsFresh(status: Status, readAtUtc: string): boolean {
-  return Date.parse(readAtUtc) - Date.parse(status.written_at_utc) <= ENGINE_STALE_MS;
+/**
+ * Las cifras que la tarjeta del motor muestra igual de la nota de cada minuto y del estado de cada
+ * hora: la búsqueda en curso, con su fase o su etapa, su serie si la tiene y sus candidatas
+ * evaluadas, y lo demás como lo trae el documento. Lo que solo trae la nota, como el camino de las
+ * fases, el presupuesto y la agenda, sale de `salud-motor.ts`.
+ */
+export interface EngineView {
+  readonly source: 'note' | 'status';
+  readonly written_at_utc: string;
+  readonly engine_version: string;
+  readonly search: {
+    readonly search_id: string;
+    readonly started_at_utc: string;
+    readonly step: string;
+    readonly role: SummarySeries['role'] | null;
+    readonly candidates_evaluated: number;
+  } | null;
+  readonly candidates_per_hour: number;
+  readonly last_checkpoint_utc: string | null;
+  readonly last_update: Status['last_update'];
+  readonly disk: Status['disk'];
+  readonly memory: Status['memory'];
+  readonly excluded_datasets: Status['excluded_datasets'];
+  readonly errors: Status['errors'];
+}
+
+/**
+ * La vista de una nota o de un estado. De la nota, la fase actual es la última que empezó, con su
+ * serie, y las candidatas evaluadas son las de esa serie o, en una fase de toda la búsqueda, las de
+ * todas sus series.
+ */
+export function engineView(document: Note | Status): EngineView {
+  const common = {
+    written_at_utc: document.written_at_utc,
+    engine_version: document.engine_version,
+    candidates_per_hour: document.candidates_per_hour,
+    last_checkpoint_utc: document.last_checkpoint_utc,
+    last_update: document.last_update,
+    disk: document.disk,
+    memory: document.memory,
+    excluded_datasets: document.excluded_datasets,
+    errors: document.errors,
+  };
+  if (document.schema_version === '1.0.0') {
+    const { search } = document;
+    return {
+      source: 'status',
+      ...common,
+      search:
+        search === null
+          ? null
+          : {
+              search_id: search.search_id,
+              started_at_utc: search.started_at_utc,
+              step: STAGE_NAMES[search.stage],
+              role: search.role,
+              candidates_evaluated: search.candidates_evaluated,
+            },
+    };
+  }
+  const { search } = document;
+  const current = search?.phases.at(-1);
+  return {
+    source: 'note',
+    ...common,
+    search:
+      search === null || current === undefined
+        ? null
+        : {
+            search_id: search.search_id,
+            started_at_utc: search.started_at_utc,
+            step: PHASE_NAMES[current.phase],
+            role: current.role,
+            candidates_evaluated: search.series
+              .filter((item) => current.role === null || item.role === current.role)
+              .reduce((total, item) => total + item.candidates_evaluated, 0),
+          },
+  };
+}
+
+/** Si un estado de cada hora da noticias: no tiene más de `ENGINE_STALE_MS` en la lectura. */
+export function engineIsFresh(view: EngineView, readAtUtc: string): boolean {
+  return Date.parse(readAtUtc) - Date.parse(view.written_at_utc) <= ENGINE_STALE_MS;
 }
 
 /** El principio de un identificador `sha256:`, como en Datos. */
@@ -76,6 +160,16 @@ export const STAGE_NAMES: Readonly<Record<NonNullable<Status['search']>['stage']
   optuna: 'Optuna',
   validation: 'Medición en validación',
   summary: 'Resumen',
+};
+
+/** Las fases de la nota (ADR-0027 §1, punto 2): las etapas del estado, más tres. */
+export const PHASE_NAMES: Readonly<
+  Record<NonNullable<Note['search']>['phases'][number]['phase'], string>
+> = {
+  registration: 'Registro',
+  data: 'Lectura de los datos',
+  ...STAGE_NAMES,
+  replay: 'Repetición de las finalistas',
 };
 
 export const ROLE_NAMES: Readonly<Record<SummarySeries['role'], string>> = {

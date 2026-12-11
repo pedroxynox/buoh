@@ -598,7 +598,7 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('es investigación, no evidencia');
-    expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; la página no se actualiza sola.');
+    expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; esta lista no se actualiza sola.');
     // La lista no lleva cifras de desempeño: van con su contexto en el detalle.
     expect(html).not.toContain('USD');
     expect(html).not.toContain('hay otras más viejas');

@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { searchResultText, summarySentences } from './palabras-motor';
 import { SYMBOL_NAMES } from './reglas';
 import { LABORATORY_SEARCHES_MAX } from './respuesta-motor';
 import {
@@ -51,26 +52,24 @@ function SessionLink({ show }: { readonly show: boolean }) {
   ) : null;
 }
 
-function summaryCell(summary: LaboratorySearches['searches'][number]['summary']): string {
-  if (summary === null) {
-    return 'Sin resumen: en curso o sin terminar';
-  }
-  return `${OUTCOME_NAMES[summary.outcome]} · ${String(summary.finalists)} ${summary.finalists === 1 ? 'finalista' : 'finalistas'}`;
-}
-
 /**
  * Las búsquedas del motor (ADR-0023 §6 y §10; concepto de interfaz §16): una fila por búsqueda, de la
  * más nueva a la más vieja, con su mercado, sus ventanas y lo esencial de su resumen. El botón de cada
- * fila elige la búsqueda que se muestra debajo; no cambia nada. Recibe el estado y no pide nada.
+ * fila elige la búsqueda que se muestra debajo; no cambia nada. El resultado de cada una va en
+ * palabras (ADR-0027 §1, punto 8), que dice si el motor la tiene en curso con `currentSearchId`, la
+ * de lo más nuevo que entrega la API del motor si es una nota o un estado válidos (`knownSearchId`
+ * de `store-motor.ts`). Recibe el estado y no pide nada.
  */
 export function BusquedasView({
   state,
   selectedId = null,
   onSelect,
+  currentSearchId,
 }: {
   readonly state: SearchesState;
   readonly selectedId?: string | null;
   readonly onSelect?: (searchId: string) => void;
+  readonly currentSearchId?: string | null | undefined;
 }) {
   return (
     <Card
@@ -99,7 +98,7 @@ export function BusquedasView({
                 <th scope="col">Mercado</th>
                 <th scope="col">Entrenamiento</th>
                 <th scope="col">Validación</th>
-                <th scope="col">Resumen</th>
+                <th scope="col">Resultado</th>
                 <th scope="col">Identificador</th>
                 <th scope="col">Detalle</th>
               </tr>
@@ -111,7 +110,7 @@ export function BusquedasView({
                   <td className="w-small">{marketText(search.market)}</td>
                   <td className="b-num w-small">{intervalText(search.windows.train)}</td>
                   <td className="b-num w-small">{intervalText(search.windows.validation)}</td>
-                  <td className="w-small">{summaryCell(search.summary)}</td>
+                  <td className="w-small">{searchResultText(search, currentSearchId)}</td>
                   <td className="b-num w-small">{shortId(search.search_id)}</td>
                   <td>
                     <button
@@ -136,7 +135,7 @@ export function BusquedasView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda. Una finalista es una candidata medida en validación, no una estrategia que funcione: lo que pasa sus filtros lo dice su resumen.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );
@@ -151,6 +150,12 @@ function SummaryDetail({
 }) {
   return (
     <div className="w-stack">
+      <h4>En palabras</h4>
+      <ul className="w-small w-stack">
+        {summarySentences(summary).map((sentence, index) => (
+          <li key={index}>{sentence}</li>
+        ))}
+      </ul>
       <DataMeta
         items={[
           ['Resultado', OUTCOME_NAMES[summary.outcome]],
@@ -290,7 +295,7 @@ function SearchDetail({
         />
       )}
       <p className="b-secondary w-small">
-        {`Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );

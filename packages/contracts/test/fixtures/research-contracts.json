@@ -393,6 +393,126 @@
     }
   },
   "summary_sha256": "afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1",
+  "note": {
+    "schema_version": "2.0.0",
+    "written_at_utc": "2026-11-24T12:00:00.000Z",
+    "engine_version": "1.0.0",
+    "main": {
+      "last_at_utc": "2026-11-24T11:59:30.000Z",
+      "next_by_utc": "2026-11-24T12:00:30.000Z"
+    },
+    "search": {
+      "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+      "started_at_utc": "2026-11-23T01:00:00.000Z",
+      "phases": [
+        {
+          "phase": "registration",
+          "role": null,
+          "started_at_utc": "2026-11-23T01:00:00.000Z"
+        },
+        {
+          "phase": "data",
+          "role": null,
+          "started_at_utc": "2026-11-23T01:00:01.000Z"
+        },
+        {
+          "phase": "study",
+          "role": null,
+          "started_at_utc": "2026-11-23T01:20:00.000Z"
+        },
+        {
+          "phase": "random",
+          "role": "market",
+          "started_at_utc": "2026-11-23T01:40:00.000Z"
+        },
+        {
+          "phase": "evolutionary",
+          "role": "market",
+          "started_at_utc": "2026-11-23T09:00:00.000Z"
+        },
+        {
+          "phase": "optuna",
+          "role": "market",
+          "started_at_utc": "2026-11-24T10:30:00.000Z"
+        }
+      ],
+      "series": [
+        {
+          "role": "market",
+          "budget": 214000,
+          "candidates_evaluated": 41000
+        },
+        {
+          "role": "shuffled",
+          "budget": 214000,
+          "candidates_evaluated": 0
+        }
+      ]
+    },
+    "candidates_per_hour": 52000,
+    "last_checkpoint_utc": "2026-11-24T11:55:00.000Z",
+    "last_update": {
+      "checked_at_utc": "2026-11-24T11:45:00.000Z",
+      "commit": null,
+      "result": "unchanged",
+      "code": null
+    },
+    "disk": {
+      "used_bytes": 21000000000,
+      "total_bytes": 75000000000
+    },
+    "memory": {
+      "anon_bytes": 3200000000,
+      "max_bytes": 6442450944
+    },
+    "excluded_datasets": [
+      {
+        "dataset_id": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "code": "manifest_hash_mismatch"
+      }
+    ],
+    "agenda": [
+      {
+        "name": "r-100-movil",
+        "state": "running",
+        "reason": null,
+        "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5"
+      },
+      {
+        "name": "oro-movil",
+        "state": "waiting",
+        "reason": "datasets_not_covered",
+        "search_id": null
+      },
+      {
+        "name": "r-100-final-fijo",
+        "state": "done",
+        "reason": null,
+        "search_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ],
+    "hourly": [
+      {
+        "at_utc": "2026-11-24T10:00:00.000Z",
+        "candidates": 50000,
+        "anon_bytes": 3100000000,
+        "disk_used_bytes": 20900000000
+      },
+      {
+        "at_utc": "2026-11-24T11:00:00.000Z",
+        "candidates": 52000,
+        "anon_bytes": 3200000000,
+        "disk_used_bytes": 21000000000
+      }
+    ],
+    "errors": [
+      {
+        "code": "api_unavailable",
+        "count": 2,
+        "last_at_utc": "2026-11-24T11:10:00.000Z"
+      }
+    ]
+  },
   "status": {
     "schema_version": "1.0.0",
     "written_at_utc": "2026-11-24T12:00:00.000Z",
