@@ -36,7 +36,7 @@ import {
   candidatesText,
   SAMPLE_GAP_MS,
   speedLabels,
-  speedAxisText,
+  speedAxisFormat,
   speedPoints,
   speedWindow,
   vpsResources,
@@ -198,6 +198,7 @@ function Agenda({ agenda }: { readonly agenda: Note['agenda'] }) {
  */
 function VpsDetail({ note }: { readonly note: Note }) {
   const span = speedWindow(note);
+  const points = speedPoints(note);
   return (
     <>
       <h3>Memoria y disco del VPS</h3>
@@ -231,9 +232,9 @@ function VpsDetail({ note }: { readonly note: Note }) {
         title="Candidatas evaluadas en cada hora"
         fromMs={span.fromMs}
         toMs={span.toMs}
-        points={speedPoints(note)}
+        points={points}
         maxStepMs={SAMPLE_GAP_MS}
-        format={speedAxisText}
+        format={speedAxisFormat(points)}
         valueText={candidatesText}
         timeLabels={speedLabels(span)}
       />

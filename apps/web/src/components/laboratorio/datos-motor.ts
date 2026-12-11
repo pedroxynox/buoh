@@ -5,10 +5,10 @@
  * compone sus series (contratos de dominio, «Mensajes de la API»). Son funciones puras, sin React ni
  * reloj.
  *
- * Lo que `datasets` no dice (PR 2b de ADR-0027 §9): si un dataset fuera de los tramos está fuera
- * porque su verificación falló, porque todavía la espera o porque falta otro de su log. Por eso las
- * frases nombran las causas posibles sin elegir una, y Datos muestra la verificación de cada
- * dataset; solo cuando ninguno queda fuera, el corte es un log sin datasets (`causesText`).
+ * Lo que `datasets` no dice (PR 2b de ADR-0027 §9): si el dataset sin verificar que deja fuera a
+ * otros falló su verificación o todavía la espera, ni, con datasets fuera, si además falta un log.
+ * Por eso las frases nombran las causas posibles sin elegir una, y Datos muestra la verificación de
+ * cada dataset; solo cuando ninguno queda fuera, el corte es un log sin datasets (`causesText`).
  */
 import type { LaboratoryEngine } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
@@ -81,16 +81,19 @@ function intervalText(interval: Interval): string {
 
 /**
  * Por qué se corta una secuencia, con lo que `datasets` deja saber. La API lee todos los datasets
- * publicados, también los que no están verificados, y un tramo empieza en el segmento 0 de un log y
- * sigue mientras cada dataset sigue al anterior (`intervalsOf`). Así, un dataset fuera de los tramos
- * lo deja fuera uno sin verificar, porque su verificación falló o todavía la espera, o uno que falta
- * dentro de su log, que no se publicó: los dos dejan fuera el resto de ese log, y `datasets` no dice
- * cuál. Si ninguno queda fuera, lo que corta es un log sin ningún dataset publicado.
+ * publicados, también los que no están verificados, y la base no deja huecos dentro de un log: cada
+ * dataset empieza en el segmento 0 o en el siguiente al último de su log (ADR-0020 §5). Así, lo que
+ * queda fuera de los tramos lo deja fuera un dataset sin verificar, con el resto de su log, y
+ * `datasets` no dice si su verificación falló o todavía la espera. Más de un tramo, o uno de registros
+ * que no empieza en el log 1, también puede venir de un log sin ningún dataset publicado; si ninguno
+ * queda fuera, es lo único que lo corta.
  */
-function causesText(outside: boolean): string {
-  return outside
-    ? 'Los deja fuera un dataset sin verificar, porque su verificación falló o todavía la espera, o uno que falta dentro de su log, y cualquiera de los dos deja fuera el resto de ese log; también puede cortarla un log sin ningún dataset publicado. Esta lista no dice cuál, y Datos muestra la verificación de cada dataset.'
-    : 'Como todos sus datasets publicados están en tramos verificados, lo que la corta es un log sin ningún dataset publicado.';
+function causesText(outside: number, logCut: boolean): string {
+  if (outside === 0) {
+    return 'Como todos sus datasets publicados están en tramos verificados, lo que la corta es un log sin ningún dataset publicado.';
+  }
+  const log = logCut ? ' También puede cortarla un log sin ningún dataset publicado.' : '';
+  return `La causa es al menos un dataset sin verificar, que deja fuera también lo que le sigue en su log: su verificación falló o todavía la espera, y esta lista no dice cuál; Datos muestra la verificación de cada dataset.${log}`;
 }
 
 /**
@@ -119,7 +122,8 @@ function cutsOf(item: Sequence): string[] {
         ? `su tramo empieza en el log ${String(first.first_log)}, no en el 1`
         : null,
     ].filter((part): part is string => part !== null);
-    cuts.push(`${capitalized(spanishList(parts))}. ${causesText(outside > 0)}`);
+    const logCut = item.intervals.length > 1 || (records && first?.first_log !== 1);
+    cuts.push(`${capitalized(spanishList(parts))}. ${causesText(outside, logCut)}`);
   }
   if (records) {
     const whole =

@@ -126,11 +126,14 @@ export function candidatesText(value: number): string {
 }
 
 /**
- * Una cifra del eje de la velocidad: las de la rejilla reparten el rango por igual y no son
- * redondas, así que con un máximo pequeño llevan decimales, para que dos no se lean iguales; por
- * ejemplo, sin candidatas el eje va de 0 a 1.
+ * Las cifras del eje de la velocidad, con los mismos decimales en todo el eje: las de la rejilla
+ * reparten el rango por igual y no son redondas, así que con un tope pequeño llevan decimales, para
+ * que dos no se lean iguales; por ejemplo, sin candidatas el eje va de 0 a 1. El tope es el de
+ * `timedScaleFor`: el máximo de las muestras y un 10 %, o 1 si todo es cero.
  */
-export function speedAxisText(value: number): string {
-  const digits = value < 10 ? 2 : value < 100 ? 1 : 0;
-  return value.toFixed(digits).replace('.', ',');
+export function speedAxisFormat(points: readonly TimedPoint[]): (value: number) => string {
+  const max = points.reduce((top, point) => Math.max(top, point.value), 0);
+  const top = max === 0 ? 1 : max * 1.1;
+  const digits = top < 10 ? 2 : top < 100 ? 1 : 0;
+  return (value) => value.toFixed(digits).replace('.', ',');
 }

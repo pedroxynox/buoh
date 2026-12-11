@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { CANDLE_MARKETS_TEXT, datasetsView } from '../src/components/laboratorio/datos-motor';
 import {
   candidatesText,
-  speedAxisText,
+  speedAxisFormat,
   speedLabels,
   speedPoints,
   speedWindow,
@@ -114,30 +114,33 @@ describe('la velocidad, de las muestras de cada hora (ADR-0027 §1, punto 7)', (
     expect(candidatesText(52_000)).toBe('52000 candidatas');
   });
 
-  it('las cifras del eje no se repiten con un máximo pequeño: sin candidatas, de 0 a 1', () => {
-    // La rejilla reparte el rango en cinco cifras por igual (`Frame`): de 0 a 1, de 0 a 55 y de 0
-    // a 57 200 con muestras de 0, 50 y 52 000.
-    expect([0, 0.25, 0.5, 0.75, 1].map(speedAxisText)).toEqual([
+  it('las cifras del eje llevan los decimales de su tope, iguales en todo el eje', () => {
+    // La rejilla reparte el rango en cinco cifras por igual (`Frame`): de 0 a 1 sin candidatas, de
+    // 0 a 55 con un máximo de 50 y de 0 a 57 200 con uno de 52 000.
+    const sample = (value: number) => [{ timeMs: 0, value }];
+    expect([0, 0.25, 0.5, 0.75, 1].map(speedAxisFormat(sample(0)))).toEqual([
       '0,00',
       '0,25',
       '0,50',
       '0,75',
       '1,00',
     ]);
-    expect([0, 13.75, 27.5, 41.25, 55].map(speedAxisText)).toEqual([
-      '0,00',
+    expect([0, 13.75, 27.5, 41.25, 55].map(speedAxisFormat(sample(50)))).toEqual([
+      '0,0',
       '13,8',
       '27,5',
       '41,3',
       '55,0',
     ]);
-    expect([0, 14_300, 28_600, 42_900, 57_200].map(speedAxisText)).toEqual([
-      '0,00',
+    expect([0, 14_300, 28_600, 42_900, 57_200].map(speedAxisFormat(sample(52_000)))).toEqual([
+      '0',
       '14300',
       '28600',
       '42900',
       '57200',
     ]);
+    // Sin muestras, como sin candidatas.
+    expect(speedAxisFormat([])(0.5)).toBe('0,50');
   });
 });
 
@@ -176,11 +179,14 @@ const interval = (
 const view = (...sequences: Sequence[]) => datasetsView({ read_at_utc: C, sequences });
 
 /**
- * Las causas de un dataset fuera de los tramos, que `datasets` no separa: la API lee todos los
- * publicados, y uno sin verificar, o uno que falta dentro de su log, deja fuera el resto del log.
+ * La causa de un dataset fuera de los tramos: la API lee todos los publicados, y la base no deja
+ * huecos dentro de un log (ADR-0020 §5), así que lo deja fuera uno sin verificar, con lo que le
+ * sigue en su log; `datasets` no dice si su verificación falló o la espera.
  */
 const CAUSES =
-  'Los deja fuera un dataset sin verificar, porque su verificación falló o todavía la espera, o uno que falta dentro de su log, y cualquiera de los dos deja fuera el resto de ese log; también puede cortarla un log sin ningún dataset publicado. Esta lista no dice cuál, y Datos muestra la verificación de cada dataset.';
+  'La causa es al menos un dataset sin verificar, que deja fuera también lo que le sigue en su log: su verificación falló o todavía la espera, y esta lista no dice cuál; Datos muestra la verificación de cada dataset.';
+/** Con más de un tramo, o uno de registros que no empieza en el log 1, también un log que falta. */
+const OR_LOG = ' También puede cortarla un log sin ningún dataset publicado.';
 /** Sin ninguno fuera de los tramos, lo único que corta es un log sin datasets publicados. */
 const MISSING_LOG =
   'Como todos sus datasets publicados están en tramos verificados, lo que la corta es un log sin ningún dataset publicado.';
@@ -222,7 +228,7 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
       ),
     );
     expect(split?.cuts).toEqual([
-      `1 dataset de 3 queda fuera de los tramos verificados y está cortada en 2 tramos. ${CAUSES}`,
+      `1 dataset de 3 queda fuera de los tramos verificados y está cortada en 2 tramos. ${CAUSES}${OR_LOG}`,
     ]);
     expect(split?.intervals).toEqual([
       'Del 1 dic 2025, 00:00:00 UTC al 1 dic 2025, 00:00:00 UTC (log 1, 1 dataset)',
@@ -259,7 +265,7 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
     );
     expect(items.map((item) => item.cuts)).toEqual([
       [
-        `1 dataset de 3 queda fuera de los tramos verificados y está cortada en 2 tramos. ${CAUSES}`,
+        `1 dataset de 3 queda fuera de los tramos verificados y está cortada en 2 tramos. ${CAUSES}${OR_LOG}`,
         REJECTS,
       ],
       // Sin ninguno fuera, falta su log 1 entero.
