@@ -302,6 +302,8 @@ describe('lo que no se reintenta y cuando la espera termina (ADR-0030 §1, §2 y
 
   it('el bloqueo perdido, sin otro proceso que lo tenga, termina la espera en el intento siguiente: la sesión toma otro, repara el cierre y vuelve a conectar', async () => {
     const run = await failingSecondTick();
+    // R2 sigue fallando: sin el bloqueo, la espera termina sin el intento de 1 s.
+    run.objects.failPut = () => true;
     run.provider.lock(1).lose();
     await run.clock.advance(1000);
     await settle();
@@ -309,7 +311,9 @@ describe('lo que no se reintenta y cuando la espera termina (ADR-0030 §1, §2 y
     // El intento de 1 s no salió: sin bloqueo, la espera terminó.
     expect(retryAlerts(run)).toHaveLength(1);
     expect(persistenceIncidents(run)).toHaveLength(1);
-    // Después de la espera entre intentos, toma otro bloqueo y repara el cierre antes del socket.
+    // R2 vuelve. Después de la espera entre intentos, toma otro bloqueo y repara el cierre antes del
+    // socket.
+    run.objects.failPut = () => false;
     await run.clock.advance(500);
     await run.clock.advance(1);
     expect(run.timeline).toEqual(['acquire:1', 'connect:1', 'release:1', 'acquire:2', 'connect:2']);
@@ -319,6 +323,7 @@ describe('lo que no se reintenta y cuando la espera termina (ADR-0030 §1, §2 y
 
   it('el bloqueo perdido, con otro proceso que lo tiene, termina la espera y la sesión con source_lock_taken', async () => {
     const run = await failingSecondTick({ locks: ['lock', 'taken'] });
+    run.objects.failPut = () => true;
     run.provider.lock(1).lose();
     await run.clock.advance(1000);
     expect(run.socket(1).ended).toBe('terminate');
