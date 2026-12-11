@@ -455,7 +455,7 @@ class Replayer:
     #: Se llama con cada repetición `mismatch`, antes de registrarla: la diferencia es un hecho de
     #: la versión del motor, se registre o no.
     on_mismatch: Callable[[], None] | None = None
-    #: Las definiciones ya subidas por este proceso, por su SHA-256: una vez por finalista.
+    #: Las definiciones ya subidas por esta repetición, por su SHA-256: una vez por finalista.
     _strategies: set[str] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -644,8 +644,8 @@ class Replayer:
     def _register(
         self, plan: ReplayPlan, item: Backtest, result_sha256: str, parity: Parity
     ) -> None:
-        """Sube la definición de la finalista, si este proceso no la subió ya, y el `BacktestSpec`,
-        y registra el backtest. Un rechazo de la API con un 422, como
+        """Sube la definición de la finalista, si esta repetición no la subió ya, y el
+        `BacktestSpec`, y registra el backtest. Un rechazo de la API con un 422, como
         `already_registered` u otro que no se arregla repitiendo, ya contado como `api_rejected`,
         deja el backtest sin registrar y sigue con el siguiente."""
         if parity == "mismatch" and self.on_mismatch is not None:
