@@ -403,6 +403,29 @@ export async function listResearchBacktests(
   return rows.map(researchBacktestOf);
 }
 
+/**
+ * Las repeticiones sobre validación, sin variante, de una búsqueda de la cuenta, las de sus
+ * finalistas (ADR-0027 §6, «Las 5 finalistas»), de la más nueva a la más vieja por su hora de
+ * registro y, con la misma hora, por su identidad, `limit` como mucho. Sin un índice por búsqueda:
+ * recorre las repeticiones de la cuenta, unas 300 por búsqueda.
+ */
+export async function listResearchSearchValidations(
+  client: Queryable,
+  accountId: string,
+  searchId: string,
+  limit: number,
+): Promise<readonly ResearchBacktestRow[]> {
+  const { rows } = await client.query<ResearchBacktestColumns>(
+    `SELECT ${RESEARCH_BACKTEST_COLUMNS}
+       FROM buoh_api.research_backtests
+      WHERE account_id = $1 AND search_id = $2 AND window_role = 'validation' AND variant IS NULL
+      ORDER BY registered_at_utc DESC, backtest_id DESC
+      LIMIT $3`,
+    [accountId, searchId, limit],
+  );
+  return rows.map(researchBacktestOf);
+}
+
 /** Cuántas repeticiones registró la cuenta desde `fromUtc`: el límite diario (ADR-0024 §10). */
 export async function countResearchBacktestsSince(
   client: Queryable,

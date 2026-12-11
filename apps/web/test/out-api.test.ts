@@ -201,6 +201,8 @@ describe('variante servida por la API (out-api)', () => {
       '/api/v1/laboratorio/busquedas',
       '/api/v1/laboratorio/informes',
       '/api/v1/laboratorio/backtests',
+      // Las finalistas de una búsqueda: `/busquedas/{id}/finalistas` (ADR-0027 §6).
+      '/finalistas',
     ]) {
       const asking = files(OUT_API, '.js').filter((script) =>
         readFileSync(script, 'utf8').includes(route),

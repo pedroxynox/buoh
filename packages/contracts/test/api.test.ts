@@ -64,9 +64,21 @@ import {
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
+  laboratorySearchFinalistsParamsSchema,
+  laboratorySearchFinalistsSchema,
   laboratorySearchParamsSchema,
   laboratorySearchSchema,
   laboratorySearchesSchema,
+  backtestResultSchema,
+  canonicalJson,
+  compareLaboratoryFinalists,
+  deriveBacktestId,
+  LABORATORY_FINALISTS_MIN_TRADES,
+  LABORATORY_FINALISTS_SHOWN,
+  researchDocumentSha256,
+  sha256Hex,
+  type BacktestResult,
+  type BacktestSpec,
   type ResearchSearchSpec,
 } from '../src/index.js';
 
@@ -2132,5 +2144,191 @@ describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
     }
     expect(accepts(laboratoryBacktestParamsSchema, { id: BACKTEST_ID })).toBe(true);
     expect(accepts(laboratoryBacktestParamsSchema, { id: RESULT_SHA256 })).toBe(false);
+  });
+});
+
+describe('las 5 finalistas de cada búsqueda (ADR-0027 §6; PR 5b de su §9)', () => {
+  const backtests = JSON.parse(
+    readFileSync(new URL('./fixtures/backtest-contracts.json', import.meta.url), 'utf8'),
+  ) as { spec: BacktestSpec; result: BacktestResult };
+  const job = JSON.parse(
+    readFileSync(
+      new URL('./fixtures/research-backtest-job-contracts.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { job: { backtests: { definition: StrategyDefinition }[] } };
+  const missing = (): never => {
+    throw new Error('Faltan los ejemplos.');
+  };
+  const base = job.job.backtests[0]?.definition ?? missing();
+  const metrics = backtests.result.metrics ?? missing();
+  const SEARCH_ID = `sha256:${'5'.repeat(64)}`;
+  const percent = (cents: number) => {
+    const micro = Math.abs(cents) * 1000;
+    return `${cents < 0 ? '-' : ''}${String(Math.floor(micro / 1_000_000))}.${String(micro % 1_000_000).padStart(6, '0')}`;
+  };
+
+  /** Una finalista que entra, con su definición, su BacktestSpec y un resultado de `trades`. */
+  function finalist(n: number, drawdown = '1.000000', net = 450, trades = 40) {
+    const definition = { ...base, description: `Finalista ${String(n)}` } as StrategyDefinition;
+    const version = `sha256:${sha256Hex(canonicalJson(definition))}`;
+    const spec = { ...backtests.spec, strategy_version_id: version };
+    const backtestId = deriveBacktestId(spec);
+    const result = backtestResultSchema.parse({
+      ...backtests.result,
+      backtest_id: backtestId,
+      parts: backtests.result.parts.map((part) =>
+        part.part_class === 'positions' ? { ...part, row_count: trades } : part,
+      ),
+      metrics: {
+        ...metrics,
+        trade_count: trades,
+        trades_by_close_cause: [
+          { cause: 'expiry', count: trades - 1 },
+          { cause: 'stop_loss', count: 1 },
+        ],
+        net_result_cents: net,
+        net_result_percent: percent(net),
+        wins: {
+          ...metrics.wins,
+          sum_cents: net + 500,
+          mean_cents: net + 500,
+          median_cents: net + 500,
+          largest_cents: net + 500,
+        },
+        max_drawdown: { ...metrics.max_drawdown, percent: drawdown },
+      },
+    });
+    return {
+      candidate_number: n,
+      backtest: {
+        backtest_id: backtestId,
+        search_id: SEARCH_ID,
+        strategy_version_id: version,
+        window: 'validation',
+        variant: null,
+        status: 'completed',
+        error_code: null,
+        parity: 'match',
+        result_sha256: researchDocumentSha256(result),
+        registered_at_utc: '2026-12-05T10:00:00.000Z',
+      },
+      result,
+      spec,
+      definition,
+    };
+  }
+  const none = { not_registered: 0, failed: 0, mismatch: 0, unreadable: 0, few_trades: 0 };
+  const response = (shown: readonly unknown[], extra: Record<string, unknown> = {}) => ({
+    search_id: SEARCH_ID,
+    finalists: shown.length,
+    eligible: shown.length,
+    excluded: none,
+    shown,
+    ...extra,
+  });
+
+  it('compareLaboratoryFinalists: la menor peor caída, el mayor resultado y el menor número', () => {
+    const at = (
+      candidate_number: number,
+      max_drawdown_percent: string,
+      net_result_cents: number,
+    ) => ({
+      candidate_number,
+      max_drawdown_percent,
+      net_result_cents,
+    });
+    // Vectores escritos desde ADR-0027 §6, «El orden»: el decimal se compara como número.
+    expect(compareLaboratoryFinalists(at(9, '2.000000', 0), at(1, '10.000000', 9000))).toBeLessThan(
+      0,
+    );
+    expect(compareLaboratoryFinalists(at(9, '0.000001', 0), at(1, '0.000002', 0))).toBeLessThan(0);
+    expect(compareLaboratoryFinalists(at(9, '0.500000', 200), at(1, '0.500000', 100))).toBeLessThan(
+      0,
+    );
+    expect(
+      compareLaboratoryFinalists(at(9, '0.500000', -100), at(1, '0.500000', -200)),
+    ).toBeLessThan(0);
+    expect(compareLaboratoryFinalists(at(1, '0.500000', 200), at(9, '0.500000', 200))).toBeLessThan(
+      0,
+    );
+    expect(compareLaboratoryFinalists(at(1, '0.500000', 200), at(1, '0.500000', 200))).toBe(0);
+    expect(LABORATORY_FINALISTS_SHOWN).toBe(5);
+    expect(LABORATORY_FINALISTS_MIN_TRADES).toBe(30);
+  });
+
+  it('LaboratorySearchFinalists: las que entran, en su orden, con sus cuentas', () => {
+    const items = [
+      finalist(11, '0.250000', -400),
+      finalist(6, '0.500000', 200),
+      finalist(9, '0.500000', 200),
+      finalist(4, '0.500000', 100),
+      finalist(1, '1.500000'),
+    ];
+    expect(accepts(laboratorySearchFinalistsSchema, response(items))).toBe(true);
+    expect(
+      accepts(
+        laboratorySearchFinalistsSchema,
+        response(items, {
+          finalists: 12,
+          eligible: 7,
+          excluded: { not_registered: 1, failed: 1, mismatch: 1, unreadable: 1, few_trades: 1 },
+        }),
+      ),
+    ).toBe(true);
+    const first = items[0];
+    if (first === undefined) {
+      throw new Error('Sin finalistas.');
+    }
+    expect(
+      accepts(
+        laboratorySearchFinalistsSchema,
+        response([{ ...first, spec: null, definition: null }]),
+      ),
+    ).toBe(true);
+    expect(accepts(laboratorySearchFinalistsSchema, response([]))).toBe(true);
+    expect(
+      accepts(laboratorySearchFinalistsSchema, response([finalist(1, '1.000000', 450, 30)])),
+    ).toBe(true);
+    const other = finalist(2);
+    for (const [name, broken] of [
+      ['fuera de orden', response([items[1], items[0]])],
+      ['repetida', response([first, first])],
+      ['más de 5', response([...items, finalist(20, '9.000000')])],
+      ['las cuentas no suman', response(items, { finalists: 6 })],
+      ['muestra menos de las que entran', response(items.slice(0, 4), { eligible: 5 })],
+      ['29 operaciones', response([finalist(1, '1.000000', 450, 29)])],
+      [
+        'de otra búsqueda',
+        response([
+          { ...first, backtest: { ...first.backtest, search_id: `sha256:${'6'.repeat(64)}` } },
+        ]),
+      ],
+      [
+        'con una variante',
+        response([
+          {
+            ...first,
+            backtest: { ...first.backtest, variant: 'latency_0', parity: 'not_compared' },
+          },
+        ]),
+      ],
+      [
+        'que no coincide',
+        response([{ ...first, backtest: { ...first.backtest, parity: 'mismatch' } }]),
+      ],
+      [
+        'de entrenamiento',
+        response([{ ...first, backtest: { ...first.backtest, window: 'train' } }]),
+      ],
+      ['otro resultado', response([{ ...first, result: other.result }])],
+      ['otro BacktestSpec', response([{ ...first, spec: other.spec }])],
+      ['otra definición', response([{ ...first, definition: other.definition }])],
+      ['un campo de más', response(items, { extra: 1 })],
+    ] as const) {
+      expect(accepts(laboratorySearchFinalistsSchema, broken), name).toBe(false);
+    }
+    expect(accepts(laboratorySearchFinalistsParamsSchema, { id: SEARCH_ID })).toBe(true);
+    expect(accepts(laboratorySearchFinalistsParamsSchema, { id: '5'.repeat(64) })).toBe(false);
   });
 });

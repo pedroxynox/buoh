@@ -2048,6 +2048,182 @@ export const laboratoryBacktestSchema = z
 /** Los parámetros de ruta de `GET /api/v1/laboratorio/backtests/{id}`: la identidad del backtest. */
 export const laboratoryBacktestParamsSchema = z.strictObject({ id: researchIdSchema });
 
+// --- ADR-0027: las 5 finalistas de cada búsqueda (§6, «Las 5 finalistas»; PR 5b de su §9) ---
+
+/** Cuántas finalistas muestra la tarjeta de cada búsqueda (ADR-0027 §1, punto 12). */
+export const LABORATORY_FINALISTS_SHOWN = 5;
+/**
+ * Las operaciones mínimas de la repetición sobre validación de una finalista que entra: las de la
+ * muestra mínima de ADR-0025 §4. Con menos, o ninguna, la caída es casi cero (ADR-0027 §6).
+ */
+export const LABORATORY_FINALISTS_MIN_TRADES = 30;
+
+/** Un decimal de `fixed6Schema` (sin signo, 6 decimales) en millonésimas, para compararlo exacto. */
+function fixed6Micros(value: string): bigint {
+  return BigInt(value.replace('.', ''));
+}
+
+/**
+ * Lo que ordena las finalistas que entran (ADR-0027 §6, «El orden»): primero la menor peor caída
+ * (`max_drawdown.percent`); con la misma, el mayor resultado después de costos (`net_result_cents`);
+ * y con el mismo, el menor número de candidata. Negativo si `a` va antes que `b`.
+ */
+export function compareLaboratoryFinalists(
+  a: {
+    readonly candidate_number: number;
+    readonly max_drawdown_percent: string;
+    readonly net_result_cents: number;
+  },
+  b: {
+    readonly candidate_number: number;
+    readonly max_drawdown_percent: string;
+    readonly net_result_cents: number;
+  },
+): number {
+  const drawdown = fixed6Micros(a.max_drawdown_percent) - fixed6Micros(b.max_drawdown_percent);
+  if (drawdown !== 0n) {
+    return drawdown < 0n ? -1 : 1;
+  }
+  if (a.net_result_cents !== b.net_result_cents) {
+    return b.net_result_cents - a.net_result_cents;
+  }
+  return a.candidate_number - b.candidate_number;
+}
+
+/**
+ * Una de las finalistas que muestra la tarjeta: su número de candidata en el resumen; su repetición
+ * sobre validación, sin variante, terminada y con la paridad en `match`; su `BacktestResult`, con
+ * al menos 30 operaciones, de donde salen sus cifras; su `BacktestSpec`, `null` si no está o no
+ * vale, y entonces la tarjeta no da cifras; y su definición, de `permanente/estrategias/`, `null` si
+ * no está guardada o no vale (PR 5a de ADR-0027 §9).
+ */
+const laboratoryFinalistSchema = z.strictObject({
+  candidate_number: nonNegativeIntegerSchema,
+  backtest: laboratoryBacktestEntrySchema,
+  result: backtestResultSchema,
+  spec: backtestSpecSchema.nullable(),
+  definition: strategyDefinitionSchema.nullable(),
+});
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}/finalistas` (ADR-0027 §6, «Las 5
+ * finalistas»): de una búsqueda con resumen de la cuenta de la sesión, cuántas finalistas tiene su
+ * resumen, cuántas entran y cuántas quedan fuera por cada motivo, y las 5 que entran con menor caída,
+ * en su orden (`compareLaboratoryFinalists`). Una finalista entra si su repetición sobre validación,
+ * sin variante, está registrada `completed`, con la paridad en `match`, y su resultado tiene al menos
+ * 30 operaciones. Quedan fuera:
+ * - `not_registered`: sin esa repetición registrada;
+ * - `failed`: la repetición falló;
+ * - `mismatch`: su paridad es `mismatch`;
+ * - `unreadable`: su resultado no está en `permanente/` o no vale, así que no se saben sus cifras;
+ * - `few_trades`: con menos de 30 operaciones.
+ * Nada de esto es evidencia: las cifras son de la repetición en el VPS, no de la réplica de la API.
+ */
+export const laboratorySearchFinalistsSchema = z
+  .strictObject({
+    search_id: researchIdSchema,
+    finalists: z.number().int().min(0).max(1000),
+    eligible: z.number().int().min(0).max(1000),
+    excluded: z.strictObject({
+      not_registered: z.number().int().min(0).max(1000),
+      failed: z.number().int().min(0).max(1000),
+      mismatch: z.number().int().min(0).max(1000),
+      unreadable: z.number().int().min(0).max(1000),
+      few_trades: z.number().int().min(0).max(1000),
+    }),
+    shown: z.array(laboratoryFinalistSchema).max(LABORATORY_FINALISTS_SHOWN),
+  })
+  .superRefine((value, context) => {
+    const issue = (message: string, path: (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path });
+    };
+    const { excluded } = value;
+    const out =
+      excluded.not_registered +
+      excluded.failed +
+      excluded.mismatch +
+      excluded.unreadable +
+      excluded.few_trades;
+    if (value.eligible + out !== value.finalists) {
+      issue('Cada finalista entra o queda fuera por un motivo.', ['eligible']);
+    }
+    if (value.shown.length !== Math.min(LABORATORY_FINALISTS_SHOWN, value.eligible)) {
+      issue('La tarjeta muestra las 5 que entran, o todas si entran menos.', ['shown']);
+    }
+    const numbers = new Set(value.shown.map((item) => item.candidate_number));
+    const versions = new Set(value.shown.map((item) => item.backtest.strategy_version_id));
+    if (numbers.size !== value.shown.length || versions.size !== value.shown.length) {
+      issue('Cada finalista sale una vez.', ['shown']);
+    }
+    value.shown.forEach((item, index) => {
+      const { backtest, result, spec, definition } = item;
+      const at = (...path: (number | string)[]) => ['shown', index, ...path];
+      if (backtest.search_id !== value.search_id) {
+        issue('La repetición es de la búsqueda.', at('backtest', 'search_id'));
+      }
+      if (
+        backtest.window !== 'validation' ||
+        backtest.variant !== null ||
+        backtest.status !== 'completed' ||
+        backtest.parity !== 'match'
+      ) {
+        issue(
+          'Entra la repetición sobre validación, sin variante, terminada y que coincide.',
+          at('backtest'),
+        );
+      }
+      if (researchDocumentSha256(result) !== backtest.result_sha256) {
+        issue('result_sha256 es el SHA-256 del JCS del resultado.', at('result'));
+      }
+      if (result.backtest_id !== backtest.backtest_id || result.status !== backtest.status) {
+        issue('El resultado es de la repetición, con su estado.', at('result'));
+      }
+      if (result.metrics === null || result.metrics.trade_count < LABORATORY_FINALISTS_MIN_TRADES) {
+        issue('Una finalista que entra tiene al menos 30 operaciones.', at('result', 'metrics'));
+      }
+      if (spec !== null) {
+        if (deriveBacktestId(spec) !== backtest.backtest_id) {
+          issue('backtest_id es la identidad del BacktestSpec.', at('spec'));
+        }
+        if (spec.strategy_version_id !== backtest.strategy_version_id) {
+          issue('El BacktestSpec es de la versión de la estrategia.', at('spec'));
+        }
+      }
+      if (
+        definition !== null &&
+        deriveStrategyVersionId(definition) !== backtest.strategy_version_id
+      ) {
+        issue('La definición es la de la versión de la estrategia.', at('definition'));
+      }
+      const before = value.shown[index - 1];
+      if (
+        before?.result.metrics != null &&
+        result.metrics !== null &&
+        compareLaboratoryFinalists(
+          {
+            candidate_number: before.candidate_number,
+            max_drawdown_percent: before.result.metrics.max_drawdown.percent,
+            net_result_cents: before.result.metrics.net_result_cents,
+          },
+          {
+            candidate_number: item.candidate_number,
+            max_drawdown_percent: result.metrics.max_drawdown.percent,
+            net_result_cents: result.metrics.net_result_cents,
+          },
+        ) >= 0
+      ) {
+        issue(
+          'Las finalistas van de la menor peor caída a la mayor, con sus desempates.',
+          at('candidate_number'),
+        );
+      }
+    });
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratorySearchFinalists', title: 'LaboratorySearchFinalists' });
+
+/** Los parámetros de ruta de `GET /api/v1/laboratorio/busquedas/{id}/finalistas`: la búsqueda. */
+export const laboratorySearchFinalistsParamsSchema = z.strictObject({ id: researchIdSchema });
+
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiHealth = z.infer<typeof apiHealthSchema>;
@@ -2110,3 +2286,6 @@ export type LaboratoryBacktests = z.infer<typeof laboratoryBacktestsSchema>;
 export type LaboratoryBacktestEntry = LaboratoryBacktests['backtests'][number];
 export type LaboratoryBacktest = z.infer<typeof laboratoryBacktestSchema>;
 export type LaboratoryBacktestParams = z.infer<typeof laboratoryBacktestParamsSchema>;
+export type LaboratorySearchFinalists = z.infer<typeof laboratorySearchFinalistsSchema>;
+export type LaboratoryFinalist = LaboratorySearchFinalists['shown'][number];
+export type LaboratorySearchFinalistsParams = z.infer<typeof laboratorySearchFinalistsParamsSchema>;

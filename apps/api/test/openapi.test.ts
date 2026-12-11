@@ -266,6 +266,7 @@ describe('buildOpenApiDocument', () => {
       'LaboratoryReport',
       'LaboratoryReports',
       'LaboratorySearch',
+      'LaboratorySearchFinalists',
       'LaboratorySearches',
       'LinkSecret',
       'LinkSecretRequest',

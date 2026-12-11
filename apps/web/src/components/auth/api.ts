@@ -28,6 +28,7 @@ import type {
   LaboratoryReports,
   LaboratorySearch,
   LaboratorySearches,
+  LaboratorySearchFinalists,
   LinkSecret,
   LinkUse,
   PasswordRejectionReason,
@@ -44,6 +45,7 @@ import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respue
 import {
   readLaboratoryBacktest,
   readLaboratoryBacktests,
+  readLaboratorySearchFinalists,
 } from '../laboratorio/respuesta-backtests';
 import {
   readLaboratoryEngine,
@@ -352,6 +354,19 @@ export const api = {
    * identidad va codificada en la ruta (`:` es `%3A`). Una respuesta de otra repetición es
    * `unexpected`.
    */
+  laboratorySearchFinalists: async (searchId: string): Promise<LaboratorySearchFinalists> => {
+    const finalists = readLaboratorySearchFinalists(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/finalistas`,
+      ),
+      searchId,
+    );
+    if (finalists === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return finalists;
+  },
   laboratoryBacktest: async (backtestId: string): Promise<LaboratoryBacktest> => {
     const backtest = readLaboratoryBacktest(
       await request<unknown>(

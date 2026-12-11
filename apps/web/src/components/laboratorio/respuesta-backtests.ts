@@ -19,8 +19,21 @@
  * cada respuesta con el esquema de su ruta, que las comprueba todas, y da `internal` o `null` en lo
  * que no las cumple. Lo que no pasa es una respuesta inesperada, nunca un backtest inventado.
  * `test/laboratorio-backtests.test.tsx` la contrasta con los esquemas.
+ *
+ * Desde el PR 5b de ADR-0027 §9, también las 5 finalistas de una búsqueda
+ * (`GET /api/v1/laboratorio/busquedas/{id}/finalistas`, `LaboratorySearchFinalists`), con las reglas
+ * de su respuesta salvo las de los SHA-256: que es la búsqueda pedida, que las cuentas suman, que
+ * muestra las 5 que entran o todas si entran menos, cada una una vez y en su orden, y que cada una
+ * es de la búsqueda, entra y tiene su resultado, su `BacktestSpec` y su definición de su fila. La
+ * definición, con la forma de `respuesta.ts`. `test/laboratorio-finalistas.test.tsx` la contrasta con
+ * su esquema.
  */
-import type { LaboratoryBacktest, LaboratoryBacktests } from '@buoh/contracts';
+import type {
+  LaboratoryBacktest,
+  LaboratoryBacktests,
+  LaboratorySearchFinalists,
+} from '@buoh/contracts';
+import { isDefinition } from './respuesta';
 
 /** Cuántas repeticiones trae como mucho la lista (`LABORATORY_BACKTESTS_MAX` de los contratos). */
 export const LABORATORY_BACKTESTS_MAX = 500;
@@ -496,4 +509,118 @@ export function readLaboratoryBacktest(
         result.status === backtest.status &&
         result.error_code === backtest.error_code));
   return ofItsRow ? (value as unknown as LaboratoryBacktest) : null;
+}
+
+/** Cuántas finalistas muestra la tarjeta (`LABORATORY_FINALISTS_SHOWN` de los contratos). */
+export const LABORATORY_FINALISTS_SHOWN = 5;
+/** Las operaciones mínimas de una finalista que entra (`LABORATORY_FINALISTS_MIN_TRADES`). */
+export const LABORATORY_FINALISTS_MIN_TRADES = 30;
+
+const EXCLUDED_KEYS = [
+  'not_registered',
+  'failed',
+  'mismatch',
+  'unreadable',
+  'few_trades',
+] as const satisfies readonly (keyof LaboratorySearchFinalists['excluded'])[];
+
+type Finalist = LaboratorySearchFinalists['shown'][number];
+
+/** Un decimal de 6 cifras en millonésimas. */
+function micros(value: string): bigint {
+  return BigInt(value.replace('.', ''));
+}
+
+/**
+ * El orden de las finalistas que entran (ADR-0027 §6, «El orden», como
+ * `compareLaboratoryFinalists` de los contratos): la menor peor caída, el mayor resultado después de
+ * costos y el menor número de candidata. Negativo si `a` va antes.
+ */
+export function compareFinalists(a: Finalist, b: Finalist): number {
+  const left = a.result.metrics;
+  const right = b.result.metrics;
+  if (left === null || right === null) {
+    return 0;
+  }
+  const drawdown = micros(left.max_drawdown.percent) - micros(right.max_drawdown.percent);
+  if (drawdown !== 0n) {
+    return drawdown < 0n ? -1 : 1;
+  }
+  if (left.net_result_cents !== right.net_result_cents) {
+    return right.net_result_cents - left.net_result_cents;
+  }
+  return a.candidate_number - b.candidate_number;
+}
+
+function isExcluded(value: unknown): value is LaboratorySearchFinalists['excluded'] {
+  return (
+    isStrict(value, EXCLUDED_KEYS) && EXCLUDED_KEYS.every((key) => isInteger(value[key], 0, 1000))
+  );
+}
+
+function isFinalist(value: unknown): value is Finalist {
+  return (
+    isStrict(value, ['candidate_number', 'backtest', 'result', 'spec', 'definition']) &&
+    isCount(value.candidate_number) &&
+    isEntry(value.backtest) &&
+    isResult(value.result) &&
+    isNullOr(value.spec, isSpec) &&
+    isNullOr(value.definition, isDefinition)
+  );
+}
+
+/** Una finalista que entra, con sus documentos de su fila. */
+function entersWithItsRow(item: Finalist, searchId: string): boolean {
+  const { backtest, result, spec } = item;
+  return (
+    backtest.search_id === searchId &&
+    backtest.window === 'validation' &&
+    backtest.variant === null &&
+    backtest.status === 'completed' &&
+    backtest.parity === 'match' &&
+    result.backtest_id === backtest.backtest_id &&
+    result.status === backtest.status &&
+    result.metrics !== null &&
+    result.metrics.trade_count >= LABORATORY_FINALISTS_MIN_TRADES &&
+    // La de la definición es su SHA-256, que aquí no se calcula: de ella, solo su forma.
+    (spec === null || spec.strategy_version_id === backtest.strategy_version_id)
+  );
+}
+
+/**
+ * Las 5 finalistas de la búsqueda `searchId` como `LaboratorySearchFinalists` si cumplen el
+ * contrato, salvo sus SHA-256, o `null`.
+ */
+export function readLaboratorySearchFinalists(
+  value: unknown,
+  searchId: string,
+): LaboratorySearchFinalists | null {
+  if (
+    !isStrict(value, ['search_id', 'finalists', 'eligible', 'excluded', 'shown']) ||
+    value.search_id !== searchId ||
+    !isInteger(value.finalists, 0, 1000) ||
+    !isInteger(value.eligible, 0, 1000) ||
+    !isExcluded(value.excluded) ||
+    !isListOf(value.shown, 0, LABORATORY_FINALISTS_SHOWN, isFinalist)
+  ) {
+    return null;
+  }
+  const { excluded } = value;
+  const shown = value.shown as Finalist[];
+  const out = EXCLUDED_KEYS.reduce((sum, key) => sum + excluded[key], 0);
+  const numbers = new Set(shown.map((item) => item.candidate_number));
+  const versions = new Set(shown.map((item) => item.backtest.strategy_version_id));
+  const valid =
+    value.eligible + out === value.finalists &&
+    shown.length === Math.min(LABORATORY_FINALISTS_SHOWN, value.eligible) &&
+    numbers.size === shown.length &&
+    versions.size === shown.length &&
+    shown.every((item, index) => {
+      const before = shown[index - 1];
+      return (
+        entersWithItsRow(item, searchId) &&
+        (before === undefined || compareFinalists(before, item) < 0)
+      );
+    });
+  return valid ? (value as unknown as LaboratorySearchFinalists) : null;
 }

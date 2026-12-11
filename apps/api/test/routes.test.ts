@@ -122,6 +122,7 @@ describe('la tabla de rutas', () => {
       'GET /api/v1/laboratorio/motor',
       'GET /api/v1/laboratorio/busquedas',
       'GET /api/v1/laboratorio/busquedas/:id',
+      'GET /api/v1/laboratorio/busquedas/:id/finalistas',
       'GET /api/v1/laboratorio/informes',
       'GET /api/v1/laboratorio/informes/:id',
       'GET /api/v1/laboratorio/backtests',

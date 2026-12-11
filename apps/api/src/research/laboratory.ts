@@ -12,6 +12,7 @@ import {
   researchEngineStatusSchema,
   researchWeeklyReportSchema,
   sha256Hex,
+  strategyDefinitionSchema,
   type BacktestResult,
   type BacktestSpec,
   type DeploymentEnvironment,
@@ -23,11 +24,13 @@ import {
   type LaboratoryReports,
   type LaboratorySearch,
   type LaboratorySearches,
+  type LaboratorySearchFinalists,
   type ResearchEngineNote,
   type ResearchEngineStatus,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
   type ResearchWeeklyReport,
+  type StrategyDefinition,
 } from '@buoh/contracts';
 import {
   failureReason,
@@ -42,6 +45,7 @@ import { ApiRequestError, NOT_READY_FAILURE, StorageUnavailableError } from '../
 import { errorName, type ApiLog } from '../log.js';
 import { laboratoryDatasetsOf } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
+import { createLaboratoryFinalistsReader, LABORATORY_FINALIST_BACKTESTS_MAX } from './finalists.js';
 import {
   findResearchSearch,
   findResearchSearchSummary,
@@ -49,6 +53,7 @@ import {
   hasResearchCredential,
   listResearchBacktests,
   listResearchSearches,
+  listResearchSearchValidations,
   type ResearchBacktestRow,
 } from './store.js';
 import { researchListKey, type ResearchObjects } from './summaries.js';
@@ -72,6 +77,9 @@ import { researchListKey, type ResearchObjects } from './summaries.js';
  * Desde el PR 6a de ADR-0024 §12, también las repeticiones de las finalistas de la cuenta, de
  * `research_backtests`, y, de una, su `BacktestSpec` y su `BacktestResult` de `permanente/`, que la
  * API ya comprobó al registrarla y vuelve a comprobar igual al leerlos.
+ *
+ * Desde el PR 5b de ADR-0027 §9, también las 5 finalistas de cada búsqueda con menor caída
+ * (`finalists.ts`), con sus definiciones de `permanente/estrategias/`.
  */
 
 /** Los estados del motor, aparte del resto de `estado/` (PR 6a de ADR-0023 §14). */
@@ -83,6 +91,9 @@ export const LABORATORY_REPORT_PREFIX = 'permanente/informes/';
  * uno cada hora, y los informes son uno por semana: solo un motor que escribe de más llega a él.
  */
 export const LABORATORY_LIST_MAX_OBJECTS = 5000;
+
+/** Las definiciones de las finalistas, por el SHA-256 de su JCS (PR 5a de ADR-0027 §9). */
+export const LABORATORY_STRATEGY_PREFIX = 'permanente/estrategias/';
 
 /** Las notas de cada minuto, en una carpeta por hora UTC (ADR-0027 §3). */
 export const LABORATORY_NOTE_PREFIX = 'estado/notas/';
@@ -131,6 +142,14 @@ export interface ResearchLaboratory {
   backtests(session: AuthenticatedSession): Promise<LaboratoryBacktests>;
   /** Una repetición de la cuenta, o `null` (`GET /api/v1/laboratorio/backtests/{id}`). */
   backtest(session: AuthenticatedSession, backtestId: string): Promise<LaboratoryBacktest | null>;
+  /**
+   * Las 5 finalistas con menor caída de una búsqueda de la cuenta con resumen, o `null` si no la
+   * tiene o no tiene su resumen (`GET /api/v1/laboratorio/busquedas/{id}/finalistas`).
+   */
+  finalists(
+    session: AuthenticatedSession,
+    searchId: string,
+  ): Promise<LaboratorySearchFinalists | null>;
 }
 
 const SHA256_NAME = /^[0-9a-f]{64}$/u;
@@ -403,6 +422,8 @@ export function createResearchLaboratory(deps: {
   /** Si la cuenta ve el motor del despliegue: la que tuvo su credencial. */
   const seesEngine = (session: AuthenticatedSession) =>
     hasResearchCredential(deps.pool, session.accountId);
+  /** Las finalistas, con lo que guarda en memoria de cada objeto (PR 5b de ADR-0027 §9). */
+  const finalistsReader = createLaboratoryFinalistsReader();
   /** La última lectura del motor, con la hora en que empezó (ADR-0027 §6). */
   const cachedEngine = cachedRead<Omit<LaboratoryEngine, 'datasets'>>(LABORATORY_ENGINE_CACHE_MS);
   /**
@@ -570,6 +591,55 @@ export function createResearchLaboratory(deps: {
         BACKTEST_RESULT_MAX_BYTES,
       );
       return { backtest: backtestEntryOf(row), spec: spec ?? null, result: result ?? null };
+    },
+
+    async finalists(session, searchId) {
+      const store = objects();
+      const summary = await findResearchSearchSummary(deps.pool, session.accountId, searchId);
+      if (summary === null) {
+        return null;
+      }
+      const rows = await listResearchSearchValidations(
+        deps.pool,
+        session.accountId,
+        searchId,
+        LABORATORY_FINALIST_BACKTESTS_MAX,
+      );
+      // El resumen ya lo validó la API al registrarlo (ADR-0023 §6), como lo entrega la búsqueda.
+      const { finalists } = JSON.parse(summary.summaryJcs) as Pick<
+        ResearchSearchSummary,
+        'finalists'
+      >;
+      return finalistsReader.read(searchId, { finalists }, rows.map(backtestEntryOf), {
+        // Como en el detalle de una repetición: el BacktestSpec, por la identidad del backtest, y el
+        // resultado, por su SHA-256, en `permanente/`.
+        result: (entry) =>
+          readDocument<BacktestResult>(
+            store,
+            researchListKey('permanente', entry.result_sha256),
+            entry.result_sha256,
+            backtestResultSchema,
+            BACKTEST_RESULT_MAX_BYTES,
+          ),
+        spec: (entry) => {
+          const sha256 = entry.backtest_id.slice('sha256:'.length);
+          return readDocument<BacktestSpec>(
+            store,
+            researchListKey('permanente', sha256),
+            sha256,
+            backtestSpecSchema,
+          );
+        },
+        definition: (strategyVersionId) => {
+          const sha256 = strategyVersionId.slice('sha256:'.length);
+          return readDocument<StrategyDefinition>(
+            store,
+            LABORATORY_STRATEGY_PREFIX + sha256,
+            sha256,
+            strategyDefinitionSchema,
+          );
+        },
+      });
     },
   };
 }

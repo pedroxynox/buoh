@@ -5,7 +5,11 @@
  * `BacktestSpec` y del `BacktestResult` tal cual, sin interpretarlos: una repetición en el VPS es
  * investigación, no evidencia (ADR-0024 §9), y ninguna cifra del pasado promete nada.
  */
-import type { LaboratoryBacktest, LaboratoryBacktests } from '@buoh/contracts';
+import type {
+  LaboratoryBacktest,
+  LaboratoryBacktests,
+  LaboratorySearchFinalists,
+} from '@buoh/contracts';
 import type { PerformanceContext } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import { incidentCountText } from '../datos/datasets';
@@ -322,4 +326,45 @@ export function partsText(result: Result): string {
     rows[part.part_class] += part.row_count;
   }
   return `${String(rows.decisions)} filas de decisiones y ${String(rows.positions)} de posiciones, en ${String(result.parts.length)} ${result.parts.length === 1 ? 'parte' : 'partes'} de permanente/`;
+}
+
+/** Por qué una finalista queda fuera de la tarjeta (ADR-0027 §6, «Cuáles entran»), en su orden. */
+export const EXCLUDED_NAMES = {
+  not_registered: 'Sin su repetición sobre validación registrada',
+  failed: 'Su repetición falló',
+  mismatch: 'Su repetición no coincide con el motor',
+  unreadable: 'Su resultado falta o no vale',
+  few_trades: 'Con menos de 30 operaciones',
+} as const satisfies Record<keyof LaboratorySearchFinalists['excluded'], string>;
+
+/** Las que quedan fuera por cada motivo, también los que no dejan fuera a ninguna. */
+export function excludedRows(excluded: LaboratorySearchFinalists['excluded']): [string, string][] {
+  return (Object.keys(EXCLUDED_NAMES) as (keyof typeof EXCLUDED_NAMES)[]).map((key) => [
+    EXCLUDED_NAMES[key],
+    String(excluded[key]),
+  ]);
+}
+
+/** Cuántas finalistas tiene la búsqueda, cuántas entran y cuántas muestra la tarjeta. */
+export function finalistsCountText(data: LaboratorySearchFinalists): string {
+  if (data.finalists === 0) {
+    return 'Esta búsqueda no tiene finalistas: no llegó a medir ninguna candidata en validación.';
+  }
+  const of = `De sus ${String(data.finalists)} ${data.finalists === 1 ? 'finalista' : 'finalistas'}`;
+  if (data.eligible === 0) {
+    return `${of}, no entra ninguna: no hay ninguna que mostrar.`;
+  }
+  const enter = `${of}, ${data.eligible === 1 ? 'entra 1' : `entran ${String(data.eligible)}`}`;
+  const out = data.finalists - data.eligible;
+  const rest =
+    out === 0
+      ? 'ninguna queda fuera'
+      : `${out === 1 ? 'queda fuera 1' : `quedan fuera ${String(out)}`}, por los motivos de debajo`;
+  const shown =
+    data.shown.length === data.eligible
+      ? data.eligible === 1
+        ? 'Se muestra debajo.'
+        : 'Se muestran todas debajo.'
+      : `Se muestran debajo las ${String(data.shown.length)} con menor caída.`;
+  return `${enter} y ${rest}. ${shown}`;
 }
