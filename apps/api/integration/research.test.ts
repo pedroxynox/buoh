@@ -14,6 +14,7 @@ import {
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestSchema,
   laboratoryBacktestsSchema,
+  laboratorySearchFinalistsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
@@ -1302,19 +1303,24 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
    */
   const storedBacktest = async (
     search: Awaited<ReturnType<typeof searchOf>>,
-    options: { readonly failed?: boolean; readonly write?: boolean } = {},
+    options: {
+      readonly failed?: boolean;
+      readonly write?: boolean;
+      readonly window?: 'train' | 'validation';
+    } = {},
   ) => {
     const [market] = search.registration.dataset_set.series;
+    const window = search.spec.windows[options.window ?? 'train'];
     const spec = backtestSpecSchema.parse({
       ...BACKTEST_EXAMPLE.spec,
       strategy_version_id: SUMMARY_EXAMPLE.finalists[0]?.strategy_version_id,
       series: [market],
       indicators_from_utc: search.spec.period.from_utc,
-      window_from_utc: search.spec.windows.train.from_utc,
+      window_from_utc: window.from_utc,
       // Uno distinto por búsqueda: un BacktestSpec no nombra su búsqueda, y la definición de una
       // finalista real sí, por su origen (ADR-0022 §1).
       window_to_utc: new Date(
-        Date.parse(search.spec.windows.train.to_utc) - Number(search.spec.seed) * 1000,
+        Date.parse(window.to_utc) - Number(search.spec.seed) * 1000,
       ).toISOString(),
     });
     const backtestId = deriveBacktestId(spec);
@@ -1544,6 +1550,59 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
     const stranger = session(nextUuid());
     expect(await laboratory.backtests(stranger)).toEqual({ backtests: [], truncated: false });
     expect(await laboratory.backtest(stranger, first?.body.backtest_id ?? '')).toBeNull();
+  });
+
+  it('las finalistas de una búsqueda: su repetición sobre validación, no la de entrenamiento (PR 5b de ADR-0027 §9)', async () => {
+    const at = services(testClock(Date.parse('2026-12-06T11:00:00.000Z'))).research;
+    const both = await searchOf(420);
+    const onlyTrain = await searchOf(421);
+    const validation = await storedBacktest(both, { window: 'validation' });
+    let request = 330;
+    for (const item of [await storedBacktest(both), validation, await storedBacktest(onlyTrain)]) {
+      request += 1;
+      await at.registerBacktest({
+        principal,
+        backtest: item.body,
+        requestId: `00000000-0000-4000-8000-000000000${String(request)}`,
+      });
+    }
+    const laboratory = createResearchLaboratory({
+      pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-06T15:00:00.000Z'),
+      log: () => undefined,
+    });
+    const session = (accountId: string): AuthenticatedSession => ({
+      sessionId: nextUuid(),
+      sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+      accountId,
+      lastActivityMs: 0,
+    });
+    const own = session(principal.accountId);
+    // La finalista del ejemplo tiene 2 operaciones: su repetición sobre validación, leída del S3
+    // local, la deja fuera por pocas.
+    expect(
+      laboratorySearchFinalistsSchema.parse(
+        await laboratory.finalists(own, both.registration.search_id),
+      ),
+    ).toEqual({
+      search_id: both.registration.search_id,
+      finalists: 1,
+      eligible: 0,
+      excluded: { not_registered: 0, failed: 0, mismatch: 0, unreadable: 0, few_trades: 1 },
+      shown: [],
+    });
+    // Solo con la de entrenamiento, no tiene la suya.
+    expect(await laboratory.finalists(own, onlyTrain.registration.search_id)).toMatchObject({
+      finalists: 1,
+      excluded: { not_registered: 1 },
+    });
+    // Sin resumen, o de otra cuenta, null.
+    const unsummarized = await searchOf(422, false);
+    expect(await laboratory.finalists(own, unsummarized.registration.search_id)).toBeNull();
+    expect(await laboratory.finalists(session(nextUuid()), both.registration.search_id)).toBeNull();
   });
 
   it('sin la búsqueda en la cuenta, null; sin su resumen, sin el token o sin su BacktestSpec, se rechaza sin registrar nada', async () => {
