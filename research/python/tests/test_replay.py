@@ -461,6 +461,41 @@ def test_cada_diferencia_se_avisa_antes_de_registrarla(harness: Harness) -> None
     assert seen == [1, 6]
 
 
+@pytest.mark.parametrize("enabled", [True, False], ids=["completed", "timeout"])
+def test_la_definicion_de_cada_finalista_se_guarda_antes_de_registrar_sus_repeticiones(
+    harness: Harness, enabled: bool
+) -> None:
+    """ADR-0027 §6, «Las 5 finalistas», y §8: en JCS, en `permanente/estrategias/`, con el SHA-256
+    de su contenido por nombre, que es el de su `strategy_version_id`, y una sola vez."""
+    harness.backtest.enabled = enabled
+    plan = _plan((TEMPLATE_SHA, TEMPLATE_SHA), (TEMPLATE_SHA, "c" * 64), (None, TEMPLATE_SHA))
+    by_version = {finalist.strategy_version_id: finalist.definition for finalist in plan.finalists}
+    puts: list[str] = []
+    put = harness.bucket.put_if_absent
+
+    def counting(key: str, data: bytes) -> bool:
+        puts.append(key)
+        return put(key, data)
+
+    def register(body: Any) -> tuple[dict[str, Any], bool]:
+        spec = json.loads(harness.bucket.objects["permanente/" + body["backtest_id"][7:]])
+        version = spec["strategy_version_id"]
+        data = harness.bucket.objects["permanente/estrategias/" + version.removeprefix("sha256:")]
+        assert data == canonical_json(by_version[version])
+        assert "sha256:" + _sha(data) == version
+        return Api.register_backtest(harness.api, body)
+
+    harness.bucket.put_if_absent = counting  # type: ignore[method-assign]
+    harness.api.register_backtest = register  # type: ignore[method-assign]
+    harness.replay(plan)
+    assert len(harness.api.registered) == 18
+    strategies = [key for key in puts if key.startswith("permanente/estrategias/")]
+    assert strategies == [
+        "permanente/estrategias/" + finalist.strategy_version_id.removeprefix("sha256:")
+        for finalist in plan.finalists
+    ]
+
+
 def test_un_resultado_fallido_de_apps_backtest_va_sin_comparar(harness: Harness) -> None:
     def failed(result: dict[str, Any]) -> None:
         result.update(_BACKTEST["failed"], backtest_id=result["backtest_id"])
