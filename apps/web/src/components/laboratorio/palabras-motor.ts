@@ -33,8 +33,8 @@ export function elapsedText(ms: number): string {
 
 /**
  * El resultado de una búsqueda de la lista, en palabras (punto 8). Sin resumen, dice si el motor la
- * tiene en curso, con su última nota o su último estado válidos (`knownSearchId` de
- * `store-motor.ts`: `undefined` si no hay ninguno, y `null` si no tiene búsqueda). Con resumen, cómo
+ * tiene en curso, con lo más nuevo que entrega la API del motor si es una nota o un estado válidos
+ * (`knownSearchId` de `store-motor.ts`: `undefined` si no lo es, y `null` si no tiene búsqueda). Con resumen, cómo
  * terminó y cuántas finalistas midió en validación. Las finalistas son las mejores del
  * entrenamiento, sin umbral, así que una sin ninguna no llegó a medir su validación: no es una que
  * no encontró nada, y lo que encontró lo dicen sus filtros, en su detalle.
@@ -129,7 +129,9 @@ export function summarySentences(summary: Summary): string[] {
       : `Se interrumpió por el tope de 48 horas: el resumen cuenta lo que llegó a evaluar hasta el ${finished}, después de ${elapsed}.`,
     ...summary.series.map(seriesSentence),
     summary.finalists.length === 0
-      ? 'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.'
+      ? summary.series.find((series) => series.role === 'market')?.validation_measurements === 0
+        ? 'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.'
+        : 'No dejó ninguna finalista.'
       : summary.finalists.length === 1
         ? 'Dejó 1 finalista, una candidata de la serie del mercado medida en validación.'
         : `Dejó ${String(summary.finalists.length)} finalistas, candidatas de la serie del mercado medidas en validación.`,
@@ -192,22 +194,23 @@ function controlsSentence(controls: Report['controls']): string {
  */
 export function reportSentences(report: Report): string[] {
   const sentences = [searchesSentence(report)];
+  // Acaban terminadas o interrumpidas en el tope; el motor cuenta 0 finalistas en las que siguen.
   const finished = report.searches.filter((search) => search.status !== 'running');
   if (report.searches.length > 0 && finished.length === 0) {
-    sentences.push('Ninguna terminó esa semana, así que todavía no hay finalistas que contar.');
+    sentences.push('Ninguna acabó esa semana, así que todavía no hay finalistas que contar.');
   } else if (finished.length > 0) {
     const finalists = finished.reduce((total, search) => total + search.finalists, 0);
     sentences.push(
       finalists === 0
-        ? 'Las que terminaron no dejaron finalistas medidas en validación.'
+        ? 'Las que acabaron no dejaron finalistas medidas en validación.'
         : finalists === 1
-          ? 'Las que terminaron dejaron 1 finalista, medida en validación.'
-          : `Las que terminaron dejaron ${String(finalists)} finalistas, medidas en validación.`,
+          ? 'Las que acabaron dejaron 1 finalista, medida en validación.'
+          : `Las que acabaron dejaron ${String(finalists)} finalistas, medidas en validación.`,
     );
   }
   if (report.not_found.length > 0) {
     sentences.push(
-      `No encontró ninguna finalista en ${spanishList(report.not_found.map((item) => `${SYMBOL_NAMES[item.symbol]} con ${dataText(item.data)}`))}.`,
+      `No dejó ninguna finalista en ${spanishList(report.not_found.map((item) => `${SYMBOL_NAMES[item.symbol]} con ${dataText(item.data)}`))}: no llegó a medir ninguna candidata en validación.`,
     );
   }
   sentences.push(

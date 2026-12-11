@@ -194,8 +194,8 @@ export function currentSearchId(state: EngineReadState): string | null | undefin
 
 /**
  * La búsqueda en curso que dice el motor, para el resultado de cada búsqueda en palabras (ADR-0027
- * §1, punto 8): la de su última nota o su último estado válidos, `null` si no tiene ninguna, y
- * `undefined` si no hay una respuesta buena o la API no entregó un documento válido. A diferencia de
+ * §1, punto 8): la de lo más nuevo que entrega la API, si es una nota o un estado válidos; `null` si
+ * no tiene ninguna; y `undefined` sin una respuesta buena, sin nota ni estado o con uno que no vale. A diferencia de
  * `currentSearchId`, un motor que no se puede leer no dice que no tenga búsqueda.
  */
 export function knownSearchId(state: EngineReadState): string | null | undefined {

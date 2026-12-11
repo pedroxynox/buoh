@@ -33,13 +33,21 @@ function useLoaded<T>(load: () => Promise<T>, fallback: string, generation = 0) 
   type State =
     | { readonly kind: 'loading' }
     | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
-    | { readonly kind: 'ready'; readonly data: T; readonly readAtUtc: string };
+    | {
+        readonly kind: 'ready';
+        readonly data: T;
+        readonly readAtUtc: string;
+        /** La de la petición que la trajo: mientras llega la siguiente, sigue a la vista esta. */
+        readonly generation: number;
+      };
   const [state, setState] = useState<State>({ kind: 'loading' });
   useEffect(() => {
     let active = true;
     load()
       .then((data) => {
-        if (active) setState({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
+        if (active) {
+          setState({ kind: 'ready', data, readAtUtc: new Date().toISOString(), generation });
+        }
       })
       .catch((caught: unknown) => {
         // También al volver a pedirla: el fallo se dice, no se esconde detrás de la lista anterior.
@@ -206,7 +214,12 @@ export function LaboratorioReal() {
         state={searches}
         selectedId={searchId}
         onSelect={selectSearch}
-        currentSearchId={knownSearchId(engine)}
+        // Una lista de antes del último cambio de búsqueda no se compara con la búsqueda nueva.
+        currentSearchId={
+          searches.kind === 'ready' && searches.generation === generation
+            ? knownSearchId(engine)
+            : undefined
+        }
       />
       {/* Un detalle elegido sigue a la vista aunque falle la lista al volver a pedirla. */}
       {hasSearches || (searches.kind === 'error' && searchId !== null) ? (

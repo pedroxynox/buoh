@@ -43,7 +43,7 @@ const FILTER_HELP: Readonly<Record<keyof typeof FILTER_NAMES, string>> = {
   costs_and_latency:
     'La finalista tiene que seguir ganando en validación con costos un 50 % más altos, y también con 2 segundos de retraso.',
   deflated_sharpe:
-    'El Sharpe de validación, corregido por todas las mediciones en validación de su familia; tiene que dar al menos 0,95.',
+    'La probabilidad de que el Sharpe de validación supere el que darían por azar todas las mediciones de su familia; tiene que llegar a 0,95.',
   min_sample: 'En validación, al menos 30 días con el mercado abierto y 30 operaciones.',
   neighbors:
     'Las versiones que cambian un solo parámetro de la finalista: al menos 2 de cada 3 tienen que ganar en validación.',
@@ -228,6 +228,14 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
         help: 'El retraso supuesto entre una decisión y la apertura de su operación.',
       },
       {
+        term: 'Réplica',
+        help: 'La repetición de una candidata congelada que hace la propia API, con su evaluador: es la que cuenta como evidencia.',
+      },
+      {
+        term: 'Revisión técnica',
+        help: 'El paso en que la API repite una candidata congelada y vuelve a calcular sus filtros con su réplica.',
+      },
+      {
         term: 'Congelar',
         help: 'Fijar una finalista como versión de estrategia en borrador; desde esa hora cuenta su prueba fuera de muestra.',
       },
@@ -265,11 +273,11 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Historia',
-        help: 'Un año de datos hacia atrás, que buoh bajó de Deriv antes de su captura en vivo: los ticks de R_100 y del oro y las velas.',
+        help: 'Hasta un año de datos de antes de la captura en vivo, que buoh bajó de Deriv por partes: los ticks de R_100 y del oro y las velas.',
       },
       {
         term: 'Lotes',
-        help: 'Los procesos que bajan de Deriv, por partes, la historia, las velas de cada día, las cotizaciones y los horarios.',
+        help: 'Los procesos que bajan de Deriv por partes la historia, las velas, las cotizaciones y los horarios; en Optuna, un lote es una tanda de pruebas.',
       },
       {
         term: 'Secuencia',
