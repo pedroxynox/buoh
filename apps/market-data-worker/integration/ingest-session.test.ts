@@ -20,7 +20,9 @@ import {
   openStores,
   pendingMigrations,
   PostgresSessionLockProvider,
+  OperationalRegistry,
   runIngest,
+  S3ObjectStore,
   SourceEventLog,
   type IngestionStatusStore,
   type IngestReport,
@@ -102,6 +104,11 @@ async function eventually(check: () => boolean | Promise<boolean>): Promise<void
 function capture(
   status: IngestionStatusStore = stores.ingestionStatus,
   refused: ReadonlySet<string> = new Set(),
+  /**
+   * Mientras `on`, el log escribe y lee sus objetos en un almacenamiento S3-compatible que no
+   * responde: el cliente del SDK apunta a un puerto local cerrado (ADR-0030 §7).
+   */
+  outage: { on: boolean } = { on: false },
 ) {
   const sockets: FakeDerivSocket[] = [];
   const alerts: Parameters<OperationalAlert>[0][] = [];
@@ -116,16 +123,18 @@ function capture(
       return stores.objects.putIfAbsent(key, bytes, contentType);
     },
   };
+  const stopped = S3ObjectStore.fromConfig({ ...config.s3, endpoint: 'http://127.0.0.1:9' });
   const logObjects: ObjectStore = {
     bucket: stores.objects.bucket,
-    get: (key, maxBytes) => {
+    get: (key, maxBytes, options) => {
       if (refused.has(key)) {
         refusedReads.push(key);
         return Promise.reject(new ObjectReadError('not_found', key));
       }
-      return stores.objects.get(key, maxBytes);
+      return (outage.on ? stopped : stores.objects).get(key, maxBytes, options);
     },
-    putIfAbsent: (key, bytes, contentType) => stores.objects.putIfAbsent(key, bytes, contentType),
+    putIfAbsent: (key, bytes, contentType, options) =>
+      (outage.on ? stopped : stores.objects).putIfAbsent(key, bytes, contentType, options),
   };
   /** Los IDs que el log buscó en el índice de PostgreSQL (`hasSourceEvent`), en orden. */
   const eventLookups: string[] = [];
@@ -545,5 +554,69 @@ describe('runIngest sobre PostgreSQL y S3-compatible (ADR-0015 §6 y §7)', () =
     expect(checkpoints.map((item) => item.segment_index)).toEqual([0, 1, 2]);
     expect(checkpoints).toEqual(await foldedCheckpoints());
     expect(run.alerts).toEqual([]);
+  });
+
+  it('con el almacenamiento de objetos parado unos segundos, la captura espera con la conexión abierta: paused y después healthy, sin reconexión (ADR-0030 §7)', async () => {
+    await clock.advance(10_000);
+    const outage = { on: false };
+    const run = capture(stores.ingestionStatus, new Set(), outage);
+    await eventually(() => run.sockets.length === 1);
+    const [socket] = run.sockets;
+    if (socket === undefined) {
+      throw new TypeError('Falta el socket.');
+    }
+    socket.open();
+    await eventually(() => socket.requests().some((request) => 'active_symbols' in request));
+    socket.text(derivMessages.catalog(1));
+    await eventually(() => socket.requests().some((request) => 'ticks' in request));
+    const epoch = () => Math.floor(Date.parse(clock.now()) / 1000);
+    socket.text(derivMessages.tick(2, epoch(), '100.25'));
+    const before = await indexRows();
+    await eventually(async () => (await indexRows()) > before);
+    const rows = await indexRows();
+    /** Los tipos de las condiciones abiertas, los que lee `data:health` (ADR-0015 §8). */
+    const openTypes = async () =>
+      (
+        await OperationalRegistry.open({ source: DERIV_SOURCE, store: stores.operational })
+      ).openConditionTypes();
+    expect(await openTypes()).toEqual([]);
+    const retries = () => run.alerts.filter((alert) => alert['event'] === 'raw_object_write_retry');
+
+    // El almacenamiento deja de responder: el tick siguiente no se guarda y la captura espera.
+    outage.on = true;
+    socket.text(derivMessages.tick(2, epoch() + 1, '100.5'));
+    await eventually(() => retries().length === 1);
+    // `persistence_unavailable` abierta: `data:health` da `paused`.
+    expect(await openTypes()).toEqual(['persistence_unavailable']);
+    await clock.advance(500);
+    socket.text(derivMessages.tick(2, epoch() + 2, '100.6'));
+    await clock.advance(500);
+    await eventually(() => retries().length === 2);
+    expect(await indexRows()).toBe(rows);
+
+    // Vuelve antes del intento de los 3 s: los dos ticks quedan durables en su orden, y el segundo,
+    // posterior a la apertura, resuelve la condición: `data:health` vuelve a `healthy`.
+    outage.on = false;
+    await clock.advance(2000);
+    await eventually(async () => (await indexRows()) === rows + 2);
+    await eventually(async () => (await openTypes()).length === 0);
+    expect(retries().map((alert) => alert['reason'])).toEqual(['ECONNREFUSED', 'ECONNREFUSED']);
+    expect(socket.ended).toBeNull();
+    expect(run.timeline.filter((item) => item === 'connect')).toHaveLength(1);
+    const quotes = (await durableEvents())
+      .slice(-2)
+      .map((event) => (event.kind === 'raw_source_frame' ? event.payload_utf8 : ''));
+    expect(quotes.map((payload) => /"quote":([0-9.]+)/u.exec(payload)?.[1])).toEqual([
+      '100.5',
+      '100.6',
+    ]);
+
+    run.stop();
+    await eventually(() => socket.requests().some((request) => 'forget_all' in request));
+    socket.text(derivMessages.forgetAll(3));
+    const report = await run.report;
+    expect(report.end).toEqual({ status: 'completed' });
+    expect(report.connections).toHaveLength(1);
+    expect(report.waits_ms).toEqual([]);
   });
 });

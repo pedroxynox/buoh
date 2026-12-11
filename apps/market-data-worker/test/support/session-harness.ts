@@ -232,6 +232,11 @@ export interface SessionHarnessOptions {
    * (ADR-0017 §5); por defecto, no, como el smoke.
    */
   readonly writeLiveCheckpoints?: boolean;
+  /**
+   * La sesión repite las escrituras de objeto del log con la conexión abierta, como `ingest`
+   * (ADR-0030); por defecto, no, como el smoke.
+   */
+  readonly rawWriteRetry?: boolean;
 }
 
 /**
@@ -382,6 +387,7 @@ export async function sessionHarness(options: SessionHarnessOptions = {}) {
     },
     symbol: 'SYNTH_100',
     ...(options.writeLiveCheckpoints === true ? { writeLiveCheckpoints: true } : {}),
+    ...(options.rawWriteRetry === true ? { rawWriteRetry: true } : {}),
   });
   stopSession = () => {
     session.stop();

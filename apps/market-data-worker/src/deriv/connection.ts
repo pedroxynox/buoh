@@ -58,7 +58,8 @@ import {
 
 /**
  * Tiempo máximo de respuesta de cada petición (ADR-0004 §7), también de cada página de historia. Al
- * vencer, cierra la conexión, salvo en una página de historia (ADR-0015 §4).
+ * vencer, cierra la conexión, salvo en una página de historia (ADR-0015 §4). Termina cuando llega la
+ * respuesta, aunque todavía no sea durable (ADR-0030 §3).
  */
 export const REQUEST_TIMEOUT_MS = 15_000;
 /**
@@ -225,6 +226,25 @@ function positiveIntegerMember(node: JsonObject, key: string): number | null {
   }
   const parsed = Number(value.lexeme);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
+ * Si `root` responde a `request` por su `msg_type`: el que espera la petición, o, en `ticks` y en
+ * `ticks_history`, el error con el nombre de la petición. Son las respuestas que `#interpret` acepta
+ * y con las que deja de esperar (`#settle`); en `ticks_history`, las que `readHistoryPage` lee. Con
+ * ella termina el plazo de una petición al recibir su respuesta, antes de que sea durable (ADR-0030
+ * §3).
+ */
+function answers(root: JsonObject, request: DerivRequest): boolean {
+  const msgType = stringMember(root, 'msg_type');
+  if (msgType === EXPECTED_MSG_TYPE[request.operation]) {
+    return true;
+  }
+  return (
+    (request.operation === 'ticks' || request.operation === 'ticks_history') &&
+    msgType === request.operation &&
+    root.entries.get('error')?.type === 'object'
+  );
 }
 
 const disconnected = (reason: string, detail: string | null = null): DerivSessionEnd => ({
@@ -652,6 +672,38 @@ export class DerivConnection {
         },
         reason: resource,
       });
+      // La cola llena termina la espera de una escritura del log (ADR-0030 §2): el frame en curso
+      // no queda durable, y la entrada sigue el cierre que se acaba de decidir.
+      this.#input.ingestor.endWait();
+      return;
+    }
+    this.#onResponseReceived(text);
+  }
+
+  /**
+   * El plazo de una petición termina cuando llega su respuesta, con su `req_id` y el `msg_type` que
+   * espera, aunque todavía no sea durable: así una escritura del log que espera para repetirse no
+   * cierra la conexión por el `ping` ni deja vencer una página de historia (ADR-0030 §3). La
+   * petición sigue pendiente hasta que su frame sea durable, y solo entonces se interpreta.
+   */
+  #onResponseReceived(text: string): void {
+    // Leer cada frame dos veces cuesta, y uno grande tarda: sin peticiones pendientes no hay plazo
+    // que terminar, y un frame sin el texto `"req_id"` no responde a ninguna. Si Deriv escribiera la
+    // clave con escapes, el plazo seguiría como antes: vence si el frame no es durable a tiempo.
+    if (this.#pending.size === 0 || !text.includes('"req_id"')) {
+      return;
+    }
+    let root: JsonObject | null;
+    try {
+      root = parseObject(text);
+    } catch {
+      // Lo que no se pueda leer aquí lo vuelve a leer `#interpret` cuando el frame sea durable.
+      return;
+    }
+    const reqId = root === null ? null : positiveIntegerMember(root, 'req_id');
+    const pending = reqId === null ? undefined : this.#pending.get(reqId);
+    if (root !== null && pending !== undefined && answers(root, pending.request)) {
+      pending.cancel();
     }
   }
 

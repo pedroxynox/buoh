@@ -374,6 +374,8 @@ describe('F1-STREAM-001: captura raw-first contra market-data v1', () => {
   });
 
   it('un fallo de escritura raw reproduce expected-persistence-failure.json sin emitir ticks', async () => {
+    // Con el reintento apagado: el ingestor no tiene `rawWrites`, como fija ADR-0030 §5. En la sesión
+    // de `ingest`, el mismo fallo se repite con la conexión abierta (session-raw-write-retry.test.ts).
     const run = await harness();
     forbidAmbientEffects();
     await driveSyntheticStimuli(

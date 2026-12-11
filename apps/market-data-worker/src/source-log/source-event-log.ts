@@ -167,15 +167,28 @@ export async function writeVerified(
   key: string,
   bytes: Uint8Array,
   contentType: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  await objects.putIfAbsent(key, bytes, contentType);
-  const stored = await objects.get(key, bytes.byteLength);
+  const options = signal === undefined ? undefined : { signal };
+  await objects.putIfAbsent(key, bytes, contentType, options);
+  const stored = await objects.get(key, bytes.byteLength, options);
   if (stored.byteLength !== bytes.byteLength || sha256Hex(stored) !== sha256Hex(bytes)) {
     throw Object.assign(new Error('El objeto almacenado no coincide con su hash.'), {
       code: 'object_verification_failed',
     });
   }
 }
+
+/**
+ * Quien hace la escritura verificada del objeto de un evento o de un segmento que se cierra
+ * (`raw_object_write`): recibe la escritura, que acepta una señal para cortarla, y la hace una vez o
+ * la repite. Sin él, el log la hace una vez, sin plazo. La sesión de `ingest` en vivo la repite con
+ * la conexión abierta, con la agenda y el tope de ADR-0030 §2 (`RawWriteRetry`). Si rechaza, la
+ * escritura no se confirmó, y el log falla como siempre (`LogPersistenceError`).
+ */
+export type ObjectWrite = (write: (signal?: AbortSignal) => Promise<void>) => Promise<void>;
+
+const writeOnce: ObjectWrite = (write) => write();
 
 function parseLine(bytes: Uint8Array): SourceEvent {
   const text = decoder.decode(bytes);
@@ -375,10 +388,13 @@ export class SourceEventLog {
 
   /**
    * Añade un source event de forma durable. Si la política lo exige, primero cierra el segmento
-   * actual. Devuelve la posición durable; ante un fallo lanza `LogPersistenceError`.
+   * actual. Devuelve la posición durable; ante un fallo lanza `LogPersistenceError`. Con
+   * `writeObject`, la escritura del objeto del evento, y la del segmento si cierra, pasan por él
+   * (ADR-0030 §1); la fila del índice, nunca.
    */
   async append(
     input: SourceEvent,
+    writeObject: ObjectWrite = writeOnce,
   ): Promise<{ closed: ClosedSourceSegment | null; position: number; segment_index: number }> {
     this.#assertUsable();
     const event = sourceEventSchema.parse(input);
@@ -386,12 +402,15 @@ export class SourceEventLog {
       throw new TypeError(`Source event de otra fuente: ${event.source}.`);
     }
     const reason = evaluateSegmentRotation(this.#stats, event, this.#policy);
-    const closed = reason === null ? null : await this.close(reason);
+    const closed = reason === null ? null : await this.close(reason, writeObject);
 
     const line = sourceEventLine(event);
     const digest = sha256Hex(line);
     try {
-      await writeVerified(this.#objects, contentKey(digest), line, 'application/json');
+      // Nada de la instancia cambió todavía: repetir la escritura no la deja distinta de lo durable.
+      await writeObject((signal) =>
+        writeVerified(this.#objects, contentKey(digest), line, 'application/json', signal),
+      );
     } catch (error) {
       this.#fail('raw_object_write', error);
     }
@@ -424,8 +443,14 @@ export class SourceEventLog {
     return { closed, position: row.position, segment_index: row.segment_index };
   }
 
-  /** Cierra el segmento abierto (si tiene eventos): objeto gzip verificado y fila de cierre. */
-  async close(reason: SegmentCloseReason): Promise<ClosedSourceSegment | null> {
+  /**
+   * Cierra el segmento abierto (si tiene eventos): objeto gzip verificado y fila de cierre. Con
+   * `writeObject`, como en `append`.
+   */
+  async close(
+    reason: SegmentCloseReason,
+    writeObject: ObjectWrite = writeOnce,
+  ): Promise<ClosedSourceSegment | null> {
     this.#assertUsable();
     const first = this.#stats.first_event_time_utc;
     if (this.#stats.event_count === 0 || first === null || this.#lastEventTime === null) {
@@ -439,11 +464,14 @@ export class SourceEventLog {
     });
     const objectDigest = sha256Hex(encoded.bytes);
     try {
-      await writeVerified(
-        this.#objects,
-        contentKey(objectDigest),
-        encoded.bytes,
-        encoded.compression === 'gzip' ? 'application/gzip' : 'application/x-ndjson',
+      await writeObject((signal) =>
+        writeVerified(
+          this.#objects,
+          contentKey(objectDigest),
+          encoded.bytes,
+          encoded.compression === 'gzip' ? 'application/gzip' : 'application/x-ndjson',
+          signal,
+        ),
       );
     } catch (error) {
       this.#fail('raw_object_write', error);

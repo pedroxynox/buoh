@@ -1,8 +1,8 @@
 import type { IngestionCursor, SourceEvent } from '@buoh/contracts';
 import { liveDerivationView, sourceEventTime, type LiveDerivationView } from '@buoh/domain';
 
-import { ObjectReadError } from '../errors.js';
 import { RawFirstIngestor } from '../ingestion/raw-first-ingestor.js';
+import { holdsOtherBytes, RawWriteRetry } from '../ingestion/raw-write-retry.js';
 import {
   INGESTION_CURSOR_SCHEMA_VERSION,
   type IngestionHeartbeat,
@@ -207,6 +207,13 @@ export interface DerivSessionInput extends Pick<
    * `ingest`; sin él, como en el smoke, la sesión no escribe ninguno.
    */
   readonly writeLiveCheckpoints?: boolean;
+  /**
+   * Repite con la conexión abierta la escritura del objeto de un evento o de un segmento que se
+   * cierra, si falla, con la agenda, el plazo de cada intento y el tope de ADR-0030 §2, mientras la
+   * sesión no se pare y tenga su bloqueo (`RawWriteRetry`). Solo lo pasa `ingest`; sin él, como en
+   * el smoke, cada escritura se hace una vez y el primer fallo cierra la entrada.
+   */
+  readonly rawWriteRetry?: boolean;
 }
 
 /** Motivo del corte del smoke de reconexión (ADR-0015 §9). */
@@ -280,7 +287,8 @@ export interface DerivSession {
   /**
    * El estado vivo del log de la sesión, desde su último punto de control válido y con el perfil de
    * medición, como lo lee la vigilancia del hueco (`readLiveState`, ADR-0017 §4). `null` si la sesión
-   * todavía no abrió su log o ya se pidió su parada, o si el log tuvo un fallo de persistencia. Lanza
+   * todavía no abrió su log o ya se pidió su parada, si el log tuvo un fallo de persistencia o
+   * mientras una escritura del log espera para repetirse (ADR-0030 §2). Lanza
    * `LogReadError` si un almacén no responde y `LogIntegrityError` si el contenido no pasa sus
    * comprobaciones. Solo lee: lo usa el corte de los logs de producción (ADR-0018 §6).
    */
@@ -389,19 +397,6 @@ const SOURCE_SCHEMA_MISMATCH = 'source_schema_mismatch';
 
 const isSchemaMismatch = (end: SessionEnd): boolean =>
   end.status === 'failed' && end.reason === SOURCE_SCHEMA_MISMATCH;
-
-/**
- * La escritura verificada del esquema de fuente falló porque su clave ya tiene otros bytes, que
- * `putIfAbsent` nunca reemplaza, así que esperar no lo arregla. Con el mismo tamaño o menos, la
- * relectura no coincide (`object_verification_failed`); con más, la lectura, limitada al tamaño
- * del esquema, lo rechaza (`ObjectReadError` con `too_large`).
- */
-function holdsOtherBytes(error: unknown): boolean {
-  return (
-    failureReason(error) === 'object_verification_failed' ||
-    (error instanceof ObjectReadError && error.reason === 'too_large')
-  );
-}
 
 /** El último cursor del símbolo y los símbolos con algún cursor de la fuente. */
 async function readCursors(
@@ -532,17 +527,31 @@ class SessionRun {
     this.#retry?.cancel();
     this.#cancelWait?.();
     this.#abort?.abort();
-    this.#connection?.stop();
+    this.#stopConnection();
   }
 
-  /** `DerivSession.liveView`: lee con el log del ingestor de la sesión, como `#watchGap`. */
+  /**
+   * `DerivSession.liveView`: lee con el log del ingestor de la sesión, como `#watchGap`. Mientras
+   * una escritura del log espera para repetirse, da `null`, como con un log que falló: el log no
+   * está en el momento limpio que pide el corte (ADR-0030 §2; ADR-0018 §6).
+   */
   async liveView(): Promise<LiveDerivationView | null> {
     const ingestor = this.#ingestor;
     const lookup = this.#lookup;
-    if (ingestor === null || lookup === null || this.#stopped) {
+    if (ingestor === null || lookup === null) {
       return null;
     }
-    return ingestor.readLog(async (log) => liveDerivationView(await readLiveState(log, lookup)));
+    const waits = ingestor.waits;
+    const unclean = (): boolean => this.#stopped || ingestor.waiting || ingestor.waits !== waits;
+    if (unclean()) {
+      return null;
+    }
+    const view = await ingestor.readLog(async (log) =>
+      liveDerivationView(await readLiveState(log, lookup)),
+    );
+    // Una espera que empezó mientras se leía, aunque ya terminara, o una parada, tampoco dejan
+    // cortar: lo leído es de antes.
+    return unclean() ? null : view;
   }
 
   /** `DerivSession.running`. */
@@ -659,6 +668,20 @@ class SessionRun {
         this.#checkpoints?.onClosed(segment);
       },
       profile: preparation.profile,
+      // Con `rawWriteRetry`, las escrituras de objeto del log se repiten con la conexión abierta
+      // mientras la sesión no se pare y tenga su bloqueo (ADR-0030 §2).
+      ...(input.rawWriteRetry === true
+        ? {
+            rawWrites: new RawWriteRetry({
+              alert: (payload) => {
+                this.#alert(payload);
+              },
+              canWait: () => !this.#stopped && this.#failure === null && this.#lock?.held === true,
+              now: input.now,
+              scheduler: input.scheduler,
+            }),
+          }
+        : {}),
       // La conexión anterior, desde el último punto de control válido (ADR-0017 §4).
       readPreviousConnection: (current) => readPreviousConnection(current, lookup),
       registry: input.registry,
@@ -1139,7 +1162,7 @@ class SessionRun {
       return;
     }
     this.#failure ??= failure;
-    this.#connection?.stop();
+    this.#stopConnection();
   }
 
   /**
@@ -1152,7 +1175,7 @@ class SessionRun {
       return;
     }
     this.#failure ??= failure;
-    this.#connection?.stop();
+    this.#stopConnection();
   }
 
   /**
@@ -1165,7 +1188,16 @@ class SessionRun {
     this.#failure ??= failure;
     this.#cancelWait?.();
     this.#abort?.abort();
+    this.#stopConnection();
+  }
+
+  /**
+   * Para la conexión en curso, y la escritura del log que espera para repetirse, si la hay: la
+   * sesión se para o va a terminar, así que ya no espera (ADR-0030 §2).
+   */
+  #stopConnection(): void {
     this.#connection?.stop();
+    this.#ingestor?.endWait();
   }
 
   /** Ya no queda recuperación pendiente en la conexión: si el plazo pasó, pide el cierre previsto. */
