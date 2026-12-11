@@ -687,6 +687,12 @@ export class DerivConnection {
    * petición sigue pendiente hasta que su frame sea durable, y solo entonces se interpreta.
    */
   #onResponseReceived(text: string): void {
+    // Leer cada frame dos veces cuesta, y uno grande tarda: sin peticiones pendientes no hay plazo
+    // que terminar, y un frame sin el texto `"req_id"` no responde a ninguna. Si Deriv escribiera la
+    // clave con escapes, el plazo seguiría como antes: vence si el frame no es durable a tiempo.
+    if (this.#pending.size === 0 || !text.includes('"req_id"')) {
+      return;
+    }
     let root: JsonObject | null;
     try {
       root = parseObject(text);
