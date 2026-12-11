@@ -355,6 +355,51 @@ describe('el reintento de un hueco sin resolver (ADR-0029)', () => {
     expect(end.end).toEqual({ status: 'completed' });
   });
 
+  it('un fallo de persistencia mientras se leen los extremos cierra la conexión en pausa, sin rechazar la sesión, y la siguiente vuelve a conectar', async () => {
+    // La primera consulta al índice espera hasta `release`; el socket avisa del cierre con
+    // `finishClose`, como `ws`.
+    const gate = Promise.withResolvers<undefined>();
+    let lookups = 0;
+    const run = await sessionHarness({
+      answerPings: true,
+      beforeStart: ({ sourceLog }) => {
+        const original = sourceLog.sourceEventSegment.bind(sourceLog);
+        vi.spyOn(sourceLog, 'sourceEventSegment').mockImplementation(async (source, id) => {
+          lookups += 1;
+          const value = await original(source, id);
+          if (lookups === 1) {
+            await gate.promise;
+          }
+          return value;
+        });
+      },
+      deferClose: true,
+      events: unresolvedGapEvents(),
+    });
+    await run.subscribe(run.socket(1), START_EPOCH, '100.75');
+    await run.clock.advance(TO_FIRST_RETRY_MS);
+    await settle();
+    expect(lookups).toBe(1);
+
+    // R2 no responde con el tick siguiente: el log falla mientras el reintento espera al índice.
+    const put = vi.spyOn(run.objects, 'putIfAbsent').mockRejectedValue(new Error('sintético'));
+    run.socket(1).text(derivMessages.tick(2, START_EPOCH + 1, '100.8'));
+    await settle();
+    put.mockRestore();
+    gate.resolve(undefined);
+    await settle();
+    expect(pages(run.socket(1))).toEqual([]);
+    run.socket(1).finishClose();
+    await settle();
+    await run.clock.advance(1000);
+    expect(run.sockets).toHaveLength(2);
+
+    run.session.stop();
+    run.socket(2).finishClose();
+    await settle();
+    expect((await run.done).end).toEqual({ status: 'completed' });
+  });
+
   it('la parada, como la del corte del log, termina la agenda, y el log siguiente no tiene nada que reintentar', async () => {
     const run = await sessionHarness({ answerPings: true, events: unresolvedGapEvents() });
     await run.subscribe(run.socket(1), START_EPOCH, '100.75');

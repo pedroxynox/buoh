@@ -252,7 +252,9 @@ describe('los extremos, leídos del log (ADR-0029 §3)', () => {
       store,
       zlibVersion: 'test',
     });
-    await expect(log.readEvent(uuid(9003))).rejects.toThrow('no busca eventos sueltos');
+    await expect(log.readEvent(uuid(9003), log.openSegment())).rejects.toThrow(
+      'no busca eventos sueltos',
+    );
   });
 
   it('un segmento cerrado sin el evento que le asigna el índice no pasa las comprobaciones', async () => {
@@ -275,7 +277,9 @@ describe('los extremos, leídos del log (ADR-0029 §3)', () => {
       throw new TypeError('Falta la fila.');
     }
     store.rows.push({ ...row, event_id: uuid(7777) });
-    await expect(log.readEvent(uuid(7777))).rejects.toBeInstanceOf(LogIntegrityError);
+    await expect(log.readEvent(uuid(7777), log.openSegment())).rejects.toBeInstanceOf(
+      LogIntegrityError,
+    );
   });
 });
 

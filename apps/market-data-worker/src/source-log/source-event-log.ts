@@ -562,13 +562,19 @@ export class SourceEventLog {
    * El source event `eventId` (`sourceEventId`) de este log, o `null` si su índice no lo tiene. Busca
    * su segmento en el índice (`SourceLogStore.sourceEventSegment`) y lee solo ese: el abierto desde
    * las líneas de esta instancia, como `openSegment`, o uno cerrado desde su objeto, verificado como
-   * en `readClosedSegments`. También `null` si el evento está en el segmento abierto o en uno
-   * posterior y esta instancia todavía no lo tiene, como con un log desactualizado. El reintento de
-   * un hueco lee así los frames de sus extremos (ADR-0029 §3). Lanza `LogReadError` si un almacén no
-   * responde y `LogIntegrityError` si el contenido no pasa sus comprobaciones, también si el segmento
-   * cerrado que da el índice no tiene el evento.
+   * en `readClosedSegments`. `open` es la foto del segmento abierto (`openSegment`), que quien la
+   * llama toma antes de esperar nada, como los lectores desde el punto de control: así un fallo de
+   * persistencia mientras espera no la hace fallar. También `null` si el evento está en el segmento
+   * de la foto o en uno posterior y la foto no lo tiene, como con un log desactualizado o un
+   * segmento que rotó después de la foto. El reintento de un hueco lee así los frames de sus
+   * extremos (ADR-0029 §3). Lanza `LogReadError` si un almacén no responde y `LogIntegrityError` si
+   * el contenido no pasa sus comprobaciones, también si el segmento cerrado que da el índice no tiene
+   * el evento.
    */
-  async readEvent(eventId: string): Promise<SourceEvent | null> {
+  async readEvent(
+    eventId: string,
+    open: ReturnType<SourceEventLog['openSegment']>,
+  ): Promise<SourceEvent | null> {
     const lookup = this.#store.sourceEventSegment?.bind(this.#store);
     if (lookup === undefined) {
       throw new TypeError('El almacén de este log no busca eventos sueltos en el índice.');
@@ -577,8 +583,6 @@ export class SourceEventLog {
     if (index === null) {
       return null;
     }
-    // La foto después de consultar el índice: un segmento que rotó mientras tanto ya está cerrado.
-    const open = this.openSegment();
     if (index >= open.segment_index) {
       const events = index === open.segment_index ? open.events : [];
       return events.find((event) => sourceEventId(event) === eventId) ?? null;

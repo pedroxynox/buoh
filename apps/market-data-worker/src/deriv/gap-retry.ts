@@ -166,7 +166,9 @@ export type BoundaryQuotes =
  * símbolo en `from_event_time_utc` − 1 ms es el inicio, y el de `to_event_time_utc` + 1 ms, el fin.
  * `unavailable` si alguno no está en el log, no es un tick del símbolo o no tiene la hora de un
  * extremo, y también si su segmento no pasa sus comprobaciones al leerlo (`LogIntegrityError`):
- * eso no detiene la captura. Lanza `LogReadError` si un almacén no responde.
+ * eso no detiene la captura. Toma la foto del segmento abierto al llamarla, sin esperar, así que
+ * quien la llama comprueba antes que el log no falló (`RawFirstIngestor.readLog`). Lanza
+ * `LogReadError` si un almacén no responde.
  */
 export async function readBoundaryQuotes(
   log: SourceEventLog,
@@ -175,16 +177,20 @@ export async function readBoundaryQuotes(
 ): Promise<BoundaryQuotes> {
   const startTime = shift(target.from_event_time_utc, -1);
   const endTime = shift(target.to_event_time_utc, 1);
+  // Una sola foto del segmento abierto, antes de esperar nada, como `readSinceCheckpoint`: un fallo
+  // de persistencia mientras se espera al índice o a un objeto no la cambia.
+  const open = log.openSegment();
   let start: string | null = null;
   let end: string | null = null;
   for (const reference of target.boundary_refs) {
     let event: Awaited<ReturnType<SourceEventLog['readEvent']>>;
     try {
-      event = await log.readEvent(reference);
+      event = await log.readEvent(reference, open);
     } catch (error) {
       // El segmento de un extremo suele quedar por debajo del último punto de control, que la
-      // captura ya no verifica: si su objeto falta o cambió, lo encuentra la verificación periódica
-      // por partes (ADR-0017 §4, «Integridad de los objetos»), y el reintento no sale.
+      // captura ya no lee (ADR-0017 §4, «Integridad de los objetos»): si no pasa sus
+      // comprobaciones, porque su objeto falta o cambió o porque el índice no cuadra con él, el
+      // reintento no sale y la captura sigue, como al arrancar.
       if (error instanceof LogIntegrityError) {
         return { status: 'unavailable' };
       }
