@@ -500,8 +500,9 @@ cerrojo() {
   # sale con 1, y systemd la vuelve a arrancar. Su estado, para la vigilancia «sistema», queda en
   # $RUNTIME_DIRECTORY/estado: «retiene N de M».
   local destino=${1:-} lista total faltan estado entrada salida
-  [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -n "${RUNTIME_DIRECTORY:-}" ] ||
+  if [ -z "${CREDENTIALS_DIRECTORY:-}" ] || [ -z "${RUNTIME_DIRECTORY:-}" ]; then
     fallo "cerrojo corre en buoh-cerrojo@.service."
+  fi
   case $destino in
     render) render_entorno "$CREDENTIALS_DIRECTORY/render-dueno" ;;
     vps)
