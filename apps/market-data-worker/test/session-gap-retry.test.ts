@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createDerivMeasurementProfile } from '../src/deriv/profile.js';
+import { contentKey } from '../src/object-keys.js';
 import { settle, START_EPOCH, syntheticSchemas, uuid } from './support/connection-harness.js';
 import { derivMessages, type FakeDerivSocket } from './support/deriv-fixtures.js';
 import { S, STOPPED_GAP, unresolvedGapEvents } from './support/recovery-harness.js';
@@ -117,6 +118,15 @@ describe('el reintento de un hueco sin resolver (ADR-0029)', () => {
     // El extremo de S con otra cotización: `partial` con `history_boundary_mismatch`, sin repetir.
     await answer(run.socket(1), '100.3');
     expect(run.alerts).toEqual([unresolvedAlert('history_boundary_mismatch', 'partial')]);
+    // No queda ningún resultado nuevo, y el log sigue plegándose con la condición abierta.
+    expect(await results(run)).toHaveLength(1);
+    const events = await run.events();
+    expect(
+      foldLiveDerivation(emptyLiveDerivationState(), events, profile).open_conditions,
+    ).toHaveLength(1);
+    expect(deriveMarketData([events], profile).openConditionTypes).toEqual([
+      'event_gap_unresolved',
+    ]);
     await run.clock.advance(600_000 - 1);
     expect(pages(run.socket(1))).toHaveLength(1);
     await run.clock.advance(1);
@@ -314,6 +324,35 @@ describe('el reintento de un hueco sin resolver (ADR-0029)', () => {
     ).toEqual(['unavailable', 'complete', 'complete']);
     expect(deriveMarketData([await run.events()], profile).openConditionTypes).toEqual([]);
     await stopSession(run, socket);
+  });
+
+  it('un segmento de los extremos que ya no pasa sus comprobaciones no detiene la captura: el reintento no sale y la agenda sigue', async () => {
+    // El log del hueco, cerrado, con su punto de control: la sesión ya no lee ese segmento.
+    const run = await sessionHarness({
+      answerPings: true,
+      closeSegment: true,
+      events: unresolvedGapEvents(),
+      writeLiveCheckpoints: true,
+    });
+    await run.subscribe(run.socket(1), START_EPOCH, '100.75');
+    const [segment] = run.sourceLog.closed;
+    if (segment === undefined) {
+      throw new TypeError('Falta el segmento cerrado.');
+    }
+    const key = contentKey(segment.object_bytes_sha256);
+    const altered = Uint8Array.from(run.objects.objects.get(key) ?? new Uint8Array());
+    altered[2] = 0x41;
+    run.objects.objects.set(key, altered);
+
+    await run.clock.advance(TO_FIRST_RETRY_MS);
+    await settle();
+    expect(pages(run.socket(1))).toEqual([]);
+    expect(run.alerts).toEqual([
+      { event: 'history_retry_boundary_unavailable', symbol: 'SYNTH_100' },
+    ]);
+    expect(run.clock.pendingDelays()).toContain(600_000);
+    const end = await stopSession(run, run.socket(1));
+    expect(end.end).toEqual({ status: 'completed' });
   });
 
   it('la parada, como la del corte del log, termina la agenda, y el log siguiente no tiene nada que reintentar', async () => {

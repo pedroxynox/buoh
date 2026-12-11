@@ -14,6 +14,7 @@ import {
 } from '../src/deriv/gap-retry.js';
 import type { HistoryRecoveryRequest, HistoryRetryOutcome } from '../src/deriv/history-recovery.js';
 import { createDerivMeasurementProfile, DERIV_SOURCE } from '../src/deriv/profile.js';
+import { contentKey } from '../src/object-keys.js';
 import {
   LogIntegrityError,
   LogReadError,
@@ -168,10 +169,12 @@ describe('qué se reintenta (ADR-0029 §1 y §3)', () => {
 
 describe('los extremos, leídos del log (ADR-0029 §3)', () => {
   /** El log del hueco sin resolver con el segmento cerrado tras el tick de S: el extremo posterior queda en el abierto. */
-  async function logOf(): Promise<SourceEventLog> {
-    const store = new MemorySourceLogStore();
+  async function logOf(
+    objects = new MemoryObjectStore(),
+    store = new MemorySourceLogStore(),
+  ): Promise<SourceEventLog> {
     const log = await SourceEventLog.open({
-      objects: new MemoryObjectStore(),
+      objects,
       source: DERIV_SOURCE,
       store,
       zlibVersion: 'test',
@@ -221,6 +224,23 @@ describe('los extremos, leídos del log (ADR-0029 §3)', () => {
         to_event_time_utc: '2026-03-02T09:59:48.999Z',
       }),
     ).toEqual({ status: 'unavailable' });
+  });
+
+  it('unavailable, sin detener la captura, si el objeto del segmento cerrado de un extremo cambió', async () => {
+    const objects = new MemoryObjectStore();
+    const store = new MemorySourceLogStore();
+    const log = await logOf(objects, store);
+    const [segment] = store.closed;
+    if (segment === undefined) {
+      throw new TypeError('Falta el segmento cerrado.');
+    }
+    const key = contentKey(segment.object_bytes_sha256);
+    const altered = Uint8Array.from(objects.objects.get(key) ?? new Uint8Array());
+    altered[2] = 0x41;
+    objects.objects.set(key, altered);
+    expect(await readBoundaryQuotes(log, profile, target([uuid(9003), uuid(9103)]))).toEqual({
+      status: 'unavailable',
+    });
   });
 
   it('un almacén que no busca eventos sueltos, como el de solo lectura de data:health, es un error de programación', async () => {

@@ -165,7 +165,8 @@ export type BoundaryQuotes =
  * leídos del log (`SourceEventLog.readEvent`) y normalizados con el perfil del log: el tick del
  * símbolo en `from_event_time_utc` − 1 ms es el inicio, y el de `to_event_time_utc` + 1 ms, el fin.
  * `unavailable` si alguno no está en el log, no es un tick del símbolo o no tiene la hora de un
- * extremo. Lanza lo que lance `readEvent`.
+ * extremo, y también si su segmento no pasa sus comprobaciones al leerlo (`LogIntegrityError`):
+ * eso no detiene la captura. Lanza `LogReadError` si un almacén no responde.
  */
 export async function readBoundaryQuotes(
   log: SourceEventLog,
@@ -177,7 +178,18 @@ export async function readBoundaryQuotes(
   let start: string | null = null;
   let end: string | null = null;
   for (const reference of target.boundary_refs) {
-    const event = await log.readEvent(reference);
+    let event: Awaited<ReturnType<SourceEventLog['readEvent']>>;
+    try {
+      event = await log.readEvent(reference);
+    } catch (error) {
+      // El segmento de un extremo suele quedar por debajo del último punto de control, que la
+      // captura ya no verifica: si su objeto falta o cambió, lo encuentra la verificación periódica
+      // por partes (ADR-0017 §4, «Integridad de los objetos»), y el reintento no sale.
+      if (error instanceof LogIntegrityError) {
+        return { status: 'unavailable' };
+      }
+      throw error;
+    }
     if (event?.kind !== 'raw_source_frame') {
       continue;
     }
