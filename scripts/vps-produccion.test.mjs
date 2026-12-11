@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -181,6 +182,8 @@ function preparedCredentials() {
     'api-totp-key',
     'api-token-key',
     'api-motor-ips',
+    // La credencial dueña de Render, temporal, de preparar.sh --render (ADR-0028 §8 y §12).
+    'render-dueno',
   ]);
 }
 
@@ -975,6 +978,178 @@ test('el actualizador arma y despliega cada servicio con el buildFilter de Rende
     env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
   });
   assert.equal(pruebas.status, 0, pruebas.stderr);
+});
+
+const MUDANZA = join(vps, 'mudanza.sh');
+const mudanza = (...args) => execFileSync(MUDANZA, args, { encoding: 'utf8' });
+
+test('mudanza.sh: el cerrojo retiene la clave de cada secuencia de LOG_SEQUENCES, la del código', () => {
+  // Los nombres y las raíces de sus esquemas, de successive-logs.ts.
+  const source = read('apps/market-data-worker/src/successive-logs.ts');
+  const sequences = [
+    ...source.matchAll(/^ {2}name: '([^']+)',\n(?:.*\n)*? {2}schemaStem: '([^']+)',/gmu),
+  ].map((match) => [match[1], match[2]]);
+  const order =
+    /^export const LOG_SEQUENCES[^\n]*Object\.freeze\(\[([^\]]+)\]/mu.exec(source)?.[1] ?? '';
+  assert.equal(order.split(',').filter((name) => name.trim() !== '').length, sequences.length);
+  const script = read('infra/vps-produccion/mudanza.sh');
+  const listed = [...script.matchAll(/^ {2}([A-Za-z0-9_]+):([a-z0-9_]+):(vivo|lotes)$/gmu)];
+  assert.deepEqual(
+    listed.map((match) => [match[1], match[2]]),
+    sequences,
+  );
+  for (const match of listed) {
+    const live = ['R_100', 'frxXAUUSD'].includes(match[1]);
+    assert.equal(match[3], live ? 'vivo' : 'lotes', match[1]);
+  }
+  // La fórmula de sourceLockKey y sequenceLockKey, aparte del script.
+  const key = (name) =>
+    BigInt.asIntN(64, createHash('sha256').update(name, 'utf8').digest().readBigUInt64BE(0));
+  const expected = sequences.map(([name]) => {
+    const lock =
+      name === 'R_100' ? 'buoh:source-log:deriv_options' : `buoh:source-log:deriv_options:${name}`;
+    return `${name} ${key(lock)}`;
+  });
+  const lines = mudanza('claves').trim().split('\n');
+  assert.deepEqual(lines, expected);
+  // Los vectores de source-lock.test.ts, calculados con hashlib.
+  assert.ok(lines.includes('R_100 -3598305319908194316'));
+  assert.ok(lines.includes('frxXAUUSD -3474799499284759871'));
+  assert.match(
+    read('apps/market-data-worker/src/deriv/profile.ts'),
+    /DERIV_SOURCE = 'deriv_options'/u,
+  );
+});
+
+test('mudanza.sh: las unidades del ensayo usan buoh_ensayo, y ningún token que escriba en buoh-captura', () => {
+  const units = {
+    'buoh-ingesta@.service': 'escribe',
+    'buoh-operaciones.service': 'escribe',
+    'buoh-operaciones.timer': 'calendario',
+    'buoh-api.service': 'lee',
+  };
+  for (const [name, kind] of Object.entries(units)) {
+    const production = read(`infra/vps-produccion/systemd/${name}`)
+      .replace(/\n\[Install\][\s\S]*$/u, '')
+      .replace(/\n+$/u, '')
+      .split('\n');
+    const ensayo = mudanza('unidad-ensayo', join(vps, 'systemd', name))
+      .replace(/\n+$/u, '')
+      .split('\n');
+    const text = ensayo.join('\n');
+    assert.doesNotMatch(
+      text,
+      /r2-(?:ingesta|operaciones|salud|lotes)-|\/hc-|^On(?:Success|Failure)=|^\[Install\]/mu,
+      name,
+    );
+    assert.doesNotMatch(text, /_POSTGRES_DB=buoh$/mu, name);
+    if (kind !== 'calendario') {
+      assert.match(text, /^Environment=BUOH_(?:DUENO_)?POSTGRES_DB=buoh_ensayo$/mu, name);
+    }
+    if (kind === 'escribe') {
+      assert.doesNotMatch(text, /buoh-captura/u, name);
+      assert.match(text, /r2-ensayo-id\.cred$/mu, name);
+    }
+    if (kind === 'lee') {
+      // La API lee lo publicado con sus tokens de solo lectura.
+      assert.match(text, /^Environment=BUOH_API_S3_BUCKET=buoh-captura$/mu);
+      assert.match(text, /r2-api-id\.cred$/mu);
+    }
+    // Lo demás, la orden, el usuario, los límites y el aislamiento, igual que en producción.
+    const changed =
+      /^(?:Description|Environment=BUOH_(?:DUENO_)?POSTGRES_DB|Environment=BUOH_[A-Z_]*S3_BUCKET|LoadCredentialEncrypted=BUOH_[A-Z_]*S3_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)|On(?:Success|Failure))=?/u;
+    const kept = production.filter((line) => !changed.test(line));
+    assert.deepEqual(
+      ensayo.filter((line) => !changed.test(line)),
+      kept,
+      name,
+    );
+  }
+  assert.throws(() => mudanza('unidad-ensayo', join(vps, 'systemd', 'buoh-copias@.service')));
+  // «ensayo arrancar» escribe cada una en /run, sin activarla, y la comprueba antes.
+  const script = read('infra/vps-produccion/mudanza.sh');
+  assert.match(script, /^readonly EFIMERAS=\/run\/systemd\/system$/mu);
+  assert.match(script, /comprobar_ensayo "\$destino\.parcial"/u);
+});
+
+test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerrojo con su unidad', () => {
+  const script = read('infra/vps-produccion/mudanza.sh');
+  const writers = (name) =>
+    new RegExp(`^readonly ${name}=\\(([^)]*)\\)$`, 'mu')
+      .exec(script)?.[1]
+      .split(/\s+/u)
+      .filter((unit) => unit !== '') ?? [];
+  // Cada escritor de la base buoh es una unidad del VPS: la captura, sus dos instancias.
+  for (const unit of writers('ESCRITORES_BUOH')) {
+    assert.ok(UNITS.includes(unit.replace(/@\d\./u, '@.')), unit);
+  }
+  assert.deepEqual(writers('ESCRITORES_BUOH').sort(), [
+    'buoh-api.service',
+    'buoh-ingesta@1.service',
+    'buoh-ingesta@2.service',
+    'buoh-operaciones.service',
+    'buoh-operaciones.timer',
+  ]);
+  for (const order of ['copiar', 'quitar', 'latidos', 'devolver']) {
+    const body =
+      new RegExp(`^${order}\\(\\) \\{\\n([\\s\\S]*?)\\n\\}$`, 'mu').exec(script)?.[1] ?? '';
+    assert.match(body, /^ {2}como_root$/mu, order);
+    assert.match(body, /quieta (?:"\$(?:base|ENSAYO)"|buoh)$/mu, order);
+  }
+  // Volver atrás escribe en Render: solo con el cerrojo en el VPS y sin el de Render.
+  assert.match(script, /systemctl is-active --quiet buoh-cerrojo@vps\.service \|\|/u);
+  // Los roles de copiar con privilegios son los de ROLE_ATTRIBUTES (roles.ts), y Render con TLS
+  // verificado (ADR-0018 §9).
+  const roles = read('apps/market-data-worker/src/postgres/roles.ts');
+  const attributes =
+    /^const ROLE_ATTRIBUTES = \{\n([\s\S]*?)\n\} as const;$/mu.exec(roles)?.[1] ?? '';
+  const constants = {
+    ...Object.fromEntries(
+      [...roles.matchAll(/^export const ([A-Z_]+_ROLE) = '([a-z_]+)'/gmu)].map((m) => [m[1], m[2]]),
+    ),
+  };
+  const names = [...attributes.matchAll(/^ {2}\[([A-Za-z_.]+)\]:/gmu)].map((m) => m[1]);
+  assert.equal(names.length, 9);
+  const listed =
+    /^readonly ROLES=\(([^)]*)\)$/mu.exec(script)?.[1].split(/\s+/u).filter(Boolean) ?? [];
+  assert.equal(listed.length, names.length);
+  const block = /^export const POSTGRES_ROLES = \{\n([\s\S]*?)\n\}/mu.exec(roles)?.[1] ?? '';
+  for (const m of block.matchAll(/^ {2}([a-z]+): '([a-z_]+)',$/gmu)) {
+    constants[`POSTGRES_ROLES.${m[1]}`] = m[2];
+  }
+  assert.deepEqual(names.map((name) => constants[name]).sort(), [...listed].sort());
+  assert.match(script, /export PGSSLMODE=verify-full PGSSLROOTCERT=system /u);
+  assert.doesNotMatch(script, /PGSSLMODE=require PGCONNECT_TIMEOUT=10 PGAPPNAME=buoh-mudanza/u);
+  assert.match(script, /^GRANT buoh_dueno TO buoh WITH ADMIN TRUE, SET TRUE;$/mu);
+  // Los errores de Render no salen: van al registro de root.
+  assert.match(script, /^readonly REGISTRO=\/var\/log\/buoh-mudanza\.log$/mu);
+  assert.match(
+    script,
+    /pg_dump --format=custom --no-owner "\$\{argumentos\[@\]\}" 2>>"\$REGISTRO"/u,
+  );
+  const service = parseUnit('buoh-cerrojo@.service').get('Service');
+  assert.equal(one(service, 'ExecStart'), '/usr/local/lib/buoh-produccion/mudanza.sh cerrojo %i');
+  assert.equal(one(service, 'User'), 'buoh-cerrojo');
+  assert.equal(one(service, 'Restart'), 'always');
+  assert.equal(one(service, 'RuntimeDirectory'), 'buoh-cerrojo-%i');
+  assert.match(read('infra/vps-produccion/preparar.sh'), /^ {2}usuario buoh-cerrojo$/mu);
+  assert.match(read('infra/vps-produccion/vigilar.sh'), /\/run\/buoh-cerrojo-\$instancia\/estado/u);
+});
+
+test('cuenta.sh corre la orden cuenta como buoh-api, con el entorno de su unidad y en la terminal', () => {
+  const script = read('infra/vps-produccion/cuenta.sh');
+  assert.match(script, /^readonly UNIDAD=\/etc\/systemd\/system\/buoh-api\.service$/mu);
+  assert.match(script, /Environment=\* \| EnvironmentFile=\* \| LoadCredentialEncrypted=\*\)/u);
+  assert.match(script, /systemd-run --quiet --pty --wait --collect --uid=buoh-api --gid=buoh-api/u);
+  assert.match(script, /node_modules\/\.bin\/node apps\/api\/dist\/cli\/cuenta\.js "\$@"$/mu);
+  // La orden de ADR-0019 §3, que compila apps/api a dist/cli/, como serve.js.
+  assert.ok(statSync(join(root, 'apps/api/src/cli/cuenta.ts')).isFile());
+  const api = one(parseUnit('buoh-api.service').get('Service'), 'ExecStart');
+  assert.ok(
+    api.startsWith(`${ARRANCAR} ${NODE} `) && api.endsWith(' apps/api/dist/cli/serve.js'),
+    api,
+  );
+  assert.match(read('infra/vps-produccion/preparar.sh'), /"\$aqui\/cuenta\.sh" "\$LIB\/"/u);
 });
 
 test('los scripts son ejecutables', () => {

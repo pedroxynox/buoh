@@ -2,7 +2,7 @@
 # Prepara el VPS de producción (ADR-0028 §2 a §11; PR 1 y 2 de su §15). Lo ejecuta el propietario con
 # sudo, desde un clon del repositorio sin cambios:
 #
-#   sudo infra/vps-produccion/preparar.sh [--credenciales] [--ensayo]
+#   sudo infra/vps-produccion/preparar.sh [--credenciales] [--ensayo] [--render]
 #   sudo infra/vps-produccion/preparar.sh --agente
 #
 # Instala PostgreSQL 18, pgBackRest y Caddy en su versión fijada, y pnpm con su hash; deja SSH con solo llaves, sin
@@ -17,7 +17,8 @@
 #
 # Pide cada secreto en la terminal, sin mostrarlo ni pasarlo como argumento. Repetirlo no rompe
 # nada: no vuelve a pedir lo que ya existe, salvo las credenciales con --credenciales, el token del
-# ensayo con --ensayo. Con --agente solo añade otra llave del agente, sin instalar nada más.
+# ensayo con --ensayo y la credencial dueña de Render con --render (§8 y §12; PR 3 de §15). Con
+# --agente solo añade otra llave del agente, sin instalar nada más.
 set -euo pipefail
 umask 022
 
@@ -43,6 +44,7 @@ readonly temporal
 trap 'rm -rf "$temporal"' EXIT
 pedir_credenciales=no
 pedir_ensayo=no
+pedir_render=no
 pedir_agente=no
 cambiado=no
 caddy_cambiado=no
@@ -87,8 +89,9 @@ argumentos() {
     case $argumento in
       --credenciales) pedir_credenciales=si ;;
       --ensayo) pedir_ensayo=si ;;
+      --render) pedir_render=si ;;
       --agente) pedir_agente=si ;;
-      *) fallo "uso: sudo $0 [--credenciales] [--ensayo], o sudo $0 --agente" ;;
+      *) fallo "uso: sudo $0 [--credenciales] [--ensayo] [--render], o sudo $0 --agente" ;;
     esac
   done
   if [ "$pedir_agente" = si ] && [ "$#" -gt 1 ]; then
@@ -202,6 +205,7 @@ usuarios() {
   usuario buoh-api
   usuario buoh-vigilancia
   usuario buoh-actualizador
+  usuario buoh-cerrojo
   if ! id agente >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash agente
   fi
@@ -424,6 +428,17 @@ ensayo() {
   token_r2 ensayo
 }
 
+render() {
+  if [ "$pedir_render" = no ]; then
+    return
+  fi
+  # La credencial dueña de Render, temporal: copia la base y retiene el cerrojo en la mudanza (§8 y
+  # §12). Se borra el día 8 (§13).
+  aviso "la credencial dueña de Render, solo para la mudanza (§12)"
+  pedir render-dueno "External Database URL de buoh-postgres en Render (postgresql://…)" \
+    '^postgres(ql)?://[A-Za-z0-9_]+:[A-Za-z0-9]+@[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9_]+$'
+}
+
 verificador_scram() {
   # El verificador SCRAM-SHA-256 de la contraseña que llega por la entrada estándar, como lo guarda
   # PostgreSQL: así la contraseña no viaja en claro hasta el servidor, como en buoh-operaciones
@@ -483,7 +498,8 @@ registros() {
 
 unidades() {
   aviso "scripts, unidades de systemd y Caddy"
-  install -m 0755 -o root -g root "$aqui/arrancar.sh" "$aqui/vigilar.sh" "$aqui/copias.sh" "$LIB/"
+  install -m 0755 -o root -g root "$aqui/arrancar.sh" "$aqui/vigilar.sh" "$aqui/copias.sh" \
+    "$aqui/mudanza.sh" "$aqui/cuenta.sh" "$LIB/"
   install -m 0644 -o root -g root "$aqui/vigilar-operaciones.mjs" "$aqui/actualizador.py" \
     "$aqui/sistema/postgresql-copias.conf" "$LIB/"
   install -m 0644 -o root -g root "$aqui"/systemd/* /etc/systemd/system/
@@ -532,6 +548,7 @@ llave_agente
 direccion
 credenciales
 ensayo
+render
 unidades
 ssh_con_llave
 cortafuegos

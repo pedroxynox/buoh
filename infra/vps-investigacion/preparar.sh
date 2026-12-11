@@ -4,6 +4,7 @@
 # que instala:
 #
 #   sudo infra/vps-investigacion/preparar.sh [--configuracion] [--credenciales]
+#   sudo infra/vps-investigacion/preparar.sh --origen
 #
 # Instala los paquetes del sistema, uv y pnpm con su hash; cierra SSH a solo llaves, sin root;
 # deja el cortafuegos con solo SSH y las actualizaciones de seguridad cada noche, con reinicio a las
@@ -13,7 +14,9 @@
 #
 # Pide cada secreto en la terminal, sin mostrarlo ni pasarlo como argumento. Repetirlo no rompe
 # nada: no vuelve a pedir la configuración ni las credenciales que ya existen, salvo con
-# --configuracion o --credenciales, y desde otro commit destraba el actualizador con él.
+# --configuracion o --credenciales, y desde otro commit destraba el actualizador con él. Con --origen
+# solo cambia el origen de la API en la configuración, como en la mudanza de producción al VPS
+# (ADR-0028 §12, paso 4), sin instalar nada más.
 set -euo pipefail
 umask 022
 
@@ -21,7 +24,10 @@ readonly UV_VERSION=0.13.9
 readonly UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
 readonly PNPM_VERSION=12.14.0
 readonly PNPM_SHA256=3910c3852136bed5bc1511b9137a45fd4357ed6b3970d9d08893641e9005867e
-readonly API_ORIGIN=https://buoh-api.onrender.com
+# El origen de la API (api_origin): https://<host>[:<puerto>], sin ruta, como check_origin en
+# research/python/buoh_research/api_client.py, en minúsculas como lo compara. Lo pide el script: https://buoh-api.onrender.com en
+# Render, o https://<IPv4 del VPS de producción> desde la mudanza (ADR-0028 §6 y §12).
+readonly ORIGEN='^https://[a-z0-9.-]+(:[0-9]{1,5})?$'
 readonly ACTUALIZADOR=/var/lib/buoh-actualizador
 readonly MOTOR=/var/lib/buoh-motor
 readonly CONFIG=/etc/buoh-motor
@@ -36,6 +42,7 @@ readonly temporal
 trap 'rm -rf "$temporal"' EXIT
 commit=
 pedir_configuracion=no
+pedir_origen=no
 pedir_credenciales=no
 
 aviso() {
@@ -72,9 +79,13 @@ argumentos() {
     case $argumento in
       --configuracion) pedir_configuracion=si ;;
       --credenciales) pedir_credenciales=si ;;
-      *) fallo "uso: sudo $0 [--configuracion] [--credenciales]" ;;
+      --origen) pedir_origen=si ;;
+      *) fallo "uso: sudo $0 [--configuracion] [--credenciales], o sudo $0 --origen" ;;
     esac
   done
+  if [ "$pedir_origen" = si ] && [ "$#" -gt 1 ]; then
+    fallo "--origen va solo: solo cambia el origen de la API."
+  fi
 }
 
 comprobar() {
@@ -220,8 +231,36 @@ herramientas() {
   fi
 }
 
+leer_origen() {
+  # Deja en `origen` el origen de la API que escribe el propietario.
+  read -r -p "Origen de la API (https://buoh-api.onrender.com, o https://<IPv4 del VPS de producción> desde la mudanza): " origen
+  [[ $origen =~ $ORIGEN ]] || fallo "el origen es https://<host>[:<puerto>], sin ruta."
+}
+
+cambiar_origen() {
+  # Solo el api_origin de motor.json: lo demás queda igual. El motor lo lee al arrancar, así que se
+  # reinicia: una búsqueda en curso sigue desde su último punto de control (ADR-0023).
+  local archivo=$CONFIG/motor.json origen
+  [ -f "$archivo" ] || fallo "--origen es para un VPS ya preparado."
+  leer_origen
+  ORIGEN_NUEVO=$origen python3 -c '
+import json, os, sys
+ruta = sys.argv[1]
+with open(ruta, encoding="utf-8") as archivo:
+    documento = json.load(archivo)
+documento["api_origin"] = os.environ["ORIGEN_NUEVO"]
+with open(ruta + ".parcial", "w", encoding="utf-8") as archivo:
+    archivo.write(json.dumps(documento, separators=(",", ":"), sort_keys=True) + "\n")
+' "$archivo"
+  chown root:buoh-motor "$archivo.parcial"
+  chmod 0640 "$archivo.parcial"
+  mv -f "$archivo.parcial" "$archivo"
+  systemctl restart buoh-motor.service
+  aviso "el origen de la API es ahora $origen, y el motor se reinició con él."
+}
+
 configuracion() {
-  local archivo=$CONFIG/motor.json cuenta endpoint
+  local archivo=$CONFIG/motor.json cuenta endpoint origen
   if [ -f "$archivo" ] && [ "$pedir_configuracion" = no ]; then
     return
   fi
@@ -233,10 +272,11 @@ configuracion() {
   leer_secreto "Endpoint de R2 (https://…r2.cloudflarestorage.com)" endpoint
   [[ $endpoint =~ ^https://[A-Za-z0-9.-]+$ ]] ||
     fallo "el endpoint es https://<host>, sin ruta."
+  leer_origen
   (
     umask 027
     printf '{"account_id":"%s","api_origin":"%s","cache_dir":"%s","jobs_dir":"%s","processes":%s,"r2_endpoint":"%s","state_dir":"%s","versions_dir":"%s","work_dir":"%s"}\n' \
-      "$cuenta" "$API_ORIGIN" "$MOTOR/cache" "$MOTOR/encargos" "$(nproc)" "$endpoint" \
+      "$cuenta" "$origen" "$MOTOR/cache" "$MOTOR/encargos" "$(nproc)" "$endpoint" \
       "$MOTOR/estado" "$ACTUALIZADOR" "$MOTOR/trabajo" >"$archivo.parcial"
   )
   chown root:buoh-motor "$archivo.parcial"
@@ -341,6 +381,10 @@ arrancar() {
 
 argumentos "$@"
 comprobar
+if [ "$pedir_origen" = si ]; then
+  cambiar_origen
+  exit 0
+fi
 paquetes
 actualizaciones
 ssh_con_llave

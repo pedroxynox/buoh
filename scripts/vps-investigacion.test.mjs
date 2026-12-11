@@ -287,9 +287,22 @@ test('el script instala uv y pnpm en sus versiones fijadas y escribe la configur
   const manifest = JSON.parse(read('package.json'));
   assert.equal(`pnpm@${constant('PNPM_VERSION')}`, manifest.packageManager);
   assert.match(constant('PNPM_SHA256'), /^[0-9a-f]{64}$/u);
-  // El origen de la API, el de buoh-api en su Blueprint.
+  // El origen de la API lo pide el script (ADR-0028 §12, paso 4): el de buoh-api en su Blueprint o
+  // el del VPS de producción, con la forma de check_origin, y ninguno fijo.
+  assert.equal(constant('API_ORIGIN'), undefined);
+  assert.doesNotMatch(script, /onrender\.com"?$/mu);
+  const forma = new RegExp(/^readonly ORIGEN='(.+)'$/mu.exec(script)?.[1] ?? '^$', 'u');
   const origin = /- key: BUOH_API_ORIGIN\n\s+value: (\S+)\n/u.exec(read('render-datos.yaml'))?.[1];
-  assert.equal(constant('API_ORIGIN'), origin);
+  for (const valid of [origin, 'https://203.0.113.7', 'https://203.0.113.7:8443']) {
+    assert.match(valid, forma);
+  }
+  for (const invalid of ['http://203.0.113.7', 'https://203.0.113.7/api', 'https://a@b', '']) {
+    assert.doesNotMatch(invalid, forma);
+  }
+  assert.match(script, /\[\[ \$origen =~ \$ORIGEN \]\]/u);
+  // --origen solo cambia api_origin y reinicia el motor, que lo lee al arrancar.
+  assert.match(script, /documento\["api_origin"\] = os\.environ\["ORIGEN_NUEVO"\]/u);
+  assert.match(script, /if \[ "\$pedir_origen" = si \]; then\n {2}cambiar_origen\n {2}exit 0\n/u);
   // Las claves de la configuración, las de config.py y ninguna más.
   const config = read('research/python/buoh_research/config.py');
   const block = /^CONFIG_KEYS: Final = frozenset\(\n {4}\{\n([^}]+)\}/mu.exec(config)?.[1] ?? '';

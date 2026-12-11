@@ -1,0 +1,52 @@
+# El cerrojo de la mudanza (ADR-0028 §12, «El cerrojo»; PR 3 de su §15): una conexión que toma y
+# retiene los bloqueos de cada secuencia en vivo y por lotes en la base que deja de escribirse, para
+# que nadie escriba allí y en el VPS a la vez. La instancia es esa base: «render», desde el paso 1 de
+# la ventana hasta el día 8, o «vps», si se vuelve atrás (§13). Lo arranca la mudanza; preparar.sh
+# solo lo instala. Su estado, «retiene N de M», lo mira la vigilancia «sistema».
+[Unit]
+Description=buoh: cerrojo de la mudanza (%i)
+Wants=network-online.target
+After=network-online.target postgresql.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=buoh-cerrojo
+Group=buoh-cerrojo
+ExecStart=/usr/local/lib/buoh-produccion/mudanza.sh cerrojo %i
+# Si la conexión se corta, vuelve a conectar y a tomar los bloqueos.
+Restart=always
+RestartSec=5s
+MemoryMax=64M
+MemorySwapMax=0
+RuntimeDirectory=buoh-cerrojo-%i
+RuntimeDirectoryMode=0755
+LoadCredentialEncrypted=render-dueno:/etc/buoh-produccion/credenciales/render-dueno.cred
+LoadCredentialEncrypted=postgres-buoh:/etc/buoh-produccion/credenciales/postgres-buoh.cred
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
