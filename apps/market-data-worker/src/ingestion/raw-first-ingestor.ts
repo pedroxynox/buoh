@@ -210,6 +210,11 @@ export class RawFirstIngestor {
     return this.#input.rawWrites?.waiting === true;
   }
 
+  /** Cuántas esperas de `rawWrites` empezaron (`RawWriteRetry.waits`); 0 sin él. */
+  get waits(): number {
+    return this.#input.rawWrites?.waits ?? 0;
+  }
+
   /**
    * Termina sin más reintentos la escritura del log en curso, si la hay: la cola de la conexión
    * llegó a su límite o la sesión se para (ADR-0030 §2). La escritura falla, y el log sigue el

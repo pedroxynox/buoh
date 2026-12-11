@@ -478,4 +478,48 @@ describe('startDerivSession: el punto de control del estado vivo (ADR-0017 §5 y
     const result = await run.done;
     expect(result.end).toEqual({ detail: '0', reason: 'checkpoint_conflict', status: 'failed' });
   });
+
+  it('si el punto de control no puede seguir durante una espera, la espera termina enseguida (ADR-0030 §2)', async () => {
+    const run = await sessionHarness({
+      answerPings: true,
+      rawWriteRetry: true,
+      writeLiveCheckpoints: true,
+    });
+    await run.sourceLog.insertLiveCheckpoint(
+      checkpointRow(
+        buildLiveDerivationCheckpoint({
+          event_count: 1,
+          profile,
+          raw_frame_count: 0,
+          segment_index: 0,
+          segment_logical_content_sha256: 'e'.repeat(64),
+          state: emptyLiveDerivationState(),
+          symbol: SYMBOL,
+        }),
+        '2026-03-02T09:00:00.000Z',
+      ),
+    );
+    const socket = run.socket(1);
+    await run.subscribe(socket, START_EPOCH);
+    await run.clock.advance(300_000);
+    // El primer tick cierra el segmento 0 y se escribe, y su punto de control choca con el otro
+    // mientras se escribe el segundo, que falla: la espera ya empezó cuando llega el choque.
+    let puts = 0;
+    run.objects.failPut = () => {
+      puts += 1;
+      return puts === 3;
+    };
+    socket.text(derivMessages.tick(2, START_EPOCH + 300, '100.5'));
+    socket.text(derivMessages.tick(2, START_EPOCH + 301, '100.6'));
+    await settle();
+    expect(run.alerts).toContainEqual({ event: 'checkpoint_conflict', segment_index: '0' });
+    // Sin esperar al intento de 1 s: la escritura dejó de esperar y la entrada se cerró.
+    expect(socket.ended).toBe('terminate');
+    expect(run.alerts.filter((alert) => alert['event'] === 'raw_object_write_retry')).toHaveLength(
+      1,
+    );
+    expect(run.clock.pendingDelays()).not.toContain(1000);
+    const result = await run.done;
+    expect(result.end).toEqual({ detail: '0', reason: 'checkpoint_conflict', status: 'failed' });
+  });
 });

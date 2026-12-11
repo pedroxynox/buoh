@@ -541,14 +541,16 @@ class SessionRun {
     if (ingestor === null || lookup === null) {
       return null;
     }
-    const unclean = (): boolean => this.#stopped || ingestor.waiting;
+    const waits = ingestor.waits;
+    const unclean = (): boolean => this.#stopped || ingestor.waiting || ingestor.waits !== waits;
     if (unclean()) {
       return null;
     }
     const view = await ingestor.readLog(async (log) =>
       liveDerivationView(await readLiveState(log, lookup)),
     );
-    // Una espera que empezó mientras se leía, o una parada, tampoco dejan cortar: lo leído es de antes.
+    // Una espera que empezó mientras se leía, aunque ya terminara, o una parada, tampoco dejan
+    // cortar: lo leído es de antes.
     return unclean() ? null : view;
   }
 

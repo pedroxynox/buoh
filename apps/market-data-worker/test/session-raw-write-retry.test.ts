@@ -445,6 +445,42 @@ describe('el corte y las páginas de historia durante una espera (ADR-0030 §2 y
     run.session.stop();
   });
 
+  it('una espera que empieza y termina sin confirmarse durante una lectura de la vista tampoco deja cortar', async () => {
+    const gate = Promise.withResolvers<undefined>();
+    let hold = false;
+    const run = await sessionHarness({
+      beforeStart: ({ sourceLog }) => {
+        const list = sourceLog.listClosedSegments.bind(sourceLog);
+        vi.spyOn(sourceLog, 'listClosedSegments').mockImplementation(async (...args) => {
+          const value = await list(...args);
+          if (hold) {
+            await gate.promise;
+          }
+          return value;
+        });
+      },
+      closeSegment: true,
+      events: previousConnectionEvents(),
+      rawWriteRetry: true,
+    });
+    await run.subscribe(run.socket(1), E, '100.75');
+    hold = true;
+    const reading = run.session.liveView();
+    await settle();
+    // Mientras se lee: la escritura falla, se pierde el bloqueo y la espera termina sin confirmarla.
+    run.objects.failPut = () => true;
+    run.socket(1).text(derivMessages.tick(2, E + 1, '100.8'));
+    await settle();
+    run.provider.lock(1).lose();
+    await run.clock.advance(1000);
+    await settle();
+    expect(run.socket(1).ended).toBe('terminate');
+    hold = false;
+    gate.resolve(undefined);
+    expect(await reading).toBeNull();
+    run.session.stop();
+  });
+
   it('una página de historia que llega durante la espera no vence: se interpreta cuando es durable, sin pedirla otra vez', async () => {
     const run = await recovering({ rawWrites: true });
     const outcome = run.connection.recoverHistory(REQUEST);

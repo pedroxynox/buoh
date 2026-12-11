@@ -120,6 +120,7 @@ const cancelled = (run: Run): boolean => run.cancelled;
 export class RawWriteRetry {
   readonly #input: RawWriteRetryInput;
   #run: Run | null = null;
+  #waits = 0;
 
   constructor(input: RawWriteRetryInput) {
     this.#input = input;
@@ -128,6 +129,14 @@ export class RawWriteRetry {
   /** Hay una espera en curso: falló un intento y la escritura todavía no terminó (§2). */
   get waiting(): boolean {
     return this.#run?.waiting === true;
+  }
+
+  /**
+   * Cuántas esperas empezaron: quien lee algo que tarda lo compara antes y después, y sabe así si
+   * mientras tanto hubo una, aunque ya terminara (§2).
+   */
+  get waits(): number {
+    return this.#waits;
   }
 
   /**
@@ -182,6 +191,7 @@ export class RawWriteRetry {
       throw failure.error;
     }
     run.waiting = true;
+    this.#waits += 1;
     await hooks.onWait(failureReason(failure.error));
     for (;;) {
       const next = nextRawWriteAttempt(failedAt, startedAt, endedAt);
