@@ -1004,7 +1004,8 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       'role="img" aria-label="Candidatas evaluadas en cada hora, del 22 nov 2026, 12:00:00 UTC al 24 nov 2026, 12:00:00 UTC: 2 muestras, la primera de 50000 candidatas, el 24 nov 2026, 10:00:00 UTC, y la última de 52000 candidatas, el 24 nov 2026, 11:00:00 UTC, entre 50000 candidatas y 52000 candidatas. Sin cortes entre muestras."',
     );
     expect(html).toContain('22 nov 12:00');
-    // El eje, con los decimales de su tope: 52 000 y un 10 %, sin decimales.
+    // El eje, con los decimales de su tope: 52 000 y un 10 %, sin decimales, también en el cero.
+    expect(html).toContain('style="top:100.00%">0</span>');
     expect(html).toContain('>14300</span>');
     expect(html).toContain('<th scope="col">En tramos verificados</th>');
     // Los datos, por secuencia, con lo que los corta.

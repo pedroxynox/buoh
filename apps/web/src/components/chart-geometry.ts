@@ -144,6 +144,12 @@ export interface TimedPoint {
   readonly value: number;
 }
 
+/** El tope del eje vertical de `timedScaleFor`: el máximo con un 10 % más, o 1 si todo es cero. */
+export function timedScaleTop(points: readonly TimedPoint[]): number {
+  const max = points.reduce((top, point) => Math.max(top, point.value), 0);
+  return max === 0 ? 1 : max * 1.1;
+}
+
 /**
  * La escala de un gráfico de una cuenta en el tiempo (concepto de interfaz §9, «Velocidad»): `x`
  * recibe milisegundos de la ventana `[fromMs, toMs]`, y el eje vertical va de cero al máximo con un
@@ -158,8 +164,7 @@ export function timedScaleFor(
   if (points.length === 0 || toMs <= fromMs) {
     return null;
   }
-  const max = points.reduce((top, point) => Math.max(top, point.value), 0);
-  const high = max === 0 ? 1 : max * 1.1;
+  const high = timedScaleTop(points);
   return {
     max: high,
     min: 0,

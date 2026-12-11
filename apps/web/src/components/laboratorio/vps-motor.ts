@@ -8,7 +8,7 @@
 import type { LaboratoryEngine } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
 import type { AxisLabel } from '../chart-text';
-import type { TimedPoint } from '../chart-geometry';
+import { timedScaleTop, type TimedPoint } from '../chart-geometry';
 import { binaryBytesText, bytesText } from './textos-motor';
 
 type Latest = NonNullable<LaboratoryEngine['latest']>;
@@ -129,11 +129,10 @@ export function candidatesText(value: number): string {
  * Las cifras del eje de la velocidad, con los mismos decimales en todo el eje: las de la rejilla
  * reparten el rango por igual y no son redondas, así que con un tope pequeño llevan decimales, para
  * que dos no se lean iguales; por ejemplo, sin candidatas el eje va de 0 a 1. El tope es el de
- * `timedScaleFor`: el máximo de las muestras y un 10 %, o 1 si todo es cero.
+ * `timedScaleFor` (`timedScaleTop`).
  */
 export function speedAxisFormat(points: readonly TimedPoint[]): (value: number) => string {
-  const max = points.reduce((top, point) => Math.max(top, point.value), 0);
-  const top = max === 0 ? 1 : max * 1.1;
+  const top = timedScaleTop(points);
   const digits = top < 10 ? 2 : top < 100 ? 1 : 0;
   return (value) => value.toFixed(digits).replace('.', ',');
 }

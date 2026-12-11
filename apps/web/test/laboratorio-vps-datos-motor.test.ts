@@ -181,10 +181,10 @@ const view = (...sequences: Sequence[]) => datasetsView({ read_at_utc: C, sequen
 /**
  * La causa de un dataset fuera de los tramos: la API lee todos los publicados, y la base no deja
  * huecos dentro de un log (ADR-0020 §5), así que lo deja fuera uno sin verificar, con lo que le
- * sigue en su log; `datasets` no dice si su verificación falló o la espera.
+ * sigue en su log; `datasets` no dice si su verificación falló, terminó sin resultado o la espera.
  */
 const CAUSES =
-  'La causa es al menos un dataset sin verificar, que deja fuera también lo que le sigue en su log: su verificación falló o todavía la espera, y esta lista no dice cuál; Datos muestra la verificación de cada dataset.';
+  'La causa es al menos un dataset sin verificar, que deja fuera también lo que le sigue en su log: su verificación falló, terminó sin resultado o todavía la espera, y esta lista no dice cuál; Datos muestra la verificación de cada dataset.';
 /** Con más de un tramo, o uno de registros que no empieza en el log 1, también un log que falta. */
 const OR_LOG = ' También puede cortarla un log sin ningún dataset publicado.';
 /** Sin ninguno fuera de los tramos, lo único que corta es un log sin datasets publicados. */
@@ -273,6 +273,10 @@ describe('los datos que puede usar el motor, en palabras (ADR-0027 §1, punto 10
     ]);
     expect(items[0]?.intervals).toEqual(['Log 1, 1 dataset', 'Log 3, 1 dataset']);
     expect(items[0]?.inIntervals).toBe('2 de 3');
+    // Sin ningún tramo, la causa es un dataset sin verificar, sin un log que falte.
+    expect(
+      view(sequence('lotes_horarios', 'records', 2, null, [])).map((item) => item.cuts),
+    ).toEqual([[`2 datasets de 2 quedan fuera de los tramos verificados. ${CAUSES}`, REJECTS]]);
     // Enteros desde el log 1, sin cortes; y sin ningún dataset, también rechaza.
     expect(
       view(
