@@ -10,7 +10,7 @@ import {
 import type { WorkerConfig } from '../config.js';
 import { ObjectReadError } from '../errors.js';
 import { KEY_PREFIX } from '../object-keys.js';
-import type { ObjectStore } from '../ports.js';
+import type { ObjectRequestOptions, ObjectStore } from '../ports.js';
 
 function statusOf(error: unknown): number | undefined {
   return error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
@@ -172,12 +172,21 @@ export class S3ObjectStore implements ObjectStore {
     return new S3ObjectStore(createS3Client(config, timeouts), config.bucket, config.keyPrefix);
   }
 
+  /**
+   * Escribe la clave con `If-None-Match: *`. Con `options.signal`, la petición se corta si la señal
+   * se aborta, y rechaza con su motivo (ADR-0030 §2).
+   */
   async putIfAbsent(
     key: string,
     bytes: Uint8Array,
     contentType: string,
+    options?: ObjectRequestOptions,
   ): Promise<'created' | 'exists'> {
+    const signal = options?.signal;
     try {
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
       await this.#client.send(
         new PutObjectCommand({
           Body: bytes,
@@ -187,6 +196,7 @@ export class S3ObjectStore implements ObjectStore {
           IfNoneMatch: '*',
           Key: this.keyPrefix + key,
         }),
+        signal === undefined ? undefined : { abortSignal: signal },
       );
       return 'created';
     } catch (error) {
@@ -196,33 +206,40 @@ export class S3ObjectStore implements ObjectStore {
       if (keyExists(error)) {
         return 'exists';
       }
+      // El SDK rechaza una petición cortada con su propio `AbortError`: cuenta el motivo de la señal.
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
       throw error;
     }
   }
 
   /**
    * Los bytes de la clave, con `HeadObject` y `GetObject`: `ObjectReadError` si no existe o si pasa
-   * de `maxBytes`. Con `readSignal`, las dos peticiones y el cuerpo comparten la señal de la lectura,
-   * y si se aborta rechaza con su motivo.
+   * de `maxBytes`. Con `readSignal` o con `options.signal`, las dos peticiones y el cuerpo comparten
+   * una señal, que se aborta con cualquiera de las dos, y si se aborta rechaza con su motivo.
    */
-  async get(key: string, maxBytes: number): Promise<Uint8Array> {
+  async get(key: string, maxBytes: number, options?: ObjectRequestOptions): Promise<Uint8Array> {
     const stored = this.keyPrefix + key;
-    const signal = this.#readSignal?.();
-    const options = signal === undefined ? undefined : { abortSignal: signal };
+    const signals = [this.#readSignal?.(), options?.signal].filter(
+      (item): item is AbortSignal => item !== undefined,
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    const sendOptions = signal === undefined ? undefined : { abortSignal: signal };
     try {
       if (signal?.aborted === true) {
         throw abortReason(signal);
       }
       const head = await this.#client.send(
         new HeadObjectCommand({ Bucket: this.bucket, Key: stored }),
-        options,
+        sendOptions,
       );
       if ((head.ContentLength ?? 0) > maxBytes) {
         throw new ObjectReadError('too_large', stored);
       }
       const object = await this.#client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: stored }),
-        options,
+        sendOptions,
       );
       const body = object.Body as AsyncIterable<Uint8Array> | undefined;
       return body === undefined

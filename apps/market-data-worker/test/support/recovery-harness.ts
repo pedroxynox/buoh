@@ -181,7 +181,10 @@ export function unresolvedGapEvents(
  * keepalive, porque los tres intentos pasan de 45 000 ms.
  */
 export async function recovering(
-  options: Pick<ConnectionHarnessOptions, 'deferClose' | 'durationMs' | 'schemaOverrides'> = {},
+  options: Pick<
+    ConnectionHarnessOptions,
+    'deferClose' | 'durationMs' | 'rawWrites' | 'schemaOverrides'
+  > = {},
 ) {
   const run = await connectionHarness({
     ...options,

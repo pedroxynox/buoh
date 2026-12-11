@@ -9,6 +9,7 @@ import {
   evaluateSourceLimit,
   normalizeRawFrame,
   SOURCE_LIMITS,
+  sourceEventTime,
   type InvalidFrameReason,
   type PipelineProfile,
   type SegmentCloseReason,
@@ -16,7 +17,7 @@ import {
   type UnflaggedTick,
 } from '@buoh/domain';
 
-import type { OperationalRegistry } from '../operational/registry.js';
+import type { OperationalRegistry, RecordResult } from '../operational/registry.js';
 import type { ClosedSourceSegment } from '../source-log/ports.js';
 import {
   previousConnection,
@@ -28,6 +29,7 @@ import {
   LogReadError,
   type SourceEventLog,
 } from '../source-log/source-event-log.js';
+import type { RawWriteRetry } from './raw-write-retry.js';
 
 /** Destino de lo normalizado en vivo. Solo recibe derivados de frames ya durables. */
 export interface TickSink {
@@ -120,6 +122,12 @@ export interface RawFirstIngestorInput {
   /** Reloj UTC inyectado (detección de fallos y límites). */
   readonly now: () => string;
   readonly profile: PipelineProfile;
+  /**
+   * El reintento de las escrituras de objeto del log con la conexión abierta, en las sesiones de
+   * `ingest` en vivo (ADR-0030). Sin él, cada escritura se hace una vez, y el primer fallo cierra la
+   * entrada, como fija el vector `market-data/v1` (ADR-0030 §5).
+   */
+  readonly rawWrites?: RawWriteRetry;
   readonly registry: OperationalRegistry;
   /** Reabre el log desde los almacenes tras un fallo de persistencia. */
   readonly reopenLog: () => Promise<SourceEventLog>;
@@ -172,6 +180,11 @@ export class RawFirstIngestor {
   #paused: boolean;
   #emittedTicks = 0;
   #lastFailure: { reason: string; stage: string } | null = null;
+  /**
+   * Una espera de `rawWrites` abrió su `persistence_unavailable`, y todavía no se resolvió: la
+   * resuelve el primer evento durable posterior a la apertura, también un frame (ADR-0030 §3).
+   */
+  #waitOpened = false;
 
   constructor(input: RawFirstIngestorInput) {
     this.#input = input;
@@ -192,28 +205,100 @@ export class RawFirstIngestor {
     return this.#log;
   }
 
+  /** Una escritura del log espera para repetirse (ADR-0030 §2): el log no está en un momento limpio. */
+  get waiting(): boolean {
+    return this.#input.rawWrites?.waiting === true;
+  }
+
+  /**
+   * Termina sin más reintentos la escritura del log en curso, si la hay: la cola de la conexión
+   * llegó a su límite o la sesión se para (ADR-0030 §2). La escritura falla, y el log sigue el
+   * camino de siempre (§4).
+   */
+  endWait(): void {
+    this.#input.rawWrites?.cancel();
+  }
+
   /** Último source event confirmado como durable (la instancia fallida conserva ese dato). */
   #relatedRefs(): string[] {
     const last = this.#log.lastEventId;
     return last === null ? [] : [last];
   }
 
+  /**
+   * Invalida el log y cierra la entrada tras un fallo de persistencia, y registra su
+   * `persistence_unavailable`, salvo si ya la registró la espera de esa escritura (`recorded`): esa
+   * sigue abierta hasta que la resuelva un evento durable (ADR-0030 §4).
+   */
   async #onPersistenceFailure(
     error: LogPersistenceError,
     observedRef: string,
+    recorded = false,
   ): Promise<NotDurable> {
     const relatedRefs = this.#relatedRefs();
     this.#logFailed = true;
     this.#paused = true;
     this.#lastFailure = { reason: error.reason, stage: error.stage };
+    if (!recorded) {
+      await this.#input.registry.recordPersistenceUnavailable({
+        observed_at_utc: this.#input.now(),
+        observed_ref: observedRef,
+        reason: error.reason,
+        related_refs: relatedRefs,
+        stage: error.stage,
+      });
+    }
+    return { stage: error.stage, status: 'not_durable' };
+  }
+
+  /**
+   * La incidencia de una espera (ADR-0030 §3): `persistence_unavailable`, etapa `raw_object_write`,
+   * con el motivo del primer fallo, una por espera. Abre su condición, así que `data:health` da
+   * `paused` mientras dura, pero la entrada sigue abierta.
+   */
+  async #openWait(reason: string, observedRef: string): Promise<void> {
+    this.#waitOpened = true;
     await this.#input.registry.recordPersistenceUnavailable({
       observed_at_utc: this.#input.now(),
       observed_ref: observedRef,
-      reason: error.reason,
-      related_refs: relatedRefs,
-      stage: error.stage,
+      reason,
+      related_refs: this.#relatedRefs(),
+      stage: 'raw_object_write',
     });
-    return { stage: error.stage, status: 'not_durable' };
+  }
+
+  /**
+   * `registry.resolveWith` con un evento ya durable. Tras una espera, un evento con una hora que no
+   * es posterior a la apertura de una condición que resolvería, como el frame que falló o los que ya
+   * esperaban en la cola, no la resuelve, como exigen el registro y `validateConditionCausality`: da
+   * `null` y la deja abierta para el siguiente (ADR-0030 §3).
+   */
+  async #resolveWith(event: SourceEvent): Promise<RecordResult | null> {
+    const { registry } = this.#input;
+    if (this.#waitOpened) {
+      const occurredAt = sourceEventTime(event);
+      const early = registry
+        .openConditions()
+        .some(
+          (condition) =>
+            (condition.condition_type === 'persistence_unavailable' ||
+              event.kind === 'connection_opened') &&
+            occurredAt <= condition.occurred_at_utc,
+        );
+      if (early) {
+        return null;
+      }
+    }
+    const resolution = await registry.resolveWith(event);
+    if (
+      this.#waitOpened &&
+      !registry
+        .openConditions()
+        .some((condition) => condition.condition_type === 'persistence_unavailable')
+    ) {
+      this.#waitOpened = false;
+    }
+    return resolution;
   }
 
   async #append(
@@ -221,11 +306,20 @@ export class RawFirstIngestor {
     observedRef: string,
   ): Promise<Extract<ReceiveOutcome, { readonly status: 'durable' }> | NotDurable> {
     let result: Awaited<ReturnType<SourceEventLog['append']>>;
+    // La espera de esta escritura ya registró su incidencia.
+    let recorded = false;
+    const writeObject = this.#input.rawWrites?.writer({
+      observedRef: () => observedRef,
+      onWait: async (reason) => {
+        recorded = true;
+        await this.#openWait(reason, observedRef);
+      },
+    });
     try {
-      result = await this.#log.append(event);
+      result = await this.#log.append(event, writeObject);
     } catch (error) {
       if (error instanceof LogPersistenceError) {
-        return this.#onPersistenceFailure(error, observedRef);
+        return this.#onPersistenceFailure(error, observedRef, recorded);
       }
       throw error;
     }
@@ -297,6 +391,11 @@ export class RawFirstIngestor {
     const outcome = await this.#append(raw, raw.observation_id);
     if (outcome.status !== 'durable') {
       return outcome;
+    }
+    if (this.#waitOpened) {
+      // Tras una espera, también un frame durable resuelve su condición (ADR-0030 §3). Sin espera,
+      // como siempre, solo los demás eventos.
+      await this.#resolveWith(raw);
     }
 
     // Solo un raw durable se normaliza; el normalizador nunca modifica el raw.
@@ -375,8 +474,8 @@ export class RawFirstIngestor {
     }
     const outcome = await this.#append(event, event.event_id);
     if (outcome.status === 'durable') {
-      const resolution = await this.#input.registry.resolveWith(event);
-      if (event.kind === 'connection_opened' && resolution.status === 'recorded') {
+      const resolution = await this.#resolveWith(event);
+      if (event.kind === 'connection_opened' && resolution?.status === 'recorded') {
         this.#paused = this.#input.registry.openConditions().length > 0;
       }
     }
@@ -451,7 +550,7 @@ export class RawFirstIngestor {
     if (outcome.status !== 'durable') {
       return outcome;
     }
-    await this.#input.registry.resolveWith(event);
+    await this.#resolveWith(event);
     return {
       closed_at_utc: event.occurred_at_utc,
       connection_id: previous.connection_id,
@@ -517,11 +616,22 @@ export class RawFirstIngestor {
       }
     }
     let segment: ClosedSourceSegment | null;
+    // El ID del cierre se genera solo cuando hace falta, con el primer fallo.
+    let id: string | undefined;
+    const observedRef = () => (id ??= this.#input.nextId());
+    let recorded = false;
+    const writeObject = this.#input.rawWrites?.writer({
+      observedRef,
+      onWait: async (failure) => {
+        recorded = true;
+        await this.#openWait(failure, observedRef());
+      },
+    });
     try {
-      segment = await this.#log.close(reason);
+      segment = await this.#log.close(reason, writeObject);
     } catch (error) {
       if (error instanceof LogPersistenceError) {
-        return this.#onPersistenceFailure(error, this.#input.nextId());
+        return this.#onPersistenceFailure(error, observedRef(), recorded);
       }
       throw error;
     }

@@ -74,7 +74,25 @@ export class MemoryObjectStore extends InMemoryObjectStore {
     return super.putIfAbsent(key, bytes);
   }
 
+  #armedReadFailure: string | null = null;
+
+  /**
+   * Arma un fallo para la siguiente lectura, con `code` = `reason` (se consume una vez): como una
+   * relectura que falla después de que la escritura guardó el objeto.
+   */
+  armNextGetFailure(reason: string): void {
+    if (this.#armedReadFailure !== null) {
+      throw new TypeError('Ya hay un fallo de lectura armado sin consumir.');
+    }
+    this.#armedReadFailure = reason;
+  }
+
   override async get(key: string, maxBytes: number): Promise<Uint8Array> {
+    const armed = this.#armedReadFailure;
+    if (armed !== null) {
+      this.#armedReadFailure = null;
+      throw Object.assign(new Error(`Fallo armado: ${armed}`), { code: armed });
+    }
     return this.onRead(key, await super.get(key, maxBytes));
   }
 }
@@ -236,8 +254,24 @@ export class MemorySourceLogStore extends InMemorySourceLogStore {
    */
   failIndexAfterInsert: (row: SourceEventIndexRow) => boolean = () => false;
   failClose = false;
+  #armedIndexFailure = false;
+
+  /**
+   * Arma un fallo para la siguiente inserción de una fila de índice (se consume una vez). Es el
+   * fallo de persistencia que la sesión en vivo no reintenta (ADR-0030 §1): cierra la entrada.
+   */
+  armNextIndexFailure(): void {
+    if (this.#armedIndexFailure) {
+      throw new TypeError('Ya hay un fallo armado sin consumir.');
+    }
+    this.#armedIndexFailure = true;
+  }
 
   override async insertIndexRow(row: SourceEventIndexRow): Promise<void> {
+    if (this.#armedIndexFailure) {
+      this.#armedIndexFailure = false;
+      throw Object.assign(new Error('Fallo armado'), { code: 'synthetic_index_failure' });
+    }
     if (this.failIndex(row)) {
       throw Object.assign(new Error('Fallo inyectado'), { code: 'synthetic_index_failure' });
     }

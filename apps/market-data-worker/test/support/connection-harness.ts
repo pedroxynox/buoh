@@ -14,6 +14,7 @@ import {
 import { openSchemaArchive, type DerivSchemaSet } from '../../src/deriv/schema-archive.js';
 import type { SchemaEntryName } from '../../src/deriv/schema-release.js';
 import { RawFirstIngestor } from '../../src/ingestion/raw-first-ingestor.js';
+import { RawWriteRetry } from '../../src/ingestion/raw-write-retry.js';
 import { OperationalRegistry, type OperationalAlert } from '../../src/operational/registry.js';
 import { SourceEventLog } from '../../src/source-log/source-event-log.js';
 import {
@@ -99,6 +100,11 @@ export interface ConnectionHarnessOptions {
   readonly schemaOverrides?: Readonly<Partial<Record<SchemaEntryName, unknown>>>;
   /** Conexión anterior que supera el `ConnectionOpened`; por defecto, `null`. */
   readonly supersedes?: string | null;
+  /**
+   * El ingestor repite las escrituras de objeto del log con la conexión abierta, como en la sesión
+   * de `ingest` (ADR-0030), y puede esperar siempre; por defecto, no, como el vector `market-data/v1`.
+   */
+  readonly rawWrites?: boolean;
 }
 
 /**
@@ -141,6 +147,16 @@ export async function connectionHarness(options: ConnectionHarnessOptions = {}) 
     nextId,
     now: clock.now,
     profile,
+    ...(options.rawWrites === true
+      ? {
+          rawWrites: new RawWriteRetry({
+            alert: (payload) => alerts.push(payload),
+            canWait: () => true,
+            now: clock.now,
+            scheduler: clock.scheduler,
+          }),
+        }
+      : {}),
     registry,
     reopenLog: openLog,
     sink: {

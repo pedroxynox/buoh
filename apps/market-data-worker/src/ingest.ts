@@ -231,6 +231,8 @@ export async function runIngest(input: IngestInput): Promise<IngestReport> {
     now: input.now,
     openLog: input.openLog,
     random: input.random,
+    // La captura sigue recibiendo ticks mientras falla una escritura en R2 (ADR-0030).
+    rawWriteRetry: true,
     registry,
     ...(input.releaseLock === undefined ? {} : { releaseLock: input.releaseLock }),
     requestedResponses: stores.requestedResponses,
