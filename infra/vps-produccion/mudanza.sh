@@ -112,7 +112,9 @@ render_entorno() {
   [[ $url =~ $forma ]] || fallo "la credencial dueña de Render no tiene su forma."
   export PGUSER=${BASH_REMATCH[2]} PGPASSWORD=${BASH_REMATCH[3]} PGHOST=${BASH_REMATCH[4]}
   export PGPORT=${BASH_REMATCH[6]:-5432} PGDATABASE=${BASH_REMATCH[7]}
-  export PGSSLMODE=require PGCONNECT_TIMEOUT=10 PGAPPNAME=buoh-mudanza
+  # La dirección externa de Render valida su certificado con las autoridades del sistema (ADR-0018
+  # §9, precisión del PR 7b): verify-full, como el agente.
+  export PGSSLMODE=verify-full PGSSLROOTCERT=system PGCONNECT_TIMEOUT=10 PGAPPNAME=buoh-mudanza
   export PGOPTIONS='-c client_min_messages=warning'
   url=
 }
@@ -155,9 +157,21 @@ quieta() {
   done
 }
 
+# Los roles de buoh (ROLE_ATTRIBUTES en roles.ts). Son del clúster: los crea la primera ejecución de
+# buoh-operaciones, la del ensayo en buoh_ensayo, con las contraseñas del VPS.
+readonly ROLES=(buoh_dueno buoh_lectura buoh_ingesta buoh_salud buoh_agente buoh_lotes buoh_api
+  buoh_api_lectura buoh_publicacion)
+
+con_privilegios() {
+  # Sale con 0 si existen todos los roles de buoh: entonces copiar restaura también los privilegios
+  # de Render, y la captura puede leer y escribir sus logs nada más copiarlos, sin esperar a
+  # buoh-operaciones.
+  [ "$(local_psql postgres -c "SELECT count(*) FROM pg_roles WHERE rolname IN ($(printf "'%s'," "${ROLES[@]}" | sed 's/,$//'))")" = "${#ROLES[@]}" ]
+}
+
 roles_previos() {
   # $1: la base. El dueño de los esquemas, buoh_dueno, tiene que existir antes de restaurarlos, como
-  # lo deja ensureRuntimeRoles (roles.ts). Los demás roles y los privilegios los pone la primera
+  # lo deja ensureRuntimeRoles (roles.ts). Sin los demás roles, los privilegios los pone la primera
   # ejecución de buoh-operaciones, que vuelve a dar los de cada log (ADR-0018 §8).
   local_psql postgres <<FIN
 DO \$\$ BEGIN
@@ -225,7 +239,7 @@ esquemas() {
 
 copiar() {
   como_root
-  local base=${1:-} esquema argumentos=() inicio estados
+  local base=${1:-} esquema argumentos=() inicio estados acl=--no-acl
   base_valida "$base"
   shift
   quieta "$base"
@@ -245,6 +259,14 @@ copiar() {
     argumentos+=(--exclude-schema=public)
   fi
   roles_previos "$base"
+  if con_privilegios; then
+    # Un privilegio para un rol que no existe aquí hace fallar pg_restore, que no deja nada a medias.
+    acl=
+  elif [ "$base" = buoh ]; then
+    fallo "faltan roles de buoh en el clúster: los crea la primera ejecución de las operaciones del ensayo."
+  else
+    aviso "sin los roles de buoh, sin privilegios: los da la primera ejecución de las operaciones."
+  fi
   for esquema in "$@"; do
     local_psql "$base" -c "DROP SCHEMA IF EXISTS $esquema CASCADE"
   done
@@ -252,8 +274,8 @@ copiar() {
   set +e
   (
     render_entorno
-    pg_dump --format=custom --no-owner --no-acl "${argumentos[@]}" 2>>"$REGISTRO"
-  ) | runuser -u postgres -- pg_restore --no-owner --no-acl --role=buoh_dueno \
+    pg_dump --format=custom --no-owner "${argumentos[@]}" 2>>"$REGISTRO"
+  ) | runuser -u postgres -- pg_restore --no-owner ${acl:+"$acl"} --role=buoh_dueno \
     --single-transaction --exit-on-error -d "$base"
   estados=("${PIPESTATUS[@]}")
   set -e

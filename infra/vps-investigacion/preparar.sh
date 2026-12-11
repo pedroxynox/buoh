@@ -25,9 +25,9 @@ readonly UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c247
 readonly PNPM_VERSION=12.14.0
 readonly PNPM_SHA256=3910c3852136bed5bc1511b9137a45fd4357ed6b3970d9d08893641e9005867e
 # El origen de la API (api_origin): https://<host>[:<puerto>], sin ruta, como check_origin en
-# research/python/buoh_research/api_client.py. Lo pide el script: https://buoh-api.onrender.com en
+# research/python/buoh_research/api_client.py, en minúsculas como lo compara. Lo pide el script: https://buoh-api.onrender.com en
 # Render, o https://<IPv4 del VPS de producción> desde la mudanza (ADR-0028 §6 y §12).
-readonly ORIGEN='^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+readonly ORIGEN='^https://[a-z0-9.-]+(:[0-9]{1,5})?$'
 readonly ACTUALIZADOR=/var/lib/buoh-actualizador
 readonly MOTOR=/var/lib/buoh-motor
 readonly CONFIG=/etc/buoh-motor

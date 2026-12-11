@@ -1102,7 +1102,7 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
   assert.match(script, /^readonly REGISTRO=\/var\/log\/buoh-mudanza\.log$/mu);
   assert.match(
     script,
-    /pg_dump --format=custom --no-owner --no-acl "\$\{argumentos\[@\]\}" 2>>"\$REGISTRO"/u,
+    /pg_dump --format=custom --no-owner "\$\{argumentos\[@\]\}" 2>>"\$REGISTRO"/u,
   );
   const service = parseUnit('buoh-cerrojo@.service').get('Service');
   assert.equal(one(service, 'ExecStart'), '/usr/local/lib/buoh-produccion/mudanza.sh cerrojo %i');
