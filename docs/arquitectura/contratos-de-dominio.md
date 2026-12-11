@@ -818,7 +818,7 @@ Implementado en F1.3b ([ADR-0005](adr/0005-persistencia-local-y-formato-fisico-f
 - Se resuelve con el primer source event durable que demuestra la capacidad restaurada: para persistencia, el primer evento confirmado tras recuperar; para límites, el `ConnectionOpened` que reabre la entrada. `cause_refs = [apertura, ese evento]` y `resolution_reason` es `persistence_restored` o `input_reopened`.
 - Si PostgreSQL no está disponible no se puede registrar: se emite una alerta estructurada y sanitizada en stderr, sin afirmar persistencia y sin inserción retroactiva posterior.
 - El motivo (`evidence.reason`) es el código o nombre del error de almacenamiento, nunca su mensaje.
-- Mientras quede una condición abierta, incluida una de una ejecución anterior, la entrada sigue cerrada hasta el `ConnectionOpened` que la resuelve.
+- Mientras quede una condición abierta, incluida una de una ejecución anterior, la entrada sigue cerrada hasta el `ConnectionOpened` que la resuelve. (Precisión de [ADR-0030](adr/0030-captura-durante-un-fallo-de-r2.md) §3 y §4.) Desde su PR de código, la `persistence_unavailable` de una escritura del objeto de un evento o de un segmento que se está reintentando no cierra la entrada: la conexión sigue, y el primer evento confirmado la resuelve. Si la escritura no se confirma, la entrada se cierra como dice este punto.
 
 Desde F1.4b ([ADR-0012](adr/0012-catalogo-y-adaptador-publico-de-deriv.md) §3 y §4), el transporte también registra aquí dos límites que actúan antes del `RawFirstIngestor`:
 

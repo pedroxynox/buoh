@@ -5,7 +5,7 @@
 - **Ámbito:** Fase 1, incremento F1.3
 - **Decisores:** Propietario de buoh, a propuesta de la dirección técnica
 - **Complementa:** [ADR-0004](0004-pipeline-y-reproduccion-de-datos-fase-1.md) §6–§9; difiere temporalmente Parquet de §6
-- **Complementada por:** [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md), que añade el catálogo y las incidencias de respuestas pedidas al almacenamiento local, y el bloqueo por fuente; por [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md), que persiste el `IngestionCursor` que §4 dejaba para F1.5, junto con el latido de la ingesta; por [ADR-0017](0017-punto-de-control-de-la-derivacion-en-vivo.md), que deriva por partes y guarda el estado vivo que §4 dejaba sin calidad incremental, sin cambiar la calidad de los datasets; y por [ADR-0018](0018-sistema-de-datos-en-produccion.md), que en `production` pone las claves de §3 bajo el prefijo de cada log
+- **Complementada por:** [ADR-0012](0012-catalogo-y-adaptador-publico-de-deriv.md), que añade el catálogo y las incidencias de respuestas pedidas al almacenamiento local, y el bloqueo por fuente; por [ADR-0015](0015-reconexion-recuperacion-y-salud-f1-5.md), que persiste el `IngestionCursor` que §4 dejaba para F1.5, junto con el latido de la ingesta; por [ADR-0017](0017-punto-de-control-de-la-derivacion-en-vivo.md), que deriva por partes y guarda el estado vivo que §4 dejaba sin calidad incremental, sin cambiar la calidad de los datasets; y por [ADR-0018](0018-sistema-de-datos-en-produccion.md), que en `production` pone las claves de §3 bajo el prefijo de cada log; y por [ADR-0030](0030-captura-durante-un-fallo-de-r2.md), con la que un fallo de la escritura de un objeto del log se reintenta sin volver a abrirlo (§4)
 
 ## Contexto
 
@@ -41,7 +41,7 @@ ADR-0004 fija PostgreSQL estándar y almacenamiento S3-compatible, pero no qué 
 - Publicar es una acción explícita sobre un rango contiguo de segmentos cerrados de una fuente. Con el mismo writer gzip (misma versión de zlib), el objeto de cada segmento del log es el mismo que referencia el dataset; con otro writer puede escribirse un objeto nuevo, si sus bytes difieren, con el mismo hash lógico.
 - Detalles de implementación:
   - un resultado ambiguo del índice cuenta como no durable;
-  - tras cualquier fallo de persistencia, el log se reabre desde PostgreSQL y el almacenamiento antes de aceptar más eventos;
+  - tras cualquier fallo de persistencia, el log se reabre desde PostgreSQL y el almacenamiento antes de aceptar más eventos (precisión de [ADR-0030](0030-captura-durante-un-fallo-de-r2.md) §1: desde su PR de código, un fallo de la escritura del objeto de un evento o de un segmento se reintenta primero, sin reabrir el log, porque va antes de cualquier cambio de su estado; se reabre si no se confirma);
   - al arrancar, el log continúa el segmento no finalizado y verifica el objeto de cada uno de sus eventos;
   - con un único escritor por fuente que llama de una en una, la base de datos impone posiciones contiguas, que no se escriba en segmentos cerrados ni se salten segmentos, y que los conteos del cierre coincidan con el índice. Los triggers no bloquean escritores concurrentes de la misma fuente.
 - Quedan para incrementos posteriores: persistir el `IngestionCursor`, que llega con la reconexión (F1.5) y nunca avanzará antes de la durabilidad, y la cola en memoria con sus límites, que llega con el transporte real (F1.4/F1.5).
