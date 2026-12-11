@@ -167,6 +167,9 @@ const NOTE_ENGINE = {
   datasets: null,
 } as unknown as LaboratoryEngine;
 
+/** La nota del ejemplo leída 20 segundos después de escribirla: da noticias (ADR-0027 §5). */
+const NOTE_FRESH: LaboratoryEngine = { ...NOTE_ENGINE, read_at_utc: '2026-11-24T12:00:20.000Z' };
+
 const ENTRY = {
   search_id: SEARCH_ID,
   registered_at_utc: '2026-11-23T00:59:00.000Z',
@@ -856,47 +859,37 @@ describe('el motor en palabras', () => {
 const NO_CONTROLS = /<input|<form|Aprobar|Rechazar|Editar|Arrancar|Detener/u;
 
 describe('la vista del motor, de sus búsquedas y de sus informes, en cada estado', () => {
-  const renderEngine = (state: EngineState) => renderToStaticMarkup(<MotorView state={state} />);
+  const renderEngine = (state: EngineState, nowMs: number | null = null) =>
+    renderToStaticMarkup(<MotorView state={state} nowMs={nowMs} />);
+  const ready = (
+    data: LaboratoryEngine,
+    refreshFailure: { readonly code: 'network' } | null = null,
+  ): EngineState => ({
+    kind: 'ready',
+    data,
+    receivedAtMs: Date.parse(READ_AT),
+    checkedAtMs: Date.parse(READ_AT),
+    refreshFailure,
+  });
+  const empty = { read_at_utc: READ_AT, future_notes: false, datasets: null } as const;
 
-  it('el motor: cargando, fallos, vacío, demasiados objetos y un estado que no vale', () => {
+  it('el motor: cargando, fallos, sesión cerrada, vacío, demasiados objetos y lo que no vale', () => {
     expect(renderEngine({ kind: 'loading' })).toContain('Cargando el estado del motor…');
-    const failed = renderEngine({
-      kind: 'error',
-      message: 'El almacenamiento de los datos no responde ahora mismo.',
-      unauthenticated: false,
-    });
+    const failed = renderEngine({ kind: 'failed', failure: { code: 'storage_unavailable' } });
     expect(failed).toContain('No se pudo cargar el estado del motor');
     expect(failed).not.toContain('href="/acceso"');
-    expect(
-      renderEngine({ kind: 'error', message: 'Tu sesión no es válida.', unauthenticated: true }),
-    ).toContain('href="/acceso"');
-    expect(
-      renderEngine({
-        kind: 'ready',
-        data: {
-          read_at_utc: READ_AT,
-          latest: null,
-          too_many_objects: false,
-          future_notes: false,
-          datasets: null,
-        },
-      }),
-    ).toContain('si ya corría, puede llevar más de 8 días parado');
-    expect(
-      renderEngine({
-        kind: 'ready',
-        data: {
-          read_at_utc: READ_AT,
-          latest: null,
-          too_many_objects: true,
-          future_notes: false,
-          datasets: null,
-        },
-      }),
-    ).toContain('Demasiadas notas o estados guardados');
-    const invalid = renderEngine({
-      kind: 'ready',
-      data: {
+    const closed = renderEngine({ kind: 'failed', failure: { code: 'unauthenticated' } });
+    expect(closed).toContain('La sesión se cerró');
+    expect(closed).toContain('Las actualizaciones solas no la renuevan');
+    expect(closed).toContain('href="/acceso"');
+    const none = renderEngine(ready({ ...empty, latest: null, too_many_objects: false }));
+    expect(none).toContain('No puedo leer el estado del motor');
+    expect(none).toContain('si ya corría, puede llevar más de 8 días parado');
+    const many = renderEngine(ready({ ...empty, latest: null, too_many_objects: true }));
+    expect(many).toContain('No puedo leer el estado del motor');
+    expect(many).toContain('Demasiadas notas o estados guardados');
+    const invalid = renderEngine(
+      ready({
         ...ENGINE,
         latest: {
           source: 'status',
@@ -904,13 +897,13 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
           stored_at_utc: READ_AT,
           status: null,
         },
-      },
-    });
+      }),
+    );
+    expect(invalid).toContain('No puedo leer el estado del motor');
     expect(invalid).toContain('El último estado guardado no es válido');
     expect(invalid).toContain('ba2ee57f5d64…');
-    const invalidNote = renderEngine({
-      kind: 'ready',
-      data: {
+    const invalidNote = renderEngine(
+      ready({
         ...NOTE_ENGINE,
         latest: {
           source: 'note',
@@ -919,19 +912,20 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
           stored_at_utc: READ_AT,
           note: null,
         },
-      },
-    });
+      }),
+    );
     expect(invalidNote).toContain('La última nota guardada no es válida');
     expect(invalidNote).toContain('075bd5ec5161…');
     expect(invalidNote).not.toContain('Notas con una hora futura');
-    expect(renderEngine({ kind: 'ready', data: { ...NOTE_ENGINE, future_notes: true } })).toContain(
+    expect(renderEngine(ready({ ...NOTE_FRESH, future_notes: true }))).toContain(
       'Notas con una hora futura',
     );
   });
 
-  it('el motor en marcha, con sus cifras, sus errores y los datasets que dejó fuera', () => {
-    const html = renderEngine({ kind: 'ready', data: ENGINE });
+  it('el estado de cada hora en marcha, con sus cifras, sus errores y los datasets que dejó fuera', () => {
+    const html = renderEngine(ready(ENGINE));
     expect(html).toContain('En marcha');
+    expect(html).toContain('Lo más nuevo es su estado de cada hora');
     expect(html).not.toContain('Sin noticias');
     expect(html).toContain('Optuna');
     expect(html).toContain('41000 candidatas evaluadas');
@@ -943,52 +937,98 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('La API no respondió');
     expect(html).toContain('api_unavailable');
     expect(html).toContain('el hash del manifiesto no coincide');
-    expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; la página no se actualiza sola.');
-    expect(html).not.toMatch(NO_CONTROLS);
-  });
-
-  it('la nota en marcha, con lo mismo que el estado: su fase, su serie y los errores de la última hora', () => {
-    const html = renderEngine({ kind: 'ready', data: NOTE_ENGINE });
-    expect(html).toContain('En marcha');
-    expect(html).toContain('Nota escrita');
-    expect(html).toContain('Optuna · Mercado · 41000 candidatas evaluadas');
-    expect(html).toContain('Errores de la última hora');
-    expect(html).not.toContain('Errores desde el estado anterior');
-    expect(html).toContain('21,0 GB usados de 75,0 GB');
-    expect(html).toContain('el hash del manifiesto no coincide');
-    expect(html).not.toMatch(NO_CONTROLS);
-    const stale = renderEngine({
-      kind: 'ready',
-      data: { ...NOTE_ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' },
-    });
-    expect(stale).toContain('Sin noticias desde el 24 nov 2026, 12:00:00 UTC');
-  });
-
-  it('un commit rechazado por el actualizador se avisa: el motor ya no se actualiza solo', () => {
-    const html = renderEngine({
-      kind: 'ready',
-      data: edit(ENGINE, (copy) => {
-        ((copy.latest as Json).status as Json).last_update = {
-          checked_at_utc: '2026-11-24T11:45:00.000Z',
-          commit: null,
-          result: 'rejected',
-          code: 'not_merged_by_owner',
-        };
-      }) as LaboratoryEngine,
-    });
-    expect(html).toContain('El motor no se actualiza solo');
+    // Sin la nota, ni el camino, ni el pronóstico, ni la agenda.
+    expect(html).not.toContain('Camino de la búsqueda');
+    expect(html).not.toContain('Agenda');
     expect(html).toContain(
-      'Rechazó un commit: el commit no lo fusionó el propietario (not_merged_by_owner), 24 nov 2026, 11:45:00 UTC',
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC. La página lo vuelve a pedir cada 30 s',
+    );
+    expect(html).not.toContain('llegó hace');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Con la hora del navegador, cuenta hace cuánto llegó, sin pedir nada.
+    expect(renderEngine(ready(ENGINE), Date.parse(READ_AT) + 12_999)).toContain(
+      'Leído en la API el 24 nov 2026, 13:00:00 UTC; llegó hace 12 s.',
     );
   });
 
-  it('el motor sin noticias: dice desde cuándo', () => {
-    const html = renderEngine({
-      kind: 'ready',
-      data: { ...ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' },
-    });
+  it('la nota: la frase arriba, el camino, el avance con su pronóstico, la agenda y sus cifras', () => {
+    const html = renderEngine(ready(NOTE_FRESH));
+    // El ejemplo trae api_unavailable dos veces en la última hora (regla 4).
+    expect(html).toContain('Con problemas');
+    expect(html).toContain('La API no respondió: 2 veces en la última hora');
+    expect(html.indexOf('Con problemas')).toBeLessThan(html.indexOf('Camino de la búsqueda'));
+    expect(html).toContain('Camino de la búsqueda');
+    expect(html).toContain('Registro: hecha, desde el 23 nov 2026, 01:00:00 UTC');
+    expect(html).toContain(
+      '<li aria-current="step"><strong>Optuna · Mercado: en curso, desde el 24 nov 2026, 10:30:00 UTC</strong></li>',
+    );
+    expect(html).toContain('Medición en validación · Mercado: pendiente');
+    expect(html).toContain('Repetición de las finalistas: pendiente');
+    expect(html).toContain('41000 de un presupuesto de 428000');
+    expect(html).toContain('Tope de 48 horas');
+    expect(html).toContain('25 nov 2026, 01:00:00 UTC');
+    expect(html).toContain(
+      'A este ritmo, las candidatas terminarían hacia el 24 nov 2026, 19:26:32 UTC, sin pasar del tope del 25 nov 2026, 01:00:00 UTC.',
+    );
+    expect(html).toContain('Control: serie barajada');
+    expect(html).toContain('<code>r-100-movil</code>');
+    expect(html).toContain('Corriendo');
+    expect(html).toContain(
+      'la API la rechazó porque sus datos no están publicados y verificados en todo su período, o tienen un hueco <code>datasets_not_covered</code>',
+    );
+    expect(html).toContain('Sin componer');
+    expect(html).toContain('Hecha');
+    expect(html).toContain('Nota escrita');
+    expect(html).toContain('Errores de la última hora');
+    expect(html).not.toContain('Errores desde el estado anterior');
+    expect(html).toContain('el hash del manifiesto no coincide');
+    expect(html).not.toMatch(NO_CONTROLS);
+    // Una hora después, la misma nota ya no da noticias (regla 2).
+    expect(renderEngine(ready(NOTE_ENGINE))).toContain('Sin noticias desde hace 1 h');
+  });
+
+  it('un commit rechazado: en la frase con la nota (regla 3) y en su aviso con el estado de cada hora', () => {
+    const rejected = {
+      checked_at_utc: '2026-11-24T11:45:00.000Z',
+      commit: null,
+      result: 'rejected',
+      code: 'not_merged_by_owner',
+    };
+    const status = renderEngine(
+      ready(
+        edit(ENGINE, (copy) => {
+          ((copy.latest as Json).status as Json).last_update = rejected;
+        }) as LaboratoryEngine,
+      ),
+    );
+    expect(status).toContain('En marcha');
+    expect(status).toContain('El motor no se actualiza solo');
+    expect(status).toContain(
+      'Rechazó un commit: el commit no lo fusionó el propietario (not_merged_by_owner), 24 nov 2026, 11:45:00 UTC',
+    );
+    const note = renderEngine(
+      ready(
+        edit(NOTE_FRESH, (copy) => {
+          ((copy.latest as Json).note as Json).last_update = rejected;
+        }) as LaboratoryEngine,
+      ),
+    );
+    expect(note).toContain('El actualizador está detenido');
+    expect(note).toContain('volver a correr preparar.sh con el commit que revises con el agente');
+    expect(note).not.toContain('El motor no se actualiza solo');
+  });
+
+  it('una actualización que falla conserva la última lectura buena y lo dice', () => {
+    const html = renderEngine(ready(NOTE_FRESH, { code: 'network' }));
+    expect(html).toContain('No se pudo actualizar');
+    expect(html).toContain('Lo que se ve es la última lectura buena');
+    expect(html).toContain('Camino de la búsqueda');
+  });
+
+  it('el estado de cada hora sin noticias: dice desde cuándo y el diagnóstico', () => {
+    const html = renderEngine(ready({ ...ENGINE, read_at_utc: '2026-11-24T14:00:00.001Z' }));
     expect(html).toContain('Sin noticias desde el 24 nov 2026, 12:00:00 UTC');
-    expect(html).toContain('El motor no deja notas ni estados nuevos');
+    expect(html).toContain('El agente puede pedirte el diagnóstico del VPS');
     expect(html).not.toContain('En marcha');
   });
 
@@ -1009,6 +1049,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       renderSearches({ kind: 'error', message: 'Tu sesión no es válida.', unauthenticated: true }),
     ).toContain('href="/acceso"');
     const html = renderSearches({ kind: 'ready', data: SEARCHES, readAtUtc: READ_AT }, SEARCH_ID);
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; se vuelve a pedir cuando cambia la búsqueda en curso del motor.',
+    );
     expect(html).toContain('Oro (frxXAUUSD) · ticks de buoh');
     expect(html).toContain('R_100 · ticks de buoh');
     expect(html).toContain('Terminada · 1 finalista');
@@ -1031,6 +1074,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       renderSearch({ kind: 'error', searchId: SEARCH_ID, message: 'x', unauthenticated: false }),
     ).toContain('No se pudo cargar la búsqueda');
     const html = renderSearch({ kind: 'ready', data: SEARCH, readAtUtc: READ_AT });
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; este detalle no se actualiza solo.',
+    );
     expect(html).toContain(SEARCH_ID);
     expect(html).toContain('Lo que puede probar');
     expect(html).toContain('×50, ×100 y ×500; stop loss de 1 USD a 9,50 USD');
@@ -1071,6 +1117,9 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
       }),
     ).toContain('Demasiados informes guardados');
     const html = renderReports({ kind: 'ready', data: REPORTS, readAtUtc: READ_AT });
+    expect(html).toContain(
+      'Leído el 24 nov 2026, 13:00:00 UTC; se vuelve a pedir cuando cambia la búsqueda en curso del motor.',
+    );
     expect(html).toContain('30 nov 2026, 00:00:02 UTC');
     expect(html).toContain('5b4a8a479708…');
     expect(html).toContain('Ver informe');

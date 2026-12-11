@@ -67,6 +67,7 @@ Sale de reglas fijas, con lo que trae la nota:
 - **El presupuesto** de cada serie es el de su especificación: las candidatas al azar, más las generaciones por la población de la evolución, más las estructuras por los intentos de Optuna (`spec.methods`). El de la primera búsqueda son 214 000 por serie y 428 000 con su control (descripción del PR #210). Como el motor no evalúa dos veces la misma candidata, es un techo.
 - **El final estimado** es lo que falta de candidatas, al ritmo de la última hora. La validación, la PBO y el resumen tardan además, así que es el final de las candidatas, no el de la búsqueda. Se compara con el tope, la hora de empezar más 48 horas (`MAX_SEARCH_MS`).
 - **Lo que dice.** «A este ritmo, las candidatas terminarían hacia las …», o «A este ritmo no llega: el tope es a las …, y la búsqueda quedará interrumpida, con su resumen». Sin ritmo medido, todavía no da final. Siempre se presenta como una estimación.
+- **Lo que falta** (precisión del PR 3a). El final cuenta desde la hora de la nota y solo lo que falta de las series que todavía evalúan candidatas: una serie deja de evaluar al empezar su validación, una fase de una serie posterior o el resumen, y lo que no llegó a evaluar de su presupuesto, que es un techo, ya no falta. Sin nada que falte, dice que ya no le quedan candidatas por evaluar y que el pronóstico no cubre lo que queda de la búsqueda. Si el resumen empezó pasado el tope, dice que el motor resume lo que llegó a evaluar, interrumpida si no había terminado sus series, y que el resultado lo dice el resumen: la nota no lleva el resultado, y el motor también resume completa, pasado el tope, una búsqueda que ya tenía sus series terminadas (ADR-0023 §14, precisión del PR 4d3a). Un final en el tope exacto llega. Las horas se escriben con su fecha: «hacia el 24 nov 2026, 19:26:32 UTC» (`apps/web/src/components/laboratorio/salud-motor.ts`).
 
 ### 5. La salud en una frase
 
@@ -80,6 +81,8 @@ La primera regla que se cumple decide la frase, con su motivo debajo:
 6. No hay búsqueda: «Esperando», con el motivo de la primera entrada de la agenda, por ejemplo, que la historia todavía no está verificada.
 
 Si lo más nuevo que entrega la API es un estado de cada hora (§6), valen las reglas de hoy: «En marcha» hasta 2 horas (`ENGINE_STALE_MS`), y si no, «Sin noticias desde» su hora. Los umbrales los fija la dirección técnica: 5 minutos son unas cinco notas sin llegar, y 2 horas es el umbral de hoy.
+
+Precisión del PR 3a. Cinco minutos justos todavía dan noticias, y un plazo anunciado también hasta su hora justa; «sin noticias desde hace …» cuenta desde la nota o desde el último aviso del proceso principal si es él quien calla; con la nota callada, el proceso principal se juzga a los 5 minutos de la nota, el último instante en que ella daba noticias, porque de después no se sabe nada, y así la frase no salta hacia atrás cuando la nota calla; su motivo dice entonces solo lo que trae la nota: la hora de su último aviso y el plazo que anunció. Desde 2 horas justas suma el diagnóstico. «Se repitió» en la regla 4 es un error con 2 veces o más en la última hora: una sola vez sale en la lista de errores, no en la frase. La «primera entrada» de la regla 6 es la primera de la agenda que no está hecha; si todas lo están, o la agenda está vacía, la frase lo dice. Con un estado de cada hora, un commit rechazado sigue con su aviso aparte, como antes, y con la nota también si la frase la decide una regla anterior a la 3. Las reglas son funciones puras de la respuesta de la API (`salud-motor.ts`), con la hora de la API frente a las del motor; la hora del navegador solo cuenta hace cuánto llegó la respuesta.
 
 ### 6. La API y la pantalla
 
@@ -111,7 +114,7 @@ Después de los PR 7 de ADR-0023 y de ADR-0024, y antes del primer PR de código
 
 1. **El motor escribe la nota cada minuto**, con la fase, el pronóstico y la cola de la agenda (§2 y §3), con su contrato en `packages/contracts`, los contratos de dominio y el runbook del motor.
 2. **La API la entrega** (§6), con los datos que usa el punto 10 y el lector de la web, que todavía muestra lo de hoy, y el concepto de interfaz §16 en lo que cambia ese lector. Se partió en dos: el 2a, la nota en la API y el lector de la web, y el 2b, los datos del punto 10.
-3. **La pantalla con la salud y el monitoreo**: los puntos 1 a 7 y el 10, y el concepto de interfaz §9 y §16.
+3. **La pantalla con la salud y el monitoreo**: los puntos 1 a 7 y el 10, y el concepto de interfaz §9 y §16. Se partió en dos: el 3a, la salud con las reglas de §5, el camino de las fases, el avance con el pronóstico de §4, la cola de la agenda y la pantalla que se actualiza sola (puntos 1 a 5), con el concepto de interfaz §16; y el 3b, la memoria y el disco del VPS con su tendencia, el gráfico de la velocidad y los datos que usa (puntos 6, 7 y 10), con el concepto de interfaz §9.
 4. **El historial, el informe explicado y la ayuda**: los puntos 8, 9 y 11, con la medición del costo (§7).
 
 Un PR que crece se parte, como los demás (3a y 3b). Cada uno lleva su revisión semántica, y el PR 1 llega al VPS como cualquier versión del motor (ADR-0023 §9), entre búsquedas.

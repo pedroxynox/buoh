@@ -1024,7 +1024,7 @@ describe('la vista del Laboratorio', () => {
     expect(html.match(/<button type="button"/gu)?.length).toBe(VERSIONS.versions.length);
     expect(html.match(/aria-pressed="true"/gu)?.length).toBe(1);
     expect(html).not.toMatch(/<input|<form|Aprobar|Rechazar|Editar/u);
-    expect(html).toContain('Leído el 11 dic 2026, 15:50:12 UTC; la página no se actualiza sola.');
+    expect(html).toContain('Leído el 11 dic 2026, 15:50:12 UTC; esta lista no se actualiza sola.');
     expect(html).toContain('Los mercados y los contratos son de Deriv, y las horas, UTC.');
     expect(html).not.toContain('más recientes');
     expect(html).not.toContain('Datos ficticios');

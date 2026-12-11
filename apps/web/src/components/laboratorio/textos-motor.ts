@@ -19,16 +19,18 @@ type SummarySeries = Summary['series'][number];
 type Report = NonNullable<LaboratoryReport['report']>;
 
 /**
- * Cuánto puede pasar sin un estado nuevo antes de decir «sin noticias»: el motor escribe uno cada
- * hora (ADR-0023 §10), así que dos horas dejan pasar uno que llegue tarde sin dar la alarma. Hasta
- * el PR 3 de ADR-0027 §9, que trae sus reglas de 5 minutos (§5), vale también para la nota.
+ * Cuánto puede pasar sin un estado de cada hora nuevo antes de decir «sin noticias»: el motor
+ * escribe uno cada hora (ADR-0023 §10), así que dos horas dejan pasar uno que llegue tarde sin dar
+ * la alarma. Vale cuando lo más nuevo es un estado; la nota tiene sus reglas de 5 minutos
+ * (ADR-0027 §5; `salud-motor.ts`).
  */
 export const ENGINE_STALE_MS = 2 * 3_600_000;
 
 /**
- * Lo que la tarjeta del motor muestra de la nota de cada minuto o del estado de cada hora, lo mismo
- * para los dos hasta el PR 3 de ADR-0027 §9: la búsqueda en curso, con su fase o su etapa, su serie
- * si la tiene y sus candidatas evaluadas, y lo demás como lo trae el documento.
+ * Las cifras que la tarjeta del motor muestra igual de la nota de cada minuto y del estado de cada
+ * hora: la búsqueda en curso, con su fase o su etapa, su serie si la tiene y sus candidatas
+ * evaluadas, y lo demás como lo trae el documento. Lo que solo trae la nota, como el camino de las
+ * fases, el presupuesto y la agenda, sale de `salud-motor.ts`.
  */
 export interface EngineView {
   readonly source: 'note' | 'status';
@@ -104,7 +106,7 @@ export function engineView(document: Note | Status): EngineView {
   };
 }
 
-/** Si el motor da noticias: su último documento no tiene más de `ENGINE_STALE_MS` en la lectura. */
+/** Si un estado de cada hora da noticias: no tiene más de `ENGINE_STALE_MS` en la lectura. */
 export function engineIsFresh(view: EngineView, readAtUtc: string): boolean {
   return Date.parse(readAtUtc) - Date.parse(view.written_at_utc) <= ENGINE_STALE_MS;
 }

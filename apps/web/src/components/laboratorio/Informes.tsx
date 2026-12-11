@@ -123,7 +123,7 @@ export function InformesView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Un informe no se reescribe ni se borra. Cuenta lo que el motor probó, lo que propone y lo que no encontró, también cuando no encontró nada. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );
@@ -303,7 +303,7 @@ function ReportDetail({
         </div>
       )}
       <p className="b-secondary w-small">
-        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Los patrones se miden en la ventana de entrenamiento y describen los datos: no son evidencia ni una señal. Una propuesta tampoco: pasa por la congelación, la prueba fuera de muestra y la aprobación del propietario. Las horas son UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );

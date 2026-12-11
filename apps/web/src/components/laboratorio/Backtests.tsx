@@ -171,7 +171,7 @@ export function BacktestsView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las repeticiones que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Cada una es un backtest de una finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; la página no se actualiza sola.` : ''}`}
+        {`Las repeticiones que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Cada una es un backtest de una finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
       </p>
     </Card>
   );
@@ -340,7 +340,7 @@ function BacktestDetail({
         <ResultDetail entry={entry} spec={spec} result={result} />
       )}
       <p className="b-secondary w-small">
-        {`Los mercados son de Deriv, y las horas, UTC. Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`}
+        {`Los mercados son de Deriv, y las horas, UTC. Leído el ${formatUtc(readAtUtc)}; este detalle no se actualiza solo.`}
       </p>
     </div>
   );
