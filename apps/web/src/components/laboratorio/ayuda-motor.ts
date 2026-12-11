@@ -1,0 +1,333 @@
+/**
+ * La ayuda de una línea para cada término técnico del Laboratorio (ADR-0027 §1, punto 11; concepto
+ * de interfaz §16): texto fijo, en español sencillo, sin promesas. Los nombres de las fases, los
+ * controles, los filtros y los patrones salen de `textos-motor.ts`, y su ayuda va en un `Record` por
+ * su código, así que uno nuevo no compila sin la suya.
+ */
+import { FILTER_NAMES, PATTERN_NAMES, PHASE_NAMES, ROLE_NAMES } from './textos-motor';
+
+/** Un término con su ayuda, en una sola frase. */
+export interface HelpTerm {
+  readonly term: string;
+  readonly help: string;
+}
+
+/** Los términos de un tema, en el orden en que aparecen en la página. */
+export interface HelpGroup {
+  readonly title: string;
+  readonly terms: readonly HelpTerm[];
+}
+
+const PHASE_HELP: Readonly<Record<keyof typeof PHASE_NAMES, string>> = {
+  registration: 'La API comprueba los datos de la búsqueda y la registra antes de empezar.',
+  data: 'El motor descarga los datasets de cada serie y comprueba sus huellas.',
+  study:
+    'Mide patrones de los datos del entrenamiento, como los de la hora del día; describe, no decide.',
+  random: 'Prueba candidatas armadas al azar con las reglas de la especificación.',
+  evolutionary: 'Cruza y cambia las mejores candidatas para probar otras parecidas.',
+  optuna:
+    'Afina los números de las mejores estructuras con Optuna, una biblioteca de optimización.',
+  validation: 'Mide las finalistas una sola vez en la ventana de validación.',
+  summary: 'Escribe las listas de candidatas y registra en la API el resumen de la búsqueda.',
+  replay:
+    'buoh vuelve a correr cada finalista con su propio evaluador para comprobar que da lo mismo que el motor.',
+};
+
+const CONTROL_HELP: Readonly<Record<Exclude<keyof typeof ROLE_NAMES, 'market'>, string>> = {
+  shuffled: 'Los retornos del mercado mezclados al azar: conservan su tamaño y borran su orden.',
+  r_100:
+    'En las búsquedas sobre ticks del oro, la misma búsqueda sobre R_100, un índice sintético de Deriv hecho al azar.',
+};
+
+const FILTER_HELP: Readonly<Record<keyof typeof FILTER_NAMES, string>> = {
+  costs_and_latency:
+    'La finalista tiene que seguir ganando en validación con costos un 50 % más altos y 2 segundos de retraso.',
+  deflated_sharpe:
+    'La probabilidad de que su Sharpe no sea suerte, contando todas las mediciones en validación de su familia; tiene que llegar a 0,95.',
+  min_sample: 'En validación, al menos 30 días con el mercado abierto y 30 operaciones.',
+  neighbors:
+    'Las versiones que cambian un solo parámetro de la finalista: al menos 2 de cada 3 tienen que ganar en validación.',
+  subwindows: 'La validación partida en tres tramos: la finalista tiene que ganar en al menos dos.',
+};
+
+const PATTERN_HELP: Readonly<Record<keyof typeof PATTERN_NAMES, string>> = {
+  autocorrelation: 'Si un movimiento del precio tiende a seguir o a deshacer el anterior.',
+  cross_market: 'Si lo que hace un mercado acompaña a lo que hace otro.',
+  day_of_week: 'Si el mercado se mueve distinto según el día de la semana UTC.',
+  hour_of_day: 'Si el mercado se mueve distinto según la hora UTC.',
+  volatility_regime: 'Si el mercado se comporta distinto en los tramos más o menos agitados.',
+};
+
+function fromNames<K extends string>(
+  names: Readonly<Record<K, string>>,
+  helps: Readonly<Record<K, string>>,
+): HelpTerm[] {
+  return (Object.keys(helps) as K[]).map((key) => ({ term: names[key], help: helps[key] }));
+}
+
+/** La ayuda de cada término, por temas. */
+export const ENGINE_HELP: readonly HelpGroup[] = [
+  {
+    title: 'El motor y su VPS',
+    terms: [
+      {
+        term: 'Motor de investigación',
+        help: 'El programa en Python que busca estrategias en su propio VPS; propone, nunca opera.',
+      },
+      {
+        term: 'VPS',
+        help: 'El servidor alquilado donde corre el motor, aparte del de producción.',
+      },
+      {
+        term: 'Nota de cada minuto',
+        help: 'Lo que el motor escribe cada minuto sobre lo que hace; esta página la vuelve a leer cada 30 segundos.',
+      },
+      {
+        term: 'Estado de cada hora',
+        help: 'El resumen que el motor escribe cada hora; la página lo muestra si es más nuevo que la última nota.',
+      },
+      {
+        term: 'Proceso principal',
+        help: 'La parte del motor que busca: avisa cada poco de que sigue vivo, o dice hasta cuándo puede tardar su aviso siguiente.',
+      },
+      {
+        term: 'Agenda',
+        help: 'Las búsquedas que el motor tiene previstas: la que corre, la siguiente y por qué espera cada una.',
+      },
+      {
+        term: 'Punto de control',
+        help: 'Lo que la búsqueda guarda en el disco para seguir donde iba si el motor se reinicia.',
+      },
+      {
+        term: 'Actualizador',
+        help: 'Instala en el VPS, entre búsquedas, cada versión del motor que fusionas con CI en verde; si rechaza un commit, se detiene.',
+      },
+      { term: 'Commit', help: 'Una versión del código guardada en GitHub, con su identificador.' },
+      {
+        term: 'Memoria anónima',
+        help: 'La memoria que el motor usa para trabajar, sin la copia de los archivos que el sistema guarda por su cuenta.',
+      },
+      {
+        term: 'Tendencia',
+        help: 'Cuánto subió o bajó la memoria o el disco desde la primera de sus muestras de cada hora, de las últimas 48.',
+      },
+    ],
+  },
+  {
+    title: 'Las búsquedas',
+    terms: [
+      {
+        term: 'Búsqueda',
+        help: 'Una tanda de candidatas que el motor prueba con reglas registradas antes de mirar ningún resultado.',
+      },
+      {
+        term: 'Especificación',
+        help: 'Lo que una búsqueda puede probar, registrado antes de empezar; cambiar cualquier cosa es otra búsqueda.',
+      },
+      { term: 'Candidata', help: 'Una estrategia que el motor prueba; casi todas se descartan.' },
+      {
+        term: 'Repetidas',
+        help: 'Candidatas que salieron iguales a una ya probada y no se evaluaron otra vez.',
+      },
+      {
+        term: 'Presupuesto',
+        help: 'Cuántas candidatas puede probar como mucho cada serie de la búsqueda.',
+      },
+      { term: 'Ritmo', help: 'Las candidatas que el motor evaluó en la última hora.' },
+      {
+        term: 'Pronóstico',
+        help: 'Cuándo terminarían las candidatas al ritmo de la última hora: es una estimación, y no el final de la búsqueda.',
+      },
+      {
+        term: 'Tope de 48 horas',
+        help: 'Lo más que dura una búsqueda: al llegar, el motor la interrumpe y resume lo que llegó a evaluar.',
+      },
+      {
+        term: 'Serie',
+        help: 'Los datos sobre los que corre la búsqueda: la del mercado y la de cada control.',
+      },
+      {
+        term: 'Entrenamiento',
+        help: 'El tramo de datos en que el motor prueba las candidatas y elige las mejores.',
+      },
+      {
+        term: 'Validación',
+        help: 'Un tramo posterior, que no sirvió para elegir, en que el motor mide una sola vez sus finalistas.',
+      },
+      {
+        term: 'Finalista',
+        help: 'Una de las mejores candidatas del entrenamiento, medida una vez en validación; no es una estrategia aprobada.',
+      },
+      {
+        term: 'Interrumpida',
+        help: 'Una búsqueda que llegó al tope de 48 horas sin terminar sus series.',
+      },
+      {
+        term: 'Prueba fuera de muestra',
+        help: 'Datos posteriores a la congelación, que el motor nunca ve: es lo que decide si hay evidencia.',
+      },
+      {
+        term: 'Semilla',
+        help: 'El número que fija el azar de la búsqueda, para poder repetirla igual.',
+      },
+      {
+        term: 'Perfil de calidad',
+        help: 'Las reglas que dicen qué datos valen para una búsqueda.',
+      },
+    ],
+  },
+  { title: 'Las fases de una búsqueda', terms: fromNames(PHASE_NAMES, PHASE_HELP) },
+  {
+    title: 'Los controles',
+    terms: [
+      {
+        term: 'Control',
+        help: 'La misma búsqueda sobre datos sin patrón: si ahí aprueba alguna candidata, es una mala señal.',
+      },
+      ...fromNames(ROLE_NAMES, CONTROL_HELP),
+      {
+        term: 'Los controles fallan',
+        help: 'Cuando 4 o más de los últimos 20 controles de una versión del motor aprueban alguna candidata: entonces no se congela nada.',
+      },
+    ],
+  },
+  {
+    title: 'Los filtros y la estadística',
+    terms: [
+      {
+        term: 'Sharpe diario',
+        help: 'La ganancia media de cada día dividida por cuánto varía de un día a otro; es la métrica principal.',
+      },
+      ...fromNames(FILTER_NAMES, FILTER_HELP),
+      {
+        term: 'Probabilidad de sobreajuste (PBO)',
+        help: 'Cuán probable es que lo mejor del entrenamiento sea suerte; cuanto más alta, peor.',
+      },
+      {
+        term: 'Familia',
+        help: 'Las búsquedas del mismo mercado y de los mismos datos cuyas validaciones se solapan: sus mediciones cuentan juntas.',
+      },
+      {
+        term: 'Búsqueda inconsistente',
+        help: 'Una cuyas cifras la API no pudo repetir desde sus listas; mientras se solape, no se congela nada de su familia.',
+      },
+      {
+        term: 'Paridad',
+        help: 'Que la repetición con el evaluador de buoh dé las mismas decisiones que el motor; si no, esa versión no congela nada.',
+      },
+      {
+        term: 'Variante',
+        help: 'La misma repetición con los costos ×1,5 o ×2, o con 0 o 2000 ms de latencia.',
+      },
+      {
+        term: 'Latencia',
+        help: 'El retraso supuesto entre una decisión y la apertura de su operación.',
+      },
+      {
+        term: 'Congelar',
+        help: 'Fijar una finalista como versión de estrategia en borrador; desde esa hora cuenta su prueba fuera de muestra.',
+      },
+      {
+        term: 'Propuesta',
+        help: 'Una finalista que el motor propone congelar; solo las hay de los ticks de R_100 y del oro.',
+      },
+    ],
+  },
+  {
+    title: 'Los patrones del estudio',
+    terms: [
+      ...fromNames(PATTERN_NAMES, PATTERN_HELP),
+      {
+        term: 'Tramo',
+        help: 'La hora, el día, el retardo o el régimen que mide cada fila de un patrón.',
+      },
+      { term: 'Muestra', help: 'Cuántos datos se usaron para medir el patrón.' },
+    ],
+  },
+  {
+    title: 'Los datos',
+    terms: [
+      {
+        term: 'Tick',
+        help: 'Cada precio que envía Deriv; buoh captura en vivo los de R_100 y del oro y los guarda tal cual.',
+      },
+      {
+        term: 'Velas de Deriv',
+        help: 'El precio resumido por tramos de tiempo, como lo da Deriv; sirven para investigar, no para congelar.',
+      },
+      {
+        term: 'Dataset',
+        help: 'Un paquete de datos publicado, con la huella de cada objeto y su verificación.',
+      },
+      {
+        term: 'Secuencia',
+        help: 'Una cadena de datasets de la misma fuente, como la captura en vivo del oro.',
+      },
+      {
+        term: 'Log',
+        help: 'El registro de la captura del que se publican los datasets; va numerado y vence a los 30 días.',
+      },
+      {
+        term: 'Verificación',
+        help: 'buoh vuelve a leer cada dataset, comprueba sus huellas y lo recalcula desde los datos crudos.',
+      },
+      {
+        term: 'Tramo verificado',
+        help: 'Datasets seguidos que pasaron su verificación; una búsqueda solo usa lo que cae dentro.',
+      },
+      {
+        term: 'Cotizaciones y horarios',
+        help: 'Lo que cobraba Deriv y cuándo abría cada mercado, que el motor usa para calcular los costos.',
+      },
+      {
+        term: 'Hash (SHA-256)',
+        help: 'Una huella del contenido: si cambia un solo byte, cambia la huella.',
+      },
+      {
+        term: 'UTC',
+        help: 'La hora universal, sin horario de verano; todas las horas de esta página van en UTC.',
+      },
+    ],
+  },
+  {
+    title: 'Las estrategias',
+    terms: [
+      {
+        term: 'Multiplicador',
+        help: 'Un contrato de Deriv que multiplica lo que se mueve el precio, en el que se puede perder como mucho la apuesta.',
+      },
+      {
+        term: 'Sube/baja',
+        help: 'Un contrato de Deriv que gana si el precio, al vencer, queda arriba o abajo de la entrada.',
+      },
+      { term: 'Stop loss', help: 'La pérdida con la que una operación se cierra sola.' },
+      { term: 'Take profit', help: 'La ganancia con la que una operación se cierra sola.' },
+      {
+        term: 'Caída máxima',
+        help: 'La mayor bajada del capital desde un máximo; en buoh, la de una estrategia no puede pasar del 50 %.',
+      },
+      {
+        term: 'Shadow',
+        help: 'El modo en que una estrategia decide con datos en vivo sin enviar ninguna orden.',
+      },
+      {
+        term: 'Media simple y media exponencial',
+        help: 'El promedio de los últimos precios; la exponencial pesa más los recientes.',
+      },
+      {
+        term: 'RSI',
+        help: 'Un indicador de 0 a 100 que compara las subidas y las bajadas recientes del precio.',
+      },
+      { term: 'ATR', help: 'El tamaño medio de los movimientos recientes del precio.' },
+      {
+        term: 'Bandas de Bollinger',
+        help: 'Una franja alrededor de la media, de unas desviaciones de ancho; el indicador dice dónde cae el precio dentro de ella.',
+      },
+      { term: 'Z-score', help: 'Cuántas desviaciones se aleja el precio de su media.' },
+      {
+        term: 'TPE y NSGA-II',
+        help: 'Las dos formas en que Optuna elige qué probar: TPE con una métrica, y NSGA-II con varias a la vez.',
+      },
+    ],
+  },
+];

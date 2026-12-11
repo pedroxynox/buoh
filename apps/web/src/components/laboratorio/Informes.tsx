@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { reportSentences } from './palabras-motor';
 import { decimalText, spanishList, SYMBOL_NAMES } from './reglas';
 import { LABORATORY_REPORTS_MAX } from './respuesta-motor';
 import {
@@ -174,6 +175,12 @@ function ReportDetail({
   return (
     <div className="w-stack">
       <h3>{`Semana ${intervalText(report.week)}`}</h3>
+      <h4>En palabras</h4>
+      <ul className="w-small w-stack">
+        {reportSentences(report).map((sentence, index) => (
+          <li key={index}>{sentence}</li>
+        ))}
+      </ul>
       {controls.failing ? (
         <Callout tone="rojo" icon="alertTriangle" title="Los controles fallan">
           {`En la versión ${controls.engine_version}, ${String(controls.approved)} de sus últimos ${String(controls.considered)} controles aprobaron alguna candidata sobre datos sin patrón, y con 4 o más fallan: el motor no congela nada, de ningún mercado, hasta una versión nueva.`}

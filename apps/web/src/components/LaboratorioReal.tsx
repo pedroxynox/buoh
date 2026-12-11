@@ -4,6 +4,7 @@ import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
+import { AyudaView } from './laboratorio/Ayuda';
 import { BacktestsView, BacktestView, type BacktestState } from './laboratorio/Backtests';
 import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
@@ -136,20 +137,22 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
- * §14; ADR-0024 §10, PR 6b de su §12; ADR-0027 §6, PR 3a de su §9; concepto de interfaz §15 a
- * §17): pide al abrir la página la última nota o el último estado del motor de investigación, sus
- * búsquedas, las repeticiones de sus finalistas, sus informes semanales y las versiones de
- * estrategia de la cuenta y, al elegir una búsqueda, una repetición, un informe o una versión, su
- * detalle, y guarda la hora de cada lectura. El motor se vuelve a pedir cada 30 segundos con la
- * página a la vista (`store-motor.ts`), y las búsquedas y los informes, cuando cambia su búsqueda en
- * curso; lo demás no se actualiza solo. No aprueba, no rechaza, no arranca ni para nada: la
- * aprobación llega con la evaluación, cuando existe el informe que la justifica. Sin sesión, invita
- * a iniciarla.
+ * §14; ADR-0024 §10, PR 6b de su §12; ADR-0027 §6, PR 3a y PR 4a de su §9; concepto de interfaz
+ * §15 a §17): pide al abrir la página la última nota o el último estado del motor de
+ * investigación, sus búsquedas, las repeticiones de sus finalistas, sus informes semanales y las
+ * versiones de estrategia de la cuenta y, al elegir una búsqueda, una repetición, un informe o una
+ * versión, su detalle, y guarda la hora de cada lectura. El motor se vuelve a pedir cada 30
+ * segundos con la página a la vista (`store-motor.ts`), y las búsquedas y los informes, cuando
+ * cambia su búsqueda en curso; lo demás no se actualiza solo. El resultado de cada búsqueda y el
+ * informe semanal van también en frases, y la ayuda explica cada término en una línea (ADR-0027
+ * §1, puntos 8, 9 y 11). No aprueba, no rechaza, no arranca ni para nada: la aprobación llega con
+ * la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
   const nowMs = useNowMs();
-  const generation = useSearchGeneration(currentSearchId(engine));
+  const engineSearchId = currentSearchId(engine);
+  const generation = useSearchGeneration(engineSearchId);
   const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.', generation);
   const backtests = useLoaded(loadBacktests, 'No se pudieron cargar las repeticiones.');
   const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.', generation);
@@ -199,7 +202,12 @@ export function LaboratorioReal() {
       />
 
       <MotorView state={engine} nowMs={nowMs} />
-      <BusquedasView state={searches} selectedId={searchId} onSelect={selectSearch} />
+      <BusquedasView
+        state={searches}
+        selectedId={searchId}
+        onSelect={selectSearch}
+        currentSearchId={engineSearchId}
+      />
       {/* Un detalle elegido sigue a la vista aunque falle la lista al volver a pedirla. */}
       {hasSearches || (searches.kind === 'error' && searchId !== null) ? (
         <BusquedaView state={searchState} />
@@ -210,6 +218,7 @@ export function LaboratorioReal() {
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />
       ) : null}
+      <AyudaView />
       <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
       {hasVersions ? <VersionView state={versionState} /> : null}
 

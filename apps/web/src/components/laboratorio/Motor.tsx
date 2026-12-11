@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { describeFailure } from '../auth/api';
 import { TimedChart } from '../Charts';
 import { DataMeta } from '../Pieces';
+import { HELP_CARD_ID } from './Ayuda';
 import { CANDLE_MARKETS_TEXT, datasetsView } from './datos-motor';
 import {
   AGENDA_REASON_NAMES,
@@ -563,7 +564,12 @@ export function MotorView({
       )}
       <p className="b-secondary w-small">
         El motor corre en su VPS y nunca opera: busca y propone, y lo que dice este panel lo dice el
-        motor, no es evidencia hasta que buoh lo repite. Las horas son UTC.
+        motor, no es evidencia hasta que buoh lo repite. Las horas son UTC. Cada término se explica
+        en una línea en{' '}
+        <a className="w-link" href={`#${HELP_CARD_ID}`}>
+          Qué significa cada término
+        </a>
+        , más abajo.
       </p>
     </Card>
   );

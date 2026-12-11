@@ -1092,8 +1092,8 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     );
     expect(html).toContain('Oro (frxXAUUSD) · ticks de buoh');
     expect(html).toContain('R_100 · ticks de buoh');
-    expect(html).toContain('Terminada · 1 finalista');
-    expect(html).toContain('Sin resumen: en curso o sin terminar');
+    expect(html).toContain('Terminó con 1 finalista medida en validación.');
+    expect(html).toContain('Sin resumen todavía: en curso o sin terminar.');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain('hay otras más viejas');
