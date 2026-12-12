@@ -5,8 +5,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
 import { AyudaView } from './laboratorio/Ayuda';
-import { BacktestsView, BacktestView, type BacktestState } from './laboratorio/Backtests';
+import {
+  BACKTEST_CARD_ID,
+  BacktestsView,
+  BacktestView,
+  type BacktestState,
+} from './laboratorio/Backtests';
 import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
+import { FinalistasView, type FinalistsState } from './laboratorio/Finalistas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
 import { MotorView } from './laboratorio/Motor';
 import {
@@ -137,6 +143,7 @@ function useSelected<T>(load: (id: string) => Promise<T>, fallback: string) {
 
 const loadSearches = () => api.laboratorySearches();
 const loadSearch = (id: string) => api.laboratorySearch(id);
+const loadFinalists = (id: string) => api.laboratorySearchFinalists(id);
 const loadBacktests = () => api.laboratoryBacktests();
 const loadBacktest = (id: string) => api.laboratoryBacktest(id);
 const loadReports = () => api.laboratoryReports();
@@ -150,7 +157,9 @@ const loadVersion = (id: string) => api.strategyVersion(id);
  * §15 a §17): pide al abrir la página la última nota o el último estado del motor de
  * investigación, sus búsquedas, las repeticiones de sus finalistas, sus informes semanales y las
  * versiones de estrategia de la cuenta y, al elegir una búsqueda, una repetición, un informe o una
- * versión, su detalle, y guarda la hora de cada lectura. El motor se vuelve a pedir cada 30
+ * versión, su detalle, y guarda la hora de cada lectura. Al elegir una búsqueda pide también sus 5
+ * finalistas con menor caída (ADR-0027 §6, PR 5b de su §9), que se muestran si tiene resumen, y el
+ * botón de cada una abre su repetición. El motor se vuelve a pedir cada 30
  * segundos con la página a la vista (`store-motor.ts`), y las búsquedas y los informes, cuando
  * cambia su búsqueda en curso; lo demás no se actualiza solo. El resultado de cada búsqueda y el
  * informe semanal van también en frases, y la ayuda explica cada término en una línea (ADR-0027
@@ -173,6 +182,29 @@ export function LaboratorioReal() {
     loadBacktest,
     'No se pudo cargar la repetición.',
   );
+  const [finalists, selectFinalists, finalistsId] = useSelected(
+    loadFinalists,
+    'No se pudieron cargar las finalistas.',
+  );
+  // Las finalistas se piden con la búsqueda, a la vez: una sin resumen responde not_found, y su
+  // tarjeta solo aparece con el resumen.
+  const chooseSearch = useCallback(
+    (id: string) => {
+      selectSearch(id);
+      selectFinalists(id);
+    },
+    [selectSearch, selectFinalists],
+  );
+  // El botón de una finalista elige su repetición y lleva a su tarjeta, después de pintarla.
+  const openBacktest = useCallback(
+    (id: string) => {
+      selectBacktest(id);
+      window.setTimeout(() => {
+        document.getElementById(BACKTEST_CARD_ID)?.scrollIntoView({ block: 'start' });
+      }, 0);
+    },
+    [selectBacktest],
+  );
   const [report, selectReport, reportId] = useSelected(loadReport, 'No se pudo cargar el informe.');
   const [version, selectVersion, versionId] = useSelected(
     loadVersion,
@@ -187,6 +219,10 @@ export function LaboratorioReal() {
     backtest.kind === 'loading' || backtest.kind === 'error'
       ? { ...backtest, backtestId: backtest.id }
       : backtest;
+  const finalistsState: FinalistsState =
+    finalists.kind === 'loading' || finalists.kind === 'error'
+      ? { ...finalists, searchId: finalists.id }
+      : finalists;
   const reportState: ReportState =
     report.kind === 'loading' || report.kind === 'error'
       ? { ...report, reportId: report.id }
@@ -200,6 +236,10 @@ export function LaboratorioReal() {
   const hasBacktests = backtests.kind === 'ready' && backtests.data.backtests.length > 0;
   const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
+  const showFinalists =
+    search.kind === 'ready' && search.data.summary !== null && finalistsId === search.id;
+  const hasFinalistButtons =
+    showFinalists && finalists.kind === 'ready' && finalists.data.shown.length > 0;
 
   return (
     <>
@@ -213,7 +253,7 @@ export function LaboratorioReal() {
       <BusquedasView
         state={searches}
         selectedId={searchId}
-        onSelect={selectSearch}
+        onSelect={chooseSearch}
         // Una lista de antes del último cambio de búsqueda no se compara con la búsqueda nueva.
         currentSearchId={
           searches.kind === 'ready' && searches.generation === generation
@@ -225,8 +265,12 @@ export function LaboratorioReal() {
       {hasSearches || (searches.kind === 'error' && searchId !== null) ? (
         <BusquedaView state={searchState} />
       ) : null}
+      {showFinalists ? <FinalistasView state={finalistsState} onOpen={openBacktest} /> : null}
       <BacktestsView state={backtests} selectedId={backtestId} onSelect={selectBacktest} />
-      {hasBacktests ? <BacktestView state={backtestState} /> : null}
+      {/* También con finalistas a la vista, cuyos botones la abren, aunque falle la lista. */}
+      {hasBacktests || hasFinalistButtons || backtestId !== null ? (
+        <BacktestView state={backtestState} />
+      ) : null}
       <InformesView state={reports} selectedId={reportId} onSelect={selectReport} />
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />

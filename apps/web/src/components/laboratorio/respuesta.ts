@@ -292,7 +292,7 @@ function isNullableWindow(value: unknown, max: number, length: number): boolean 
   return value === null || isListOf(value, 1, length, (item) => isInteger(item, 0, max));
 }
 
-function isDefinition(value: unknown): value is Definition {
+export function isDefinition(value: unknown): value is Definition {
   if (!isRecord(value) || !hasExactly(value, DEFINITION_KEYS)) {
     return false;
   }

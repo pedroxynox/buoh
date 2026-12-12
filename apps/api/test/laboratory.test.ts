@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   apiErrorSchema,
   BACKTEST_RESULT_MAX_BYTES,
+  backtestResultSchema,
   canonicalJson,
   deriveBacktestId,
   LABORATORY_BACKTESTS_MAX,
@@ -13,14 +14,17 @@ import {
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
+  laboratorySearchFinalistsSchema,
   laboratorySearchSchema,
   laboratorySearchesSchema,
   RESEARCH_DOCUMENT_MAX_BYTES,
+  researchDocumentSha256,
   sha256Hex,
   type BacktestResult,
   type BacktestSpec,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
+  type StrategyDefinition,
 } from '@buoh/contracts';
 import { ObjectReadError, type ListedObject } from '@buoh/market-data-worker/lectura';
 import type { LightMyRequestResponse } from 'fastify';
@@ -41,6 +45,7 @@ import {
   type LaboratoryObjects,
   type ResearchLaboratory,
 } from '../src/research/laboratory.js';
+import { createLaboratoryFinalistsReader } from '../src/research/finalists.js';
 import { apiRoutes } from '../src/routes.js';
 import {
   EXPECTED_JSON_HEADERS,
@@ -282,6 +287,28 @@ function fakePool(data: {
         });
       }
       const backtests = own ? (data.backtests ?? []) : [];
+      if (text.includes("window_role = 'validation' AND variant IS NULL")) {
+        queries.push(`validations ${String(account)} ${String(values[1])} ${String(values[2])}`);
+        return Promise.resolve({
+          rows: backtests
+            .filter(
+              (row) =>
+                row.search_id === values[1] &&
+                row.window_role === 'validation' &&
+                row.variant === null,
+            )
+            .sort((a, b) =>
+              a.registered_at_utc !== b.registered_at_utc
+                ? a.registered_at_utc < b.registered_at_utc
+                  ? 1
+                  : -1
+                : a.backtest_id < b.backtest_id
+                  ? 1
+                  : -1,
+            )
+            .slice(0, Number(values[2])),
+        });
+      }
       if (text.includes('FROM buoh_api.research_backtests') && text.includes('ORDER BY')) {
         queries.push(`backtests ${String(account)} ${String(values[1])}`);
         return Promise.resolve({ rows: backtests.slice(0, Number(values[1])) });
@@ -384,12 +411,14 @@ const BUSQUEDAS = '/api/v1/laboratorio/busquedas';
 const INFORMES = '/api/v1/laboratorio/informes';
 const BACKTESTS = '/api/v1/laboratorio/backtests';
 const BACKTEST_URL = `${BACKTESTS}/${BACKTEST_ROW.backtest_id}`;
+const FINALISTS_URL = `${BUSQUEDAS}/${FIXTURE.search_id}/finalistas`;
 
 describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)', () => {
   const urls = [
     MOTOR,
     BUSQUEDAS,
     `${BUSQUEDAS}/${FIXTURE.search_id}`,
+    FINALISTS_URL,
     INFORMES,
     `${INFORMES}/${REPORT_SHA256}`,
     BACKTESTS,
@@ -427,7 +456,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     }
   });
 
-  it('sin las migraciones o sin el Laboratorio responden not_ready, y sin el token de R2 solo el estado, los informes y una repetición', async () => {
+  it('sin las migraciones o sin el Laboratorio responden not_ready, y sin el token de R2 solo el estado, las finalistas, los informes y una repetición', async () => {
     for (const url of urls) {
       const waiting = appWith({ ready: false });
       expectError(
@@ -446,15 +475,20 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     for (const url of urls) {
       const noToken = appWith({ bucket: null });
       const response = await noToken.app.inject({ method: 'GET', url, headers: COOKIE });
-      if (url.startsWith(BUSQUEDAS) || url === BACKTESTS) {
+      if ((url.startsWith(BUSQUEDAS) && url !== FINALISTS_URL) || url === BACKTESTS) {
         expect(response.statusCode, url).toBe(200);
       } else {
         expectError(response, 503, 'not_ready');
       }
     }
-    // Sin el token, una repetición responde not_ready antes de leer PostgreSQL, también una que
-    // la cuenta no tiene.
-    for (const url of [BACKTEST_URL, `${BACKTESTS}/sha256:${'8'.repeat(64)}`]) {
+    // Sin el token, una repetición y las finalistas responden not_ready antes de leer PostgreSQL,
+    // también de una que la cuenta no tiene.
+    for (const url of [
+      BACKTEST_URL,
+      `${BACKTESTS}/sha256:${'8'.repeat(64)}`,
+      FINALISTS_URL,
+      `${BUSQUEDAS}/sha256:${'8'.repeat(64)}/finalistas`,
+    ]) {
       const noToken = appWith({ bucket: null });
       expectError(
         await noToken.app.inject({ method: 'GET', url, headers: COOKIE }),
@@ -472,6 +506,8 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
       `${INFORMES}?x=1`,
       `${BUSQUEDAS}/${FIXTURE.search_id.slice(7)}`,
       `${BUSQUEDAS}/sha256:${'A'.repeat(64)}`,
+      `${BUSQUEDAS}/${FIXTURE.search_id.slice(7)}/finalistas`,
+      `${FINALISTS_URL}?x=1`,
       `${INFORMES}/sha256:${REPORT_SHA256}`,
       `${INFORMES}/${REPORT_SHA256.toUpperCase()}`,
       `${INFORMES}/${REPORT_SHA256}0`,
@@ -1642,5 +1678,631 @@ describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones 
       500,
       'internal',
     );
+  });
+});
+
+describe('GET /api/v1/laboratorio/busquedas/{id}/finalistas: las 5 con menor caída (ADR-0027 §6)', () => {
+  // Los vectores salen de ADR-0027 §6, «Las 5 finalistas», y de su §8: cada motivo por el que una
+  // finalista queda fuera, 29 y 30 operaciones, cada desempate, menos de 5 que entran, un
+  // BacktestSpec o una definición que faltan o no valen, las lecturas de R2 y su memoria.
+  const JOB = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../packages/contracts/test/fixtures/research-backtest-job-contracts.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as { job: { backtests: { definition: StrategyDefinition }[] } };
+  const BASE_DEFINITION = JOB.job.backtests[0]?.definition;
+  if (BASE_DEFINITION === undefined) {
+    throw new Error('El ejemplo no tiene definición.');
+  }
+  const METRICS = (() => {
+    const metrics = BACKTEST.result.metrics;
+    if (metrics === null) {
+      throw new Error('El resultado del ejemplo no tiene métricas.');
+    }
+    return metrics;
+  })();
+
+  /** En % del capital inicial de 1000 USD, como lo escribe el backtest. */
+  const percentOfCapital = (cents: number) => {
+    const micro = Math.abs(cents) * 1000;
+    return `${cents < 0 ? '-' : ''}${String(Math.floor(micro / 1_000_000))}.${String(micro % 1_000_000).padStart(6, '0')}`;
+  };
+
+  interface Case {
+    readonly n: number;
+    readonly trades?: number;
+    readonly drawdown?: string;
+    readonly net?: number;
+    readonly failed?: boolean;
+    readonly parity?: 'match' | 'mismatch';
+    readonly registeredAt?: string;
+    /** Otra repetición de la misma finalista: cambia su BacktestSpec. */
+    readonly again?: boolean;
+    readonly definition?: StrategyDefinition;
+    /** Un BacktestSpec de otra versión de estrategia que la de su fila. */
+    readonly specVersion?: string;
+  }
+
+  /** Una finalista con su definición, su BacktestSpec, su resultado y su fila. */
+  function finalistOf(item: Case) {
+    const definition = item.definition ?? {
+      ...BASE_DEFINITION,
+      description: `Finalista ${String(item.n)}`,
+    };
+    const version = `sha256:${sha256Hex(canonicalJson(definition))}`;
+    const spec: BacktestSpec = {
+      ...BACKTEST.spec,
+      strategy_version_id: item.specVersion ?? version,
+      ...(item.again === true ? { indicators_from_utc: BACKTEST.spec.window_from_utc } : {}),
+    };
+    const backtestId = deriveBacktestId(spec);
+    const trades = item.trades ?? 40;
+    const net = item.net ?? 450;
+    const result: BacktestResult =
+      item.failed === true
+        ? { ...BACKTEST.failed, backtest_id: backtestId }
+        : backtestResultSchema.parse({
+            ...BACKTEST.result,
+            backtest_id: backtestId,
+            parts: BACKTEST.result.parts.map((part) =>
+              part.part_class === 'positions' ? { ...part, row_count: trades } : part,
+            ),
+            metrics: {
+              ...METRICS,
+              trade_count: trades,
+              trades_by_close_cause: [
+                { cause: 'expiry', count: trades - 1 },
+                { cause: 'stop_loss', count: 1 },
+              ],
+              net_result_cents: net,
+              net_result_percent: percentOfCapital(net),
+              wins: {
+                ...METRICS.wins,
+                sum_cents: net + 500,
+                mean_cents: net + 500,
+                median_cents: net + 500,
+                largest_cents: net + 500,
+              },
+              max_drawdown: { ...METRICS.max_drawdown, percent: item.drawdown ?? '1.000000' },
+            },
+          });
+    const resultSha256 = researchDocumentSha256(result);
+    const row: BacktestRow = {
+      ...BACKTEST_ROW,
+      backtest_id: backtestId,
+      strategy_version_id: version,
+      result_sha256: resultSha256,
+      status: item.failed === true ? 'failed' : 'completed',
+      error_code: item.failed === true ? 'interrupted' : null,
+      parity: item.failed === true ? 'not_compared' : (item.parity ?? 'match'),
+      registered_at_utc: item.registeredAt ?? '2026-12-05T10:00:00.000Z',
+    };
+    const keys = {
+      result: `permanente/${resultSha256}`,
+      spec: `permanente/${backtestId.slice(7)}`,
+      definition: `permanente/estrategias/${version.slice(7)}`,
+    };
+    return { n: item.n, definition, version, spec, backtestId, result, row, keys };
+  }
+  type Finalist = ReturnType<typeof finalistOf>;
+
+  function put(
+    bucket: ReturnType<typeof memoryBucket>,
+    finalist: Finalist,
+    parts: {
+      readonly spec?: boolean;
+      readonly definition?: boolean;
+      readonly result?: boolean;
+    } = {},
+  ): void {
+    if (parts.result !== false) {
+      bucket.put(finalist.keys.result, encode(canonicalJson(finalist.result)), NOW);
+    }
+    if (parts.spec !== false) {
+      bucket.put(finalist.keys.spec, encode(canonicalJson(finalist.spec)), NOW);
+    }
+    if (parts.definition !== false) {
+      bucket.put(finalist.keys.definition, encode(canonicalJson(finalist.definition)), NOW);
+    }
+  }
+
+  /** La búsqueda del ejemplo con estas finalistas en su resumen. */
+  function searchWith(finalists: readonly Finalist[]): SearchRow {
+    return {
+      ...SEARCH,
+      summary_jcs: canonicalJson({
+        ...FIXTURE.summary,
+        finalists: finalists.map((item) => ({
+          candidate_number: item.n,
+          strategy_version_id: item.version,
+        })),
+      }),
+    };
+  }
+
+  async function finalistsOf(app: ReturnType<typeof appWith>['app']) {
+    const response = await app.inject({ method: 'GET', url: FINALISTS_URL, headers: COOKIE });
+    expect(response.statusCode).toBe(200);
+    return laboratorySearchFinalistsSchema.parse(response.json());
+  }
+
+  const get = (key: string, max = RESEARCH_DOCUMENT_MAX_BYTES) => `get ${key} ${String(max)}`;
+  const resultRead = (finalist: Finalist) => get(finalist.keys.result, BACKTEST_RESULT_MAX_BYTES);
+
+  it('entran las terminadas sobre validación, sin variante, que coinciden y con 30 operaciones; las demás se cuentan por su motivo', async () => {
+    const ok = finalistOf({ n: 3, trades: 30 });
+    const few = finalistOf({ n: 5, trades: 29 });
+    const failed = finalistOf({ n: 8, failed: true });
+    const mismatch = finalistOf({ n: 13, parity: 'mismatch' });
+    const missing = finalistOf({ n: 21 });
+    const unreadable = finalistOf({ n: 34 });
+    const onlyOthers = finalistOf({ n: 55 });
+    const bucket = memoryBucket();
+    for (const item of [ok, few, failed, mismatch, onlyOthers]) {
+      put(bucket, item);
+    }
+    put(bucket, unreadable, { result: false });
+    const pool = fakePool({
+      searches: [searchWith([ok, few, failed, mismatch, missing, unreadable, onlyOthers])],
+      backtests: [
+        ok.row,
+        few.row,
+        failed.row,
+        mismatch.row,
+        unreadable.row,
+        // Solo sus repeticiones de entrenamiento y con una variante: no cuentan.
+        { ...onlyOthers.row, window_role: 'train' },
+        {
+          ...onlyOthers.row,
+          backtest_id: `sha256:${'7'.repeat(64)}`,
+          variant: 'latency_2000',
+          parity: 'not_compared',
+        },
+        // De otra búsqueda.
+        { ...missing.row, search_id: `sha256:${'6'.repeat(64)}` },
+      ],
+    });
+    const { app } = appWith({ bucket, pool });
+    const body = await finalistsOf(app);
+    expect(body).toMatchObject({
+      search_id: FIXTURE.search_id,
+      finalists: 7,
+      eligible: 1,
+      excluded: { not_registered: 2, failed: 1, mismatch: 1, unreadable: 1, few_trades: 1 },
+    });
+    expect(body.shown).toEqual([
+      {
+        candidate_number: 3,
+        backtest: {
+          backtest_id: ok.backtestId,
+          search_id: FIXTURE.search_id,
+          strategy_version_id: ok.version,
+          window: 'validation',
+          variant: null,
+          status: 'completed',
+          error_code: null,
+          parity: 'match',
+          result_sha256: ok.row.result_sha256,
+          registered_at_utc: ok.row.registered_at_utc,
+        },
+        result: ok.result,
+        spec: ok.spec,
+        definition: ok.definition,
+      },
+    ]);
+    expect(pool.queries).toEqual([
+      `summary ${ACCOUNT} ${FIXTURE.search_id}`,
+      `validations ${ACCOUNT} ${FIXTURE.search_id} 2000`,
+    ]);
+    // Solo el resultado de las que pueden entrar, y de la que entra, su BacktestSpec y su
+    // definición.
+    expect([...bucket.reads].sort()).toEqual(
+      [
+        resultRead(ok),
+        resultRead(few),
+        resultRead(unreadable),
+        get(ok.keys.spec),
+        get(ok.keys.definition),
+      ].sort(),
+    );
+  });
+
+  it('van de la menor peor caída a la mayor; con la misma, el mayor resultado, y con el mismo, el menor número', async () => {
+    const items = [
+      finalistOf({ n: 1, drawdown: '1.500000' }),
+      finalistOf({ n: 2, drawdown: '10.000000' }),
+      finalistOf({ n: 4, drawdown: '0.500000', net: 100 }),
+      finalistOf({ n: 6, drawdown: '0.500000', net: 200 }),
+      finalistOf({ n: 7, drawdown: '2.000000' }),
+      finalistOf({ n: 9, drawdown: '0.500000', net: 200 }),
+      finalistOf({ n: 11, drawdown: '0.250000', net: -400 }),
+    ];
+    const bucket = memoryBucket();
+    for (const item of items) {
+      put(bucket, item);
+    }
+    const { app } = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith(items)], backtests: items.map((item) => item.row) }),
+    });
+    const body = await finalistsOf(app);
+    expect(body.eligible).toBe(7);
+    // 10 % es más que 2 %, aunque como texto vaya antes; el que pierde va primero si cae menos.
+    expect(body.shown.map((item) => item.candidate_number)).toEqual([11, 6, 9, 4, 1]);
+    // De las dos que no muestra, ni su BacktestSpec ni su definición.
+    for (const item of [items[1], items[4]]) {
+      expect(bucket.reads).not.toContain(get(item?.keys.spec ?? ''));
+      expect(bucket.reads).not.toContain(get(item?.keys.definition ?? ''));
+    }
+    expect(bucket.reads).toHaveLength(7 + 2 * 5);
+  });
+
+  it('con menos de 5 que entran muestra las que entran, y sin ninguna, ninguna', async () => {
+    const items = [finalistOf({ n: 1 }), finalistOf({ n: 2, drawdown: '0.100000' })];
+    const bucket = memoryBucket();
+    items.forEach((item) => {
+      put(bucket, item);
+    });
+    const two = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith(items)], backtests: items.map((item) => item.row) }),
+    });
+    const body = await finalistsOf(two.app);
+    expect(body).toMatchObject({ finalists: 2, eligible: 2 });
+    expect(body.shown.map((item) => item.candidate_number)).toEqual([2, 1]);
+    const none = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith(items)], backtests: [] }),
+    });
+    expect(await finalistsOf(none.app)).toEqual({
+      search_id: FIXTURE.search_id,
+      finalists: 2,
+      eligible: 0,
+      excluded: { not_registered: 2, failed: 0, mismatch: 0, unreadable: 0, few_trades: 0 },
+      shown: [],
+    });
+    const empty = appWith({ bucket, pool: fakePool({ searches: [searchWith([])] }) });
+    expect(await finalistsOf(empty.app)).toMatchObject({ finalists: 0, eligible: 0, shown: [] });
+  });
+
+  it('un BacktestSpec o una definición que faltan o no valen llegan como null; un resultado que no vale la deja fuera', async () => {
+    const noSpec = finalistOf({ n: 1 });
+    const badSpec = finalistOf({ n: 2 });
+    const noDefinition = finalistOf({ n: 3 });
+    const badBytes = finalistOf({ n: 4 });
+    // Bien nombrada por su JCS, pero sin su contrato: otra versión de esquema.
+    const badContract = finalistOf({
+      n: 5,
+      definition: { ...BASE_DEFINITION, strategy_schema_version: '9.0.0' } as never,
+    });
+    const badResult = finalistOf({ n: 6 });
+    // Bien nombrado y válido, pero de otra versión de estrategia que la de su fila.
+    const otherVersion = finalistOf({ n: 7, specVersion: `sha256:${'2'.repeat(64)}` });
+    const bucket = memoryBucket();
+    put(bucket, noSpec, { spec: false });
+    put(bucket, badSpec);
+    bucket.put(badSpec.keys.spec, encode(`${canonicalJson(badSpec.spec)} `), NOW);
+    put(bucket, noDefinition, { definition: false });
+    put(bucket, badBytes);
+    bucket.put(badBytes.keys.definition, encode(JSON.stringify(badBytes.definition, null, 1)), NOW);
+    put(bucket, badContract);
+    put(bucket, badResult);
+    bucket.put(badResult.keys.result, encode(`\uFEFF${canonicalJson(badResult.result)}`), NOW);
+    const items = [noSpec, badSpec, noDefinition, badBytes, badContract, badResult];
+    const { app } = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith(items)], backtests: items.map((item) => item.row) }),
+    });
+    const body = await finalistsOf(app);
+    expect(body).toMatchObject({ eligible: 5, excluded: { unreadable: 1 } });
+    const byNumber = new Map(body.shown.map((item) => [item.candidate_number, item]));
+    expect(byNumber.get(1)).toMatchObject({ spec: null, definition: noSpec.definition });
+    expect(byNumber.get(2)).toMatchObject({ spec: null, definition: badSpec.definition });
+    expect(byNumber.get(3)).toMatchObject({ spec: noDefinition.spec, definition: null });
+    expect(byNumber.get(4)).toMatchObject({ spec: badBytes.spec, definition: null });
+    expect(byNumber.get(5)).toMatchObject({ spec: badContract.spec, definition: null });
+    expect(byNumber.has(6)).toBe(false);
+    put(bucket, otherVersion);
+    const other = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith([otherVersion])], backtests: [otherVersion.row] }),
+    });
+    expect((await finalistsOf(other.app)).shown).toMatchObject([
+      { candidate_number: 7, spec: null, definition: otherVersion.definition },
+    ]);
+    // Un resultado bien nombrado y válido, pero de otra repetición: no se saben sus cifras.
+    const foreign = finalistOf({ n: 8 });
+    put(bucket, foreign);
+    const theirs = appWith({
+      bucket,
+      pool: fakePool({
+        searches: [searchWith([foreign])],
+        backtests: [{ ...foreign.row, result_sha256: noSpec.row.result_sha256 }],
+      }),
+    });
+    expect(await finalistsOf(theirs.app)).toMatchObject({
+      eligible: 0,
+      excluded: { unreadable: 1 },
+      shown: [],
+    });
+  });
+
+  it('de una finalista con dos repeticiones sobre validación usa la más nueva', async () => {
+    const older = finalistOf({
+      n: 1,
+      drawdown: '0.100000',
+      registeredAt: '2026-12-05T09:00:00.000Z',
+    });
+    const newer = finalistOf({
+      n: 1,
+      trades: 29,
+      again: true,
+      registeredAt: '2026-12-05T11:00:00.000Z',
+    });
+    expect(newer.version).toBe(older.version);
+    expect(newer.backtestId).not.toBe(older.backtestId);
+    const bucket = memoryBucket();
+    put(bucket, older);
+    put(bucket, newer);
+    const { app } = appWith({
+      bucket,
+      pool: fakePool({ searches: [searchWith([older])], backtests: [older.row, newer.row] }),
+    });
+    expect(await finalistsOf(app)).toMatchObject({ eligible: 0, excluded: { few_trades: 1 } });
+    expect(bucket.reads).toEqual([resultRead(newer)]);
+  });
+
+  it('guarda en memoria lo que usa de cada objeto: la segunda vez no lee R2, y otro proceso sí', async () => {
+    const items = Array.from({ length: 7 }, (_, index) =>
+      finalistOf({ n: index + 1, drawdown: `${String(index + 1)}.000000` }),
+    );
+    const bucket = memoryBucket();
+    for (const item of items) {
+      put(bucket, item, { definition: item.n !== 2 });
+    }
+    const pool = fakePool({
+      searches: [searchWith(items)],
+      backtests: items.map((item) => item.row),
+    });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: bucket.store,
+      clock: () => NOW,
+    });
+    const first = await finalistsOf(appWith({ bucket, pool, laboratory }).app);
+    expect(bucket.reads).toHaveLength(7 + 2 * 5);
+    // También lo que no está, como la definición de una búsqueda que repitió un motor anterior.
+    expect(first.shown[1]?.definition).toBeNull();
+    const second = await finalistsOf(appWith({ bucket, pool, laboratory }).app);
+    expect(second).toEqual(first);
+    expect(bucket.reads).toHaveLength(7 + 2 * 5);
+    // Otro proceso de la API empieza sin nada guardado.
+    await finalistsOf(appWith({ bucket, pool }).app);
+    expect(bucket.reads).toHaveLength(2 * (7 + 2 * 5));
+  });
+
+  it('dos finalistas con la misma definición comparten su repetición, y dos aperturas a la vez leen R2 una vez', async () => {
+    const item = finalistOf({ n: 3 });
+    const bucket = memoryBucket();
+    put(bucket, item);
+    const twin = { ...item, n: 8 };
+    const pool = fakePool({ searches: [searchWith([item, twin])], backtests: [item.row] });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: bucket.store,
+      clock: () => NOW,
+    });
+    const { app } = appWith({ bucket, pool, laboratory });
+    const [first, second] = await Promise.all([finalistsOf(app), finalistsOf(app)]);
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({ finalists: 2, eligible: 2 });
+    expect(
+      first.shown.map((shown) => [shown.candidate_number, shown.backtest.backtest_id]),
+    ).toEqual([
+      [3, item.backtestId],
+      [8, item.backtestId],
+    ]);
+    // Un resultado, un BacktestSpec y una definición, una vez cada uno.
+    expect([...bucket.reads].sort()).toEqual(
+      [resultRead(item), get(item.keys.spec), get(item.keys.definition)].sort(),
+    );
+  });
+
+  it('otra respuesta que llega mientras la primera lee los BacktestSpec no vuelve a leer los resultados', async () => {
+    const items = Array.from({ length: 7 }, (_, index) =>
+      finalistOf({ n: index + 1, drawdown: `${String(index + 1)}.000000` }),
+    );
+    const bucket = memoryBucket();
+    for (const item of items) {
+      put(bucket, item);
+    }
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const specKeys = new Set(items.map((item) => item.keys.spec));
+    const gated: LaboratoryObjects = {
+      ...bucket.store,
+      get: async (key, maxBytes) => {
+        const bytes = bucket.store.get(key, maxBytes);
+        if (specKeys.has(key)) {
+          await gate;
+        }
+        return bytes;
+      },
+    };
+    const pool = fakePool({
+      searches: [searchWith(items)],
+      backtests: items.map((item) => item.row),
+    });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: gated,
+      clock: () => NOW,
+    });
+    const { app } = appWith({ bucket, pool, laboratory });
+    const first = finalistsOf(app);
+    while (!bucket.reads.some((read) => specKeys.has(read.split(' ')[1] ?? ''))) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const second = finalistsOf(app);
+    for (let tick = 0; tick < 20; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    release();
+    expect(await second).toEqual(await first);
+    expect(bucket.reads).toHaveLength(7 + 2 * 5);
+  });
+
+  it('si falla una lectura que esperaba de otra respuesta, sus lecturas en espera no empiezan', async () => {
+    const reader = createLaboratoryFinalistsReader();
+    const entryOf = (n: number) => {
+      const item = finalistOf({ n });
+      return {
+        backtest_id: item.row.backtest_id,
+        search_id: item.row.search_id,
+        strategy_version_id: item.row.strategy_version_id,
+        window: 'validation' as const,
+        variant: null,
+        status: 'completed' as const,
+        error_code: null,
+        parity: 'match' as const,
+        result_sha256: item.row.result_sha256,
+        registered_at_utc: item.row.registered_at_utc,
+      };
+    };
+    const shared = entryOf(1);
+    const own = Array.from({ length: 8 }, (_, index) => entryOf(index + 2));
+    const failure = new Error('R2 no responde');
+    let failShared: () => void = () => undefined;
+    const sharedGate = new Promise<void>((resolve) => {
+      failShared = resolve;
+    });
+    let releaseOwn: () => void = () => undefined;
+    const ownGate = new Promise<void>((resolve) => {
+      releaseOwn = resolve;
+    });
+    const none = { spec: () => Promise.resolve(null), definition: () => Promise.resolve(null) };
+    const first = reader.read(
+      FIXTURE.search_id,
+      { finalists: [{ candidate_number: 1, strategy_version_id: shared.strategy_version_id }] },
+      [shared],
+      {
+        ...none,
+        result: async () => {
+          await sharedGate;
+          throw failure;
+        },
+      },
+    );
+    const started: string[] = [];
+    const second = reader.read(
+      FIXTURE.search_id,
+      {
+        finalists: [shared, ...own].map((entry, index) => ({
+          candidate_number: index + 1,
+          strategy_version_id: entry.strategy_version_id,
+        })),
+      },
+      [shared, ...own],
+      {
+        ...none,
+        result: async (entry) => {
+          started.push(entry.backtest_id);
+          await ownGate;
+          return null;
+        },
+      },
+    );
+    const settled = Promise.allSettled([first, second]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toHaveLength(4);
+    failShared();
+    for (let tick = 0; tick < 5; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    releaseOwn();
+    const [a, b] = await settled;
+    for (let tick = 0; tick < 5; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(a).toMatchObject({ status: 'rejected', reason: failure });
+    expect(b).toMatchObject({ status: 'rejected', reason: failure });
+    // Las cuatro que ya leían terminan; las otras cuatro no empiezan.
+    expect(started).toHaveLength(4);
+  });
+
+  it('lee de cuatro en cuatro como mucho, y desde que R2 falla no empieza otra lectura', async () => {
+    const items = Array.from({ length: 12 }, (_, index) => finalistOf({ n: index + 1 }));
+    const bucket = memoryBucket();
+    for (const item of items) {
+      put(bucket, item);
+    }
+    let active = 0;
+    let most = 0;
+    const slow: LaboratoryObjects = {
+      ...bucket.store,
+      get: async (key, maxBytes) => {
+        active += 1;
+        most = Math.max(most, active);
+        await new Promise((resolve) => setImmediate(resolve));
+        try {
+          return await bucket.store.get(key, maxBytes);
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+    const pool = fakePool({
+      searches: [searchWith(items)],
+      backtests: items.map((item) => item.row),
+    });
+    const laboratory = createResearchLaboratory({
+      ...NO_READER,
+      pool: pool.pool,
+      objects: slow,
+      clock: () => NOW,
+    });
+    const body = await finalistsOf(appWith({ bucket, pool, laboratory }).app);
+    expect(body.shown).toHaveLength(5);
+    expect(most).toBe(4);
+    const failing = memoryBucket();
+    for (const item of items) {
+      put(failing, item);
+    }
+    failing.fail(Object.assign(new Error('r2-sintetico no responde'), { name: 'TimeoutError' }));
+    const { app, lines } = appWith({
+      bucket: failing,
+      pool: fakePool({ searches: [searchWith(items)], backtests: items.map((item) => item.row) }),
+    });
+    expectError(
+      await app.inject({ method: 'GET', url: FINALISTS_URL, headers: COOKIE }),
+      503,
+      'storage_unavailable',
+    );
+    expect(JSON.stringify(lines)).not.toContain('r2-sintetico');
+    expect(failing.reads.length).toBeLessThanOrEqual(4);
+  });
+
+  it('una búsqueda de otra cuenta, que no existe o sin resumen es not_found sin leer R2', async () => {
+    const item = finalistOf({ n: 1 });
+    for (const searches of [[], [{ ...searchWith([item]), summary_id: null, summary_jcs: null }]]) {
+      const bucket = memoryBucket();
+      put(bucket, item);
+      const { app } = appWith({ bucket, pool: fakePool({ searches, backtests: [item.row] }) });
+      expectError(
+        await app.inject({ method: 'GET', url: FINALISTS_URL, headers: COOKIE }),
+        404,
+        'not_found',
+      );
+      expect(bucket.reads).toEqual([]);
+    }
   });
 });

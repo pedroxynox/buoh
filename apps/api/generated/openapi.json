@@ -1478,6 +1478,85 @@
         }
       }
     },
+    "/api/v1/laboratorio/busquedas/{id}/finalistas": {
+      "get": {
+        "operationId": "getLaboratorioBusquedaFinalistas",
+        "summary": "Las 5 finalistas con menor caída de una búsqueda de la cuenta de la sesión con resumen: cuántas entran por su repetición sobre validación, sin variante, terminada, que coincide con el motor y con al menos 30 operaciones, cuántas quedan fuera por cada motivo, y las 5 primeras con su repetición, su BacktestResult, su BacktestSpec y su definición de permanente/ de buoh-investigacion, validados con su contrato y su nombre. Sus cifras son de la repetición en el VPS: no son evidencia (ADR-0027 §6).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaboratorySearchFinalists"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la sesión no tiene esa búsqueda, o la búsqueda no tiene su resumen (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/laboratorio/informes": {
       "get": {
         "operationId": "getLaboratorioInformes",
@@ -7274,6 +7353,220 @@
         ],
         "additionalProperties": false,
         "title": "LaboratorySearch"
+      },
+      "LaboratorySearchFinalists": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "finalists": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "eligible": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "excluded": {
+            "type": "object",
+            "properties": {
+              "not_registered": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "mismatch": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "unreadable": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "few_trades": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            },
+            "required": [
+              "not_registered",
+              "failed",
+              "mismatch",
+              "unreadable",
+              "few_trades"
+            ],
+            "additionalProperties": false
+          },
+          "shown": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "candidate_number": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "backtest": {
+                  "type": "object",
+                  "properties": {
+                    "backtest_id": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "search_id": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "strategy_version_id": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "window": {
+                      "type": "string",
+                      "enum": [
+                        "train",
+                        "validation"
+                      ]
+                    },
+                    "variant": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cost_scale_1.5",
+                            "cost_scale_2",
+                            "latency_0",
+                            "latency_2000"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "completed",
+                        "failed"
+                      ]
+                    },
+                    "error_code": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "dataset_not_verified",
+                            "interrupted",
+                            "log_not_derivable",
+                            "out_of_memory",
+                            "part_integrity_failed",
+                            "part_too_large",
+                            "profile_not_supported",
+                            "result_too_large",
+                            "schedule_missing",
+                            "series_not_contiguous",
+                            "timeout",
+                            "version_unsupported",
+                            "warmup_too_short",
+                            "window_outside_series"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "parity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "not_compared"
+                      ]
+                    },
+                    "result_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "registered_at_utc": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "backtest_id",
+                    "search_id",
+                    "strategy_version_id",
+                    "window",
+                    "variant",
+                    "status",
+                    "error_code",
+                    "parity",
+                    "result_sha256",
+                    "registered_at_utc"
+                  ],
+                  "additionalProperties": false
+                },
+                "result": {
+                  "$ref": "#/components/schemas/BacktestResult"
+                },
+                "spec": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BacktestSpec"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "definition": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StrategyDefinition"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "candidate_number",
+                "backtest",
+                "result",
+                "spec",
+                "definition"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "search_id",
+          "finalists",
+          "eligible",
+          "excluded",
+          "shown"
+        ],
+        "additionalProperties": false,
+        "title": "LaboratorySearchFinalists"
       },
       "LaboratorySearches": {
         "type": "object",

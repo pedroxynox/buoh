@@ -17,6 +17,8 @@ import {
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
+  laboratorySearchFinalistsParamsSchema,
+  laboratorySearchFinalistsSchema,
   laboratorySearchParamsSchema,
   laboratorySearchSchema,
   laboratorySearchesSchema,
@@ -44,6 +46,7 @@ import {
   type DataDatasetsQuery,
   type LaboratoryBacktestParams,
   type LaboratoryReportParams,
+  type LaboratorySearchFinalistsParams,
   type LaboratorySearchParams,
   type PreferencesRequest,
   type ResearchBacktest,
@@ -407,6 +410,23 @@ const LABORATORIO_BUSQUEDA = {
   },
 } as const satisfies ApiRouteSpec;
 
+const LABORATORIO_FINALISTAS = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/busquedas/:id/finalistas',
+  operationId: 'getLaboratorioBusquedaFinalistas',
+  summary:
+    'Las 5 finalistas con menor caída de una búsqueda de la cuenta de la sesión con resumen: cuántas entran por su repetición sobre validación, sin variante, terminada, que coincide con el motor y con al menos 30 operaciones, cuántas quedan fuera por cada motivo, y las 5 primeras con su repetición, su BacktestResult, su BacktestSpec y su definición de permanente/ de buoh-investigacion, validados con su contrato y su nombre. Sus cifras son de la repetición en el VPS: no son evidencia (ADR-0027 §6).',
+  querystring: NO_QUERY,
+  params: laboratorySearchFinalistsParamsSchema,
+  responses: { 200: laboratorySearchFinalistsSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa búsqueda, o la búsqueda no tiene su resumen (not_found).',
+    503: LABORATORY_R2_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 const LABORATORIO_INFORMES = {
   method: 'GET',
   url: '/api/v1/laboratorio/informes',
@@ -641,6 +661,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_MOTOR,
   LABORATORIO_BUSQUEDAS,
   LABORATORIO_BUSQUEDA,
+  LABORATORIO_FINALISTAS,
   LABORATORIO_INFORMES,
   LABORATORIO_INFORME,
   LABORATORIO_BACKTESTS,
@@ -1108,6 +1129,20 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: search };
+      },
+    },
+    {
+      ...LABORATORIO_FINALISTAS,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratorySearchFinalistsParams;
+        const finalists = await laboratory().finalists(session, id);
+        if (finalists === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: finalists };
       },
     },
     {

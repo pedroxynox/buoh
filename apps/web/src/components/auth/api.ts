@@ -28,6 +28,7 @@ import type {
   LaboratoryReports,
   LaboratorySearch,
   LaboratorySearches,
+  LaboratorySearchFinalists,
   LinkSecret,
   LinkUse,
   PasswordRejectionReason,
@@ -44,6 +45,7 @@ import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respue
 import {
   readLaboratoryBacktest,
   readLaboratoryBacktests,
+  readLaboratorySearchFinalists,
 } from '../laboratorio/respuesta-backtests';
 import {
   readLaboratoryEngine,
@@ -346,6 +348,23 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return backtests;
+  },
+  /**
+   * Las 5 finalistas con menor caída de una búsqueda con resumen (ADR-0027 §6), sin el token CSRF.
+   * La identidad va codificada en la ruta. Una respuesta de otra búsqueda es `unexpected`.
+   */
+  laboratorySearchFinalists: async (searchId: string): Promise<LaboratorySearchFinalists> => {
+    const finalists = readLaboratorySearchFinalists(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/finalistas`,
+      ),
+      searchId,
+    );
+    if (finalists === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return finalists;
   },
   /**
    * Una repetición con su `BacktestSpec` y su resultado (ADR-0024 §10), sin el token CSRF. La

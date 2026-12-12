@@ -163,6 +163,18 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
         help: 'Una de las mejores candidatas del entrenamiento, medida una vez en validación; no es una estrategia aprobada.',
       },
       {
+        term: 'Las 5 finalistas con menor caída',
+        help: 'Las finalistas cuya repetición sobre validación coincide con el motor y tiene al menos 30 operaciones, de la que menos cae a la que más.',
+      },
+      {
+        term: 'Peor caída',
+        help: 'La mayor bajada del capital de una repetición desde un máximo, en % del capital inicial.',
+      },
+      {
+        term: 'No es evidencia',
+        help: 'Cifras de la repetición en el VPS del motor: sirven para mirar, y la evidencia la da la réplica de buoh con la prueba fuera de muestra.',
+      },
+      {
         term: 'Interrumpida',
         help: 'Una búsqueda que llegó al tope de 48 horas sin terminar sus series.',
       },
