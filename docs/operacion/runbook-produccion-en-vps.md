@@ -21,7 +21,7 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-ingesta@`, `buoh-operaciones.timer` y `buoh-api` | la captura, las operaciones y la API, con las mismas órdenes y variables que en Render | la mudanza |
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
-| `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | el PR 3 |
+| `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | los PR 3 y 4 |
 | `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de las ocho secuencias, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
 
 Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
