@@ -1127,6 +1127,17 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
     script,
     /pg_dump --format=custom --no-owner "\$\{argumentos\[@\]\}" 2>>"\$REGISTRO"/u,
   );
+  // La copia entera, solo a buoh_ensayo, sin las extensiones de Render ni privilegios: el ensayo del
+  // 2026-12-12 falló con pg_stat_statements, y con privilegios, con los de ALTER DEFAULT PRIVILEGES
+  // FOR ROLE postgres (PR 4 de ADR-0028 §15).
+  const copy = /^copiar\(\) \{\n([\s\S]*?)\n\}$/mu.exec(script)?.[1] ?? '';
+  assert.match(
+    copy,
+    /^ {4}\[ "\$base" = "\$ENSAYO" \] \|\| fallo "la base buoh se copia por esquemas/mu,
+  );
+  assert.match(copy, /^ {4}argumentos\+=\(--exclude-schema=public '--exclude-extension=\*'\)$/mu);
+  assert.match(copy, /^ {2}if \[ "\$entera" = si \]; then\n {4}# /mu);
+  assert.doesNotMatch(copy.split('if [ "$entera" = si ]')[1].split('elif')[0], /acl=/u);
   const service = parseUnit('buoh-cerrojo@.service').get('Service');
   assert.equal(one(service, 'ExecStart'), '/usr/local/lib/buoh-produccion/mudanza.sh cerrojo %i');
   assert.equal(one(service, 'User'), 'buoh-cerrojo');
