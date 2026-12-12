@@ -211,7 +211,7 @@ En los días anteriores a la mudanza, sin tocar producción (ADR-0028 §12). Lo 
 
 ## La mudanza
 
-Un lunes, poco después del corte semanal (ADR-0018 §6), sin una búsqueda del motor a punto de registrar su resumen. El minuto lo fija el ensayo, para que ninguna vuelta de las cotizaciones quede sin pedir (ADR-0028 §12): la ventana empieza cuando termina la ejecución de `buoh-operaciones` del minuto 5 de una media hora, la segunda de su vuelta, y termina antes del minuto 30 siguiente ([evidencia del ensayo](evidencia-ensayo-de-la-mudanza.md), «El minuto de la ventana»). Antes, `preparar.sh`, sin opciones, con el commit que da el agente, instala la versión de `mudanza.sh` del ensayo. Lo hacen el agente y tú a la vez: el agente te dice en el chat cuándo pulsar cada botón. Desde el ensayo hasta el día 8, ningún PR trae una migración de PostgreSQL.
+Un lunes, poco después del corte semanal (ADR-0018 §6), sin una búsqueda del motor a punto de registrar su resumen. El minuto lo fija el ensayo, para que ninguna vuelta de las cotizaciones quede sin pedir (ADR-0028 §12): la ventana empieza cuando termina la ejecución de `buoh-operaciones` del minuto 5 de una media hora, la segunda de su vuelta, y termina antes del minuto 30 siguiente ([evidencia del ensayo](evidencia-ensayo-de-la-mudanza.md), «El minuto de la ventana»). Antes, `preparar.sh`, sin opciones, con el commit que da el agente, instala la versión de `mudanza.sh` del PR 4. Lo hacen el agente y tú a la vez: el agente te dice en el chat cuándo pulsar cada botón. Desde el ensayo hasta el día 8, ningún PR trae una migración de PostgreSQL.
 
 **Antes de la ventana** (el agente, el mismo día):
 
