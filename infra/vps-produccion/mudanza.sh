@@ -5,7 +5,8 @@
 #
 #   mudanza.sh claves                            los bloqueos del cerrojo, con su clave
 #   mudanza.sh esquemas                          root: los esquemas de Render, por grupo y tipo
-#   mudanza.sh copiar <base> [esquema...]        root: de Render a <base>, entera o esos esquemas
+#   mudanza.sh copiar <base> [esquema...]        root: de Render a <base> esos esquemas, o entera
+#                                                solo a buoh_ensayo
 #   mudanza.sh comparar <origen> <base> [esquema...]
 #                                                root: cada tabla de <origen> (render o una base del
 #                                                VPS) frente a <base>
@@ -241,7 +242,7 @@ esquemas() {
 
 copiar() {
   como_root
-  local base=${1:-} esquema argumentos=() inicio estados acl=--no-acl
+  local base=${1:-} esquema argumentos=() inicio estados acl=--no-acl entera=no
   base_valida "$base"
   shift
   quieta "$base"
@@ -254,14 +255,22 @@ copiar() {
     local_psql postgres -c "CREATE DATABASE $ENSAYO OWNER buoh"
   fi
   if [ "$#" -eq 0 ]; then
-    # Entera, solo a una base sin esquemas de buoh: no reemplaza lo que ya tenga.
+    # Entera, solo a buoh_ensayo sin esquemas de buoh: no reemplaza lo que ya tenga. La base buoh se
+    # copia por esquemas, con sus privilegios.
+    [ "$base" = "$ENSAYO" ] || fallo "la base buoh se copia por esquemas: copiar buoh <esquema...>."
     [ "$(local_psql "$base" -c "SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'buoh%'")" = 0 ] ||
       fallo "$base ya tiene esquemas: copia solo los que faltan, o bórrala (ensayo borrar)."
-    # public no tiene nada de buoh; si Render guardara algo ahí, comparar lo diría.
-    argumentos+=(--exclude-schema=public)
+    # public no tiene nada de buoh; si Render guardara algo ahí, comparar lo diría. Sin extensiones:
+    # Render tiene pg_stat_statements, que solo crea un superusuario, y buoh no usa ninguna (PR 4).
+    argumentos+=(--exclude-schema=public '--exclude-extension=*')
+    entera=si
   fi
   roles_previos "$base"
-  if con_privilegios; then
+  if [ "$entera" = si ]; then
+    # Sin privilegios: la copia entera trae también los privilegios por defecto de los roles de
+    # Render (ALTER DEFAULT PRIVILEGES FOR ROLE postgres), que solo puede dar ese rol (PR 4).
+    aviso "la copia entera va sin privilegios: los da la primera ejecución de las operaciones."
+  elif con_privilegios; then
     # Un privilegio para un rol que no existe aquí hace fallar pg_restore, que no deja nada a medias.
     acl=
   elif [ "$base" = buoh ]; then
