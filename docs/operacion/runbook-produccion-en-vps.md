@@ -1,6 +1,6 @@
 # Runbook de producción en el VPS
 
-Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 a 3 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo, el ensayo, la mudanza, la vuelta atrás y el día 8. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
+Los pasos de operación del VPS de producción ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md); PR 1 a 4 de su §15): comprarlo, crear lo que necesita fuera de él (la vigilancia, los buckets, los tokens y la llave del agente), prepararlo y comprobarlo, el ensayo, la mudanza, la vuelta atrás y el día 8. Es otro VPS que el del motor de investigación, que sigue siendo solo tuyo ([runbook del motor](runbook-motor-de-investigacion.md)). Aquí entran dos personas: tú y el agente, cada uno con su llave (ADR-0028 §7). Ninguna credencial pasa por el chat ni por Git.
 
 Lo que corre en el VPS está en [`infra/vps-produccion/`](../../infra/vps-produccion/): el script `preparar.sh`, las unidades de systemd, la configuración de PostgreSQL, pgBackRest y Caddy, los scripts de las vigilancias y de las copias, `mudanza.sh`, la herramienta de la mudanza, y `cuenta.sh`, la orden `cuenta` («La orden `cuenta`»).
 
@@ -203,7 +203,7 @@ En los días anteriores a la mudanza, sin tocar producción (ADR-0028 §12). Lo 
 | `retention` | no se apaga con un interruptor: con el token `ensayo` solo puede borrar en `buoh-ensayo`, nunca un objeto de producción. Un log copiado que vence pierde su esquema en `buoh_ensayo`, como en Render |
 | `verification` | vuelve a leer los segmentos cerrados: los de los logs copiados no están en `buoh-ensayo`, así que falla con ellos |
 | `space` | mide `buoh_ensayo` |
-| `publication` y `dataset_verification` | publican y verifican en `buoh_ensayo` y `buoh-ensayo`; los datasets de segmentos copiados fallan al leerlos |
+| `publication` y `dataset_verification` | publican y verifican en `buoh_ensayo` y `buoh-ensayo`; los datasets de segmentos copiados fallan al leerlos, y `publication`, con `publication_not_derivable` en el log activo copiado, deja `failed` cada ejecución |
 | `batch` y `batch_final` | los lotes piden y escriben en sus logs nuevos, en `buoh-ensayo` |
 | `memory` | como en producción |
 

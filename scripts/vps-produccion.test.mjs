@@ -1135,7 +1135,14 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
     copy,
     /^ {4}\[ "\$base" = "\$ENSAYO" \] \|\| fallo "la base buoh se copia por esquemas/mu,
   );
-  assert.match(copy, /^ {4}argumentos\+=\(--exclude-schema=public '--exclude-extension=\*'\)$/mu);
+  assert.match(
+    copy,
+    /^ {2}local base=\$\{1:-\} esquema argumentos=\(\) inicio estados acl=--no-acl entera=no$/mu,
+  );
+  assert.match(
+    copy,
+    /^ {4}argumentos\+=\(--exclude-schema=public '--exclude-extension=\*'\)\n {4}entera=si\n {2}fi$/mu,
+  );
   assert.match(copy, /^ {2}if \[ "\$entera" = si \]; then\n {4}# /mu);
   assert.doesNotMatch(copy.split('if [ "$entera" = si ]')[1].split('elif')[0], /acl=/u);
   const service = parseUnit('buoh-cerrojo@.service').get('Service');

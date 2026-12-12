@@ -6,7 +6,7 @@ El ensayo de la mudanza de producción de Render al VPS ([ADR-0028](../arquitect
 
 - La copia, la comparación, el ensayo en marcha y la restauración completa salieron bien. Producción no cambió: Render siguió con la captura, las operaciones y la API, y ningún proceso del ensayo tuvo un token que escriba en `buoh-captura`.
 - La copia entera de la base falló con una extensión de Render, y el mismo PR arregla `mudanza.sh` («Lo que falló»). La mudanza no usa esa copia.
-- La ventana cabe entre dos vueltas de las cotizaciones («El minuto de la ventana»). El traspaso con los logs de la ventana no se pudo medir un sábado («La ventana»).
+- La ventana cabe entre dos vueltas de las cotizaciones, pero en el ensayo Deriv cortó las cotizaciones de cada vuelta, y en Render no («El minuto de la ventana»). El traspaso con los logs de la ventana no se pudo medir un sábado («La ventana»).
 - La memoria anónima de una compilación del actualizador no se midió: no entró ningún commit en `main` («La memoria»).
 
 ## Antes del ensayo
@@ -29,7 +29,7 @@ Las conexiones a Render, con `verify-full` y las autoridades del sistema (ADR-00
 
 ## El ensayo en marcha
 
-A las 02:38, `mudanza.sh latidos` dio un latido al log preparado de cada una de las 8 secuencias, y `mudanza.sh ensayo arrancar` arrancó las unidades del ensayo. Siguieron en marcha hasta las 16:00, cuando `mudanza.sh ensayo borrar` las paró y borró `buoh_ensayo`.
+A las 02:38, `mudanza.sh latidos` dio un latido al log preparado de cada una de las 8 secuencias, y `mudanza.sh ensayo arrancar` arrancó las unidades del ensayo. Siguieron en marcha, salvo en las copias de la ventana (abajo), hasta las 16:02, cuando `mudanza.sh ensayo borrar` las paró y borró `buoh_ensayo`.
 
 - **La captura.** A las 04:33, el log de R_100 del ensayo tenía 3356 eventos y 21 segmentos cerrados, con su último latido unos 8 segundos antes. El oro esperaba la apertura del 2026-12-14 a las 00:00 (`market_closed`).
 - **La salud.** En la última ejecución, R_100 dio `healthy` en su log nuevo, sin condiciones abiertas, y el oro `paused`, con el mercado cerrado. En la primera ejecución, con los logs nuevos todavía sin segmentos en `buoh-ensayo`, los dos dieron `data_health_storage_unavailable`.
@@ -38,7 +38,7 @@ A las 02:38, `mudanza.sh latidos` dio un latido al log preparado de cada una de 
 
 ## La ventana
 
-La copia de la ventana (paso 5 del ensayo), de 02:41:15 a 02:44:14, con las unidades del ensayo paradas y ya con los roles, así que con los privilegios de Render. El agente midió también los pasos 1 y 2 de la ventana de la mudanza:
+La copia de la ventana (paso 5 del ensayo), con las unidades del ensayo paradas desde las 02:41:15 hasta que `ensayo arrancar` las volvió a arrancar, a las 02:43:22, y ya con los roles, así que con los privilegios de Render. El agente midió también los pasos 1 y 2 de la ventana de la mudanza:
 
 | Paso | Tiempo |
 |---|---|
@@ -52,17 +52,17 @@ La copia de la ventana (paso 5 del ensayo), de 02:41:15 a 02:44:14, con las unid
 
 - **El traspaso.** Con logs activos de 5 días, desde el corte del lunes 2026-12-07, copiar y comparar los dos en vivo suma unos 79 s, más que el objetivo de 60 s (ADR-0028 §12). En la ventana, un lunes poco después del corte, esos logs tienen una o dos horas, y el agente estima unos segundos: la lectura de Render crece con sus filas, y la de dos logs casi vacíos tardó menos de un segundo (estimación). Por eso no hace el PR que copiaría solo las filas nuevas (ADR-0028 §12, precisión del PR 4). La mudanza mide el traspaso real.
 - **Las diferencias.** La comparación de los fijos encontró `dataset_verifications`, con 2 filas más en Render; la de los dos logs en vivo, 4 tablas de sus logs, con más filas en Render, que seguía capturando. Las dos copias se compararon con Render en marcha: en la ventana, con las operaciones y la captura suspendidas, no cambian.
-- **Fuera del runbook.** Copiar los esquemas de lotes, también los preparados, les quitó en `buoh_ensayo` los latidos del ensayo. En la ejecución siguiente de las operaciones, a las 02:43, los lotes de las cotizaciones escribieron en el log copiado de `lotes_cotizaciones`, en `buoh_ensayo` y `buoh-ensayo`. A las 02:45 el agente volvió a copiar los 12 esquemas de lotes (11 806 ms; 180 tablas iguales a Render) y volvió a dar los latidos, esta vez al log siguiente de cada secuencia, porque los preparados ya tenían escrituras. Solo cambió `buoh_ensayo`. En la mudanza no pasa: la base `buoh` no tiene latidos del ensayo.
+- **Fuera del runbook.** Copiar los esquemas de lotes, también los preparados, les quitó en `buoh_ensayo` los latidos del ensayo. En la ejecución de las operaciones de las 02:43:22, al volver a arrancar, los lotes de las cotizaciones escribieron en el log copiado de `lotes_cotizaciones`, en `buoh_ensayo` y `buoh-ensayo`. De las 02:45:23 a las 02:47:00, con las unidades paradas otra vez, el agente volvió a copiar los 12 esquemas de lotes (11 806 ms; 180 tablas iguales a Render) y volvió a dar los latidos, esta vez al log siguiente de cada secuencia, porque los preparados ya tenían escrituras. Solo cambiaron `buoh_ensayo` y `buoh-ensayo`. En la mudanza no pasa: la base `buoh` no tiene latidos del ensayo.
 
 ## El minuto de la ventana
 
 `buoh-operaciones` corre a los minutos 0, 5, 10… de cada hora (`buoh-operaciones.timer`), y cada media hora empieza una vuelta de las cotizaciones, de 126 peticiones repartidas entre sus seis ejecuciones (`apps/market-data-worker/src/deriv/batch-rounds.ts`). Lo que falta de una vuelta cuando empieza la siguiente no se pide nunca (`abandoned`).
 
-En el ensayo, en las vueltas de las 03:00 a las 07:00, las que leyó el agente, las ejecuciones de los minutos 0 y 5 de cada media hora pidieron las 21 peticiones de su parte. Cada una de las otras cuatro pidió 15 y paró (`stopped`), lo que el agente lee como el plazo de 70 s del paso de los lotes (`BATCH_DEADLINE_MS`), así que cada vuelta dejó 24 de sus 126 sin pedir.
+En el ensayo, en las vueltas de las 03:00 a las 07:00, las que leyó el agente, las ejecuciones de los minutos 0 y 5 de cada media hora pidieron las 21 peticiones de su parte. En cada una de las otras cuatro, Deriv cerró la conexión con el código 1008 después de 15 respuestas `ContractBuyValidationError` (`stopped`, `disconnected`, `close_code_1008`), así que cada vuelta dejó 24 de sus 126 sin pedir. Pasó en las 110 ejecuciones que pararon, de las 161, y 25 vueltas dejaron 24 sin pedir y 2, 27.
 
-Así, la ventana empieza cuando termina la ejecución del minuto 5, la segunda de su vuelta, y termina antes del minuto 30 siguiente: las dos vueltas de antes y de después quedan enteras, y la de la ventana tiene pedidas al menos 42 de sus 126 (runbook, «La mudanza»). Un lunes, si empieza al terminar la ejecución de las 00:05, hacia las 00:07, tiene unos 23 minutos hasta las 00:30. Sus pasos más largos son las comparaciones del paso 2: la de los fijos, unos 25 s, y la de los cerrados, unos 3,5 minutos (estimación: la comparación entera de Render, 293 s, menos la de los fijos y la de los logs en vivo).
+Así, la ventana empieza cuando termina la ejecución del minuto 5, la segunda de su vuelta, y termina antes del minuto 30 siguiente: las vueltas de antes y de después no pierden ninguna ejecución por la ventana, y la de la ventana tiene pedidas al menos 42 de sus 126 (runbook, «La mudanza»). Un lunes, si empieza al terminar la ejecución de las 00:05, hacia las 00:07, tiene unos 23 minutos hasta las 00:30. Sus pasos más largos son las comparaciones del paso 2: la de los fijos, unos 25 s, y la de los cerrados, unos 3,5 minutos (estimación: la comparación entera de Render, 293 s, menos la de los fijos y la de los logs en vivo). Si la copia previa es de antes del corte del lunes, el paso 2 copia y compara además los dos logs en vivo que cierra ese corte, con unos 7 días: unos 2 minutos más (estimación con los 79 s de los de 5 días).
 
-Que cada vuelta deje 24 peticiones sin pedir no es del ensayo: es el mismo código que corre en Render. El ensayo no lo comparó con las vueltas de Render.
+En Render no pasa: el 2026-11-28 y el 2026-11-29, un sábado y un domingo, cada vuelta guardó sus 126 respuestas ([evidencia de F2.5b](evidencia-mercados-f2-5b.md), «Lo capturado: los lotes»). La diferencia es del VPS, o del ensayo, que pedía las mismas cotizaciones a la vez que Render, y no está explicada. Si es del VPS, después de la mudanza cada vuelta perdería unas 24 de sus 126 cotizaciones, al menos con los mercados cerrados. Se investiga antes de la mudanza («Lo que queda»).
 
 ## La restauración completa
 
@@ -81,7 +81,7 @@ La tabla de después de la copia comprueba que la restauración aplica también 
 
 ## La memoria
 
-Un muestreo cada 60 s, de las 02:47:44 a las 15:58:49, de `memory.peak` y de `anon` y `file` en `memory.stat` del cgroup de cada unidad. Cada cifra es el máximo de su columna:
+Un muestreo cada 60 s, de las 02:47:44 a las 15:58:49, después de las copias de Render, de `memory.peak` y de `anon` y `file` en `memory.stat` del cgroup de cada unidad. Cada cifra es el máximo de su columna:
 
 | Unidad | `memory.peak` | `anon` |
 |---|---|---|
@@ -91,15 +91,21 @@ Un muestreo cada 60 s, de las 02:47:44 a las 15:58:49, de `memory.peak` y de `an
 | `postgresql@18-main` | 2 722 361 344 bytes | 29 343 744 bytes |
 
 - La primera ejecución de las operaciones, antes del muestreo, con las migraciones de cada log copiado, llegó a 225,6 MiB, según systemd. Todas quedan lejos de los 512 MB de su `MemoryMax` (ADR-0028 §4). La API no leyó objetos de los logs (arriba, «La web»), así que su cifra no es la del gráfico.
-- **PostgreSQL.** Casi todo su `memory.peak` es `file`: la caché de páginas y la memoria compartida, que incluye los 512 MB de `shared_buffers`. Su memoria anónima no pasó de unos 28 MiB, y la base del ensayo ocupaba 892 MB, por debajo de `effective_cache_size`, de 2 GB. La reserva del PR 1 (ADR-0028 §5) no cambia.
-- **El actualizador.** Sus 53 vueltas de las 14 horas antes de las 15:56 terminaron `unchanged`: `main` siguió en `24b2ac9`, que ya estaba armado, así que ninguna compiló, y la memoria anónima de una compilación (ADR-0028 §11) sigue sin medir. El agente deja en el VPS el muestreo de las compilaciones del actualizador, cada 2 s, en `/var/log/buoh-muestras-actualizador.log`, con la unidad transitoria `buoh-muestras`, hasta el próximo reinicio. La primera compilación después del ensayo es la del commit que fusiona este PR.
+- **PostgreSQL.** Casi todo su `memory.peak` es `file`: la caché de páginas y la memoria compartida, que incluye los 512 MB de `shared_buffers`. En ese intervalo, su memoria anónima no pasó de unos 28 MiB, y la base del ensayo ocupaba 892 MB, por debajo de `effective_cache_size`, de 2 GB. La reserva del PR 1 (ADR-0028 §5) no cambia.
+- **El actualizador.** Las 53 vueltas que registró su diario de las 01:56 a las 15:56 terminaron `unchanged`: `main` siguió en `24b2ac9`, que ya estaba armado, así que ninguna compiló, y la memoria anónima de una compilación (ADR-0028 §11) sigue sin medir. El agente deja en el VPS el muestreo de las compilaciones del actualizador, cada 2 s, en `/var/log/buoh-muestras-actualizador.log`, con la unidad transitoria `buoh-muestras`, hasta el próximo reinicio. El actualizador solo compila un commit que cambia lo que arma (`apps/`, `packages/` o la raíz), y este PR no lo hace: la primera compilación es la del primer commit así. Si un reinicio quita el muestreo antes, la sesión siguiente que entra en el VPS lo vuelve a poner; su script está en la descripción de este PR.
 
 ## Lo que falló
 
-- **La copia entera.** Render tiene la extensión `pg_stat_statements`, en `public`, que `pg_dump` incluye en una copia de la base entera, y crearla exige un superusuario. Con privilegios, una copia entera trae también `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`, que solo puede dar ese rol: lo mostró una copia de prueba de la estructura, a las 16:00, a una base aparte. Con `--exclude-extension='*'` y sin privilegios, la copia de prueba de la estructura entera de Render terminó bien, con sus 30 esquemas, y el agente borró esa base. Desde este PR, `mudanza.sh copiar` copia la base entera solo a `buoh_ensayo`, así, y la base `buoh`, solo por esquemas.
+- **La copia entera.** Render tiene la extensión `pg_stat_statements`, en `public`, que `pg_dump` incluye en una copia de la base entera, y crearla exige un superusuario. Con privilegios, una copia entera trae también `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`, que solo puede dar ese rol: lo mostró una copia de prueba de la estructura, a las 16:00, a una base aparte. Con `--exclude-extension='*'` y sin privilegios, la copia de prueba de la estructura entera de Render terminó bien, con sus 30 esquemas, y el agente borró esa base; con los datos no se probó. El VPS no tiene `pg_stat_statements`: buoh no lo usa, y solo lo leía el agente en Render (runbook de ingesta, «Acceso del agente»). Desde este PR, `mudanza.sh copiar` copia la base entera solo a `buoh_ensayo`, así, y la base `buoh`, solo por esquemas.
 
 ## Al terminar
 
 - A las 16:02, `mudanza.sh ensayo borrar`: las unidades del ensayo, paradas y quitadas, y en el VPS solo quedan las bases `postgres` y `buoh`.
 - El propietario borró en Cloudflare las reglas `ensayo-wal` y `ensayo-carpetas` de `buoh-ensayo`, lo vació, lo borró y borró el token `ensayo`. A las 16:15, el agente borró su credencial del VPS (`r2-ensayo-id.cred` y `r2-ensayo-secreto.cred`).
 - La credencial dueña de Render (`render-dueno.cred`) sigue en el VPS para la mudanza y el cerrojo, hasta el día 8 (runbook, «El día 8»).
+
+## Lo que queda
+
+- Antes de la mudanza: por qué Deriv cerró con el código 1008 las vueltas de las cotizaciones del ensayo y no las de Render («El minuto de la ventana»).
+- La memoria anónima de una compilación del actualizador («La memoria»).
+- El traspaso real, que mide la mudanza («La ventana»).
