@@ -310,7 +310,7 @@ test('cada credencial de una unidad es una que crea preparar.sh, y las de Node l
 
 test('las vigilancias corren como buoh-vigilancia, cada una con su dirección y su calendario', () => {
   const vigilancias = {
-    'buoh-vigilar-operaciones.service': ['hc-operaciones', 'hc-salud'],
+    'buoh-vigilar-operaciones@.service': ['hc-operaciones', 'hc-salud'],
     'buoh-vigilar-web.service': ['hc-web'],
     'buoh-vigilar-sistema.service': ['hc-sistema'],
     'buoh-vigilar-agente.service': ['hc-agente'],
@@ -325,9 +325,13 @@ test('las vigilancias corren como buoh-vigilancia, cada una con su dirección y 
     );
   }
   const operaciones = parseUnit('buoh-operaciones.service');
-  assert.equal(one(operaciones.get('Unit'), 'OnSuccess'), 'buoh-vigilar-operaciones.service');
-  assert.equal(one(operaciones.get('Unit'), 'OnFailure'), 'buoh-vigilar-operaciones.service');
-  const vigilar = parseUnit('buoh-vigilar-operaciones.service').get('Service');
+  // Una unidad que nombran a la vez OnSuccess y OnFailure no recibe MONITOR_SERVICE_RESULT: systemd
+  // la ve con dos orígenes («multiple trigger source candidates»), y vigilar-operaciones.mjs manda
+  // entonces un fallo en cada ejecución, como en la mudanza del 2026-12-14. Cada caso, su instancia.
+  assert.equal(one(operaciones.get('Unit'), 'OnSuccess'), 'buoh-vigilar-operaciones@exito.service');
+  assert.equal(one(operaciones.get('Unit'), 'OnFailure'), 'buoh-vigilar-operaciones@fallo.service');
+  assert.ok(!UNITS.includes('buoh-vigilar-operaciones.service'));
+  const vigilar = parseUnit('buoh-vigilar-operaciones@.service').get('Service');
   assert.equal(one(vigilar, 'SupplementaryGroups'), 'systemd-journal');
   assert.equal(
     one(vigilar, 'ExecStart'),

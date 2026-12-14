@@ -1,6 +1,8 @@
 # Las vigilancias «operaciones» y «salud» (ADR-0028 §10): cada ejecución de buoh-operaciones la
-# arranca al terminar (OnSuccess y OnFailure). Lee su resultado y sus líneas en el diario, y los
-# avisos de mercado cerrado de la captura, y manda cada señal a Healthchecks.io.
+# arranca al terminar, la instancia exito con OnSuccess y la fallo con OnFailure. Lee su resultado y
+# sus líneas en el diario, y los avisos de mercado cerrado de la captura, y manda cada señal a
+# Healthchecks.io. Son dos instancias porque systemd no pasa el resultado (MONITOR_SERVICE_RESULT)
+# a una unidad que nombran a la vez OnSuccess y OnFailure: la ve con dos orígenes (PR 5 de §15).
 [Unit]
 Description=buoh: vigilancias de las operaciones y de la salud
 Wants=network-online.target

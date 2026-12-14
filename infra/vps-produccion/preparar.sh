@@ -502,6 +502,9 @@ unidades() {
     "$aqui/mudanza.sh" "$aqui/cuenta.sh" "$LIB/"
   install -m 0644 -o root -g root "$aqui/vigilar-operaciones.mjs" "$aqui/actualizador.py" \
     "$aqui/sistema/postgresql-copias.conf" "$LIB/"
+  # La vigilancia de las operaciones pasó a plantilla, con una instancia para el éxito y otra para el
+  # fallo (PR 5 de ADR-0028 §15): la unidad anterior ya no la nombra nadie.
+  rm -f /etc/systemd/system/buoh-vigilar-operaciones.service
   install -m 0644 -o root -g root "$aqui"/systemd/* /etc/systemd/system/
   install -m 0644 -o root -g root "$aqui/polkit/50-buoh-produccion.rules" /etc/polkit-1/rules.d/
   systemctl try-reload-or-restart polkit.service

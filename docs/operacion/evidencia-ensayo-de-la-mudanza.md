@@ -106,6 +106,6 @@ Un muestreo cada 60 s, de las 02:47:44 a las 15:58:49, después de las copias de
 
 ## Lo que queda
 
-- Antes de la mudanza: por qué Deriv cerró con el código 1008 las vueltas de las cotizaciones del ensayo, leyendo también las de Render del 2026-12-12 («El minuto de la ventana»).
+- Antes de la mudanza: por qué Deriv cerró con el código 1008 las vueltas de las cotizaciones del ensayo, leyendo también las de Render del 2026-12-12 («El minuto de la ventana»): lo explica la [evidencia de la mudanza](evidencia-de-la-mudanza.md), «Los cierres 1008 de las cotizaciones».
 - La memoria anónima de una compilación del actualizador («La memoria»).
 - El traspaso real, que mide la mudanza («La ventana»).

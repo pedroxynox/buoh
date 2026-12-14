@@ -19,7 +19,7 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-reiniciar.timer` | el reinicio que pide una actualización, los sábados a las 04:00 UTC | este PR |
 | `buoh-actualizar.timer` | el actualizador, cada 15 minutos, con la vigilancia «actualizador» | el PR 2 |
 | `buoh-ingesta@`, `buoh-operaciones.timer` y `buoh-api` | la captura, las operaciones y la API, con las mismas órdenes y variables que en Render | la mudanza |
-| `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
+| `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones@` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
 | `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | los PR 3 y 4 |
 | `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de las ocho secuencias, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
