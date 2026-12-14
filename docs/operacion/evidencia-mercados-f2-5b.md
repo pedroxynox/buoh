@@ -76,7 +76,7 @@ La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de 
 
 El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y en transacciones de solo lectura, el 2026-12-14 de las 02:15 a las 02:16 UTC ([runbook de producción en el VPS](runbook-produccion-en-vps.md), «El acceso del agente por SSH»). Desde la mudanza, la base de Render ya no cambia ([evidencia de la mudanza](evidencia-de-la-mudanza.md)).
 
-- **El perfil del log 4 del oro.** `buoh_frxxauusd_log_000004.log_quality_profile` tiene su fila, `deriv_options-publication-v1-frxXAUUSD`, asignada el 2026-12-07 a las 00:01:52.092, con el corte de ese lunes ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Una lectura de la base de Render del 2026-12-07 a las 18:08 ya la había encontrado.
+- **El perfil del log 4 del oro.** `buoh_frxxauusd_log_000004.log_quality_profile` tiene su fila, `deriv_options-publication-v1-frxXAUUSD`, asignada el 2026-12-07 a las 00:01:52.092, con el corte de ese lunes ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Una lectura de la base de Render del 2026-12-07 a las 18:08 UTC ya la había encontrado; llegó como pendiente de registrar de una sesión anterior.
 - **La verificación de las historias** terminó sin fallos. Cada dataset de las tres secuencias pasó en los dos modos (`verify-only` y `recompute`), y la última verificación es del 2026-12-12 a las 10:31:31:
 
 | Secuencia | Datasets | Pasaron en los dos modos | Su última verificación |
@@ -89,7 +89,7 @@ El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y
 
 ## Pendiente
 
-Las lecturas de clase B de R2 sin la verificación de las historias, que no pasen de lo que aceptó el propietario ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). Se miden con las capturas de Cloudflare del propietario y días laborables enteros posteriores al 2026-12-12 a las 10:31, y el 2026-12-14 todavía no había ninguno. Las mide la medición del costo del panel, el PR 4b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, desde el 2026-12-18, que cuenta las mismas lecturas de clase B con una semana sin esa verificación, y su PR registra también esta comprobación.
+Las lecturas de clase B de R2 sin la verificación de las historias, que no pasen de lo que aceptó el propietario ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). Se miden en el resumen de `buoh-captura` de las capturas de Cloudflare del propietario, con días laborables enteros posteriores al 2026-12-12 a las 10:31, y el 2026-12-14 todavía no había ninguno. Las mide el PR 4b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, la medición del costo del panel, desde el 2026-12-18, que pide también capturas de Cloudflare: con los días laborables enteros del 2026-12-14 al 2026-12-17.
 
 ## Límites
 
