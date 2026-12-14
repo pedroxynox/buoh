@@ -1,13 +1,14 @@
 # Las operaciones de producción (ADR-0028 §3 y §4; ADR-0018 §11): la orden de buoh-operaciones en
 # render-datos.yaml, con las mismas variables y el commit en BUOH_GIT_COMMIT. La arranca
 # buoh-operaciones.timer cada 5 minutos, una ejecución a la vez. Al terminar, bien o mal, arranca
-# buoh-vigilar-operaciones, que manda las señales de las vigilancias «operaciones» y «salud» (§10).
+# buoh-vigilar-operaciones@, que manda las señales de las vigilancias «operaciones» y «salud» (§10):
+# una instancia para cada caso, para que reciba el resultado de la ejecución.
 [Unit]
 Description=buoh: operaciones
 Wants=network-online.target
 After=network-online.target postgresql.service
-OnSuccess=buoh-vigilar-operaciones.service
-OnFailure=buoh-vigilar-operaciones.service
+OnSuccess=buoh-vigilar-operaciones@exito.service
+OnFailure=buoh-vigilar-operaciones@fallo.service
 
 [Service]
 Type=oneshot

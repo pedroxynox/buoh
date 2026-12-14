@@ -37,6 +37,9 @@ for archivo in "$aqui"/systemd/*; do
     buoh-copias@.service) unidades+=(buoh-copias@full.service) ;;
     buoh-actualizar@.service) unidades+=(buoh-actualizar@revisar.service) ;;
     buoh-cerrojo@.service) unidades+=(buoh-cerrojo@render.service) ;;
+    buoh-vigilar-operaciones@.service)
+      unidades+=(buoh-vigilar-operaciones@exito.service buoh-vigilar-operaciones@fallo.service)
+      ;;
     *) unidades+=("$nombre") ;;
   esac
 done

@@ -1,6 +1,6 @@
 // Las vigilancias «operaciones» y «salud» del VPS de producción (ADR-0028 §10). La arranca
-// buoh-vigilar-operaciones.service al terminar cada ejecución de buoh-operaciones (OnSuccess y
-// OnFailure), con el resultado en MONITOR_SERVICE_RESULT y la ejecución en MONITOR_INVOCATION_ID.
+// buoh-vigilar-operaciones@exito o @fallo al terminar cada ejecución de buoh-operaciones (OnSuccess
+// y OnFailure), con el resultado en MONITOR_SERVICE_RESULT y la ejecución en MONITOR_INVOCATION_ID.
 //
 // - «operaciones» recibe un fallo si la ejecución no terminó bien.
 // - «salud» recibe un fallo si un símbolo de BUOH_OPERACIONES_SIMBOLOS no tiene su informe de salud
