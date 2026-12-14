@@ -1,6 +1,6 @@
 # Evidencia de F2.5b: mercados reales
 
-Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones de «Pendiente», como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
+Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones de «Las comprobaciones del 2026-12-14» y «Pendiente», como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
 
 Este documento no trae secretos, IDs de cuenta ni precios.
 
