@@ -480,17 +480,25 @@ test('journalctl con --grep y sin coincidencias es un diario vacío; sin permiso
   assert.deepEqual(llamadas[0].argumentos, ['--no-pager', '-o', 'json', ...grep]);
   assert.equal(llamadas[0].programa, 'journalctl');
   assert.equal(llamadas[0].opciones.encoding, 'utf8');
+  assert.equal(llamadas[0].opciones.maxBuffer, 256 * 1024 * 1024);
   assert.equal(diario(grep, con({ status: 1, stderr: '\n' })), '');
+  assert.equal(
+    diario(grep, con({ status: 1, stdout: '-- No entries --\n' })),
+    '-- No entries --\n',
+  );
   assert.equal(diario(grep, con({ status: 0, stdout: '{"a":1}\n' })), '{"a":1}\n');
   const ejecucion = ['_SYSTEMD_INVOCATION_ID=0123456789abcdef0123456789abcdef'];
   assert.equal(diario(ejecucion, con({ status: 0, stdout: 'x' })), 'x');
   // Sin permisos, journalctl también sale con 1, pero lo dice en stderr.
   const permisos = 'No journal files were opened due to insufficient permissions.';
-  assert.throws(() => diario(grep, con({ status: 1, stderr: `${permisos}\n` })), {
+  assert.throws(() => diario(grep, con({ status: 1, stderr: `${permisos}\notra línea\n` })), {
     message: `journalctl salió con 1: ${permisos}`,
   });
   // Sin --grep, una salida 1 es un fallo aunque stderr esté vacío.
   assert.throws(() => diario(ejecucion, con({ status: 1 })), {
+    message: 'journalctl salió con 1.',
+  });
+  assert.throws(() => diario(['-u', 'buoh-ingesta@*.service', '--since=@1'], con({ status: 1 })), {
     message: 'journalctl salió con 1.',
   });
   assert.throws(() => diario(grep, con({ status: 2 })), { message: 'journalctl salió con 2.' });
@@ -499,7 +507,7 @@ test('journalctl con --grep y sin coincidencias es un diario vacío; sin permiso
   });
   const enoent = Object.assign(new Error('spawnSync journalctl ENOENT'), { code: 'ENOENT' });
   assert.throws(() => diario(grep, con({ error: enoent, status: null })), {
-    message: 'journalctl no corrió (ENOENT).',
+    message: 'journalctl falló (ENOENT).',
   });
 });
 

@@ -161,7 +161,8 @@ export function diario(argumentos, ejecutar = spawnSync) {
     maxBuffer: 256 * 1024 * 1024,
   });
   if (resultado.error !== undefined) {
-    throw new Error(`journalctl no corrió (${resultado.error.code ?? resultado.error.name}).`);
+    // ENOENT si no corrió; ENOBUFS si su salida pasó de maxBuffer.
+    throw new Error(`journalctl falló (${resultado.error.code ?? resultado.error.name}).`);
   }
   const errores = (resultado.stderr ?? '').trim();
   if (resultado.status === 0) {
