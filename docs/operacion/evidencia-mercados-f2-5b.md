@@ -1,6 +1,6 @@
 # Evidencia de F2.5b: mercados reales
 
-Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones de «Pendiente», como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
+Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones que dejó para después («Las comprobaciones del 2026-12-14» y «Pendiente»), como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
 
 Este documento no trae secretos, IDs de cuenta ni precios.
 
@@ -72,13 +72,24 @@ Ninguna verificación de ningún dataset ha fallado. El paso 7 verifica unos 275
 
 La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de lo estimado en hasta unos 1,10 USD al mes, que el propietario aceptó el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). En parte es la verificación de las historias, que termina hacia el 2026-12-12. Con eso, lo que corre hoy cuesta unos 40 USD al mes (cálculo con lo medido): en Render, 7 de `buoh-ingesta`, 7 de `buoh-api`, 7,50 de `buoh-postgres` con 5 GB, 1,32 de `buoh-operaciones` y unos 2 de tráfico de salida, y en R2, unos 15, dentro de los unos 59,60 USD aprobados para la Fase 2, que cuentan también el VPS y el motor `shadow`, que todavía no existen (plan de Fase 2, §11).
 
+## Las comprobaciones del 2026-12-14
+
+El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y en transacciones de solo lectura, el 2026-12-14 de las 02:15 a las 02:16 UTC ([runbook de producción en el VPS](runbook-produccion-en-vps.md), «El acceso del agente por SSH»). Desde la mudanza, la base de Render ya no cambia ([evidencia de la mudanza](evidencia-de-la-mudanza.md)).
+
+- **El perfil del log 4 del oro.** `buoh_frxxauusd_log_000004.log_quality_profile` tiene su fila, `deriv_options-publication-v1-frxXAUUSD`, asignada el 2026-12-07 a las 00:01:52.092, con el corte de ese lunes ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Una lectura de la base de Render del 2026-12-07 a las 18:08 UTC ya la había encontrado; llegó como pendiente de registrar de una sesión anterior.
+- **La verificación de las historias** terminó sin fallos. Cada dataset de las tres secuencias pasó en los dos modos (`verify-only` y `recompute`), y la última verificación es del 2026-12-12 a las 10:31:31:
+
+| Secuencia | Datasets | Pasaron en los dos modos | Su última verificación |
+|---|---|---|---|
+| `lotes_historia_r_100` | 1353 | 1353 | 2026-12-11 19:36:41 |
+| `lotes_historia_frxxauusd` | 2174 | 2174 | 2026-12-12 10:31:31 |
+| `lotes_historia_velas` | 362 | 362 | 2026-12-12 10:26:07 |
+
+  `buoh_datasets.dataset_verifications` no tiene ninguna verificación `failed` ni `incomplete`, de ninguna secuencia. Las demás secuencias también tienen cada dataset verificado en los dos modos: R_100, 172; el oro, 98; `lotes_cotizaciones`, 135; `lotes_velas`, 17; y `lotes_horarios`, 3.
+
 ## Pendiente
 
-Lo comprueba el agente con su acceso, y lo registra un PR de documentación:
-
-- después del corte del 2026-12-07, que el log 4 del oro tiene la fila `deriv_options-publication-v1-frxXAUUSD` ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»);
-- al terminar la verificación de las historias, hacia el 2026-12-12, que todos sus datasets pasaron en los dos modos;
-- las lecturas de clase B de R2 sin esa verificación, que no pasen de lo que aceptó el propietario.
+Las lecturas de clase B de R2 sin la verificación de las historias, que no pasen de lo que aceptó el propietario ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). Se miden en el resumen de `buoh-captura` de las capturas de Cloudflare del propietario, con días laborables enteros posteriores al 2026-12-12 a las 10:31, y el 2026-12-14 todavía no había ninguno. Las mide el PR 4b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, la medición del costo del panel, desde el 2026-12-18, que pide también capturas de Cloudflare: con los días laborables enteros del 2026-12-14 al 2026-12-17.
 
 ## Límites
 
