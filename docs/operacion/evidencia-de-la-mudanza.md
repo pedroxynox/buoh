@@ -7,7 +7,7 @@ La mudanza de producción de Render al VPS ([ADR-0028](../arquitectura/adr/0028-
 - Desde el 2026-12-14 a las 00:18:51, la captura, las operaciones y la API corren en el VPS, sobre una copia de la base de Render que coincidió, tabla por tabla, por filas y por hash. R2 no cambió.
 - El hueco de la captura en el traspaso fue de unos 14 s en R_100 y en el oro, por debajo de los 60 s del objetivo (ADR-0028 §12). La vuelta de las cotizaciones de la ventana quedó entera.
 - Las vigilancias «operaciones» y «salud» recibieron un fallo en cada ejecución, aunque las ejecuciones terminaron bien. Este PR arregla la unidad («Las vigilancias»).
-- Los cierres con el código 1008 de las cotizaciones en el ensayo no venían del VPS: Deriv también los hace a Render desde el 2026-12-02, solo con los mercados cerrados, y no cambian la mudanza («Los cierres 1008 de las cotizaciones»).
+- Los cierres con el código 1008 de las cotizaciones en el ensayo no venían del VPS: Deriv también los hace a Render desde el 2026-12-02, solo cuando no ofrece los contratos pedidos, y no cambian la mudanza («Los cierres 1008 de las cotizaciones»).
 
 ## Antes de la ventana
 
@@ -54,7 +54,7 @@ En el paso 3, el agente dejó en marcha en el VPS, antes de que el propietario s
 - **La web.** El propietario entró en `https://<IPv4>` con su contraseña y su código, y Mercados mostró el gráfico de cada mercado. Vio dos huecos hacia las 21:20 de su hora (00:20 UTC) en cada uno, y tardó en abrir cada mercado. Los datos tienen un solo hueco, el del traspaso; el segundo hueco y el tiempo de carga quedan sin explicar («Lo que queda»).
 - **Las vigilancias.** `web`, `copias`, `sistema` y `actualizador`, en verde. `operaciones` y `salud`, en rojo (abajo).
 - **Las copias.** A las 00:35, 50 WAL guardados y ningún fallo (`pg_stat_archiver`). El cerrojo seguía en `retiene 8 de 8`.
-- **La memoria**, a las 00:35, `memory.peak` y `anon` del cgroup de cada unidad: `buoh-ingesta@1`, 82 767 872 y 78 913 536 bytes; `buoh-api`, 121 663 488 y 71 618 560; `buoh-cerrojo@render`, 8 343 552 y 4 456 448. Según systemd, las tres ejecuciones de las operaciones llegaron a 119,1M, 125,6M y 121,8M. Todas, lejos de los 512 MB de su `MemoryMax` (ADR-0028 §4).
+- **La memoria**, a las 00:35, `memory.peak` y `anon` del cgroup de cada unidad: `buoh-ingesta@1`, 82 767 872 y 78 913 536 bytes; `buoh-api`, 121 663 488 y 71 618 560; `buoh-cerrojo@render`, 8 343 552 y 4 456 448. Según systemd, las tres ejecuciones de las operaciones llegaron a 119,1M, 125,6M y 121,8M. Todas quedan lejos de su `MemoryMax`: 512 MB la captura, la API y las operaciones (ADR-0028 §4), y 64M el cerrojo.
 
 ## Las vigilancias
 
@@ -76,7 +76,7 @@ En el ensayo, Deriv cerró con el código 1008 cuatro de las seis ejecuciones de
 | 2026-12-11, viernes | 25 |
 | 2026-12-12, sábado, hasta la lectura del agente, por la tarde | 141: casi todas las ejecuciones de los minutos 10 a 25 de cada media hora |
 
-Cada cierre de lunes a jueves llega después de 15 respuestas `ContractBuyValidationError` en la conexión, o de 16, como los del ensayo. De lunes a viernes solo pasa en la pausa diaria de forex y los metales, de 22:00 a 23:00, y en fin de semana, cuando las peticiones 42 a 125 de la vuelta, las de forex y los metales (`quoteMarkets` en `apps/market-data-worker/src/deriv/batch-profile.ts`), dan error porque sus mercados están cerrados. Así, en la lectura del agente, Deriv cierra desde el 2026-12-02 una conexión con 15 errores seguidos, y lo que queda sin pedir son cotizaciones de mercados cerrados, que antes respondía con un error. No viene del VPS ni de que el ensayo pidiera a la vez que Render, y no cambia la mudanza: un lunes después del corte, fuera de las 22:00 a las 23:00, los mercados están abiertos, como mostró la vuelta de la ventana. No pedir las cotizaciones de un mercado cerrado iría en otro PR.
+Cada cierre de lunes a jueves llega después de 15 respuestas `ContractBuyValidationError` en la conexión, o de 16 (en el ensayo, de 15). De lunes a jueves solo pasa de 22:00 a 23:00, y entonces dan error también las de Bitcoin y Ethereum: las ejecuciones de las 22:05, que piden de la 21 a la 41 (`batch-rounds.ts`), cerraron tras 3 respuestas de R_100 y 15 errores. Los viernes empieza con el cierre de forex y los metales, y en fin de semana pasa cuando llegan las peticiones 42 a 125 de la vuelta, las de forex y los metales (`quoteMarkets` en `apps/market-data-worker/src/deriv/batch-profile.ts`), con sus mercados cerrados. Así, en la lectura del agente, Deriv cierra desde el 2026-12-02 una conexión con 15 errores seguidos, y lo que queda sin pedir son cotizaciones de contratos que Deriv no ofrecía en ese momento, a las que antes respondía con un error. No viene del VPS ni de que el ensayo pidiera a la vez que Render, y no cambia la mudanza: un lunes después del corte, fuera de las 22:00 a las 23:00, los mercados están abiertos, como mostró la vuelta de la ventana. No pedir las cotizaciones de un contrato que Deriv no ofrece iría en otro PR.
 
 ## Lo que queda
 
