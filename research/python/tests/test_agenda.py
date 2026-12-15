@@ -60,7 +60,10 @@ def _coverage(*sequences: tuple[str, str, list[dict[str, Any]]]) -> dict[str, An
 
 def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     agenda = ag.load_agenda()
+    # La del oro va primera: es la búsqueda siguiente a la de R_100 del 2026-12-14 (decisiones
+    # vigentes, «Búsqueda del oro»).
     assert [entry.name for entry in agenda.entries] == [
+        "oro-ticks-multiplicadores-hasta-2026-12-14",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
     ]
@@ -68,6 +71,8 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
         end = ds.START + 400 * DAY
         coverage = _coverage(
             ("R_100", "ticks", [_interval(end - 30 * DAY, end + 5 * HOUR)]),
+            ("frxXAUUSD", "ticks", [_interval(end - 20 * DAY, end + 6 * HOUR)]),
+            ("lotes_historia_frxxauusd", "ticks", [_interval(end - 390 * DAY, end - 20 * DAY)]),
             ("lotes_historia_r_100", "ticks", [_interval(end - 390 * DAY, end - 30 * DAY)]),
         )
         spec = ag.compose_spec(entry, coverage)
@@ -78,13 +83,18 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
         assert spec["period"]["to_utc"] == ds.iso(expected)
 
 
-def test_la_agenda_ya_no_lleva_la_busqueda_de_final_fijo() -> None:
-    """La búsqueda de final fijo del 2026-12-06 corrió una vez y está resumida: su entrada sale de
+def test_solo_la_busqueda_del_oro_tiene_final_fijo() -> None:
+    """La búsqueda de final fijo del 2026-12-06 corrió una vez y está resumida: su entrada salió de
     la agenda antes de los 90 días del registro (ADR-0023 §14, precisión de la búsqueda con final
-    fijo), y ninguna de las que quedan tiene final fijo."""
-    for entry in ag.load_agenda().entries:
-        assert entry.end_ms is None
-        assert "end_utc" not in entry.document
+    fijo). La del oro termina el 2026-12-14, antes de la última publicación de `lotes_horarios`,
+    para que la API la acepte en cuanto termine la de R_100 de ese día (precisión del PR de la
+    búsqueda del oro), y las demás siguen sin final fijo."""
+    fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
+    assert fixed == {
+        "oro-ticks-multiplicadores-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "r100-ticks-multiplicadores": None,
+        "r100-ticks-sube-baja": None,
+    }
 
 
 def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
