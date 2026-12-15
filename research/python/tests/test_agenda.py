@@ -3,6 +3,7 @@ especificaciones válidas, y cada entrada compone la suya con los datos que hay,
 el conjunto (contratos de dominio, «El conjunto»)."""
 
 import copy
+from datetime import datetime
 from typing import Any, Final
 
 import pytest
@@ -95,6 +96,45 @@ def test_solo_la_busqueda_del_oro_tiene_final_fijo() -> None:
         "r100-ticks-multiplicadores": None,
         "r100-ticks-sube-baja": None,
     }
+
+
+def test_la_busqueda_del_oro_une_la_historia_y_la_captura_en_vivo_de_sus_series() -> None:
+    """Con la forma de los datos de producción, la historia hasta el tick anterior al primero en
+    vivo y la captura después, la entrada del oro busca del 2026-08-14 al 2026-12-14 con las dos
+    secuencias de datos en cada serie, también con los datos de días posteriores."""
+    (entry, *_rest) = ag.load_agenda().entries
+
+    def at(text: str) -> int:
+        return int(datetime.fromisoformat(text).timestamp() * 1000)
+
+    coverage = _coverage(
+        ("R_100", "ticks", [_interval(at("2026-11-01T00:06:08Z"), at("2026-12-16T00:04:16Z"))]),
+        ("frxXAUUSD", "ticks", [_interval(at("2026-11-25T05:09:43Z"), at("2026-12-16T00:30:10Z"))]),
+        (
+            "lotes_historia_frxxauusd",
+            "ticks",
+            [_interval(at("2025-11-28T00:00:00Z"), at("2026-11-25T05:09:42Z"))],
+        ),
+        (
+            "lotes_historia_r_100",
+            "ticks",
+            [_interval(at("2025-11-28T00:00:00Z"), at("2026-11-01T00:06:06Z"))],
+        ),
+    )
+    spec = ag.compose_spec(entry, coverage)
+    assert spec is not None
+    assert ag.spec_errors(spec) == []
+    assert spec["period"] == {
+        "from_utc": "2026-08-14T00:00:00.000Z",
+        "to_utc": "2026-12-14T00:00:00.000Z",
+    }
+    gold = ["frxXAUUSD", "lotes_cotizaciones", "lotes_historia_frxxauusd", "lotes_horarios"]
+    r100 = ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"]
+    assert [(item["role"], item["symbol"], item["sequences"]) for item in spec["series"]] == [
+        ("market", "frxXAUUSD", gold),
+        ("shuffled", "frxXAUUSD", gold),
+        ("r_100", "R_100", r100),
+    ]
 
 
 def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
