@@ -74,7 +74,7 @@ La clase A, las escrituras, es la que estimaba ADR-0021 §6. La clase B pasa de 
 
 ## Las comprobaciones del 2026-12-14
 
-El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y en transacciones de solo lectura, el 2026-12-14 de las 02:15 a las 02:16 UTC ([runbook de producción en el VPS](runbook-produccion-en-vps.md), «El acceso del agente por SSH»). Desde la mudanza, la base de Render ya no cambia ([evidencia de la mudanza](evidencia-de-la-mudanza.md)).
+El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y en transacciones de solo lectura, el 2026-12-14 de las 02:15 a las 02:16 UTC ([runbook de producción en el VPS](runbook-produccion-en-vps.md), «El acceso del agente por SSH»). Desde la mudanza, la base de Render solo cambió en `buoh_api`, hasta hacia las 02:33, cuando el propietario suspendió `buoh-api` en Render ([evidencia de la mudanza](evidencia-de-la-mudanza.md), «Después de la ventana»).
 
 - **El perfil del log 4 del oro.** `buoh_frxxauusd_log_000004.log_quality_profile` tiene su fila, `deriv_options-publication-v1-frxXAUUSD`, asignada el 2026-12-07 a las 00:01:52.092, con el corte de ese lunes ([runbook](runbook-ingesta-de-datos.md), «Los umbrales y la publicación (PR 7 de ADR-0021 §9)»). Una lectura de la base de Render del 2026-12-07 a las 18:08 UTC ya la había encontrado; llegó como pendiente de registrar de una sesión anterior.
 - **La verificación de las historias** terminó sin fallos. Cada dataset de las tres secuencias pasó en los dos modos (`verify-only` y `recompute`), y la última verificación es del 2026-12-12 a las 10:31:31:

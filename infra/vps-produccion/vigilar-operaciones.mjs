@@ -12,7 +12,7 @@
 //
 // Las direcciones de Healthchecks.io son secretas: se leen de las credenciales de la unidad y nunca
 // se escriben en el diario. Lo que manda es el motivo, sin datos de mercado.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -148,11 +148,38 @@ async function senal(nombre, fallo, motivo) {
   throw new Error(`la señal de ${nombre} no salió (${ultimo ?? '?'}).`);
 }
 
-function diario(argumentos) {
-  return execFileSync('journalctl', ['--no-pager', '-o', 'json', ...argumentos], {
+/**
+ * Las líneas de `journalctl -o json` con `argumentos`. Con `--grep`, journalctl sale con 1, sin nada
+ * en la salida de errores, cuando ninguna entrada coincide: es un diario vacío, no un fallo (así
+ * «salud» no recibió ninguna señal desde el 2026-12-14). Cualquier otra salida distinta de 0, o
+ * con mensaje, como «No journal files were opened due to insufficient permissions», es un fallo.
+ * `ejecutar` es `spawnSync` o, en las pruebas, su sustituto.
+ */
+export function diario(argumentos, ejecutar = spawnSync) {
+  const resultado = ejecutar('journalctl', ['--no-pager', '-o', 'json', ...argumentos], {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   });
+  if (resultado.error !== undefined) {
+    // ENOENT si no corrió; ENOBUFS si su salida pasó de maxBuffer.
+    throw new Error(`journalctl falló (${resultado.error.code ?? resultado.error.name}).`);
+  }
+  const errores = (resultado.stderr ?? '').trim();
+  if (resultado.status === 0) {
+    return resultado.stdout;
+  }
+  if (
+    resultado.status === 1 &&
+    errores === '' &&
+    argumentos.some((argumento) => argumento.startsWith('--grep='))
+  ) {
+    return resultado.stdout;
+  }
+  const salida =
+    resultado.status === null ? `la señal ${String(resultado.signal)}` : String(resultado.status);
+  throw new Error(
+    `journalctl salió con ${salida}${errores === '' ? '.' : `: ${errores.split('\n')[0]}`}`,
+  );
 }
 
 async function principal() {
