@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import itertools
 import json
+import os
 import shutil
 import tracemalloc
 from collections import Counter, OrderedDict
@@ -663,6 +664,81 @@ def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
     assert stray and all(not names for names in stray)
 
 
+def test_con_varios_procesos_el_lote_no_guarda_los_grupos_que_ya_midio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: dict[str, Any]
+) -> None:
+    """Sin espacio para los grupos, con 2 procesos: al armar cada grupo, en `work_dir` solo
+    quedan los que los procesos están armando o midiendo, o acaban de medir, y algún lote tiene más
+    grupos que eso. Cada proceso deja en un archivo cuántos había. Con tres multiplicadores y dos
+    temporalidades, un lote tiene hasta 6 grupos por ventana."""
+    grammar = {
+        **spec["grammar"],
+        "multiplier": {**spec["grammar"]["multiplier"], "multipliers": [40, 100, 200]},
+        "timeframes": ["1m", "5m"],
+    }
+    spec = {**spec, "grammar": grammar}
+    cached = ds.cached_series(SeriesCache(tmp_path / "cache"), "R_100", DAYS, seed=1, pattern=True)
+    result = se.run_search(spec, {"market": cached}, responsible=RESPONSIBLE)
+    work_dir = tmp_path / "grupos"
+    counts = tmp_path / "cuentas"
+    groups = [len(keys) for keys in _batch_groups(spec, cached)]
+    build = se._build_group
+
+    def counted(role: str, window: Any, definition: Any, directory: Any) -> se._Group:
+        folder = se._context().work_dir
+        assert folder is not None
+        present = [
+            path
+            for path in folder.iterdir()
+            if path.suffix != ".parcial" and (path / se._GROUP_FILE).is_file()
+        ]
+        with counts.open("a", encoding="utf-8") as out:
+            out.write(f"{len(present)}\n")
+        return build(role, window, definition, directory)
+
+    monkeypatch.setattr(se, "_build_group", counted)
+    processes = 2
+    again = se.run_search(
+        spec,
+        {"market": cached},
+        responsible=RESPONSIBLE,
+        processes=processes,
+        work_dir=work_dir,
+        work_bytes=0,
+    )
+    assert again == result
+    found = [int(line) for line in counts.read_text(encoding="utf-8").split()]
+    # Uno por proceso que arma o mide, y uno por proceso que acaba de medir el suyo mientras el que
+    # reparte recoge su resultado.
+    assert found and max(found) <= 2 * processes
+    assert max(groups) > 2 * processes
+
+
+def _batch_groups(spec: dict[str, Any], data: se.SeriesData) -> list[set[str]]:
+    """Los grupos de cada lote de la búsqueda de `spec`, sin procesos ni `work_dir`."""
+    batches: list[set[str]] = []
+    run = se._Runner.run
+
+    def recorded(self: se._Runner, tasks: Any) -> dict[int, Any]:
+        keys = set()
+        for task in tasks:
+            definition = se._context().grammar.definition(
+                gr.from_genome(task.genome),
+                se._context().series[task.role].role,
+                search_id=se._context().search_id,
+                candidate_number=0,
+                responsible=RESPONSIBLE,
+            )
+            keys.add(se._group_key(definition) + task.window)
+        batches.append(keys)
+        return run(self, tasks)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(se._Runner, "run", recorded)
+        se.run_search(spec, {"market": data}, responsible=RESPONSIBLE)
+    return batches
+
+
 def test_un_proceso_cierra_los_grupos_que_ya_no_estan_en_work_dir(tmp_path: Path) -> None:
     """El disco no libera un archivo abierto: antes de medir su parte siguiente, cada proceso
     cierra los grupos que se borraron de `work_dir` y los que se volvieron a armar."""
@@ -686,14 +762,16 @@ def test_un_proceso_cierra_los_grupos_que_ya_no_estan_en_work_dir(tmp_path: Path
                 points=None,  # type: ignore[arg-type]
                 days=frozenset(),
                 indicators=OrderedDict(),
-                inode=(directory / se._GROUP_FILE).stat().st_ino,
+                identity=se._identity(directory / se._GROUP_FILE),
             )
         watched(context)
         assert seen[-1] == set(names.values())
         shutil.rmtree(folder / se._store_name(names["a"]))
+        # Vuelto a armar con el mismo inodo, como puede pasar en ext4: lo distingue su hora.
         replaced = folder / se._store_name(names["b"]) / se._GROUP_FILE
-        replaced.rename(replaced.with_name("viejo"))
-        replaced.write_text("{}", "utf-8")
+        inode, written = se._identity(replaced)
+        os.utime(replaced, ns=(written + 1, written + 1))
+        assert se._identity(replaced)[0] == inode
         watched(context)
         assert seen[-1] == set()
     finally:
