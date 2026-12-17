@@ -4,11 +4,13 @@ import { DATASET_ELEMENT_CEILING } from '../datasets/plan.js';
 import {
   DERIV_HISTORY_DAYS,
   isCandleHistoryProfile,
+  isScheduleHistoryProfile,
   type AnyHistoryProfile,
   type CandleHistoryProfile,
   type CandlesProfile,
   type HistoryProfile,
   type QuotesProfile,
+  type ScheduleHistoryProfile,
   type SchedulesProfile,
 } from './batch-profile.js';
 import type { BatchOperation } from './schema-release.js';
@@ -345,9 +347,48 @@ export function candleHistoryBlocks(profile: CandleHistoryProfile): HistoryBlock
   return blocks;
 }
 
-/** Los bloques de una historia, de ticks (`historyBlocks`) o de velas (`candleHistoryBlocks`). */
+/**
+ * Los bloques de la historia de los horarios (precisión del PR de los horarios que faltan de
+ * ADR-0021 §9), del día más antiguo al más reciente: un día UTC cada uno, con solo su
+ * `trading_times`. Lanza si la historia no empieza al comienzo de un día y termina al final de
+ * otro, no anterior, o si no tiene símbolos.
+ */
+export function scheduleHistoryBlocks(profile: ScheduleHistoryProfile): HistoryBlock[] {
+  const { block_seconds, end_epoch, start_epoch, symbols } = profile;
+  if (block_seconds !== DAY_SECONDS) {
+    throw new TypeError('Un bloque de la historia de los horarios es un día UTC.');
+  }
+  if (
+    !Number.isSafeInteger(start_epoch) ||
+    !Number.isSafeInteger(end_epoch) ||
+    start_epoch < 0 ||
+    start_epoch % DAY_SECONDS !== 0 ||
+    (end_epoch + 1) % DAY_SECONDS !== 0 ||
+    end_epoch < start_epoch
+  ) {
+    throw new TypeError('La historia de los horarios va de un comienzo de día a un final de día.');
+  }
+  if (symbols.length === 0) {
+    throw new TypeError('La historia de los horarios tiene símbolos.');
+  }
+  const blocks: HistoryBlock[] = [];
+  for (let day = start_epoch; day <= end_epoch; day += DAY_SECONDS) {
+    blocks.push({ requests: [{ date: dayOf(day), operation: 'trading_times' }], start: day });
+  }
+  return blocks;
+}
+
+/**
+ * Los bloques de una historia, de ticks (`historyBlocks`), de velas (`candleHistoryBlocks`) o de
+ * horarios (`scheduleHistoryBlocks`).
+ */
 export function historyBlocksOf(profile: AnyHistoryProfile): HistoryBlock[] {
-  return isCandleHistoryProfile(profile) ? candleHistoryBlocks(profile) : historyBlocks(profile);
+  if (isCandleHistoryProfile(profile)) {
+    return candleHistoryBlocks(profile);
+  }
+  return isScheduleHistoryProfile(profile)
+    ? scheduleHistoryBlocks(profile)
+    : historyBlocks(profile);
 }
 
 /** Lo que se deja de margen con el borde de lo que guarda Deriv, que avanza mientras se pide. */

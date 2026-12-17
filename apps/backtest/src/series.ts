@@ -29,6 +29,7 @@ export const BACKTEST_SEQUENCES: Readonly<
   frxXAUUSD: { data: 'live_ticks', symbol: 'frxXAUUSD' },
   lotes_cotizaciones: { data: 'records', symbol: null },
   lotes_historia_frxxauusd: { data: 'history_ticks', symbol: 'frxXAUUSD' },
+  lotes_historia_horarios: { data: 'records', symbol: null },
   lotes_historia_r_100: { data: 'history_ticks', symbol: 'R_100' },
   lotes_historia_velas: { data: 'candles', symbol: null },
   lotes_horarios: { data: 'records', symbol: null },

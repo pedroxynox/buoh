@@ -1677,6 +1677,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       'history_r_100',
       'history_frxxauusd',
       'history_candles',
+      'history_schedules',
     ] as const;
     expect(kinds).toHaveLength(BATCH_SEQUENCES.length);
     for (const [index, sequence] of BATCH_SEQUENCES.entries()) {

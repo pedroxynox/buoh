@@ -128,7 +128,7 @@ export function rejectionFrame(input: {
 export function publishRecords(
   reader: MemoryReader,
   input: {
-    readonly sequence: 'lotes_horarios' | 'lotes_cotizaciones';
+    readonly sequence: 'lotes_horarios' | 'lotes_cotizaciones' | 'lotes_historia_horarios';
     readonly segments: readonly (readonly SourceEvent[])[];
     readonly symbols?: readonly string[];
     readonly log_number?: number;
@@ -136,9 +136,12 @@ export function publishRecords(
   },
 ): SeriesDataset {
   const profile =
-    input.sequence === 'lotes_horarios'
+    input.sequence !== 'lotes_cotizaciones'
       ? {
-          profile_id: 'deriv_options-lotes-v1-horarios',
+          profile_id:
+            input.sequence === 'lotes_horarios'
+              ? 'deriv_options-lotes-v1-horarios'
+              : 'deriv_options-lotes-v1-historia-horarios',
           quality_rule_version: '4.0.0',
           source: 'deriv_options',
           symbols: input.symbols ?? [],

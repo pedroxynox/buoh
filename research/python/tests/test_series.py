@@ -1061,3 +1061,34 @@ def test_con_velas_une_las_de_la_historia_y_despues_las_de_lotes_velas(harness: 
     assert market.history_profile == _profile_of(harness, early)
     assert candles[-1].profile == velas
     assert harness.backtest.jobs == 0
+
+
+def test_la_historia_de_los_horarios_es_una_secuencia_de_registros_desde_su_log_1() -> None:
+    """La historia de los horarios que faltan entra en la serie como `lotes_horarios`, con sus
+    horarios (precisión del PR de los horarios que faltan de ADR-0021 §9)."""
+
+    def ref(sequence: str, log: int, first: int) -> DatasetRef:
+        digest = hashlib.sha256(f"{sequence}/{log}/{first}".encode()).hexdigest()
+        return DatasetRef(
+            dataset_id="sha256:" + digest,
+            sequence=sequence,
+            log_number=log,
+            first_segment=first,
+            last_segment=first,
+            manifest_key=f"datasets/manifests/{digest}.json",
+            manifest_document_sha256=digest,
+            manifest_object_bytes_sha256=digest,
+        )
+
+    names = ["R_100", "lotes_cotizaciones", "lotes_historia_horarios", "lotes_horarios"]
+    datasets = {name: (ref(name, 1, 0),) for name in names}
+    layout = sr.series_layout(names, datasets)
+    assert [(item.name, item.data) for item in layout] == [
+        ("R_100", "live_ticks"),
+        ("lotes_cotizaciones", "records"),
+        ("lotes_historia_horarios", "records"),
+        ("lotes_horarios", "records"),
+    ]
+    later = {**datasets, "lotes_historia_horarios": (ref("lotes_historia_horarios", 2, 0),)}
+    with pytest.raises(sr.SeriesError, match="series_not_contiguous"):
+        sr.series_layout(names, later)

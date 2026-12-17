@@ -23,6 +23,7 @@ import {
   derivCandlesProfile,
   derivHistoryProfile,
   derivQuotesProfile,
+  derivScheduleHistoryProfile,
   derivSchedulesProfile,
   type CandleHistoryProfile,
 } from '../src/deriv/batch-profile.js';
@@ -39,6 +40,7 @@ import {
   quoteRequests,
   scheduleRequests,
   type BatchRequest,
+  scheduleHistoryBlocks,
 } from '../src/deriv/batch-requests.js';
 import { openSchemaArchive } from '../src/deriv/schema-archive.js';
 import { DERIV_BATCH_OPERATIONS } from '../src/deriv/schema-release.js';
@@ -984,5 +986,36 @@ describe('la historia de las velas (ADR-0021 §4; precisión del PR 6d de su §9
     expect(result.incidents).toMatchObject([
       { evidence: { reason: 'candles_inconsistent' }, incident_type: 'invalid_source_frame' },
     ]);
+  });
+});
+
+describe('la historia de los horarios (precisión del PR de los horarios que faltan de ADR-0021 §9)', () => {
+  it('un trading_times por día del 2026-11-02 al 2026-11-26, con las reglas 4.0.0 y los símbolos de lotes_horarios', () => {
+    const profile = derivScheduleHistoryProfile();
+    const blocks = scheduleHistoryBlocks(profile);
+    expect(blocks.map((block) => block.requests)).toEqual(
+      Array.from({ length: 25 }, (_, offset) => [
+        {
+          date: new Date(Date.UTC(2026, 10, 2 + offset)).toISOString().slice(0, 10),
+          operation: 'trading_times',
+        },
+      ]),
+    );
+    expect(blocks[0]?.start).toBe(Date.UTC(2026, 10, 2) / 1000);
+    expect(batchLogConfigOptions('history_schedules')).toEqual({
+      quality_rule_version: BATCH_RULE_SET.quality_rule_version,
+      trading_times_symbols: derivSchedulesProfile().symbols,
+    });
+    expect(derivBatchLogProfileRow('history_schedules').profile_id).toBe(
+      'deriv_options-lotes-v1-historia-horarios',
+    );
+    expect(() => scheduleHistoryBlocks({ ...profile, block_seconds: 43_200 })).toThrow(TypeError);
+    expect(() => scheduleHistoryBlocks({ ...profile, end_epoch: profile.end_epoch - 1 })).toThrow(
+      TypeError,
+    );
+    expect(() =>
+      scheduleHistoryBlocks({ ...profile, start_epoch: profile.start_epoch + 1 }),
+    ).toThrow(TypeError);
+    expect(() => scheduleHistoryBlocks({ ...profile, symbols: [] })).toThrow(TypeError);
   });
 });

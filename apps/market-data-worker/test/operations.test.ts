@@ -28,6 +28,7 @@ import {
   loadOperationsConfig,
   GOLD_SEQUENCE,
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULES_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_R_100_SEQUENCE,
   LOG_SEQUENCES,
@@ -958,6 +959,7 @@ describe('runOperations: el orden de los pasos (ADR-0018 §11)', () => {
       'list:lotes_historia_r_100',
       'list:lotes_historia_frxxauusd',
       'list:lotes_historia_velas',
+      'list:lotes_historia_horarios',
       'list',
       'segments:1:120',
       'list',
@@ -1551,6 +1553,7 @@ describe('runOperations: un paso que falla no impide los siguientes (ADR-0018 §
       'list:lotes_historia_r_100',
       'list:lotes_historia_frxxauusd',
       'list:lotes_historia_velas',
+      'list:lotes_historia_horarios',
       'list',
       'list',
       'list',
@@ -1628,6 +1631,7 @@ describe('runOperations: un paso que falla no impide los siguientes (ADR-0018 §
             { reason: 'ECONNREFUSED', sequence: 'lotes_historia_r_100' },
             { reason: 'ECONNREFUSED', sequence: 'lotes_historia_frxxauusd' },
             { reason: 'ECONNREFUSED', sequence: 'lotes_historia_velas' },
+            { reason: 'ECONNREFUSED', sequence: 'lotes_historia_horarios' },
           ],
         },
         status: 'failed',
@@ -5331,6 +5335,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
   const HISTORY_R_100_1 = schemaOf(HISTORY_R_100_SEQUENCE);
   const HISTORY_GOLD_1 = schemaOf(HISTORY_GOLD_SEQUENCE);
   const HISTORY_CANDLES_1 = schemaOf(HISTORY_CANDLES_SEQUENCE);
+  const HISTORY_SCHEDULES_1 = schemaOf(HISTORY_SCHEDULES_SEQUENCE);
   const BATCH_1 = [
     SCHEDULES_1,
     QUOTES_1,
@@ -5338,6 +5343,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
     HISTORY_R_100_1,
     HISTORY_GOLD_1,
     HISTORY_CANDLES_1,
+    HISTORY_SCHEDULES_1,
   ];
 
   /** Las variables que rechaza `loadOperationsConfig` con esas, o `[]`. */
@@ -5353,7 +5359,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
     }
   };
 
-  it('las seis secuencias por lotes, con las dos historias de ticks del PR 6c y la de las velas del 6d, tienen sus nombres, y ninguna es un símbolo de BUOH_OPERACIONES_SIMBOLOS', () => {
+  it('las siete secuencias por lotes, con las dos historias de ticks del PR 6c, la de las velas del 6d y la de los horarios que faltan, tienen sus nombres, y ninguna es un símbolo de BUOH_OPERACIONES_SIMBOLOS', () => {
     expect(BATCH_SEQUENCES).toEqual([
       BATCH_SCHEDULES_SEQUENCE,
       BATCH_QUOTES_SEQUENCE,
@@ -5361,6 +5367,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       HISTORY_R_100_SEQUENCE,
       HISTORY_GOLD_SEQUENCE,
       HISTORY_CANDLES_SEQUENCE,
+      HISTORY_SCHEDULES_SEQUENCE,
     ]);
     expect(BATCH_1).toEqual([
       'buoh_lotes_horarios_log_000001',
@@ -5369,6 +5376,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       'buoh_lotes_historia_r_100_log_000001',
       'buoh_lotes_historia_frxxauusd_log_000001',
       'buoh_lotes_historia_velas_log_000001',
+      'buoh_lotes_historia_horarios_log_000001',
     ]);
     for (const value of BATCH_SEQUENCES.map((item) => `R_100,${item.name}`)) {
       expect(rejectedWith({ BUOH_OPERACIONES_SIMBOLOS: value }), value).toEqual([
@@ -5457,6 +5465,11 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
         assigned_at_utc: NOW,
         run_id: uuid(1),
       },
+      [HISTORY_SCHEDULES_1]: {
+        ...derivBatchLogProfileRow('history_schedules'),
+        assigned_at_utc: NOW,
+        run_id: uuid(1),
+      },
     });
     const ingest: LogWriterRole = 'buoh_ingesta';
     const batch: LogWriterRole = 'buoh_lotes';
@@ -5468,6 +5481,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       [HISTORY_R_100_1]: { grant: batch, profile: batch },
       [HISTORY_GOLD_1]: { grant: batch, profile: batch },
       [HISTORY_CANDLES_1]: { grant: batch, profile: batch },
+      [HISTORY_SCHEDULES_1]: { grant: batch, profile: batch },
     });
     expect(
       children.runs.filter((item) => item.child === 'migrate').map((item) => item.env),
@@ -5537,6 +5551,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       'list:lotes_historia_r_100',
       'list:lotes_historia_frxxauusd',
       'list:lotes_historia_velas',
+      'list:lotes_historia_horarios',
     ]);
     expect(db.calls.indexOf('list:lotes_horarios')).toBeGreaterThan(
       db.calls.indexOf('report:1:health'),
@@ -5993,6 +6008,7 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
       { log: null, sequence: 'lotes_historia_r_100' },
       { log: null, sequence: 'lotes_historia_frxxauusd' },
       { log: null, sequence: 'lotes_historia_velas' },
+      { log: null, sequence: 'lotes_historia_horarios' },
     ]);
     expect(batchReports(db, 'batch_final').map((item) => item.schema)).toEqual([
       schedules1,
@@ -6004,6 +6020,7 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
       null,
       null,
       2,
+      null,
       null,
       null,
       null,

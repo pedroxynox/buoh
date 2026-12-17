@@ -317,6 +317,36 @@ describe('runBacktests (ADR-0024 §1 y §10)', { timeout: 60_000 }, () => {
     ]);
   });
 
+  it('el horario de un día pasado de lotes_historia_horarios, guardado después, llena ese día (§4; PR de los horarios que faltan)', async () => {
+    const { datasets, reader, series } = scenario();
+    const definition = definitionWith();
+    // El horario del día anterior, pedido una semana después, como los del 2026-11-02 al 2026-11-26.
+    const missing = publishRecords(reader, {
+      segments: [[sessionFrame('2025-12-31', 'R_100', T0 + 7 * 86_400)]],
+      sequence: 'lotes_historia_horarios',
+      symbols: ['R_100'],
+    });
+    const filled = [
+      ...series,
+      { dataset_ids: [missing.dataset_id], sequence: 'lotes_historia_horarios' },
+    ].sort((left, right) => (left.sequence < right.sequence ? -1 : 1));
+    const codes = [];
+    for (const spec of [
+      specOf(definition, series, { indicators_from_utc: at(-86_400) }),
+      specOf(definition, filled, { indicators_from_utc: at(-86_400) }),
+    ]) {
+      const [output] = await runBacktests({
+        backtests: [{ definition, spec }],
+        datasets: [...datasets, missing],
+        environment: ENVIRONMENT,
+        reader,
+        store: new MemoryResultStore(),
+      });
+      codes.push(output?.result.error_code);
+    }
+    expect(codes).toEqual(['schedule_missing', null]);
+  });
+
   it('una parte alterada o un dataset sin verificar hacen fallar a todos, sin partes (§8)', async () => {
     const definition = definitionWith();
     const altered = scenario();

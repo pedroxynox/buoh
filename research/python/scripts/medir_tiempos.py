@@ -195,10 +195,21 @@ def _install(folder: Path, parent: int) -> None:
     se._Runner.run = _timed("repartir_y_esperar", se._Runner.run)  # type: ignore[method-assign]
 
 
+#: La historia de los horarios que faltan (precisión del PR de los horarios que faltan de
+#: ADR-0021 §9), que la entrada de la agenda lleva desde entonces.
+SCHEDULE_HISTORY = "lotes_historia_horarios"
+
+
 def _spec(train: int, validation: int, random: int) -> dict[str, Any]:
     base = next(item for item in ag.load_agenda().entries if item.name == BASE_ENTRY)
     document = {**base.document, "name": ENTRY, "end_utc": END_UTC}
     document["days"] = {"warmup": WARMUP_DAYS, "train": train, "validation": validation}
+    # Sin la historia de los horarios, que sus datos sintéticos no tienen y que la entrada no
+    # llevaba al salir de la agenda: así la semilla sigue siendo la de las mediciones anteriores.
+    document["series"] = [
+        {**item, "sequences": [name for name in item["sequences"] if name != SCHEDULE_HISTORY]}
+        for item in document["series"]
+    ]
     document["market"] = {
         **document["market"],
         "quality_profile_id": PROFILE_ID,

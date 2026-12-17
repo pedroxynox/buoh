@@ -692,6 +692,8 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
         sequence('lotes_historia_frxxauusd', 'ticks', 2, goldHistory, [
           tramo([1, 2], 2, goldHistory),
         ]),
+        // La historia de los horarios, sin datasets: también sale, vacía.
+        sequence('lotes_historia_horarios', 'records', 0, null, []),
         sequence('lotes_historia_r_100', 'ticks', 1, r100History, [tramo([1, 1], 1, r100History)]),
         // El segundo dataset de los logs 1 a 3, sin verificar en los dos modos, corta su tramo.
         sequence(

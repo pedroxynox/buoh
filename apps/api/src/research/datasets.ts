@@ -27,6 +27,7 @@ export const RESEARCH_SEQUENCES: Readonly<
   frxXAUUSD: { data: 'ticks', symbol: 'frxXAUUSD' },
   lotes_cotizaciones: { data: 'records', symbol: null },
   lotes_historia_frxxauusd: { data: 'ticks', symbol: 'frxXAUUSD' },
+  lotes_historia_horarios: { data: 'records', symbol: null },
   lotes_historia_r_100: { data: 'ticks', symbol: 'R_100' },
   lotes_historia_velas: { data: 'candles', symbol: null },
   lotes_horarios: { data: 'records', symbol: null },
@@ -281,16 +282,21 @@ function dataSelection(
  * log que falta, en cualquier sitio de la secuencia, no la cubren. El último, en el orden del log,
  * tiene que haberse publicado en el final del período o después: uno publicado antes solo tiene
  * registros de antes, y la cola de un log detenido publicada tarde no dice nada de los siguientes.
+ * Una historia de registros (`CLOSED_RECORD_SEQUENCES`) no recibe nada después de terminar, así que
+ * no lo necesita: en su lugar, tiene que estar entera, con todos los datasets de su perfil.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
+  closedCount: number | null,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
   if (
     first?.datasets.length !== datasets.length ||
     datasets[0]?.log !== 1 ||
-    (datasets.at(-1)?.published_at_utc ?? '') < to
+    (closedCount === null
+      ? (datasets.at(-1)?.published_at_utc ?? '') < to
+      : datasets.length !== closedCount)
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
@@ -299,6 +305,17 @@ function recordsSelection(
 
 /** Las secuencias de registros que lleva toda serie: las cotizaciones y los horarios (ADR-0024 §4). */
 const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
+
+/**
+ * Las secuencias de registros que son una historia, pedida una vez y terminada, con cuántos datasets
+ * tiene entera: la de los horarios que faltan (precisión del PR de los horarios que faltan de
+ * ADR-0021 §9), un dataset por día del 2026-11-02 al 2026-11-26, que una serie puede llevar además
+ * de las de `RECORD_SEQUENCES`. Con menos, como la de un comando que paró a medias, el conjunto de
+ * una búsqueda quedaría fijado sin algunos horarios.
+ */
+const CLOSED_RECORD_SEQUENCES: ReadonlyMap<string, number> = new Map([
+  ['lotes_historia_horarios', 25],
+]);
 
 /**
  * Si las secuencias de datos de una serie se siguen sin hueco, como la historia descargada y la
@@ -382,7 +399,9 @@ export function selectResearchDatasets(
     const group = groups.get(name) ?? [];
     selected.set(
       name,
-      data === 'records' ? recordsSelection(group, to) : dataSelection(group, data, from, to),
+      data === 'records'
+        ? recordsSelection(group, to, CLOSED_RECORD_SEQUENCES.get(name) ?? null)
+        : dataSelection(group, data, from, to),
     );
   }
   for (const series of spec.series) {
