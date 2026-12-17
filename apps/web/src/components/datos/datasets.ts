@@ -40,6 +40,7 @@ const SEQUENCE_NAMES: Readonly<Record<string, string>> = {
   lotes_historia_r_100: 'Historia: R_100, un año de ticks',
   lotes_historia_frxxauusd: 'Historia: oro (frxXAUUSD), un año de ticks',
   lotes_historia_velas: 'Historia: velas de 1 minuto, un año',
+  lotes_historia_horarios: 'Historia: horarios que faltaban',
 };
 
 /**
@@ -63,6 +64,8 @@ const SEQUENCE_INTERVALS: Readonly<Record<string, string>> = {
     'Cada dataset tiene un bloque de hasta 4 horas de ticks del año anterior a la captura en vivo, con el horario de su día.',
   lotes_historia_velas:
     'Cada dataset tiene un día de velas de 1 minuto de los siete mercados reales, del año anterior a las velas de cada día, con el horario de ese día.',
+  lotes_historia_horarios:
+    'Cada dataset tiene el horario de un día, del 2026-11-02 al 2026-11-26, los que no tenían ni la historia de R_100 ni la del oro ni los lotes.',
 };
 
 /** El nombre de la secuencia, o su nombre tal cual si la web no la conoce. */

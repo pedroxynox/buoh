@@ -46,11 +46,15 @@ def _interval(from_ms: int, to_ms: int, first_log: int = 1) -> dict[str, Any]:
     }
 
 
-def _coverage(*sequences: tuple[str, str, list[dict[str, Any]]]) -> dict[str, Any]:
+def _coverage(
+    *sequences: tuple[str, str, list[dict[str, Any]]], schedule_history: bool = True
+) -> dict[str, Any]:
     records: list[tuple[str, str, list[dict[str, Any]]]] = [
         ("lotes_cotizaciones", "records", []),
         ("lotes_horarios", "records", []),
     ]
+    if schedule_history:
+        records.append(("lotes_historia_horarios", "records", []))
     return {
         "sequences": [
             {"data": data, "intervals": intervals, "sequence": name}
@@ -82,6 +86,30 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
         assert spec["versions"] == {"engine": gr.ENGINE_VERSION, "evaluator": "1.0.0"}
         expected = end if entry.end_ms is None else entry.end_ms
         assert spec["period"]["to_utc"] == ds.iso(expected)
+
+
+def test_cada_serie_de_ticks_lleva_los_horarios_que_faltan_y_espera_a_que_esten_publicados() -> (
+    None
+):
+    """Los horarios del 2026-11-02 al 2026-11-26 están solo en `lotes_historia_horarios`, así que
+    cada serie de ticks la lleva, y sin ningún dataset publicado de ella ninguna entrada se registra
+    (precisión del PR de los horarios que faltan de ADR-0021 §9)."""
+    agenda = ag.load_agenda()
+    for entry in agenda.entries:
+        for series in entry.document["series"]:
+            assert "lotes_historia_horarios" in series["sequences"]
+        end = ds.START + 400 * DAY
+        data = (
+            ("R_100", "ticks", [_interval(end - 30 * DAY, end + 5 * HOUR)]),
+            ("frxXAUUSD", "ticks", [_interval(end - 20 * DAY, end + 6 * HOUR)]),
+            ("lotes_historia_frxxauusd", "ticks", [_interval(end - 390 * DAY, end - 20 * DAY)]),
+            ("lotes_historia_r_100", "ticks", [_interval(end - 390 * DAY, end - 30 * DAY)]),
+        )
+        spec = ag.compose_spec(entry, _coverage(*data))
+        assert spec is not None
+        for series in spec["series"]:
+            assert "lotes_historia_horarios" in series["sequences"]
+        assert ag.compose_spec(entry, _coverage(*data, schedule_history=False)) is None
 
 
 def test_solo_la_busqueda_del_oro_tiene_final_fijo() -> None:
@@ -128,8 +156,20 @@ def test_la_busqueda_del_oro_une_la_historia_y_la_captura_en_vivo_de_sus_series(
         "from_utc": "2026-08-14T00:00:00.000Z",
         "to_utc": "2026-12-14T00:00:00.000Z",
     }
-    gold = ["frxXAUUSD", "lotes_cotizaciones", "lotes_historia_frxxauusd", "lotes_horarios"]
-    r100 = ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"]
+    gold = [
+        "frxXAUUSD",
+        "lotes_cotizaciones",
+        "lotes_historia_frxxauusd",
+        "lotes_historia_horarios",
+        "lotes_horarios",
+    ]
+    r100 = [
+        "R_100",
+        "lotes_cotizaciones",
+        "lotes_historia_horarios",
+        "lotes_historia_r_100",
+        "lotes_horarios",
+    ]
     assert [(item["role"], item["symbol"], item["sequences"]) for item in spec["series"]] == [
         ("market", "frxXAUUSD", gold),
         ("shuffled", "frxXAUUSD", gold),

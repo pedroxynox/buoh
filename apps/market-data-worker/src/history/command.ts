@@ -18,6 +18,7 @@ import { batchProfileKindOf } from '../deriv/batch-rounds.js';
 import {
   blockOfRequest,
   historyAnswersIn,
+  resumedIndexOf,
   historyPlan,
   historyResumeIndex,
   type HistoryAnswer,
@@ -205,7 +206,7 @@ async function resumeIndex(
           const events = await segments.read(row.segment_index);
           const answers = historyAnswersIn(events, state.plan.profile);
           tail.unshift(...answers);
-          if (answers.some((answer) => answer.kind === 'tranche')) {
+          if (answers.some((answer) => resumedIndexOf(state.plan, answer) !== null)) {
             later = [...tail, ...later];
             const next = historyResumeIndex(state.plan, later);
             // Limpio si este segmento, el último con eventos, termina con un bloque.

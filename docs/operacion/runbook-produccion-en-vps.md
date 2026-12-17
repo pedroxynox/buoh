@@ -22,7 +22,7 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones@` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
 | `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | los PR 3 y 4 |
-| `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de las ocho secuencias, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
+| `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de cada secuencia, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
 
 Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
 
@@ -261,6 +261,42 @@ Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y 
 **La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
 
 **Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon.
+
+## La historia de los horarios que faltan
+
+Lo hace el agente una vez, en una entrada al VPS, después de que el actualizador instale el commit del PR de los horarios que faltan ([ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9, precisión de ese PR). El VPS no tiene unidad para la historia: el agente la corre como una unidad temporal, con las variables, las credenciales y los límites de `buoh-operaciones.service`, salvo `BUOH_HISTORIA_POSTGRES_*`, la base sin usuario, y sin la credencial dueña, como pide el comando (runbook de ingesta, «La historia (`history`)»). Ningún valor va en la orden: las credenciales las carga systemd y las pasa `arrancar.sh`.
+
+1. **Antes.** El log 1 de `lotes_historia_horarios` preparado: lo prepara la primera ejecución de `buoh-operaciones` con ese commit (`roles_and_logs`, con la secuencia en `prepared`). Si no está, el comando lo busca cada 60 s, y a la décima vez termina con 1.
+2. **La orden**, desde la carpeta del agente:
+
+   ```bash
+   c=/etc/buoh-produccion/credenciales
+   sudo systemd-run --unit=buoh-historia --wait --collect --quiet \
+     -p User=buoh-operaciones -p Group=buoh-operaciones \
+     -p WorkingDirectory=/var/lib/buoh-produccion/actual \
+     -p MemoryMax=512M -p MemorySwapMax=0 -p RuntimeMaxSec=2h -p UMask=0077 \
+     -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes \
+     -E BUOH_DEPLOYMENT_ENVIRONMENT=production \
+     -E BUOH_HISTORIA_POSTGRES_DB=buoh -E BUOH_HISTORIA_POSTGRES_HOST=127.0.0.1 \
+     -E BUOH_HISTORIA_POSTGRES_PORT=5432 -E BUOH_HISTORIA_POSTGRES_SSLMODE=require \
+     -E BUOH_LOTES_S3_REGION=auto -E BUOH_LOTES_S3_BUCKET=buoh-captura \
+     -E BUOH_OPERACIONES_S3_REGION=auto -E BUOH_OPERACIONES_S3_BUCKET=buoh-captura \
+     -p LoadCredentialEncrypted=BUOH_LOTES_POSTGRES_PASSWORD:$c/postgres-lotes.cred \
+     -p LoadCredentialEncrypted=BUOH_PUBLICACION_POSTGRES_PASSWORD:$c/postgres-publicacion.cred \
+     -p LoadCredentialEncrypted=BUOH_LOTES_S3_ENDPOINT:$c/r2-endpoint.cred \
+     -p LoadCredentialEncrypted=BUOH_LOTES_S3_ACCESS_KEY_ID:$c/r2-lotes-id.cred \
+     -p LoadCredentialEncrypted=BUOH_LOTES_S3_SECRET_ACCESS_KEY:$c/r2-lotes-secreto.cred \
+     -p LoadCredentialEncrypted=BUOH_OPERACIONES_S3_ENDPOINT:$c/r2-endpoint.cred \
+     -p LoadCredentialEncrypted=BUOH_OPERACIONES_S3_ACCESS_KEY_ID:$c/r2-operaciones-id.cred \
+     -p LoadCredentialEncrypted=BUOH_OPERACIONES_S3_SECRET_ACCESS_KEY:$c/r2-operaciones-secreto.cred \
+     /usr/local/lib/buoh-produccion/arrancar.sh \
+     /var/lib/buoh-produccion/actual/node_modules/.bin/node \
+     --max-semi-space-size=1 --max-old-space-size=256 \
+     apps/market-data-worker/dist/cli/history.js
+   ```
+
+3. **Lo que se mira.** Sus líneas, con `journalctl -u buoh-historia -o cat`, que solo llevan códigos, nombres y números: en `history_started`, las tres historias de antes con todo pedido (`next` igual a `requests`) y `lotes_historia_horarios` con 25 peticiones; 25 `history_block` `completed`, uno por día del 2026-11-02 al 2026-11-26; sus `history_publication` `published`; y `history_finished` `completed`. Son unos 25 × 2,1 s de peticiones y una publicación por día (estimación). Después, que el paso 7 de `buoh-operaciones` verifica los 25 datasets en los dos modos: hasta entonces, la API rechaza las búsquedas que la llevan (`datasets_not_covered`), y el motor lo vuelve a intentar cada hora.
+4. **Si falla**, se vuelve a correr la misma orden: sigue desde el último horario de su log, sin pedir otra vez los que ya tiene.
 
 ## La llave del agente
 

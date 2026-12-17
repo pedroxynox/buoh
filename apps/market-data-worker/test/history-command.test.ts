@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   derivBatchLogProfileRow,
   derivCandleHistoryProfile,
+  derivScheduleHistoryProfile,
   derivHistoryProfile,
 } from '../src/deriv/batch-profile.js';
 import { batchProfileKindOf } from '../src/deriv/batch-rounds.js';
@@ -22,6 +23,7 @@ import {
 } from '../src/history/command.js';
 import {
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULES_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_R_100_SEQUENCE,
   logLocation,
@@ -48,7 +50,9 @@ import { MemoryObjectStore, MemorySourceLogStore } from './support/memory-stores
 // desde su log sin pedir nada dos veces, un bloque a medias sin cortar el log, cada bloque publicado
 // en cuanto termina, y el final cuando todas están pedidas y publicadas. Desde el PR 6d, con la
 // historia de las velas, un día por bloque; salvo en sus pruebas (`candles: 'fresh'`), su log ya
-// tiene la última página, así que no pide nada.
+// tiene la última página, así que no pide nada. Desde el PR de los horarios que faltan, con la
+// historia de los horarios, un `trading_times` por bloque; salvo en sus pruebas
+// (`schedules: 'fresh'`), su log ya tiene el último horario, así que tampoco pide nada.
 
 const ENV = {
   BUOH_DEPLOYMENT_ENVIRONMENT: 'production',
@@ -83,6 +87,14 @@ const CANDLES_DONE = {
   sequence: 'lotes_historia_velas',
 };
 
+const SCHEDULES = historyPlan(derivScheduleHistoryProfile());
+/** La historia de los horarios, ya pedida entera: así la ve `history_started`. */
+const SCHEDULES_DONE = {
+  next: SCHEDULES.requests.length,
+  requests: SCHEDULES.requests.length,
+  sequence: 'lotes_historia_horarios',
+};
+
 /**
  * 2027-10-31T16:00Z: el borde de los 365 días es el 2026-10-31T16:00Z, y el primer bloque de R_100
  * que empieza una hora después, el de las 18:00, el penúltimo.
@@ -102,6 +114,8 @@ function world(
     readonly busy?: boolean | number;
     /** Con `fresh`, la historia de las velas sin nada pedido; si no, ya pedida entera. */
     readonly candles?: 'done' | 'fresh';
+    /** Con `fresh`, la historia de los horarios sin nada pedido; si no, ya pedida entera. */
+    readonly schedules?: 'done' | 'fresh';
     /** Cuántos intentos del bloqueo, por secuencia, fallan como un `28P01`: con `true`, todos. */
     readonly lockFails?: boolean | number;
     /** La única secuencia cuyos intentos fallan, si se da. */
@@ -300,7 +314,18 @@ function world(
     },
   };
   let seeded = options.candles === 'fresh';
+  let schedulesSeeded = options.schedules === 'fresh';
   const run = async (env: Record<string, string> = ENV) => {
+    if (!schedulesSeeded) {
+      schedulesSeeded = true;
+      // El último horario de la historia de los horarios, de un proceso anterior.
+      const last = SCHEDULES.requests.at(-1);
+      if (last?.operation !== 'trading_times') throw new TypeError('no es un horario');
+      await writeBatchLog({
+        ...storesOf(logLocation(1, HISTORY_SCHEDULES_SEQUENCE)),
+        runs: [{ atUtc: '2027-10-31T14:30:00.000Z', texts: [sessionText(last.date)] }],
+      });
+    }
     if (!seeded) {
       seeded = true;
       // La última página de la historia de las velas, de un proceso anterior.
@@ -396,6 +421,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
           sequence: 'lotes_historia_frxxauusd',
         },
         CANDLES_DONE,
+        SCHEDULES_DONE,
       ],
     });
     // Los dos bloques de R_100, más antiguos, y después lo que le falta al oro, sin su horario.
@@ -456,6 +482,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
         { next: R_100.requests.length },
         { next: GOLD.requests.length },
         { next: CANDLES.requests.length },
+        SCHEDULES_DONE,
       ],
     });
   });
@@ -478,7 +505,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{ next: old }, { next: GOLD_LAST + 3 }, CANDLES_DONE],
+      sequences: [{ next: old }, { next: GOLD_LAST + 3 }, CANDLES_DONE, SCHEDULES_DONE],
     });
     expect(sequenceOf(env.sent[0]?.request ?? {})).toBe('trading_times:2026-10-31');
     expect(env.sent.filter(({ request }) => request['ticks_history'] === 'R_100')).toHaveLength(13);
@@ -507,7 +534,12 @@ describe('historyCommand: las historias, bloque a bloque', () => {
       }
       expect(await env.run(), where).toEqual({ exitCode: 0, stderr: null });
       expect(env.lines[0], where).toMatchObject({
-        sequences: [{ next: R_100_PREVIOUS + 1 }, { next: GOLD_LAST + 3 }, CANDLES_DONE],
+        sequences: [
+          { next: R_100_PREVIOUS + 1 },
+          { next: GOLD_LAST + 3 },
+          CANDLES_DONE,
+          SCHEDULES_DONE,
+        ],
       });
       expect(
         env.sent.filter(({ request }) => request['trading_times'] === date.date),
@@ -643,19 +675,22 @@ describe('historyCommand: las historias, bloque a bloque', () => {
       ],
     });
     expect(await deploy.run()).toEqual({ exitCode: 0, stderr: null });
-    // Tres esperas en cada una de las tres secuencias.
-    expect(deploy.sleeps.slice(0, 9)).toEqual(
-      Array.from({ length: 9 }, () => HISTORY_LOCK_RETRY_MS),
+    // Tres esperas en cada una de las cuatro secuencias.
+    expect(deploy.sleeps.slice(0, 12)).toEqual(
+      Array.from({ length: 12 }, () => HISTORY_LOCK_RETRY_MS),
     );
-    expect(deploy.sleeps[9]).not.toBe(HISTORY_LOCK_RETRY_MS);
+    expect(deploy.sleeps[12]).not.toBe(HISTORY_LOCK_RETRY_MS);
     // Una línea al empezar a esperar y otra cuando cambia el motivo, en cada secuencia.
     expect(deploy.lines.filter((line) => line['event'] === 'history_lock_waiting')).toEqual(
-      ['lotes_historia_r_100', 'lotes_historia_frxxauusd', 'lotes_historia_velas'].flatMap(
-        (sequence) => [
-          { detail: '28P01', event: 'history_lock_waiting', reason: 'lock_unavailable', sequence },
-          { event: 'history_lock_waiting', reason: 'lock_busy', sequence },
-        ],
-      ),
+      [
+        'lotes_historia_r_100',
+        'lotes_historia_frxxauusd',
+        'lotes_historia_velas',
+        'lotes_historia_horarios',
+      ].flatMap((sequence) => [
+        { detail: '28P01', event: 'history_lock_waiting', reason: 'lock_unavailable', sequence },
+        { event: 'history_lock_waiting', reason: 'lock_busy', sequence },
+      ]),
     );
     expect(deploy.lines.at(-1)).toMatchObject({ event: 'history_finished', status: 'completed' });
 
@@ -693,6 +728,7 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
           requests: CANDLES.requests.length,
           sequence: 'lotes_historia_velas',
         },
+        SCHEDULES_DONE,
       ],
     });
     const markets = [
@@ -755,7 +791,7 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.sent.length).toBe(before);
     expect(env.lines.findLast((line) => line['event'] === 'history_started')).toMatchObject({
-      sequences: [{}, {}, CANDLES_DONE],
+      sequences: [{}, {}, CANDLES_DONE, SCHEDULES_DONE],
     });
   });
 
@@ -777,7 +813,9 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
       runs: [{ atUtc: '2027-10-31T15:00:00.000Z', texts }],
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
-    expect(env.lines[0]).toMatchObject({ sequences: [{}, {}, { next: first + 4 }] });
+    expect(env.lines[0]).toMatchObject({
+      sequences: [{}, {}, { next: first + 4 }, SCHEDULES_DONE],
+    });
     const candles = env.sent.filter(
       ({ request }) => request['style'] === 'candles' || request['trading_times'] === '2026-11-25',
     );
@@ -815,7 +853,7 @@ describe('historyCommand: lo que para, lo que se repite y el corte', () => {
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{}, { next: GOLD_LAST + 3 }, CANDLES_DONE],
+      sequences: [{}, { next: GOLD_LAST + 3 }, CANDLES_DONE, SCHEDULES_DONE],
     });
     expect(env.sent.filter(({ request }) => request['ticks_history'] === 'frxXAUUSD')).toHaveLength(
       GOLD.requests.length - GOLD_LAST - 3,
@@ -1017,5 +1055,58 @@ describe('historyCommand: lo que para, lo que se repite y el corte', () => {
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain('BUOH_DUENO_POSTGRES_PASSWORD');
     expect(result.stderr).not.toContain('duena-sintetica-01234');
+  });
+});
+
+describe('historyCommand: la historia de los horarios (precisión del PR de los horarios que faltan de ADR-0021 §9)', () => {
+  const days = Array.from({ length: 25 }, (_, offset) =>
+    new Date(Date.UTC(2026, 10, 2 + offset)).toISOString().slice(0, 10),
+  );
+
+  it('pide el trading_times de cada día del 2026-11-02 al 2026-11-26, uno por bloque, publica cada día y no vuelve a pedir nada', async () => {
+    const env = world({ schedules: 'fresh' });
+    await seedGold(env);
+    expect(SCHEDULES.requests).toEqual(days.map((date) => ({ date, operation: 'trading_times' })));
+    expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
+    expect(env.lines[0]).toMatchObject({
+      sequences: [{}, {}, CANDLES_DONE, { next: 0, requests: 25 }],
+    });
+    const blocks = env.lines.filter(
+      (line) => line['event'] === 'history_block' && line['sequence'] === 'lotes_historia_horarios',
+    );
+    expect(blocks.map((line) => [line['status'], line['log'], line['round']])).toEqual(
+      days.map((day) => ['completed', 1, `${day}T00:00:00.000Z`]),
+    );
+    const asked = env.sent
+      .map(({ request }) => request['trading_times'])
+      .filter((date) => typeof date === 'string' && date >= '2026-11-02' && date <= '2026-11-26');
+    expect(asked).toEqual(days);
+    expect(env.published.get('lotes_historia_horarios')).toBe(25);
+    expect(env.lines.at(-1)).toEqual({ event: 'history_finished', status: 'completed' });
+
+    const before = env.sent.length;
+    expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
+    expect(env.sent.length).toBe(before);
+    expect(env.lines.findLast((line) => line['event'] === 'history_started')).toMatchObject({
+      sequences: [{}, {}, {}, SCHEDULES_DONE],
+    });
+  });
+
+  it('sigue desde el último horario de su log, sin pedirlo otra vez', async () => {
+    const env = world({ schedules: 'fresh' });
+    await seedGold(env);
+    await writeBatchLog({
+      ...env.storesOf(logLocation(1, HISTORY_SCHEDULES_SEQUENCE)),
+      runs: [
+        { atUtc: '2027-10-31T15:00:00.000Z', texts: [sessionText('2026-11-02')] },
+        { atUtc: '2027-10-31T15:01:00.000Z', texts: [sessionText('2026-11-03')] },
+      ],
+    });
+    expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
+    expect(env.lines[0]).toMatchObject({ sequences: [{}, {}, {}, { next: 2, requests: 25 }] });
+    const asked = env.sent
+      .map(({ request }) => request['trading_times'])
+      .filter((date) => typeof date === 'string' && date >= '2026-11-02' && date <= '2026-11-26');
+    expect(asked).toEqual(days.slice(2));
   });
 });

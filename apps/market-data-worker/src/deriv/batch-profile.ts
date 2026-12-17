@@ -35,10 +35,11 @@ export type RoundProfileKind = 'candles' | 'quotes' | 'schedules';
 export type TickHistoryProfileKind = 'history_frxxauusd' | 'history_r_100';
 
 /**
- * Las clases de las historias: las dos de ticks y, desde el PR 6d de ADR-0021 §9, la de las velas
- * del último año de los siete mercados reales (`history_candles`).
+ * Las clases de las historias: las dos de ticks, desde el PR 6d de ADR-0021 §9, la de las velas
+ * del último año de los siete mercados reales (`history_candles`) y, desde el PR de los horarios que
+ * faltan, la de esos horarios (`history_schedules`).
  */
-export type HistoryProfileKind = TickHistoryProfileKind | 'history_candles';
+export type HistoryProfileKind = TickHistoryProfileKind | 'history_candles' | 'history_schedules';
 
 /** La clase de la historia de cada símbolo. */
 export const HISTORY_PROFILE_KINDS: Readonly<Record<HistorySymbol, TickHistoryProfileKind>> = {
@@ -48,7 +49,9 @@ export const HISTORY_PROFILE_KINDS: Readonly<Record<HistorySymbol, TickHistoryPr
 
 /** Si la clase es la de una historia, de ticks o de velas. */
 export function isHistoryProfileKind(kind: BatchProfileKind): kind is HistoryProfileKind {
-  return kind === 'history_candles' || isTickHistoryProfileKind(kind);
+  return (
+    kind === 'history_candles' || kind === 'history_schedules' || isTickHistoryProfileKind(kind)
+  );
 }
 
 /** Si la clase es la de una historia de ticks. */
@@ -62,6 +65,9 @@ export function historyProfileOf(kind: HistoryProfileKind): AnyHistoryProfile;
 export function historyProfileOf(kind: HistoryProfileKind): AnyHistoryProfile {
   if (kind === 'history_candles') {
     return derivCandleHistoryProfile();
+  }
+  if (kind === 'history_schedules') {
+    return derivScheduleHistoryProfile();
   }
   return derivHistoryProfile(kind === 'history_r_100' ? 'R_100' : 'frxXAUUSD');
 }
@@ -140,14 +146,34 @@ export type CandleHistoryProfile = CandlesProfile & {
   readonly start_epoch: number;
 };
 
-/** El perfil de una historia, de ticks o de velas. */
-export type AnyHistoryProfile = CandleHistoryProfile | HistoryProfile;
+/**
+ * La historia de los horarios que faltan (precisión del PR de los horarios que faltan de ADR-0021
+ * §9): solo el `trading_times` de cada día UTC, un día por bloque (`block_seconds`), desde
+ * `start_epoch` hasta `end_epoch`, los dos incluidos, con los símbolos de `lotes_horarios`.
+ */
+export type ScheduleHistoryProfile = ProfileHeader & {
+  readonly block_seconds: number;
+  readonly end_epoch: number;
+  readonly start_epoch: number;
+  /** Los que buscan en `trading_times` las reglas 4.0.0, los de `lotes_horarios`. */
+  readonly symbols: string[];
+};
+
+/** El perfil de una historia, de ticks, de velas o de horarios. */
+export type AnyHistoryProfile = CandleHistoryProfile | HistoryProfile | ScheduleHistoryProfile;
 
 /** Si el perfil es el de la historia de las velas. */
 export function isCandleHistoryProfile(
   profile: AnyHistoryProfile,
 ): profile is CandleHistoryProfile {
-  return 'symbols' in profile;
+  return 'granularity_seconds' in profile;
+}
+
+/** Si el perfil es el de la historia de los horarios, que solo pide `trading_times`. */
+export function isScheduleHistoryProfile(
+  profile: AnyHistoryProfile,
+): profile is ScheduleHistoryProfile {
+  return !('symbol' in profile) && !('granularity_seconds' in profile);
 }
 
 /** Los símbolos con historia de ticks (ADR-0021 §4): los dos que se capturan en vivo. */
@@ -372,9 +398,42 @@ export function derivCandleHistoryProfile(): CandleHistoryProfile {
   };
 }
 
+/**
+ * El epoch en segundos de las 00:00 UTC del primer día sin horario, el 2026-11-02, el siguiente al
+ * último de la historia de R_100, que termina el 2026-11-01 (`FIRST_LIVE_TICK_EPOCH`).
+ */
+const FIRST_MISSING_SCHEDULE_DAY_EPOCH = 1_793_577_600;
+
+/**
+ * El epoch en segundos de las 00:00 UTC del primer día de `lotes_horarios`, el 2026-11-27: el
+ * agente leyó el 2026-12-17 que su primer horario es de ese día (PROJECT_STATUS.md, «Bloqueos»).
+ * La historia del oro termina el 2026-11-25, así que el oro no tiene el horario del 2026-11-26.
+ */
+const FIRST_SCHEDULES_DAY_EPOCH = 1_795_737_600;
+
+/**
+ * La historia de los horarios que faltan (precisión del PR de los horarios que faltan de ADR-0021
+ * §9; decisiones vigentes, «Horarios que faltan»): el `trading_times` de cada día del 2026-11-02 al
+ * 2026-11-26, los dos incluidos, para los símbolos de `lotes_horarios`. Son los días entre el final
+ * de la historia de R_100 y el primero de `lotes_horarios`, y contienen el 2026-11-26, el que le
+ * falta al oro. El 2026-12-17 Deriv dio el `trading_times` de días pasados, con sus cierres
+ * tempranos, como el del oro a las 16:30 del 2026-11-26. Sigue con las reglas 4.0.0, las de
+ * `lotes_horarios`.
+ */
+export function derivScheduleHistoryProfile(): ScheduleHistoryProfile {
+  return {
+    ...header('historia-horarios'),
+    block_seconds: DAY_SECONDS,
+    end_epoch: FIRST_SCHEDULES_DAY_EPOCH - 1,
+    start_epoch: FIRST_MISSING_SCHEDULE_DAY_EPOCH,
+    symbols: derivSchedulesProfile().symbols,
+  };
+}
+
 const PROFILES = {
   candles: derivCandlesProfile,
   history_candles: derivCandleHistoryProfile,
+  history_schedules: derivScheduleHistoryProfile,
   history_frxxauusd: () => derivHistoryProfile('frxXAUUSD'),
   history_r_100: () => derivHistoryProfile('R_100'),
   quotes: derivQuotesProfile,

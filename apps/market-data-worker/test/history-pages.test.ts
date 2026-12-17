@@ -2,15 +2,22 @@ import type { SourceEvent } from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { planHistoryDataset } from '../src/datasets/batch-plan.js';
-import { derivCandleHistoryProfile, derivHistoryProfile } from '../src/deriv/batch-profile.js';
+import {
+  derivCandleHistoryProfile,
+  derivHistoryProfile,
+  derivScheduleHistoryProfile,
+} from '../src/deriv/batch-profile.js';
 import type { BatchRequest } from '../src/deriv/batch-requests.js';
 import {
   blockOfRequest,
   closesHistoryBlock,
+  closesHistoryBlockWith,
   historyAnswerOf,
   historyAnswersIn,
   historyPlan,
   historyResumeIndex,
+  resumedIndexOf,
+  scheduleIndexOf,
   trancheIndexOf,
 } from '../src/deriv/history-pages.js';
 import {
@@ -370,5 +377,67 @@ describe('la historia de las velas (precisión del PR 6d de ADR-0021 §9): un d�
     });
     expect(result).toMatchObject({ elements: 15, from: 0, status: 'due', to: 1 });
     expect(reads).toEqual([0, 1]);
+  });
+});
+
+describe('la historia de los horarios (precisión del PR de los horarios que faltan de ADR-0021 §9): un horario por bloque', () => {
+  const SCHEDULES = historyPlan(derivScheduleHistoryProfile());
+  const day = (offset: number) =>
+    new Date(Date.UTC(2026, 10, 2 + offset)).toISOString().slice(0, 10);
+
+  it('pide el trading_times de cada día del 2026-11-02 al 2026-11-26, uno por bloque, con los símbolos de lotes_horarios', () => {
+    expect(SCHEDULES.blocks).toHaveLength(25);
+    expect(SCHEDULES.requests[0]).toEqual({ date: '2026-11-02', operation: 'trading_times' });
+    expect(SCHEDULES.requests.at(-1)).toEqual({ date: '2026-11-26', operation: 'trading_times' });
+    expect(SCHEDULES.firsts).toEqual(Array.from({ length: 25 }, (_, index) => index));
+    expect(SCHEDULES.profile).toMatchObject({
+      profile_id: 'deriv_options-lotes-v1-historia-horarios',
+      quality_rule_version: '4.0.0',
+    });
+    expect('symbols' in SCHEDULES.profile && SCHEDULES.profile.symbols).toContain('R_100');
+    expect('symbols' in SCHEDULES.profile && SCHEDULES.profile.symbols).toContain('frxXAUUSD');
+  });
+
+  it('cada horario de la historia termina su bloque y es desde donde sigue; uno de otro día, una página o un RateLimit, no', () => {
+    const answers = historyAnswersIn(
+      [frame(sessionText('2026-11-02')), frame(sessionText('2026-11-03'))],
+      SCHEDULES.profile,
+    );
+    expect(answers).toEqual([
+      { date: '2026-11-02', kind: 'schedule' },
+      { date: '2026-11-03', kind: 'schedule' },
+    ]);
+    expect(historyResumeIndex(SCHEDULES, answers)).toBe(2);
+    expect(historyResumeIndex(SCHEDULES, [])).toBeNull();
+    expect(scheduleIndexOf(SCHEDULES, '2026-11-26')).toBe(24);
+    expect(scheduleIndexOf(SCHEDULES, '2026-11-01')).toBeNull();
+    expect(scheduleIndexOf(SCHEDULES, '2026-11-27')).toBeNull();
+    expect(closesHistoryBlockWith(SCHEDULES, { date: day(5), kind: 'schedule' })).toBe(true);
+    expect(closesHistoryBlockWith(SCHEDULES, { date: '2026-11-27', kind: 'schedule' })).toBe(false);
+    expect(historyAnswerOf(historyRateLimitText('frxXAUUSD', 0, 1), SCHEDULES.profile)).toBeNull();
+    expect(historyAnswerOf(page(1), SCHEDULES.profile)).toBeNull();
+    // En las historias de ticks, su horario no termina su bloque ni es desde donde sigue.
+    const gold = { date: dateOf(GOLD.requests[0]), kind: 'schedule' } as const;
+    expect(scheduleIndexOf(GOLD, gold.date)).toBeNull();
+    expect(resumedIndexOf(GOLD, gold)).toBeNull();
+    expect(closesHistoryBlockWith(GOLD, gold)).toBe(false);
+  });
+
+  it('un dataset por día: termina en el segmento con el horario de su día', async () => {
+    const segments = [[frame(sessionText('2026-11-02'))], [frame(sessionText('2026-11-03'))]];
+    const events = segments.map((items) => items as SourceEvent[]);
+    const result = await planHistoryDataset({
+      closedSegments: events.map((items, index) => ({
+        first_event_time_utc: '2027-01-01T00:00:00.000Z',
+        raw_frame_count: items.length,
+        segment_index: index,
+      })),
+      elementsOf: (items) => items.length,
+      from: 0,
+      logTerminated: false,
+      plan: SCHEDULES,
+      readSegment: (index) => Promise.resolve(events[index] ?? []),
+    });
+    expect(result).toMatchObject({ from: 0, status: 'due', to: 0 });
   });
 });

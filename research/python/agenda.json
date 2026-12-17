@@ -58,6 +58,7 @@
             "frxXAUUSD",
             "lotes_cotizaciones",
             "lotes_historia_frxxauusd",
+            "lotes_historia_horarios",
             "lotes_horarios"
           ],
           "validation_finalists": 50
@@ -69,6 +70,7 @@
             "frxXAUUSD",
             "lotes_cotizaciones",
             "lotes_historia_frxxauusd",
+            "lotes_historia_horarios",
             "lotes_horarios"
           ],
           "validation_finalists": 50
@@ -76,7 +78,13 @@
         {
           "role": "r_100",
           "symbol": "R_100",
-          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "sequences": [
+            "R_100",
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_r_100",
+            "lotes_horarios"
+          ],
           "validation_finalists": 50
         }
       ],
@@ -153,13 +161,25 @@
         {
           "role": "market",
           "symbol": "R_100",
-          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "sequences": [
+            "R_100",
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_r_100",
+            "lotes_horarios"
+          ],
           "validation_finalists": 50
         },
         {
           "role": "shuffled",
           "symbol": "R_100",
-          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "sequences": [
+            "R_100",
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_r_100",
+            "lotes_horarios"
+          ],
           "validation_finalists": 50
         }
       ],
@@ -233,13 +253,25 @@
         {
           "role": "market",
           "symbol": "R_100",
-          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "sequences": [
+            "R_100",
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_r_100",
+            "lotes_horarios"
+          ],
           "validation_finalists": 50
         },
         {
           "role": "shuffled",
           "symbol": "R_100",
-          "sequences": ["R_100", "lotes_cotizaciones", "lotes_historia_r_100", "lotes_horarios"],
+          "sequences": [
+            "R_100",
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_r_100",
+            "lotes_horarios"
+          ],
           "validation_finalists": 50
         }
       ],

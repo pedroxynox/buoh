@@ -468,6 +468,42 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, early))).toBe('datasets_not_covered');
   });
 
+  it('la historia de los horarios va entera aunque se publicara antes del final del período, y sin ella, o sin verificar, no lo cubre', () => {
+    const { all, ids } = world();
+    const spec = specWith((value) => ({
+      ...SPEC,
+      series: value.series.map((item) => ({
+        ...item,
+        sequences: [...item.sequences, 'lotes_historia_horarios'].sort(),
+      })),
+    }));
+    const closed = [
+      dataset('lotes_historia_horarios', 1, [0, 0], { published: day('01-01') }),
+      dataset('lotes_historia_horarios', 1, [1, 1], { published: day('01-01') }),
+    ];
+    const selection = selectResearchDatasets(spec, [...all, ...closed]);
+    expect(selection.set.series).toContainEqual({
+      sequence: 'lotes_historia_horarios',
+      dataset_ids: closed.map((item) => item.dataset_id),
+    });
+    expect(selection.set.series.find((item) => item.sequence === 'lotes_horarios')).toEqual({
+      sequence: 'lotes_horarios',
+      dataset_ids: ids('S1', 'S2', 'S3'),
+    });
+    expect(rejection(() => selectResearchDatasets(spec, all))).toBe('datasets_not_covered');
+    const unverified = [closed[0], { ...closed[1], verified: false }].filter(
+      (item) => item !== undefined,
+    ) as ResearchStoredDataset[];
+    expect(rejection(() => selectResearchDatasets(spec, [...all, ...unverified]))).toBe(
+      'datasets_not_covered',
+    );
+    // Los horarios de cada semana siguen necesitando uno publicado en el final o después.
+    const early = [...all, ...closed].filter(
+      (item) => !(item.sequence === 'lotes_horarios' && item.published_at_utc >= day('01-10')),
+    );
+    expect(rejection(() => selectResearchDatasets(spec, early))).toBe('datasets_not_covered');
+  });
+
   it('entre la historia y la captura en vivo no queda ningún hueco: la historia hasta su último dataset y el vivo desde su log 1', () => {
     const { all, items } = world();
     // La captura sin su log 1: empieza en el log 2.

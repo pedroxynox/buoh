@@ -53,6 +53,7 @@ SEQUENCES: Final[Mapping[str, tuple[SequenceData, str | None]]] = {
     "frxXAUUSD": ("live_ticks", "frxXAUUSD"),
     "lotes_cotizaciones": ("records", None),
     "lotes_historia_frxxauusd": ("history_ticks", "frxXAUUSD"),
+    "lotes_historia_horarios": ("records", None),
     "lotes_historia_r_100": ("history_ticks", "R_100"),
     "lotes_historia_velas": ("candles", None),
     "lotes_horarios": ("records", None),

@@ -27,6 +27,7 @@ export const RESEARCH_SEQUENCES: Readonly<
   frxXAUUSD: { data: 'ticks', symbol: 'frxXAUUSD' },
   lotes_cotizaciones: { data: 'records', symbol: null },
   lotes_historia_frxxauusd: { data: 'ticks', symbol: 'frxXAUUSD' },
+  lotes_historia_horarios: { data: 'records', symbol: null },
   lotes_historia_r_100: { data: 'ticks', symbol: 'R_100' },
   lotes_historia_velas: { data: 'candles', symbol: null },
   lotes_horarios: { data: 'records', symbol: null },
@@ -281,16 +282,19 @@ function dataSelection(
  * log que falta, en cualquier sitio de la secuencia, no la cubren. El último, en el orden del log,
  * tiene que haberse publicado en el final del período o después: uno publicado antes solo tiene
  * registros de antes, y la cola de un log detenido publicada tarde no dice nada de los siguientes.
+ * Una historia de registros (`CLOSED_RECORD_SEQUENCES`) no recibe nada después de terminar, así que
+ * no lo necesita: basta con que tenga algún dataset.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
+  closed: boolean,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
   if (
     first?.datasets.length !== datasets.length ||
     datasets[0]?.log !== 1 ||
-    (datasets.at(-1)?.published_at_utc ?? '') < to
+    (!closed && (datasets.at(-1)?.published_at_utc ?? '') < to)
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
@@ -299,6 +303,13 @@ function recordsSelection(
 
 /** Las secuencias de registros que lleva toda serie: las cotizaciones y los horarios (ADR-0024 §4). */
 const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
+
+/**
+ * Las secuencias de registros que son una historia, pedida una vez y terminada: la de los horarios
+ * que faltan (precisión del PR de los horarios que faltan de ADR-0021 §9), que una serie puede
+ * llevar además de las de `RECORD_SEQUENCES`.
+ */
+const CLOSED_RECORD_SEQUENCES: ReadonlySet<string> = new Set(['lotes_historia_horarios']);
 
 /**
  * Si las secuencias de datos de una serie se siguen sin hueco, como la historia descargada y la
@@ -382,7 +393,9 @@ export function selectResearchDatasets(
     const group = groups.get(name) ?? [];
     selected.set(
       name,
-      data === 'records' ? recordsSelection(group, to) : dataSelection(group, data, from, to),
+      data === 'records'
+        ? recordsSelection(group, to, CLOSED_RECORD_SEQUENCES.has(name))
+        : dataSelection(group, data, from, to),
     );
   }
   for (const series of spec.series) {

@@ -135,12 +135,25 @@ export const HISTORY_CANDLES_SEQUENCE: LogSequence = Object.freeze({
 });
 
 /**
+ * La secuencia por lotes de la historia de los horarios (precisión del PR de los horarios que
+ * faltan de ADR-0021 §9): el `trading_times` de cada día del 2026-11-02 al 2026-11-26, los que no
+ * tienen ni la historia de R_100 ni la del oro ni `lotes_horarios`, con el perfil
+ * `deriv_options-lotes-v1-historia-horarios`. La escribe el comando de la historia, como las demás.
+ */
+export const HISTORY_SCHEDULES_SEQUENCE: LogSequence = Object.freeze({
+  name: 'lotes_historia_horarios',
+  prefixStem: 'logs/lotes_historia_horarios/',
+  schemaStem: 'buoh_lotes_historia_horarios_log_',
+  kind: 'batch',
+});
+
+/**
  * Las secuencias que existen (ADR-0021 §1: «su PR fija los nombres exactos»). Es una tabla fija, y
  * no una regla sobre el símbolo, para que dos símbolos que solo difieren en mayúsculas nunca
  * compartan un esquema ni un prefijo: una secuencia nueva entra aquí con su PR, y una prueba
  * comprueba que ninguna comparte su nombre, su esquema ni su prefijo con otra. Primero las de los
  * símbolos en vivo y después las de los lotes, con las historias al final: las dos de ticks del
- * PR 6c de ADR-0021 §9 y la de las velas del 6d.
+ * PR 6c de ADR-0021 §9, la de las velas del 6d y la de los horarios que faltan.
  */
 export const LOG_SEQUENCES: readonly LogSequence[] = Object.freeze([
   R_100_SEQUENCE,
@@ -151,6 +164,7 @@ export const LOG_SEQUENCES: readonly LogSequence[] = Object.freeze([
   HISTORY_R_100_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULES_SEQUENCE,
 ]);
 
 /** Las secuencias de los símbolos en vivo, en el orden de `LOG_SEQUENCES`. */
@@ -168,7 +182,8 @@ export const BATCH_SEQUENCES: readonly LogSequence[] = Object.freeze(
 
 /**
  * Las historias, en el orden de `LOG_SEQUENCES`: las dos de ticks (precisión del PR 6c de ADR-0021
- * §9) y, desde el 6d, la de las velas. Las descarga y las publica el comando de la historia, en un
+ * §9), desde el 6d, la de las velas y, desde el PR de los horarios que faltan, la de los horarios.
+ * Las descarga y las publica el comando de la historia, en un
  * proceso temporal, y no las vueltas de `buoh-operaciones` (decisiones vigentes, «Proceso temporal
  * de la historia»).
  */
@@ -176,6 +191,7 @@ export const HISTORY_SEQUENCES: readonly LogSequence[] = Object.freeze([
   HISTORY_R_100_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULES_SEQUENCE,
 ]);
 
 /**
