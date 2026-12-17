@@ -387,6 +387,66 @@ describe('vector sintético de las reglas 5.0.0 (ADR-0031 §2)', () => {
     expect(deriveMarketData([CASE_ONE_BEFORE], v3).pendingContinuitySymbols).toEqual([]);
   });
 
+  it('un cierre pedido de un símbolo sin high-watermark en el log no deja nada pendiente', () => {
+    const derived = deriveMarketData(
+      [[opened(101, A, null, at(-1)), closed(102, A, at(0), 'requested')]],
+      v5,
+    );
+    expect(derived.pendingContinuitySymbols).toEqual([]);
+    expect(derived.incidents).toEqual([]);
+  });
+
+  it('un cierre pedido dentro de un hueco pendiente lo alarga, y una sola historia lo cubre entero', () => {
+    // Una caída deja el hueco desde 0 s; el tick de 5 s fija su fin, y una parada prevista antes del
+    // resultado lo quita: el tick de 8 s fija el nuevo, y la historia de 0 a 8 s lo resuelve.
+    const events = [
+      opened(111, A, null, at(-1)),
+      tick(112, A, 0, '100.000'),
+      closed(113, A, at(0, 500), 'lost'),
+      opened(114, B, A, at(1)),
+      tick(115, B, 5, '100.500'),
+      closed(116, B, at(5, 500), 'requested'),
+      opened(117, C, B, at(7)),
+      tick(118, C, 8, '100.800'),
+    ];
+    const pending = deriveMarketData([events], v5);
+    expect(pending.pendingGaps).toEqual([
+      { from_event_time_utc: at(0, 1), symbol: SYMBOL, to_event_time_utc: at(8, -1) },
+    ]);
+    const derived = deriveMarketData(
+      [
+        [
+          ...events,
+          page(119, C, {
+            end: 8,
+            prices: ['100.000', '100.200', '100.700', '100.800'],
+            receivedAt: at(10),
+            reqId: 1,
+            start: 0,
+            times: [0, 2, 7, 8],
+          }),
+          recovered(
+            120,
+            C,
+            { from: 0, to: 8 },
+            { recovered_event_count: 2, status: 'complete' },
+            at(10, 100),
+          ),
+        ],
+      ],
+      v5,
+    );
+    expect(derived.pendingContinuitySymbols).toEqual([]);
+    expect(derived.ticks.filter((item) => item.origin === 'history_recovery').map(summary)).toEqual(
+      [
+        [at(2), '100.200', 'history_recovery', id(119), []],
+        [at(7), '100.700', 'history_recovery', id(119), []],
+      ],
+    );
+    // Solo la caída es una pérdida de la conexión.
+    expect(derived.incidents.map((incident) => incident.observed_ref)).toEqual(ids(113));
+  });
+
   it('desde el cierre pedido hasta el resultado de su historia, la salud es recovering (§7)', () => {
     const events = SEGMENTS.flat();
     // Tras el cierre pedido (evento 5) y con la conexión nueva y su tick, hasta el resultado.

@@ -33,7 +33,7 @@ from buoh_research.datasets import (
 )
 from buoh_research.view import instant_ms
 from scripts import datos_sinteticos as ds
-from tests.vectors import VECTORS
+from tests.vectors import VECTORS, read_json
 
 VECTOR: Final = VECTORS / "market-data" / "v1"
 VERSION: Final = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -1096,8 +1096,12 @@ def test_la_historia_de_los_horarios_es_una_secuencia_de_registros_desde_su_log_
 
 # Los perfiles de publicación v1 y v2 del mismo símbolo, equivalentes (ADR-0031 §6), como
 # `apps/backtest/test/profile.test.ts`.
-_R100_V1, _R100_V2 = hs.EQUIVALENT_PUBLICATION_PROFILES[0]
-_GOLD_V2 = hs.EQUIVALENT_PUBLICATION_PROFILES[1][1]
+_PROFILE_GROUPS: Final = [
+    [ev.EvaluatorProfile(**item) for item in group]
+    for group in read_json("strategy-host/v1", "profiles.json")["groups"]
+]
+_R100_V1, _R100_V2 = _PROFILE_GROUPS[0]
+_GOLD_V2 = _PROFILE_GROUPS[1][1]
 
 
 def _live_layout(
