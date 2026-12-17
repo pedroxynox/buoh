@@ -112,7 +112,7 @@ export type HostInput =
       /** Una vela de 1 minuto de Deriv (`MarketCandle`): su instante es su fin. */
       readonly kind: 'deriv_candle';
       readonly symbol: string;
-      /** De la historia descargada, cuyo perfil es el único equivalente (ADR-0024 §4). */
+      /** De la historia descargada, cuyo perfil es equivalente al declarado (ADR-0024 §4). */
       readonly history: boolean;
       readonly startMs: number;
       readonly open: string;

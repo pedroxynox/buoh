@@ -115,7 +115,7 @@ class DerivCandleInput:
     """Una vela de 1 minuto de Deriv (`MarketCandle`): su instante es su fin."""
 
     symbol: str
-    # De la historia descargada, cuyo perfil es el único equivalente (ADR-0024 §4).
+    # De la historia descargada, cuyo perfil es equivalente al declarado (ADR-0024 §4).
     history: bool
     start_ms: int
     open: str
