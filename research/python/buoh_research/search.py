@@ -889,8 +889,8 @@ class _Runner:
         """Las mediciones de un lote con los grupos en `work_dir`, grupo por grupo, con el tope
         (`_evict`) al empezar y cada vez que el lote termina con un grupo. Los grupos que el lote
         todavía usa no se borran: al empezar, todos los del lote, y después, los que tienen partes
-        sin terminar. Así, dentro del lote, `work_dir` no guarda los grupos que ya midió mientras
-        arma los siguientes."""
+        sin terminar. Así, por encima del tope, dentro del lote `work_dir` solo guarda los grupos
+        que el lote todavía usa y los que acaba de medir mientras se recogen sus resultados."""
         size = (
             max(1, -(-sum(len(items) for items in by_group.values()) // (self.processes * 2)))
             if self.pool is not None

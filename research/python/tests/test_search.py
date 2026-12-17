@@ -708,8 +708,9 @@ def test_con_varios_procesos_el_lote_no_guarda_los_grupos_que_ya_midio(
     )
     assert again == result
     found = [int(line) for line in counts.read_text(encoding="utf-8").split()]
-    # Uno por proceso que arma o mide, y uno por proceso que acaba de medir el suyo mientras el que
-    # reparte recoge su resultado.
+    # Los que los procesos arman o miden, y los que acaban de medir mientras el que reparte recoge
+    # sus resultados: en esta prueba, con resultados que se recogen en milisegundos, como mucho dos
+    # por proceso. Sin el tope al terminar cada grupo, llegan a los 12 de un lote.
     assert found and max(found) <= 2 * processes
     assert max(groups) > 2 * processes
 
