@@ -244,7 +244,7 @@ La sección Datos de F2.4 (6b) llega después del PR 4, cuando `buoh_datasets` e
 - **ADR-0005:** el formato físico de §2 cambia para los derivados, que pasan a gzip (§7). §3 sigue: las claves llevan ahora el prefijo `datasets/`.
 - **ADR-0015:** el estado vivo deja el perfil de medición de §2 en cada log preparado con el código del PR 5 (§4). Los ticks recuperados de §4 pasan a `MarketTick` (§3).
 - **ADR-0017:** §8 sigue: la publicación y el replay no leen puntos de control ni usan el pliegue. El pliegue solo cambia de perfil en los logs nuevos (§4).
-- **ADR-0018:** la historia de las paradas programadas de §5 sigue, revisada con lo medido (§4). §7: los datasets no vencen (§6). §8 suma `buoh_publicacion`, los privilegios de `buoh_datasets` y los de `log_quality_profile`, y §10, el prefijo `datasets/` y su regla de bloqueo (§4 y §5). §11 suma los pasos 6 y 7 (§8).
+- **ADR-0018:** la historia de las paradas programadas de §5 sigue, revisada con lo medido (§4). (Sustituido por [ADR-0031](0031-historia-de-las-paradas-previstas.md) en los logs con su perfil v2.) §7: los datasets no vencen (§6). §8 suma `buoh_publicacion`, los privilegios de `buoh_datasets` y los de `log_quality_profile`, y §10, el prefijo `datasets/` y su regla de bloqueo (§4 y §5). §11 suma los pasos 6 y 7 (§8).
 - **ADR-0019:** §5: las publicaciones de la Auditoría no se borran con los logs (§10). §8: el gráfico arma el perfil del log, y el lector de las publicaciones de la Auditoría pasa a `buoh_datasets` (§4 y §10).
 
 ## Consecuencias
@@ -271,7 +271,7 @@ La sección Datos de F2.4 (6b) llega después del PR 4, cuando `buoh_datasets` e
 | Dejar los ticks de la historia en el raw | Los datasets tendrían huecos en los ticks con la continuidad demostrada. |
 | Convertir también los de un resultado `partial` | Las reglas no tienen el esquema de `ticks_history` para separar sus páginas válidas, y el hueco sigue sin resolver. |
 | Elegir las páginas por su posición en el log y no por `req_id` | Contaría la respuesta tardía de un intento anterior, que la sesión ignoró. |
-| Recuperar la historia de las paradas programadas | Exige otra regla de continuidad para 23 ticks en 11 días. |
+| Recuperar la historia de las paradas programadas | Exige otra regla de continuidad para 23 ticks en 11 días. (Precisión de [ADR-0031](0031-historia-de-las-paradas-previstas.md).) La decidió el propietario el 2026-12-17, con sus reglas 5.0.0. |
 | Cambiar el perfil del estado vivo al desplegar | Obliga a reconstruir los puntos de control del log en curso al arrancar `ingest`, con la captura parada mientras tanto. |
 | Un bucket propio para los datasets | Necesita tokens nuevos sin quitar ningún permiso, porque el token `operaciones` ya escribe en `buoh-captura`, y lo protege igual la regla de bloqueo. |
 | Las tablas de publicación de cada log | Se borran con el log a los 30 días (ADR-0018 §7). |

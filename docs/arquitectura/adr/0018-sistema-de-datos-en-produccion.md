@@ -302,7 +302,7 @@ Cada PR es pequeño, con su revisión semántica:
 | Una tabla de registro de los logs | Con siete logs como mucho, sus nombres numerados bastan para encontrar el activo. |
 | Logs diarios o mensuales | Los diarios dejan unos 31 esquemas vivos y un corte al día. Los mensuales guardarían hasta unos 60 días, unos 0,85 GB del disco de 1 GB. |
 | Un disco persistente para que no se solapen dos instancias | Desactiva el despliegue sin corte, y el bloqueo ya garantiza un solo escritor. |
-| Recuperar la historia de cada parada programada | Un cierre pedido tendría que dejar un hueco pendiente, una regla que ADR-0015 descartó. |
+| Recuperar la historia de cada parada programada | Un cierre pedido tendría que dejar un hueco pendiente, una regla que ADR-0015 descartó. (Precisión de [ADR-0031](0031-historia-de-las-paradas-previstas.md).) Lo hacen sus reglas 5.0.0. |
 | Cerrar la base a internet | Era la recomendación de la dirección técnica. El propietario eligió abrirla. |
 | Una clave de la API de Render para el agente | En Hobby da acceso a toda la cuenta. |
 | Almacenamiento autoescalado de la base | Subiría el presupuesto sin el visto bueno del propietario. |
