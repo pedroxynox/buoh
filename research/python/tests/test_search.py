@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import itertools
 import json
+import shutil
 import tracemalloc
 from collections import Counter, OrderedDict
 from fractions import Fraction
@@ -588,35 +589,68 @@ def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
         assert again == result
         # La carpeta de la búsqueda se borra al terminar.
         assert list(work_dir.iterdir()) == []
-    # Sin espacio para los grupos, al empezar cada lote se borran los que no usa, y si otro lote
-    # los usa después se vuelven a armar (`test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_
-    # que_empieza`). Los que usa y siguen en `work_dir` no se borran: ningún grupo se arma en un
-    # lote si lo usó también el anterior, y hay grupos que usan dos lotes seguidos.
+    # Sin espacio para los grupos, con uno o con varios procesos, sale lo mismo.
+    for processes in (1, 4):
+        again = se.run_search(
+            spec,
+            {"market": cached},
+            responsible=RESPONSIBLE,
+            processes=processes,
+            work_dir=work_dir,
+            work_bytes=0,
+        )
+        assert again == result
+        assert list(work_dir.iterdir()) == []
+    # El tope vale también dentro del lote: al armar cada grupo, en `work_dir` solo quedan grupos
+    # del lote en curso que todavía no midió. Los que mide se borran antes de armar el siguiente,
+    # y si otro lote los usa después se vuelven a armar. Los que el lote usa y ya estaban no se
+    # borran al empezarlo (`test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_que_empieza`).
     built: list[tuple[int, tuple[str, str, str]]] = []
     batches: list[set[tuple[str, str, str]]] = []
-    build, run = se._build_group, se._Runner.run
+    measured: list[set[str]] = []
+    stray: list[set[str]] = []
+    build, run, chunk = se._build_group, se._Runner.run, se._measure_chunk
+
+    def key_of(task: Any) -> tuple[str, str, str]:
+        definition = se._context().grammar.definition(
+            gr.from_genome(task.genome),
+            se._context().series[task.role].role,
+            search_id=se._context().search_id,
+            candidate_number=0,
+            responsible=RESPONSIBLE,
+        )
+        return (task.role, task.window, se._group_key(definition))
 
     def counted(role: str, window: Any, definition: Any, directory: Any) -> se._Group:
         built.append((len(batches) - 1, (role, window, se._group_key(definition))))
+        folder = se._context().work_dir
+        assert folder is not None
+        present = {
+            path.name
+            for path in folder.iterdir()
+            if path.suffix != ".parcial" and (path / se._GROUP_FILE).is_file()
+        }
+        if batches:
+            allowed = {se._store_name(key) for key in batches[-1]} - measured[-1]
+            stray.append(present - allowed)
         return build(role, window, definition, directory)
 
     def recorded(self: se._Runner, tasks: Any) -> dict[int, Any]:
-        keys = set()
-        for task in tasks:
-            definition = se._context().grammar.definition(
-                gr.from_genome(task.genome),
-                se._context().series[task.role].role,
-                search_id=se._context().search_id,
-                candidate_number=0,
-                responsible=RESPONSIBLE,
-            )
-            keys.add((task.role, task.window, se._group_key(definition)))
+        keys = {key_of(task) for task in tasks}
         if keys:
             batches.append(keys)
+            measured.append(set())
         return run(self, tasks)
+
+    def measuring(tasks: Any) -> Any:
+        answers = chunk(tasks)
+        if measured:
+            measured[-1].update(se._store_name(key_of(task)) for task in tasks)
+        return answers
 
     monkeypatch.setattr(se, "_build_group", counted)
     monkeypatch.setattr(se._Runner, "run", recorded)
+    monkeypatch.setattr(se, "_measure_chunk", measuring)
     # Sin grupos abiertos en el proceso, cada uno sale de `work_dir` o se arma.
     monkeypatch.setattr(se, "GROUP_CACHE", 0)
     squeezed = se.run_search(
@@ -625,8 +659,45 @@ def test_desde_la_cache_y_con_los_grupos_en_archivos_sale_lo_mismo(
     assert squeezed == result
     keys = [key for _batch, key in built]
     assert len(keys) > len(set(keys))
-    assert any(batches[index] & batches[index + 1] for index in range(len(batches) - 1))
-    assert all(key not in batches[batch - 1] for batch, key in built if batch > 0)
+    assert any(len(batch) > 1 for batch in batches)
+    assert stray and all(not names for names in stray)
+
+
+def test_un_proceso_cierra_los_grupos_que_ya_no_estan_en_work_dir(tmp_path: Path) -> None:
+    """El disco no libera un archivo abierto: antes de medir su parte siguiente, cada proceso
+    cierra los grupos que se borraron de `work_dir` y los que se volvieron a armar."""
+    seen: list[set[tuple[str, str, str]]] = []
+
+    def watched(context: Any) -> None:
+        se._prune(context)
+        seen.append(set(se._GROUPS))
+
+    folder = tmp_path / "grupos"
+    folder.mkdir()
+    context = SimpleNamespace(work_dir=folder)
+    names = {"a": ("market", "train", "a"), "b": ("market", "train", "b")}
+    try:
+        for key in names.values():
+            directory = folder / se._store_name(key)
+            directory.mkdir()
+            (directory / se._GROUP_FILE).write_text("{}", "utf-8")
+            se._GROUPS[key] = se._Group(
+                compiled=None,
+                points=None,  # type: ignore[arg-type]
+                days=frozenset(),
+                indicators=OrderedDict(),
+                inode=(directory / se._GROUP_FILE).stat().st_ino,
+            )
+        watched(context)
+        assert seen[-1] == set(names.values())
+        shutil.rmtree(folder / se._store_name(names["a"]))
+        replaced = folder / se._store_name(names["b"]) / se._GROUP_FILE
+        replaced.rename(replaced.with_name("viejo"))
+        replaced.write_text("{}", "utf-8")
+        watched(context)
+        assert seen[-1] == set()
+    finally:
+        se._GROUPS.clear()
 
 
 def test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_que_empieza(tmp_path: Path) -> None:
@@ -636,6 +707,9 @@ def test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_que_empieza(tmp_path: 
         (tmp_path / name).mkdir()
         (tmp_path / name / se._GROUP_FILE).write_text(json.dumps({"bytes": size}), "utf-8")
     (tmp_path / "x.candado").write_text("", "utf-8")
+    # Un grupo que otro proceso está armando no cuenta ni se borra.
+    (tmp_path / "g.123.parcial").mkdir()
+    (tmp_path / "g.123.parcial" / se._GROUP_FILE).write_text(json.dumps({"bytes": 99}), "utf-8")
     se._RECENT.clear()
     se._RECENT.update(dict.fromkeys(["b", "c", "a", "d"]))
 
@@ -646,14 +720,14 @@ def test_el_tope_de_work_dir_no_borra_los_grupos_del_lote_que_empieza(tmp_path: 
         # De 110 bytes a 85: «e», que no está en `_RECENT`, sale antes que «b», el menos usado;
         # «f», que tampoco está, y «a», menos usado que «c», se quedan porque son del lote.
         se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=85), {"a", "f"})  # type: ignore[arg-type]
-        assert left() == ["a", "c", "d", "f", "x.candado"]
+        assert left() == ["a", "c", "d", "f", "g.123.parcial", "x.candado"]
         assert list(se._RECENT) == ["c", "a", "d"]
         # Los del lote se quedan aunque solos pasan del tope.
         se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=45), {"a", "d", "f"})  # type: ignore[arg-type]
-        assert left() == ["a", "d", "f", "x.candado"]
+        assert left() == ["a", "d", "f", "g.123.parcial", "x.candado"]
         # Sin grupos del lote, se borran por orden hasta caber en el tope.
         se._evict(SimpleNamespace(work_dir=tmp_path, work_bytes=45), frozenset())  # type: ignore[arg-type]
-        assert left() == ["d", "x.candado"]
+        assert left() == ["d", "g.123.parcial", "x.candado"]
     finally:
         se._RECENT.clear()
 

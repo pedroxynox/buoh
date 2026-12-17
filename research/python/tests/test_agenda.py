@@ -64,7 +64,7 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     # La del oro va primera: es la búsqueda siguiente a la de R_100 del 2026-12-14 (decisiones
     # vigentes, «Búsqueda del oro»).
     assert [entry.name for entry in agenda.entries] == [
-        "oro-ticks-multiplicadores-hasta-2026-12-14",
+        "oro-ticks-multiplicadores-hasta-2026-12-14-b",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
     ]
@@ -92,7 +92,7 @@ def test_solo_la_busqueda_del_oro_tiene_final_fijo() -> None:
     búsqueda del oro), y las demás siguen sin final fijo."""
     fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
     assert fixed == {
-        "oro-ticks-multiplicadores-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "oro-ticks-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "r100-ticks-multiplicadores": None,
         "r100-ticks-sube-baja": None,
     }
@@ -135,6 +135,10 @@ def test_la_busqueda_del_oro_une_la_historia_y_la_captura_en_vivo_de_sus_series(
         ("shuffled", "frxXAUUSD", gold),
         ("r_100", "R_100", r100),
     ]
+    # El nombre nuevo de la entrada cambia la semilla, y con ella la identidad de la búsqueda: la
+    # de antes, `sha256:aa31da0f…`, con esta semilla, se quedó sin medir ninguna candidata porque
+    # su primer lote llenaba el disco (ADR-0023 §14, precisión del PR del tope dentro del lote).
+    assert spec["seed"] != "17927680686026821332"
 
 
 def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
