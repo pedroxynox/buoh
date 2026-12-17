@@ -761,6 +761,10 @@ describe('log de source events: rotación 1.0.0 y reinicio', () => {
     #inFlight = 0;
     maxInFlight = 0;
 
+    get inFlight(): number {
+      return this.#inFlight;
+    }
+
     override async get(key: string, maxBytes: number): Promise<Uint8Array> {
       this.started.push(key);
       this.#inFlight += 1;
@@ -826,6 +830,15 @@ describe('log de source events: rotación 1.0.0 y reinicio', () => {
     const error: unknown = await open().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(LogReadError);
     expect((error as LogReadError).reason).toBe('ECONNRESET');
+    expect(objects.started).toEqual(keys.slice(0, 8));
+
+    // La tercera falla la primera y las demás tardan: rechaza después de que terminen, porque
+    // quien abre cierra sus almacenes al recibir el error.
+    objects.started.length = 0;
+    objects.delayMs = (key) => (key === third ? 1 : 30);
+    objects.onRead = (_key, bytes) => bytes;
+    await expect(open()).rejects.toBeInstanceOf(LogReadError);
+    expect(objects.inFlight).toBe(0);
     expect(objects.started).toEqual(keys.slice(0, 8));
   });
 

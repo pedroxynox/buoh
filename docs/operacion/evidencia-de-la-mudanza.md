@@ -106,7 +106,7 @@ Por eso el oro sale `paused` solo a ratos, con el mercado abierto. Depende de cu
 
 La captura no tiene nada que ver: siguió recibiendo y guardando ticks todo el tiempo, y la salud que leen la API y el motor es la de R_100 (`readLatestStoredHealth`; `run.ts`). La web tampoco falla: tarda. Así que no se cumple ninguna condición de la vuelta atrás (runbook, «Volver atrás»). Lo que falla es la vigilancia «salud», que recibe un fallo mientras el oro sale `paused`. Como junta los dos mercados en una sola señal (`decidirSalud` en `infra/vps-produccion/vigilar-operaciones.mjs`) y Healthchecks.io solo avisa cuando cambia de estado, mientras está en rojo no avisa de un fallo de verdad, ni del oro ni de R_100. Hasta el arreglo del párrafo siguiente, el agente mira la salud de los dos en cada entrada al VPS.
 
-El arreglo es leer los eventos del segmento abierto con varias peticiones a la vez, o sin el `HeadObject`, cuyo tamaño ya está en el índice. Sirve para `data:health`, para el gráfico y para el arranque de la captura, que usan la misma lectura. Lo hace un PR de código («Lo que queda»).
+El arreglo es leer los eventos del segmento abierto con varias peticiones a la vez, o sin el `HeadObject`, cuyo tamaño ya está en el índice. Sirve para `data:health`, para el gráfico y para el arranque de la captura, que usan la misma lectura. Lo hace el PR de la lectura del segmento abierto, con 8 lecturas a la vez y sin quitar el `HeadObject` («Lo que queda»).
 
 ## Las lecturas del agente
 
@@ -134,7 +134,7 @@ Cada cierre de lunes a jueves llega después de 15 respuestas `ContractBuyValida
 
 ## Lo que queda
 
-- Comprobar en producción el arreglo de la lectura del segmento abierto, que lee sus eventos 8 a la vez desde el PR de esa lectura (`SourceEventLog.open`), con las mismas peticiones a R2: que la salud del oro termina en sus 30 s con el mercado abierto y que Mercados carga antes («La salud del oro»). Lo comprueba la primera entrada del agente al VPS después de que el actualizador lo instale. La cuenta de antes, unas 612 lecturas seguidas a unos 50 ms, quedaría en unas 77 tandas de 8, unos 4 s: es una estimación, sin medir.
+- Comprobar en producción el arreglo de la lectura del segmento abierto, que lee sus eventos 8 a la vez desde el PR de esa lectura (`SourceEventLog.open`), con las mismas peticiones a R2: que la salud del oro termina en sus 30 s con el mercado abierto y que Mercados carga antes («La salud del oro»). Lo comprueba la primera entrada del agente al VPS después de que el actualizador lo instale. La cuenta de antes, unas 612 lecturas seguidas a unos 50 ms, quedaría en unas 39 tandas de 8 eventos, cada una con sus dos lecturas seguidas, unos 4 s: es una estimación, sin medir.
 - El día 8, con 7 días buenos y la restauración desde `buoh-copias` (runbook, «El día 8»; PR 6 de ADR-0028 §15).
 - Quién volvió a arrancar `buoh-muestras` a las 03:13:40 del 2026-12-15, sin reinicio del VPS («Las lecturas del agente»).
 - La memoria anónima de una compilación del actualizador, con `buoh-muestras` (evidencia del ensayo, «La memoria»).
