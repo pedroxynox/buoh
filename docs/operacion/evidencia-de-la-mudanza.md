@@ -7,7 +7,7 @@ La mudanza de producción de Render al VPS ([ADR-0028](../arquitectura/adr/0028-
 - Desde el 2026-12-14 a las 00:18:51, la captura, las operaciones y la API corren en el VPS, sobre una copia de la base de Render que coincidió, tabla por tabla, por filas y por hash. R2 no cambió.
 - El hueco de la captura en el traspaso fue de unos 14 s en R_100 y en el oro, por debajo de los 60 s del objetivo (ADR-0028 §12). La vuelta de las cotizaciones de la ventana quedó entera.
 - Las vigilancias «operaciones» y «salud» recibieron un fallo en cada ejecución, aunque las ejecuciones terminaron bien. El PR #244 arregló la unidad y el PR #246, la lectura del diario: desde que el propietario lo instaló, el 2026-12-15, las dos reciben su señal («Las vigilancias»).
-- El segundo hueco del gráfico no está en los datos ni en la respuesta de la API. Lo que tarda Mercados y la salud del oro en `paused` tienen la misma causa: el gráfico y `data:health` leen de R2 uno por uno los eventos del segmento abierto, a unos 50 ms cada lectura desde el VPS («El gráfico, la web y la salud del oro»).
+- El segundo hueco del gráfico no está en los datos ni en la respuesta de la API. Lo que tarda Mercados y la salud del oro en `paused` tienen la misma causa: el gráfico y `data:health` leen de R2 uno por uno los eventos del segmento abierto, a unos 50 ms cada lectura desde el VPS («El gráfico, la web y la salud del oro»). Desde el PR de la lectura del segmento abierto, los leen 8 a la vez, y falta comprobarlo en producción («Lo que queda»).
 - En la ventana, `buoh-api` de Render no quedó suspendido hasta hacia las 02:33, y lo que escribió en `buoh_api` después de la copia del paso 2 quedó solo en Render («Después de la ventana»).
 - Los cierres con el código 1008 de las cotizaciones en el ensayo no venían del VPS: Deriv también los hace a Render desde el 2026-12-02, solo cuando no ofrece los contratos pedidos, y no cambian la mudanza («Los cierres 1008 de las cotizaciones»).
 
@@ -134,7 +134,7 @@ Cada cierre de lunes a jueves llega después de 15 respuestas `ContractBuyValida
 
 ## Lo que queda
 
-- El arreglo de la lectura del segmento abierto, para que la salud del oro termine en sus 30 s y Mercados cargue antes («La salud del oro»).
+- Comprobar en producción el arreglo de la lectura del segmento abierto, que lee sus eventos 8 a la vez desde el PR de esa lectura (`SourceEventLog.open`), con las mismas peticiones a R2: que la salud del oro termina en sus 30 s con el mercado abierto y que Mercados carga antes («La salud del oro»). Lo comprueba la primera entrada del agente al VPS después de que el actualizador lo instale. La cuenta de antes, unas 612 lecturas seguidas a unos 50 ms, quedaría en unas 77 tandas de 8, unos 4 s: es una estimación, sin medir.
 - El día 8, con 7 días buenos y la restauración desde `buoh-copias` (runbook, «El día 8»; PR 6 de ADR-0028 §15).
 - Quién volvió a arrancar `buoh-muestras` a las 03:13:40 del 2026-12-15, sin reinicio del VPS («Las lecturas del agente»).
 - La memoria anónima de una compilación del actualizador, con `buoh-muestras` (evidencia del ensayo, «La memoria»).

@@ -750,6 +750,85 @@ describe('log de source events: rotación 1.0.0 y reinicio', () => {
     expect(store.rows.map((row) => row.position)).toEqual([0, 1, 2, 3]);
   });
 
+  /**
+   * Un almacén cuyas lecturas esperan `delayMs(key)` y pueden fallar: cuenta las que empiezan y
+   * cuántas van a la vez como mucho.
+   */
+  class SlowObjectStore extends MemoryObjectStore {
+    delayMs: (key: string) => number = () => 1;
+    failRead: (key: string) => string | null = () => null;
+    readonly started: string[] = [];
+    #inFlight = 0;
+    maxInFlight = 0;
+
+    override async get(key: string, maxBytes: number): Promise<Uint8Array> {
+      this.started.push(key);
+      this.#inFlight += 1;
+      this.maxInFlight = Math.max(this.maxInFlight, this.#inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, this.delayMs(key)));
+        const code = this.failRead(key);
+        if (code !== null) {
+          throw Object.assign(new Error(`Fallo inyectado: ${code}`), { code });
+        }
+        return await super.get(key, maxBytes);
+      } finally {
+        this.#inFlight -= 1;
+      }
+    }
+  }
+
+  /** 20 eventos en el segmento abierto de un log sobre `SlowObjectStore`, y sus claves en orden. */
+  async function slowLog() {
+    const objects = new SlowObjectStore();
+    const store = new MemorySourceLogStore();
+    const open = () =>
+      SourceEventLog.open({ objects, source: 'synthetic', store, zlibVersion: 'test-zlib' });
+    const log = await open();
+    const events = Array.from({ length: 20 }, (_, index) =>
+      raw(index + 1, `2026-01-01T00:00:${String(index + 10)}.000Z`),
+    );
+    for (const event of events) {
+      await log.append(event);
+    }
+    const keys = store.rows.map((row) => contentKey(row.object_sha256));
+    objects.started.length = 0;
+    objects.maxInFlight = 0;
+    return { events, keys, objects, open };
+  }
+
+  it('al reabrir lee los objetos del segmento abierto 8 a la vez y los deja en el orden del índice', async () => {
+    const { events, keys, objects, open } = await slowLog();
+    // Las primeras terminan las últimas: el orden no sale de cuándo responde cada lectura.
+    objects.delayMs = (key) => 20 - keys.indexOf(key);
+    const restarted = await open();
+    expect(objects.maxInFlight).toBe(8);
+    expect(objects.started).toEqual(keys);
+    expect(await restarted.readDurableSegments()).toEqual([events]);
+    expect(restarted.openSegmentStats.event_count).toBe(20);
+    expect(restarted.lastEventId).toBe(id(20));
+  });
+
+  it('si fallan dos lecturas al reabrir, lanza el error de la primera en el orden del segmento, aunque la otra falle antes, y no empieza más lecturas', async () => {
+    const { keys, objects, open } = await slowLog();
+    const [, , third, , , sixth] = keys;
+    // La tercera, alterada, responde la última; la sexta, sin almacén, la primera.
+    objects.delayMs = (key) => (key === third ? 30 : key === sixth ? 1 : 10);
+    objects.onRead = (key, bytes) => (key === third ? new Uint8Array([1, 2, 3]) : bytes);
+    objects.failRead = (key) => (key === sixth ? 'ECONNRESET' : null);
+    await expect(open()).rejects.toBeInstanceOf(LogIntegrityError);
+    expect(objects.started).toEqual(keys.slice(0, 8));
+
+    // Al revés: la tercera sin almacén, tarde, y la sexta alterada, al momento.
+    objects.started.length = 0;
+    objects.onRead = (key, bytes) => (key === sixth ? new Uint8Array([1, 2, 3]) : bytes);
+    objects.failRead = (key) => (key === third ? 'ECONNRESET' : null);
+    const error: unknown = await open().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LogReadError);
+    expect((error as LogReadError).reason).toBe('ECONNRESET');
+    expect(objects.started).toEqual(keys.slice(0, 8));
+  });
+
   it('firstEventTimeUtc es la hora del evento durable más antiguo, el primero del log: null sin eventos, la del primero al escribirlo y la misma al reabrirlo, también con su segmento ya cerrado', async () => {
     const { log, open } = await freshLog();
     expect(log.firstEventTimeUtc).toBeNull();

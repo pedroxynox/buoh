@@ -199,6 +199,47 @@ function parseLine(bytes: Uint8Array): SourceEvent {
   return event;
 }
 
+/**
+ * Los objetos del segmento abierto que `open` lee a la vez. Leídos de uno en uno, a unos 50 ms cada
+ * lectura de R2 desde el VPS de producción, los unos 306 eventos de un segmento casi lleno del oro
+ * hacían pasar a `data:health` de su plazo de 30 s (evidencia de la mudanza, «La salud del oro»).
+ * Son 8, como las escrituras de un dataset y los borrados de la retención.
+ */
+export const OPEN_SEGMENT_READ_CONCURRENCY = 8;
+
+/**
+ * `read` de cada valor, con como mucho `limit` llamadas a la vez, empezadas en el orden de `values`,
+ * y los resultados en ese orden. Si una rechaza, no empieza ninguna más, espera a las que siguen en
+ * curso y rechaza con el error de la primera que rechazó en el orden de `values`: el mismo que daría
+ * leerlas de una en una, porque cada llamada solo depende de su valor y todas las anteriores a una
+ * que rechaza ya empezaron.
+ */
+async function readInOrder<T, R>(
+  values: readonly T[],
+  limit: number,
+  read: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  const failures = new Map<number, unknown>();
+  let next = 0;
+  const worker = async () => {
+    while (next < values.length && failures.size === 0) {
+      const index = next;
+      next += 1;
+      try {
+        results[index] = await read(values[index] as T, index);
+      } catch (error) {
+        failures.set(index, error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, worker));
+  if (failures.size > 0) {
+    throw failures.get(Math.min(...failures.keys()));
+  }
+  return results;
+}
+
 export interface OpenSourceEventLogInput {
   readonly objects: ObjectStore;
   /**
@@ -269,7 +310,9 @@ export class SourceEventLog {
 
   /**
    * Abre el log desde el estado durable: continúa el segmento no finalizado releyendo y
-   * verificando cada objeto de sus eventos (runbook, «Inicio», paso 3–4). Si un almacén no responde,
+   * verificando cada objeto de sus eventos (runbook, «Inicio», paso 3–4), con
+   * `OPEN_SEGMENT_READ_CONCURRENCY` lecturas a la vez; si falla más de una, lanza el error de la
+   * primera en el orden del segmento, como si las leyera de una en una. Si un almacén no responde,
    * lanza `LogReadError`, y se puede reintentar. Si el contenido del segmento abierto no pasa sus
    * comprobaciones (una fila fuera de su posición, un objeto alterado, que falta o mayor que su
    * fila, o una línea que no es el source event JCS de su fila), lanza `LogIntegrityError`: no se
@@ -280,28 +323,35 @@ export class SourceEventLog {
     const segmentIndex =
       state.openRows[0]?.segment_index ??
       (state.lastClosed === null ? 0 : state.lastClosed.segment_index + 1);
+    const read = await readInOrder(
+      state.openRows,
+      OPEN_SEGMENT_READ_CONCURRENCY,
+      async (row, index) => {
+        if (row.segment_index !== segmentIndex || row.position !== index) {
+          throw new LogIntegrityError(
+            `Segmento abierto no contiguo en la posición ${String(index)}.`,
+          );
+        }
+        const bytes = await fromStore(
+          () => input.objects.get(contentKey(row.object_sha256), row.byte_length),
+          `del source event ${row.event_id}`,
+        );
+        if (bytes.byteLength !== row.byte_length || sha256Hex(bytes) !== row.object_sha256) {
+          throw new LogIntegrityError(
+            `Objeto del source event ${row.event_id} alterado o incompleto.`,
+          );
+        }
+        const event = verified(() => parseLine(bytes));
+        if (sourceEventId(event) !== row.event_id || event.source !== input.source) {
+          throw new LogIntegrityError(`El objeto no corresponde al source event ${row.event_id}.`);
+        }
+        return { bytes, event };
+      },
+    );
     const lines: Uint8Array[] = [];
     let stats = EMPTY_SEGMENT_STATS;
     let lastEventTime: string | null = state.lastClosed?.last_event_time_utc ?? null;
-    for (const [index, row] of state.openRows.entries()) {
-      if (row.segment_index !== segmentIndex || row.position !== index) {
-        throw new LogIntegrityError(
-          `Segmento abierto no contiguo en la posición ${String(index)}.`,
-        );
-      }
-      const bytes = await fromStore(
-        () => input.objects.get(contentKey(row.object_sha256), row.byte_length),
-        `del source event ${row.event_id}`,
-      );
-      if (bytes.byteLength !== row.byte_length || sha256Hex(bytes) !== row.object_sha256) {
-        throw new LogIntegrityError(
-          `Objeto del source event ${row.event_id} alterado o incompleto.`,
-        );
-      }
-      const event = verified(() => parseLine(bytes));
-      if (sourceEventId(event) !== row.event_id || event.source !== input.source) {
-        throw new LogIntegrityError(`El objeto no corresponde al source event ${row.event_id}.`);
-      }
+    for (const { bytes, event } of read) {
       lines.push(bytes);
       stats = appendSegmentStats(stats, event);
       lastEventTime = sourceEventTime(event);
