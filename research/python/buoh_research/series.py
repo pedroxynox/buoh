@@ -450,7 +450,9 @@ class SeriesLoader:
         lives: Mapping[str, _Live],
     ) -> tuple[ev.EvaluatorProfile, ev.EvaluatorProfile | None]:
         """El perfil que declara la serie y el de su historia, como `checkProfile` de
-        `apps/backtest`."""
+        `apps/backtest`: los datos en vivo llevan el declarado o uno de publicación equivalente, el
+        v1 o el v2 del mismo símbolo (ADR-0031 §6). En la serie de R_100, el declarado es el del
+        primer dataset en vivo."""
         market = spec["market"]
         candles = market["data"] == "deriv_candles"
         data = [item for item in layout if item.data != "records"]
@@ -490,7 +492,9 @@ class SeriesLoader:
                     history = summary.profile if history is None else history
                     if summary.profile != history:
                         raise SeriesError("profile_not_supported")
-                elif summary.profile != declared:
+                elif summary.profile != declared and not hs.equivalent_publication_profile(
+                    summary.profile, declared
+                ):
                     raise SeriesError("profile_not_supported")
         if not has_symbol:
             raise SeriesError("profile_not_supported")

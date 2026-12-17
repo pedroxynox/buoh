@@ -268,7 +268,7 @@ def run(case: dict[str, Any], copy_each: bool = False) -> list[ev.EvaluatorEvent
 
 
 def test_el_manifiesto_fija_el_tamano_y_el_sha256_de_cada_archivo() -> None:
-    manifest = check_manifest(DIRECTORY, ["host.json"])
+    manifest = check_manifest(DIRECTORY, ["host.json", "profiles.json"])
     assert manifest["strategy_host_version"] == hs.STRATEGY_HOST_VERSION
 
 
@@ -590,6 +590,65 @@ def test_un_tick_de_la_historia_con_otro_perfil_no_es_equivalente() -> None:
     ticks = [event for event in events if isinstance(event, ev.TickEvent)]
     assert len(ticks) == 1
     assert ticks[0].profile.equivalent is False
+
+
+PROFILE_VECTORS: Final[dict[str, Any]] = read_json(DIRECTORY, "profiles.json")
+
+
+def test_la_tabla_de_perfiles_equivalentes_es_la_de_los_vectores() -> None:
+    assert [
+        [dataclasses.asdict(profile) for profile in group]
+        for group in hs.EQUIVALENT_PUBLICATION_PROFILES
+    ] == PROFILE_VECTORS["groups"]
+
+
+@pytest.mark.parametrize(
+    "case", PROFILE_VECTORS["cases"], ids=[case["name"] for case in PROFILE_VECTORS["cases"]]
+)
+def test_perfiles_de_publicacion_equivalentes(case: dict[str, Any]) -> None:
+    assert (
+        hs.equivalent_publication_profile(
+            ev.EvaluatorProfile(**case["profile"]), ev.EvaluatorProfile(**case["declared"])
+        )
+        is case["equivalent"]
+    )
+
+
+def test_un_tick_de_la_captura_con_el_perfil_v2_equivalente_al_v1_declarado_lo_es() -> None:
+    v1, v2 = (ev.EvaluatorProfile(**item) for item in PROFILE_VECTORS["groups"][0])
+    case = _case("historia_y_captura")
+    definition = {
+        **case["definition"],
+        "market": {
+            **case["definition"]["market"],
+            "quality_profile_id": v1.id,
+            "quality_profile_sha256": v1.sha256,
+        },
+    }
+    declared = {**case, "definition": definition}
+    for profile, equivalent in (
+        (v2, True),
+        (v1, False),
+        (ev.EvaluatorProfile(id=v2.id, sha256="ef" * 32), False),
+    ):
+        host = prepare(declared)
+        inputs = [
+            dataclasses.replace(item, profile=profile)
+            if isinstance(item, hs.ViewTickInput)
+            else item
+            for item in (to_input(definition, raw) for raw in case["sources"][0])
+        ]
+        events = [event for item in hs.merge_host_inputs([inputs]) for event in host.step(item)]
+        ticks = [
+            event
+            for event in events
+            if isinstance(event, ev.TickEvent) and event.tick.origin != "history_download"
+        ]
+        assert ticks
+        for event in ticks:
+            assert event.profile == ev.DataProfile(
+                id=profile.id, sha256=profile.sha256, equivalent=equivalent
+            )
 
 
 def _session(date: str, received: int) -> hs.HostInput:

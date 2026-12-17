@@ -11,6 +11,7 @@ import {
   type StrategyDefinition,
 } from '@buoh/contracts';
 import {
+  equivalentPublicationProfile,
   mergeHostInputsAsync,
   missingScheduleDays,
   type EvaluatorProfile,
@@ -141,11 +142,12 @@ const sameProfile = (left: EvaluatorProfile, right: EvaluatorProfile): boolean =
   left.id === right.id && left.sha256 === right.sha256;
 
 /**
- * El perfil de los datos (§4): los de la historia descargada son el único equivalente, todos con el
- * mismo perfil y del símbolo de la estrategia; los demás, el que declara. Da el de la historia, o
- * `null` sin historia, o el código si no se soporta.
+ * El perfil de los datos (§4): los de la historia descargada, todos con el mismo perfil y del símbolo
+ * de la estrategia; los demás, el que declara o uno de publicación equivalente, el v1 o el v2 del
+ * mismo símbolo (ADR-0031 §6; `equivalentPublicationProfile` de `packages/strategy-sdk`). Da el de la
+ * historia, o `null` sin historia, o el código si no se soporta.
  */
-function checkProfile(
+export function checkProfile(
   definition: StrategyDefinition,
   series: Series,
   prelude: SeriesPrelude,
@@ -176,7 +178,10 @@ function checkProfile(
           if (!sameProfile(summary.profile, history)) {
             return { code: 'profile_not_supported' };
           }
-        } else if (!sameProfile(summary.profile, declared)) {
+        } else if (
+          !sameProfile(summary.profile, declared) &&
+          !equivalentPublicationProfile(summary.profile, declared)
+        ) {
           return { code: 'profile_not_supported' };
         }
       }

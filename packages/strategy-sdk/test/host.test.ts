@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   advanceHost,
+  EQUIVALENT_PUBLICATION_PROFILES,
+  equivalentPublicationProfile,
   hostStep,
   initialHostState,
   mergeHostInputs,
@@ -346,7 +348,7 @@ describe('vectores strategy-host/v1', () => {
       strategy_host_version: string;
     };
     expect(manifest.strategy_host_version).toBe(STRATEGY_HOST_VERSION);
-    expect(manifest.files.map((file) => file.path)).toEqual(['host.json']);
+    expect(manifest.files.map((file) => file.path)).toEqual(['host.json', 'profiles.json']);
     for (const file of manifest.files) {
       const bytes = read(file.path);
       expect(bytes.length).toBe(file.bytes);
@@ -362,6 +364,28 @@ describe('vectores strategy-host/v1', () => {
     for (const vector of cases) {
       expect(run(vector, true)).toEqual(vector.expected);
     }
+  });
+});
+
+interface ProfileVectors {
+  readonly groups: readonly (readonly { readonly id: string; readonly sha256: string }[])[];
+  readonly cases: readonly {
+    readonly name: string;
+    readonly declared: { readonly id: string; readonly sha256: string };
+    readonly profile: { readonly id: string; readonly sha256: string };
+    readonly equivalent: boolean;
+  }[];
+}
+
+const profileVectors = JSON.parse(read('profiles.json').toString('utf8')) as ProfileVectors;
+
+describe('los perfiles de publicación equivalentes (ADR-0031 §6)', () => {
+  it('la tabla es la de los vectores', () => {
+    expect(EQUIVALENT_PUBLICATION_PROFILES).toEqual(profileVectors.groups);
+  });
+
+  it.each(profileVectors.cases.map((item) => [item.name, item] as const))('%s', (_name, item) => {
+    expect(equivalentPublicationProfile(item.profile, item.declared)).toBe(item.equivalent);
   });
 });
 
@@ -498,6 +522,45 @@ describe('el anfitrión', () => {
       }),
     ).not.toThrow();
     expect(() => advanceHost(shadow.definition, afterTick.state, t0 + 7000)).toThrow(RangeError);
+  });
+
+  it('un tick de la captura con el perfil v2 equivalente al v1 declarado lo es (ADR-0031 §6)', () => {
+    const [v1, v2] = profileVectors.groups[0] ?? [];
+    if (v1 === undefined || v2 === undefined) {
+      throw new Error('Falta el grupo de R_100.');
+    }
+    const declared: StrategyDefinition = {
+      ...definition,
+      market: {
+        ...definition.market,
+        quality_profile_id: v1.id,
+        quality_profile_sha256: v1.sha256,
+      },
+    };
+    for (const [profile, equivalent] of [
+      [v2, true],
+      [v1, false],
+      [{ id: v2.id, sha256: 'ef'.repeat(32) }, false],
+    ] as const) {
+      let state = prepare({ ...vector, definition: declared });
+      const events: EvaluatorEvent[] = [];
+      const inputs = (vector.sources[0] ?? []).map((raw) => {
+        const input = toInput(declared, raw);
+        return input.kind === 'view_tick' ? { ...input, profile } : input;
+      });
+      for (const item of mergeHostInputs([inputs])) {
+        const step = hostStep(declared, state, item);
+        state = step.state;
+        events.push(...step.events);
+      }
+      const ticks = events.filter(
+        (event) => event.kind === 'tick' && event.tick.origin !== 'history_download',
+      );
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const event of ticks) {
+        expect(event.kind === 'tick' && event.profile).toEqual({ ...profile, equivalent });
+      }
+    }
   });
 
   it('un tick de la historia con otro perfil no es equivalente', () => {

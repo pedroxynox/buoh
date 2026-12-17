@@ -385,6 +385,7 @@ describe('conjunto de reglas 3.0.0', () => {
       incident_schema_version: '2.0.0',
       normalizer_version: '3.0.0',
       quality_rule_version: '3.0.0',
+      requested_close_pending: false,
     });
     // Las reglas anteriores siguen con un artefacto por rol y sin ticks de la historia.
     for (const version of ['1.0.0', '2.0.0'] as const) {
@@ -413,7 +414,7 @@ describe('conjunto de reglas 3.0.0', () => {
         source_schema_bytes: sourceSchema,
         source_schema_release: 'synthetic-v1',
       }),
-    ).toThrow(/non_tick_msg_types es obligatorio con reglas 2\.0\.0 y 3\.0\.0/u);
+    ).toThrow(/non_tick_msg_types es obligatorio con reglas 2\.0\.0, 3\.0\.0 y 5\.0\.0/u);
   });
 
   it('exige que las respuestas que no son ticks incluyan history', () => {

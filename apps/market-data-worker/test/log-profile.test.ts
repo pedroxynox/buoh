@@ -1,10 +1,16 @@
-import type { PipelineProfile } from '@buoh/domain';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { canonicalJson, sha256Hex } from '@buoh/contracts';
+import { createPipelineProfile, RULE_SETS, type PipelineProfile } from '@buoh/domain';
 import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import {
   createDerivMeasurementProfile,
   createDerivPublicationProfile,
+  DERIV_CONNECTOR_VERSION,
+  derivPublicationQualityProfile,
 } from '../src/deriv/profile.js';
 import {
   createDerivLogProfile,
@@ -34,6 +40,45 @@ const source = {
   source_schema_bytes: schemas.schema('ticks', 'response').bytes,
   source_schema_release: schemas.release,
 };
+
+describe('los perfiles de publicación v1 y v2 (ADR-0031 §3 y §6)', () => {
+  const groups = (
+    JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, '../../../test-vectors/strategy-host/v1/profiles.json'),
+        'utf8',
+      ),
+    ) as { groups: { id: string; sha256: string }[][] }
+  ).groups;
+
+  it('son los de la tabla de perfiles equivalentes de los vectores del anfitrión', () => {
+    expect(
+      ['R_100', 'frxXAUUSD'].map((symbol) =>
+        (['v1', 'v2'] as const).map((version) => {
+          const document = derivPublicationQualityProfile(symbol, version);
+          return { id: document.profile_id, sha256: sha256Hex(canonicalJson(document)) };
+        }),
+      ),
+    ).toEqual(groups);
+  });
+
+  it('el v2 es el v1 con las reglas 5.0.0, y se arma como perfil de publicación', () => {
+    for (const symbol of ['R_100', 'frxXAUUSD']) {
+      const v1 = derivPublicationQualityProfile(symbol);
+      const v2 = derivPublicationQualityProfile(symbol, 'v2');
+      expect(v1).toEqual(derivPublicationQualityProfile(symbol, 'v1'));
+      expect({ ...v2, profile_id: v1.profile_id, quality_rule_version: '3.0.0' }).toEqual(v1);
+      expect(v2.quality_rule_version).toBe('5.0.0');
+      const profile = createPipelineProfile({
+        connector_version: DERIV_CONNECTOR_VERSION,
+        quality_profile_bytes: Buffer.from(canonicalJson(v2)),
+        ...source,
+      });
+      expect(profile.rules).toEqual(RULE_SETS['5.0.0']);
+      expect(profile.purpose).toBe('publication');
+    }
+  });
+});
 
 describe('derivLogProfileRow (ADR-0020 §4)', () => {
   it('es el perfil de publicación de R_100, con el SHA-256 del JCS de su perfil de calidad', () => {

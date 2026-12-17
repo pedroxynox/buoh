@@ -125,7 +125,7 @@ function compareConditions(
 }
 
 /**
- * Motor puro de normalización y calidad (reglas 1.0.0, 2.0.0 y 3.0.0).
+ * Motor puro de normalización y calidad (reglas 1.0.0, 2.0.0, 3.0.0 y 5.0.0).
  *
  * Recorre los source events en orden de observación persistido y produce ticks, incidencias
  * derivables y eventos de condición. Solo usa source events, esquema, perfil y versiones; no lee
@@ -137,13 +137,14 @@ function compareConditions(
  * y con la continuidad tras un cierre no pedido pendiente hasta que la decide la historia. Publicar
  * con él sigue prohibido (`buildDatasetPublication`).
  *
- * Con las reglas 3.0.0, un `HistoryRecoveryResult` `complete` que resuelve el hueco pendiente de esta
+ * Con las reglas 3.0.0 y 5.0.0, un `HistoryRecoveryResult` `complete` que resuelve el hueco pendiente de esta
  * derivación con su rango exacto convierte en `MarketTick` los ticks de su historia
  * (`historyTicksOf`; ADR-0020 §3). Entran en la posición del resultado, en orden de tiempo, con
  * `duplicate_exact` y `source_time_conflict`, pero sin el high-watermark, la continuidad,
  * `out_of_order` ni `delivery_delayed`, y no son extremos de un hueco. Las marcas van con cada tick
  * (`observation_id` y `event_time_utc`), porque los de una página comparten el `observation_id` de
- * su frame.
+ * su frame. Con las 5.0.0, también un cierre pedido deja la continuidad pendiente, sin
+ * `connection_lost` (ADR-0031 §2; `applyConnectionClosed`).
  */
 export function deriveMarketData(
   segments: readonly (readonly unknown[])[],

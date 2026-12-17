@@ -1092,3 +1092,57 @@ def test_la_historia_de_los_horarios_es_una_secuencia_de_registros_desde_su_log_
     later = {**datasets, "lotes_historia_horarios": (ref("lotes_historia_horarios", 2, 0),)}
     with pytest.raises(sr.SeriesError, match="series_not_contiguous"):
         sr.series_layout(names, later)
+
+
+# Los perfiles de publicación v1 y v2 del mismo símbolo, equivalentes (ADR-0031 §6), como
+# `apps/backtest/test/profile.test.ts`.
+_R100_V1, _R100_V2 = hs.EQUIVALENT_PUBLICATION_PROFILES[0]
+_GOLD_V2 = hs.EQUIVALENT_PUBLICATION_PROFILES[1][1]
+
+
+def _live_layout(
+    profiles: tuple[ev.EvaluatorProfile, ...],
+) -> tuple[tuple[sr.SeriesSequence, ...], dict[str, Any]]:
+    refs = tuple(
+        DatasetRef(f"sha256:{index}", "R_100", index + 1, 0, 0, "m", "a" * 64, "b" * 64)
+        for index in range(len(profiles))
+    )
+    layout = (sr.SeriesSequence("R_100", "live_ticks", "R_100", tuple((ref,) for ref in refs)),)
+    lives = {
+        ref.dataset_id: sr._Live(profile=profile, symbols=("R_100",), first_event_ms=None)
+        for ref, profile in zip(refs, profiles, strict=True)
+    }
+    return layout, lives
+
+
+def _declaring(profile: ev.EvaluatorProfile) -> dict[str, Any]:
+    return {
+        "market": {
+            "data": "ticks",
+            "quality_profile_id": profile.id,
+            "quality_profile_sha256": profile.sha256,
+        }
+    }
+
+
+def test_una_serie_con_logs_v1_y_v2_del_simbolo_se_soporta() -> None:
+    layout, lives = _live_layout((_R100_V1, _R100_V2, _R100_V1))
+    for declared in (_R100_V1, _R100_V2):
+        assert sr.SeriesLoader._profiles(
+            _declaring(declared), "market", "R_100", layout, batches={}, lives=lives
+        ) == (declared, None)
+    # La serie de R_100 de una búsqueda del oro declara el perfil de su primer dataset en vivo.
+    assert sr.SeriesLoader._profiles(
+        _declaring(_GOLD_V2), "r_100", "R_100", layout, batches={}, lives=lives
+    ) == (_R100_V1, None)
+
+
+def test_una_serie_con_un_log_de_otro_perfil_no_se_soporta() -> None:
+    for other in (_GOLD_V2, ev.EvaluatorProfile(_R100_V2.id, "ef" * 32)):
+        layout, lives = _live_layout((_R100_V1, other))
+        for role in ("market", "r_100"):
+            with pytest.raises(sr.SeriesError) as raised:
+                sr.SeriesLoader._profiles(
+                    _declaring(_R100_V1), role, "R_100", layout, batches={}, lives=lives
+                )
+            assert raised.value.code == "profile_not_supported"

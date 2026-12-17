@@ -46,6 +46,8 @@ export {
 export {
   advanceHost,
   createHostPrelude,
+  EQUIVALENT_PUBLICATION_PROFILES,
+  equivalentPublicationProfile,
   hostInputInstant,
   hostStep,
   initialHostState,

@@ -438,8 +438,9 @@ export class LiveFolder {
               });
             }
           } else if (current.end === undefined) {
-            // Otro cierre no pedido quitó el fin del hueco, y el tick siguiente fija uno nuevo. Un
-            // cierre pedido no cambia la continuidad, así que conserva los ticks del fin.
+            // Otro cierre no pedido, o uno pedido con las reglas 5.0.0, quitó el fin del hueco, y el
+            // tick siguiente fija uno nuevo. Un cierre pedido con las 3.0.0 o anteriores no cambia
+            // la continuidad, así que conserva los ticks del fin.
             const tracking = working.gaps.get(symbol);
             if (tracking !== undefined) {
               tracking.after_tick = null;
