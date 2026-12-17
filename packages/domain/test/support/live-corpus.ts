@@ -315,6 +315,18 @@ export function liveCorpus(domain: CorpusDomain) {
     profile_id: 'synthetic-v3-publication',
     quality_rule_version: '3.0.0',
   });
+  /**
+   * El mismo perfil con las reglas 5.0.0 (ADR-0031 §2): un cierre pedido también deja la continuidad
+   * pendiente, sin `connection_lost`.
+   */
+  const publicationV5 = profileFrom({
+    ...baseProfile,
+    maximum_delivery_delay_ms: 2000,
+    maximum_event_gap_ms: 2000,
+    non_tick_msg_types: ['history', 'ping'],
+    profile_id: 'synthetic-v5-publication',
+    quality_rule_version: '5.0.0',
+  });
   /** Perfil de medición, como el de la sesión: solo la historia decide un hueco. */
   const measurement = profileFrom({
     ...baseProfile,
@@ -589,6 +601,7 @@ export function liveCorpus(domain: CorpusDomain) {
     profileFrom,
     publication,
     publicationV3,
+    publicationV5,
     randomStimuli,
     vectorProfile,
   };

@@ -112,7 +112,7 @@ export type HostInput =
       /** Una vela de 1 minuto de Deriv (`MarketCandle`): su instante es su fin. */
       readonly kind: 'deriv_candle';
       readonly symbol: string;
-      /** De la historia descargada, cuyo perfil es el único equivalente (ADR-0024 §4). */
+      /** De la historia descargada, cuyo perfil es equivalente al declarado (ADR-0024 §4). */
       readonly history: boolean;
       readonly startMs: number;
       readonly open: string;
@@ -566,6 +566,66 @@ export function missingScheduleDays(
 // ---------------------------------------------------------------------------------------------
 // El estado
 
+/**
+ * Los perfiles de publicación equivalentes entre sí (ADR-0031 §6): el v1 y el v2 de cada símbolo,
+ * con la misma fuente, el mismo esquema y los mismos umbrales; el v2 solo recupera además las
+ * paradas previstas (reglas 5.0.0). Cada uno, por su id y el SHA-256 de su JCS, el de
+ * `derivPublicationQualityProfile` en `apps/market-data-worker`. La misma tabla está en
+ * `research/python/buoh_research/host.py`, y las dos las fija
+ * `test-vectors/strategy-host/v1/profiles.json`.
+ */
+export const EQUIVALENT_PUBLICATION_PROFILES: readonly (readonly EvaluatorProfile[])[] = [
+  [
+    {
+      id: 'deriv_options-publication-v1-R_100',
+      sha256: '1c81b3aba106d53bae9acfd7c666bad14c16830025aa4e095c55307960aea775',
+    },
+    {
+      id: 'deriv_options-publication-v2-R_100',
+      sha256: 'f017bd4d9949d9f05495b2d592da55b3ec97c16ea017218200e8cdff0da6a13f',
+    },
+  ],
+  [
+    {
+      id: 'deriv_options-publication-v1-frxXAUUSD',
+      sha256: 'd55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d',
+    },
+    {
+      id: 'deriv_options-publication-v2-frxXAUUSD',
+      sha256: '753c2e71c5b9c05ad5d76ede17514875504b1b82e0e894fee95596cf5526ebae',
+    },
+  ],
+];
+
+function sameProfile(left: EvaluatorProfile, right: EvaluatorProfile): boolean {
+  return left.id === right.id && left.sha256 === right.sha256;
+}
+
+/**
+ * Si el perfil de un dato es un perfil de publicación equivalente al declarado, y no el mismo
+ * (ADR-0031 §6): los dos en el mismo grupo de `EQUIVALENT_PUBLICATION_PROFILES`.
+ */
+export function equivalentPublicationProfile(
+  profile: EvaluatorProfile,
+  declared: EvaluatorProfile,
+): boolean {
+  return (
+    !sameProfile(profile, declared) &&
+    EQUIVALENT_PUBLICATION_PROFILES.some(
+      (group) =>
+        group.some((item) => sameProfile(item, profile)) &&
+        group.some((item) => sameProfile(item, declared)),
+    )
+  );
+}
+
+function declaredProfile(definition: StrategyDefinition): EvaluatorProfile {
+  return {
+    id: definition.market.quality_profile_id,
+    sha256: definition.market.quality_profile_sha256,
+  };
+}
+
 /** Lo que fija el `BacktestSpec` (ADR-0024 §1), o el motor `shadow`, que no cierra la ventana. */
 export interface HostConfig {
   readonly indicatorsFromMs: number;
@@ -573,7 +633,10 @@ export interface HostConfig {
   /** `null` en `shadow`. */
   readonly windowToMs: number | null;
   readonly execution: EvaluatorExecution;
-  /** El perfil de la historia descargada del mercado, el único equivalente al declarado (§4). */
+  /**
+   * El perfil de la historia descargada del mercado, equivalente al declarado (§4). Los de
+   * publicación equivalentes son los de `EQUIVALENT_PUBLICATION_PROFILES` (ADR-0031 §6).
+   */
   readonly historyProfile: EvaluatorProfile | null;
 }
 
@@ -1054,10 +1117,11 @@ function onTick(
   }
   const profile = input.profile;
   const equivalent =
-    history &&
-    state.config.historyProfile !== null &&
-    profile.id === state.config.historyProfile.id &&
-    profile.sha256 === state.config.historyProfile.sha256;
+    (history &&
+      state.config.historyProfile !== null &&
+      profile.id === state.config.historyProfile.id &&
+      profile.sha256 === state.config.historyProfile.sha256) ||
+    equivalentPublicationProfile(profile, declaredProfile(definition));
   pass(definition, draft, {
     closedCandle,
     instantMs,
@@ -1096,10 +1160,11 @@ function onDerivCandle(
   const profile = {
     ...input.profile,
     equivalent:
-      input.history &&
-      history !== null &&
-      input.profile.id === history.id &&
-      input.profile.sha256 === history.sha256,
+      (input.history &&
+        history !== null &&
+        input.profile.id === history.id &&
+        input.profile.sha256 === history.sha256) ||
+      equivalentPublicationProfile(input.profile, declaredProfile(definition)),
   };
   draft.state = { ...state, lastDerivEndMs: endMs, lastDerivProfile: profile };
   if (!state.indicatorsStarted) {

@@ -265,7 +265,7 @@ export interface SpecInput {
   readonly spec: BacktestSpec;
   readonly definition: StrategyDefinition;
   readonly prelude: HostPrelude;
-  /** El perfil de la historia descargada de la serie, el único equivalente (§4), o `null`. */
+  /** El perfil de la historia descargada de la serie, equivalente al declarado (§4), o `null`. */
   readonly historyProfile: EvaluatorProfile | null;
 }
 

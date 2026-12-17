@@ -16,7 +16,8 @@ backtest con el mismo conjunto (`checkSeries`, `readSeriesPrelude` y sus tres fu
    memoria, que son pocos. Un dataset que no se puede leer queda fuera, con su código
    (`SeriesExclusionError`), como uno que no pasa `fetch_datasets`;
 3. el perfil de cada serie (`checkProfile`): los datasets de la historia, todos con el mismo, que es
-   el único equivalente; los demás, el que declara la serie, que en la del mercado es el de la
+   equivalente; los demás, el que declara la serie o uno de publicación equivalente, el v1 o el v2
+   del mismo símbolo (ADR-0031 §6), y el que declara, en la del mercado, es el de la
    especificación y en la de R_100 el de sus datasets de la captura; y la historia de ticks llega
    hasta el primer tick en vivo (`checkHistoryJoin`). Lo demás es `profile_not_supported` o
    `series_not_contiguous`;
@@ -450,7 +451,9 @@ class SeriesLoader:
         lives: Mapping[str, _Live],
     ) -> tuple[ev.EvaluatorProfile, ev.EvaluatorProfile | None]:
         """El perfil que declara la serie y el de su historia, como `checkProfile` de
-        `apps/backtest`."""
+        `apps/backtest`: los datos en vivo llevan el declarado o uno de publicación equivalente, el
+        v1 o el v2 del mismo símbolo (ADR-0031 §6). En la serie de R_100, el declarado es el del
+        primer dataset en vivo."""
         market = spec["market"]
         candles = market["data"] == "deriv_candles"
         data = [item for item in layout if item.data != "records"]
@@ -490,7 +493,9 @@ class SeriesLoader:
                     history = summary.profile if history is None else history
                     if summary.profile != history:
                         raise SeriesError("profile_not_supported")
-                elif summary.profile != declared:
+                elif summary.profile != declared and not hs.equivalent_publication_profile(
+                    summary.profile, declared
+                ):
                     raise SeriesError("profile_not_supported")
         if not has_symbol:
             raise SeriesError("profile_not_supported")

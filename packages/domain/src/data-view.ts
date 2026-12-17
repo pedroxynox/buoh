@@ -440,7 +440,9 @@ export class DataView {
         // Sin ticks en el log: el primero ya llevará la marca.
         continue;
       }
-      if (event.closure_type === 'requested') {
+      if (event.closure_type === 'requested' && !this.profile.rules.requested_close_pending) {
+        // Con las reglas 3.0.0 o anteriores, un cierre pedido no deja la continuidad pendiente
+        // (con las 5.0.0 sí, y sigue como uno no pedido, ADR-0031 §2 y §7).
         // Un cierre pedido deja un intervalo sin datos antes del próximo tick del flujo, salvo
         // dentro de un hueco cuyo fin todavía no se conoce: ese intervalo es del hueco (`hole`),
         // que también lo marca si pasó el techo.

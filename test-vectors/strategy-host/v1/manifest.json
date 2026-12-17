@@ -4,6 +4,11 @@
       "bytes": 81677,
       "path": "host.json",
       "sha256": "bcbb3d3e6006e1925b33f5c4488b696fecce5e93e5bd6cc2786f431c6fa65f15"
+    },
+    {
+      "bytes": 4836,
+      "path": "profiles.json",
+      "sha256": "43ef94edd55abde7bd39b9ff667addf35f489fdf9e0b7e765116c010f4c96f44"
     }
   ],
   "schema_version": "1.0.0",

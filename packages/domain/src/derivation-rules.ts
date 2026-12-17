@@ -226,14 +226,19 @@ export function applyTickContinuity(
   }
 }
 
-/** Un cierre no pedido deja pendiente la continuidad y abre `connection_lost`. */
+/**
+ * Un cierre no pedido deja pendiente la continuidad y abre `connection_lost`. Con las reglas 5.0.0,
+ * un cierre pedido también la deja pendiente en cada símbolo afectado, pero no es una pérdida de la
+ * conexión: no crea la incidencia ni abre su condición (ADR-0031 §2).
+ */
 export function applyConnectionClosed(
   state: RuleState,
   event: ConnectionClosed,
   profile: PipelineProfile,
   sink: RuleSink,
 ): void {
-  if (event.closure_type === 'requested') {
+  const requested = event.closure_type === 'requested';
+  if (requested && !profile.rules.requested_close_pending) {
     return;
   }
   for (const symbol of event.affected_symbols) {
@@ -254,6 +259,9 @@ export function applyConnectionClosed(
         watermark: watermark.eventTime,
       });
     }
+  }
+  if (requested) {
+    return;
   }
   const incident = buildIncident(profile, {
     evidence: {

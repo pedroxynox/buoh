@@ -94,10 +94,27 @@ export const DERIV_PUBLICATION_THRESHOLDS = {
 >;
 
 /**
- * El perfil de calidad de publicación del símbolo, `deriv_options-publication-v1-<símbolo>` (ADR-0020
- * §2), sin el esquema de fuente: sus bytes son su JCS. Rechaza un símbolo sin umbrales medidos.
+ * Las reglas de cada versión del perfil de publicación: la v1, con las 3.0.0 (ADR-0020 §2), y la v2,
+ * con las 5.0.0, que recupera las paradas previstas (ADR-0031 §3). Las dos tienen los mismos
+ * umbrales y las mismas respuestas que no son ticks, y las estrategias las aceptan como equivalentes
+ * (ADR-0031 §6; `EQUIVALENT_PUBLICATION_PROFILES` de `packages/strategy-sdk`).
  */
-export function derivPublicationQualityProfile(symbol: string) {
+export const DERIV_PUBLICATION_RULES = {
+  v1: RULE_SETS['3.0.0'].quality_rule_version,
+  v2: RULE_SETS['5.0.0'].quality_rule_version,
+} as const;
+
+export type DerivPublicationVersion = keyof typeof DERIV_PUBLICATION_RULES;
+
+/**
+ * El perfil de calidad de publicación del símbolo, `deriv_options-publication-<versión>-<símbolo>`
+ * (ADR-0020 §2 y ADR-0031 §3), sin el esquema de fuente: sus bytes son su JCS. Rechaza un símbolo
+ * sin umbrales medidos. Hasta el PR 2b de ADR-0031, ningún log usa la v2.
+ */
+export function derivPublicationQualityProfile(
+  symbol: string,
+  version: DerivPublicationVersion = 'v1',
+) {
   if (!Object.hasOwn(DERIV_PUBLICATION_THRESHOLDS, symbol)) {
     throw new TypeError(
       `El símbolo ${symbol} no tiene umbrales medidos: no publica datasets (ADR-0020 §1).`,
@@ -111,8 +128,8 @@ export function derivPublicationQualityProfile(symbol: string) {
     maximum_delivery_delay_ms: thresholds.maximum_delivery_delay_ms,
     maximum_event_gap_ms: thresholds.maximum_event_gap_ms,
     non_tick_msg_types: [...DERIV_NON_TICK_MSG_TYPES],
-    profile_id: `${DERIV_SOURCE}-publication-v1-${symbol}`,
-    quality_rule_version: RULE_SETS['3.0.0'].quality_rule_version,
+    profile_id: `${DERIV_SOURCE}-publication-${version}-${symbol}`,
+    quality_rule_version: DERIV_PUBLICATION_RULES[version],
     source: DERIV_SOURCE,
   } satisfies QualityProfile;
 }

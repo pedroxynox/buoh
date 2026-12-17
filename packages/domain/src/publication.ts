@@ -161,7 +161,7 @@ export function parseSegments(segments: readonly (readonly unknown[])[]): Source
 /**
  * Los registros de un rol derivado en partes de como mucho `size`, en su orden canónico, y al menos
  * una, vacía si no hay ninguno (ADR-0004 §9). Con `size` `null`, una sola parte (reglas 1.0.0 y
- * 2.0.0); con las 3.0.0, 5000 (ADR-0020 §7).
+ * 2.0.0); con las 3.0.0 y las 5.0.0, 5000 (ADR-0020 §7).
  */
 function partsOf<T>(records: readonly T[], size: number | null): (readonly T[])[] {
   if (size === null || records.length <= size) {

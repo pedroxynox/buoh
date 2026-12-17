@@ -74,7 +74,7 @@ const SYMBOL = 'SYNTH_100';
 const T0 = 1767225600;
 const END_OF_LOG = '2026-02-01T00:00:00.000Z';
 
-function profileFor(rules: '2.0.0' | '3.0.0', extra: Record<string, unknown> = {}) {
+function profileFor(rules: '2.0.0' | '3.0.0' | '5.0.0', extra: Record<string, unknown> = {}) {
   return createPipelineProfile({
     connector_version: 'fixture-v1',
     quality_profile_bytes: Buffer.from(
@@ -97,6 +97,7 @@ function profileFor(rules: '2.0.0' | '3.0.0', extra: Record<string, unknown> = {
 
 const v3 = profileFor('3.0.0');
 const v2 = profileFor('2.0.0');
+const v5 = profileFor('5.0.0');
 
 const connection = (index: number) =>
   `019b76da-a800-7000-8000-0000000c${index.toString(16).padStart(4, '0')}`;
@@ -870,6 +871,63 @@ describe('la vista de cada instante (ADR-0024 §2)', () => {
     expectEquivalent(plain.events, v3, 'cierre pedido');
   });
 
+  it('con las reglas 5.0.0, un cierre pedido retiene los ticks hasta el resultado de su historia (ADR-0031 §7)', () => {
+    // La parada de un despliegue: la historia trae el tick de 4 s, y la vista da los dos juntos.
+    const recoveredStop = new Log()
+      .tick(A, 0, '100.100')
+      .closed(A, at(0, 500), true)
+      .opened(B, A, at(9))
+      .tick(B, 10, '100.110')
+      .page(B, 0, 10, [[4, '100.104']], at(12))
+      .result(
+        B,
+        { from: 0, to: 10 },
+        { recovered_event_count: 1, status: 'complete' },
+        at(12, 500),
+      );
+    const stopped = run(recoveredStop.events, v5).perEvent;
+    expect(healthOf(stopped[1] ?? [])).toBe('recovering');
+    expect(ticksOf(stopped[3] ?? [])).toEqual([]);
+    expect(ticksOf(stopped[5] ?? [])).toEqual([
+      [4, [], at(12, 500)],
+      [10, [], at(12, 500)],
+    ]);
+    expect(healthOf(stopped[5] ?? [])).toBe('healthy');
+    expectEquivalent(recoveredStop.events, v5, 'cierre pedido, complete');
+    // Con las 3.0.0, el mismo log da el tick enseguida, con el intervalo sin datos.
+    const before = run(recoveredStop.events, v3).perEvent;
+    expect(healthOf(before[1] ?? [])).toBe('paused');
+    expect(ticksOf(before[3] ?? [])).toEqual([[10, ['after_unrecorded'], at(10, 100)]]);
+
+    // Sin la historia, el intervalo queda sin datos, con la marca, al llegar el resultado.
+    const unavailable = new Log()
+      .tick(A, 0, '100.100')
+      .closed(A, at(0, 500), true)
+      .opened(B, A, at(9))
+      .tick(B, 10, '100.110')
+      .result(
+        B,
+        { from: 0, to: 10 },
+        { reason: 'history_unavailable', status: 'unavailable' },
+        at(12),
+      );
+    const lost = run(unavailable.events, v5).perEvent[4] ?? [];
+    expect(ticksOf(lost)).toEqual([[10, ['after_unrecorded'], at(12)]]);
+    expect(lost.find(isTick)?.unrecorded_since_utc).toBe(at(0));
+    expectEquivalent(unavailable.events, v5, 'cierre pedido, unavailable');
+
+    // Una parada de 2000 ms: el primer tick posterior demuestra la continuidad, sin la marca.
+    const short = new Log()
+      .tick(A, 0, '100.100')
+      .closed(A, at(0, 500), true)
+      .opened(B, A, at(1))
+      .tick(B, 2, '100.102');
+    const quick = run(short.events, v5).perEvent;
+    expect(healthOf(quick[1] ?? [])).toBe('recovering');
+    expect(ticksOf(quick[3] ?? [])).toEqual([[2, [], at(2, 100)]]);
+    expectEquivalent(short.events, v5, 'cierre pedido de 2000 ms');
+  });
+
   it('un complete sin los ticks de la historia (reglas 2.0.0) deja la marca si recuperó alguno', () => {
     for (const [count, flags] of [
       [3, ['after_unrecorded']],
@@ -1019,33 +1077,39 @@ describe('la equivalencia de la vista (ADR-0024 §11)', () => {
   });
 
   it(
-    '100 logs aleatorios con páginas de historia, con las reglas 3.0.0',
-    { timeout: 120_000 },
+    '100 logs aleatorios con páginas de historia, con las reglas 3.0.0 y con las 5.0.0',
+    { timeout: 240_000 },
     () => {
-      const seen = { batches: 0, history: 0, recovered: 0, tail: 0, unrecovered: 0, unused: 0 };
-      for (let seed = 1; seed <= 100; seed += 1) {
-        const events = randomHistoryLog(seed, v3);
-        const { perEvent, state, tail } = expectEquivalent(events, v3, `semilla ${String(seed)}`);
-        const ticks = [...perEvent.flat(), ...tail].filter(isTick);
-        seen.history += ticks.filter((tick) => tick.origin === 'history_recovery').length;
-        seen.batches += perEvent.filter((emitted) => emitted.filter(isTick).length > 1).length;
-        seen.tail += tail.length;
-        seen.unused +=
-          state.unused_ticks.duplicate_exact > 0 && state.unused_ticks.source_time_conflict > 0
-            ? 1
-            : 0;
-        for (const event of events) {
-          if (event.kind === 'history_recovery_result') {
-            seen[event.status === 'complete' ? 'recovered' : 'unrecovered'] += 1;
+      for (const profile of [v3, v5]) {
+        const seen = { batches: 0, history: 0, recovered: 0, tail: 0, unrecovered: 0, unused: 0 };
+        for (let seed = 1; seed <= 100; seed += 1) {
+          const events = randomHistoryLog(seed, profile);
+          const { perEvent, state, tail } = expectEquivalent(
+            events,
+            profile,
+            `semilla ${String(seed)} (${profile.rules.quality_rule_version})`,
+          );
+          const ticks = [...perEvent.flat(), ...tail].filter(isTick);
+          seen.history += ticks.filter((tick) => tick.origin === 'history_recovery').length;
+          seen.batches += perEvent.filter((emitted) => emitted.filter(isTick).length > 1).length;
+          seen.tail += tail.length;
+          seen.unused +=
+            state.unused_ticks.duplicate_exact > 0 && state.unused_ticks.source_time_conflict > 0
+              ? 1
+              : 0;
+          for (const event of events) {
+            if (event.kind === 'history_recovery_result') {
+              seen[event.status === 'complete' ? 'recovered' : 'unrecovered'] += 1;
+            }
           }
         }
+        // El corpus recorre lo que prueba: historias de los dos tipos, ticks de la historia dados,
+        // retenidos dados juntos, el fin del log con la continuidad pendiente y duplicados y conflictos.
+        expect(
+          Object.values(seen).every((count) => count > 0),
+          JSON.stringify(seen),
+        ).toBe(true);
       }
-      // El corpus recorre lo que prueba: historias de los dos tipos, ticks de la historia dados,
-      // retenidos dados juntos, el fin del log con la continuidad pendiente y duplicados y conflictos.
-      expect(
-        Object.values(seen).every((count) => count > 0),
-        JSON.stringify(seen),
-      ).toBe(true);
     },
   );
 });

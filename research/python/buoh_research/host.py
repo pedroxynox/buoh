@@ -115,7 +115,7 @@ class DerivCandleInput:
     """Una vela de 1 minuto de Deriv (`MarketCandle`): su instante es su fin."""
 
     symbol: str
-    # De la historia descargada, cuyo perfil es el único equivalente (ADR-0024 §4).
+    # De la historia descargada, cuyo perfil es equivalente al declarado (ADR-0024 §4).
     history: bool
     start_ms: int
     open: str
@@ -547,6 +547,51 @@ def missing_schedule_days(prelude: HostPrelude, from_ms: int, to_ms: int) -> tup
 # El anfitrión
 
 
+#: Los perfiles de publicación equivalentes entre sí (ADR-0031 §6): el v1 y el v2 de cada símbolo,
+#: con la misma fuente, el mismo esquema y los mismos umbrales; el v2 solo recupera además las
+#: paradas previstas (reglas 5.0.0). Por su id y el SHA-256 de su JCS. Es la tabla de
+#: `EQUIVALENT_PUBLICATION_PROFILES` de `packages/strategy-sdk`, y las dos las fija
+#: `test-vectors/strategy-host/v1/profiles.json`.
+EQUIVALENT_PUBLICATION_PROFILES: Final = (
+    (
+        ev.EvaluatorProfile(
+            id="deriv_options-publication-v1-R_100",
+            sha256="1c81b3aba106d53bae9acfd7c666bad14c16830025aa4e095c55307960aea775",
+        ),
+        ev.EvaluatorProfile(
+            id="deriv_options-publication-v2-R_100",
+            sha256="f017bd4d9949d9f05495b2d592da55b3ec97c16ea017218200e8cdff0da6a13f",
+        ),
+    ),
+    (
+        ev.EvaluatorProfile(
+            id="deriv_options-publication-v1-frxXAUUSD",
+            sha256="d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+        ),
+        ev.EvaluatorProfile(
+            id="deriv_options-publication-v2-frxXAUUSD",
+            sha256="753c2e71c5b9c05ad5d76ede17514875504b1b82e0e894fee95596cf5526ebae",
+        ),
+    ),
+)
+
+
+def _same_profile(left: ev.EvaluatorProfile | ev.DataProfile, right: ev.EvaluatorProfile) -> bool:
+    return left.id == right.id and left.sha256 == right.sha256
+
+
+def equivalent_publication_profile(
+    profile: ev.EvaluatorProfile | ev.DataProfile, declared: ev.EvaluatorProfile
+) -> bool:
+    """Si el perfil de un dato es uno de publicación equivalente al declarado, y no el mismo
+    (ADR-0031 §6): los dos en el mismo grupo de `EQUIVALENT_PUBLICATION_PROFILES`."""
+    return not _same_profile(profile, declared) and any(
+        any(_same_profile(profile, item) for item in group)
+        and any(_same_profile(declared, item) for item in group)
+        for group in EQUIVALENT_PUBLICATION_PROFILES
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HostConfig:
     """Lo que fija el `BacktestSpec` (ADR-0024 §1), o el motor `shadow`, que no cierra la ventana.
@@ -558,7 +603,8 @@ class HostConfig:
     window_from_ms: int
     # `None` en `shadow`.
     window_to_ms: int | None
-    # El perfil de la historia descargada del mercado, el único equivalente al declarado (§4).
+    # El perfil de la historia descargada del mercado, equivalente al declarado (§4). Los de
+    # publicación equivalentes son los de `EQUIVALENT_PUBLICATION_PROFILES` (ADR-0031 §6).
     history_profile: ev.EvaluatorProfile | None
 
 
@@ -593,6 +639,9 @@ class StrategyHost:
         self.config = config
         self.prelude = prelude
         self._symbol: str = market["symbol"]
+        self._declared = ev.EvaluatorProfile(
+            id=market["quality_profile_id"], sha256=market["quality_profile_sha256"]
+        )
         self._interval = _TIMEFRAME_MS[market["timeframe"]]
         self._max_age = ev.data_age_limit(definition)
         # El instante del último registro aplicado, o hasta el que se pasó el tiempo.
@@ -928,7 +977,7 @@ class StrategyHost:
             and history_profile is not None
             and profile.id == history_profile.id
             and profile.sha256 == history_profile.sha256
-        )
+        ) or equivalent_publication_profile(profile, self._declared)
         self._pass(
             ev.TickEvent(
                 instant_ms=instant_ms,
@@ -959,10 +1008,13 @@ class StrategyHost:
         profile = ev.DataProfile(
             id=input_.profile.id,
             sha256=input_.profile.sha256,
-            equivalent=input_.history
-            and history_profile is not None
-            and input_.profile.id == history_profile.id
-            and input_.profile.sha256 == history_profile.sha256,
+            equivalent=(
+                input_.history
+                and history_profile is not None
+                and input_.profile.id == history_profile.id
+                and input_.profile.sha256 == history_profile.sha256
+            )
+            or equivalent_publication_profile(input_.profile, self._declared),
         )
         self.last_deriv_end_ms = end_ms
         self.last_deriv_profile = profile

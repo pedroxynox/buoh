@@ -106,12 +106,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const { corpus, eventsOf, measurement, publication, publicationV3, randomStimuli, vectorProfile } =
-  liveCorpus({
-    createPipelineProfile,
-    deriveMarketData,
-    ingestSyntheticStimuli,
-  });
+const {
+  corpus,
+  eventsOf,
+  measurement,
+  publication,
+  publicationV3,
+  publicationV5,
+  randomStimuli,
+  vectorProfile,
+} = liveCorpus({
+  createPipelineProfile,
+  deriveMarketData,
+  ingestSyntheticStimuli,
+});
 
 function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -313,22 +321,33 @@ describe('derivación en pliegue del estado vivo (ADR-0017)', () => {
     },
   );
 
+  // ADR-0031 §2: con las reglas 5.0.0, un cierre pedido también deja la continuidad pendiente. Los
+  // mismos logs, con los cierres pedidos del corpus.
+  it.each(corpus.filter(([, , profile]) => profile === publication))(
+    '%s, con el perfil de publicación de las reglas 5.0.0: igual en cada límite',
+    (_name, stimuli) => {
+      expectEquivalentAtEveryBoundary(eventsOf(stimuli, publicationV5), publicationV5);
+    },
+  );
+
   it.each(VECTOR_SCENARIOS)('el vector %s: igual en cada límite', (_name, files) => {
     expectEquivalentAtEveryBoundary(vectorSegments(files).flat(), vectorProfile());
   });
 
   it(
-    '450 logs aleatorios del dominio de §3, con los tres perfiles: igual en cada límite',
+    '600 logs aleatorios del dominio de §3, con los cuatro perfiles: igual en cada límite',
     {
-      // Unos 30 s en un runner rápido de CI y algo más de 60 en uno lento, que tocó 3 de 6 veces.
+      // Con 450 logs, unos 30 s en un runner rápido de CI y algo más de 60 en uno lento, que tocó 3 de
+      // 6 veces; con 600, unos 16 s en el sandbox el 2026-12-17.
       timeout: 240_000,
     },
     () => {
-      // Semillas distintas por perfil, para que los 450 logs sean distintos.
+      // Semillas distintas por perfil, para que los 600 logs sean distintos.
       const profiles = [
         ['medición', measurement, 0],
         ['publicación', publication, 1000],
         ['publicación con las reglas 3.0.0', publicationV3, 2000],
+        ['publicación con las reglas 5.0.0', publicationV5, 3000],
       ] as const;
       for (const [name, profile, first] of profiles) {
         for (let seed = first + 1; seed <= first + 150; seed += 1) {
