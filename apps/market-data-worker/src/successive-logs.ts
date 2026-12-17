@@ -136,8 +136,9 @@ export const HISTORY_CANDLES_SEQUENCE: LogSequence = Object.freeze({
 
 /**
  * La secuencia por lotes de la historia de los horarios (precisión del PR de los horarios que
- * faltan de ADR-0021 §9): el `trading_times` de cada día del 2026-11-02 al 2026-11-26, los que no
- * tienen ni la historia de R_100 ni la del oro ni `lotes_horarios`, con el perfil
+ * faltan de ADR-0021 §9): el `trading_times` de cada día del 2026-11-02 al 2026-11-26, los que le
+ * faltan a R_100 entre el final de su historia y el primer día de `lotes_horarios`, con el del
+ * 2026-11-26, que le falta al oro, con el perfil
  * `deriv_options-lotes-v1-historia-horarios`. La escribe el comando de la historia, como las demás.
  */
 export const HISTORY_SCHEDULES_SEQUENCE: LogSequence = Object.freeze({

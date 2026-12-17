@@ -65,7 +65,7 @@ const SEQUENCE_INTERVALS: Readonly<Record<string, string>> = {
   lotes_historia_velas:
     'Cada dataset tiene un día de velas de 1 minuto de los siete mercados reales, del año anterior a las velas de cada día, con el horario de ese día.',
   lotes_historia_horarios:
-    'Cada dataset tiene el horario de un día, del 2026-11-02 al 2026-11-26, los que no tenían ni la historia de R_100 ni la del oro ni los lotes.',
+    'Cada dataset tiene el horario de un día, del 2026-11-02 al 2026-11-26: los que le faltaban a R_100 entre su historia y los horarios de los lotes, con el del 2026-11-26, que le faltaba al oro.',
 };
 
 /** El nombre de la secuencia, o su nombre tal cual si la web no la conoce. */

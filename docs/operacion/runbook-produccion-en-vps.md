@@ -233,7 +233,7 @@ El cerrojo sigue hasta el día 8: si `buoh-ingesta` o los lotes arrancaran en Re
 Durante los 7 días siguientes, si la captura o la web fallan más de 30 minutos sin arreglo, si una comprobación encuentra datos distintos o si las copias no funcionan, el agente te lo presenta con su recomendación, y decides tú (ADR-0028 §13). Es la ventana al revés:
 
 1. **Congelar el VPS.** `sudo systemctl disable --now buoh-api.service buoh-operaciones.timer buoh-vigilar-web.timer`, esperar a que termine `buoh-operaciones.service` y `sudo systemctl disable --now buoh-ingesta@1.service buoh-ingesta@2.service`.
-2. **El cerrojo, al VPS.** `sudo systemctl disable --now buoh-cerrojo@render.service` y `sudo systemctl enable --now buoh-cerrojo@vps.service`, hasta que `/run/buoh-cerrojo-vps/estado` diga `retiene 8 de 8`.
+2. **El cerrojo, al VPS.** `sudo systemctl disable --now buoh-cerrojo@render.service` y `sudo systemctl enable --now buoh-cerrojo@vps.service`, hasta que `/run/buoh-cerrojo-vps/estado` diga `retiene 8 de 8`, o `9 de 9` con el `mudanza.sh` del PR de los horarios que faltan. Si el instalado es anterior, antes instalas el de ese commit o uno posterior con `preparar.sh`: el anterior no lleva `lotes_historia_horarios`, y `comparar` y `devolver` no la llevarían a Render.
 3. **Devolver.** `mudanza.sh comparar render buoh` dice qué esquemas cambió o creó el VPS; `mudanza.sh devolver <esquemas>` los copia a Render, que reemplazan a los de allí, y `comparar` los vuelve a comparar.
 4. **Render, otra vez.** Tú reanudas `buoh-operaciones` (**Resume**) y, cuando su primera ejecución termina, que vuelve a dar los privilegios, `buoh-ingesta` y `buoh-api`. En el VPS del motor, `preparar.sh --origen` con `https://buoh-api.onrender.com`. Los objetos que el VPS guardó en R2 ya están en `buoh-captura`.
 
@@ -264,7 +264,7 @@ Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y 
 
 ## La historia de los horarios que faltan
 
-Lo hace el agente una vez, en una entrada al VPS, después de que el actualizador instale el commit del PR de los horarios que faltan ([ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9, precisión de ese PR). El VPS no tiene unidad para la historia: el agente la corre como una unidad temporal, con las variables, las credenciales y los límites de `buoh-operaciones.service`, salvo `BUOH_HISTORIA_POSTGRES_*`, la base sin usuario, y sin la credencial dueña, como pide el comando (runbook de ingesta, «La historia (`history`)»). Ningún valor va en la orden: las credenciales las carga systemd y las pasa `arrancar.sh`.
+Lo hace el agente una vez, en una entrada al VPS, después de que el actualizador instale el commit del PR de los horarios que faltan ([ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9, precisión de ese PR). El VPS no tiene unidad para la historia: el agente la corre como una unidad temporal, con las variables, las credenciales y los límites de `buoh-operaciones.service`, salvo `BUOH_HISTORIA_POSTGRES_*`, la base sin usuario, y sin la credencial dueña, como pide el comando (runbook de ingesta, «La historia (`history`)»). Ninguna credencial va en la orden: las carga systemd y las pasa `arrancar.sh`. Se corre antes de que la retención borre los logs de las historias de antes, a los 30 días de su primera escritura (`LOG_RETENTION_MS`), hacia finales de diciembre de 2026: sin ellos, el comando no puede seguirlas y termina con 1 sin pedir nada.
 
 1. **Antes.** El log 1 de `lotes_historia_horarios` preparado: lo prepara la primera ejecución de `buoh-operaciones` con ese commit (`roles_and_logs`, con la secuencia en `prepared`). Si no está, el comando lo busca cada 60 s, y a la décima vez termina con 1.
 2. **La orden**, desde la carpeta del agente:
@@ -275,7 +275,15 @@ Lo hace el agente una vez, en una entrada al VPS, después de que el actualizado
      -p User=buoh-operaciones -p Group=buoh-operaciones \
      -p WorkingDirectory=/var/lib/buoh-produccion/actual \
      -p MemoryMax=512M -p MemorySwapMax=0 -p RuntimeMaxSec=2h -p UMask=0077 \
+     -p KillSignal=SIGTERM -p TimeoutStopSec=60 \
      -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes \
+     -p PrivateDevices=yes -p ProtectKernelTunables=yes -p ProtectKernelModules=yes \
+     -p ProtectKernelLogs=yes -p ProtectControlGroups=yes -p ProtectClock=yes \
+     -p ProtectHostname=yes -p ProtectProc=invisible -p RestrictNamespaces=yes \
+     -p RestrictRealtime=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p RemoveIPC=yes \
+     -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" -p SystemCallArchitectures=native \
+     -p SystemCallFilter=@system-service -p SystemCallErrorNumber=EPERM \
+     -p CapabilityBoundingSet= -p AmbientCapabilities= \
      -E BUOH_DEPLOYMENT_ENVIRONMENT=production \
      -E BUOH_HISTORIA_POSTGRES_DB=buoh -E BUOH_HISTORIA_POSTGRES_HOST=127.0.0.1 \
      -E BUOH_HISTORIA_POSTGRES_PORT=5432 -E BUOH_HISTORIA_POSTGRES_SSLMODE=require \
@@ -295,7 +303,7 @@ Lo hace el agente una vez, en una entrada al VPS, después de que el actualizado
      apps/market-data-worker/dist/cli/history.js
    ```
 
-3. **Lo que se mira.** Sus líneas, con `journalctl -u buoh-historia -o cat`, que solo llevan códigos, nombres y números: en `history_started`, las tres historias de antes con todo pedido (`next` igual a `requests`) y `lotes_historia_horarios` con 25 peticiones; 25 `history_block` `completed`, uno por día del 2026-11-02 al 2026-11-26; sus `history_publication` `published`; y `history_finished` `completed`. Son unos 25 × 2,1 s de peticiones y una publicación por día (estimación). Después, que el paso 7 de `buoh-operaciones` verifica los 25 datasets en los dos modos: hasta entonces, la API rechaza las búsquedas que la llevan (`datasets_not_covered`), y el motor lo vuelve a intentar cada hora.
+3. **Lo que se mira.** Sus líneas, con `journalctl -u buoh-historia -o cat`, que solo llevan códigos, nombres y números: en `history_started`, las tres historias de antes con todo pedido (`next` igual a `requests`) y `lotes_historia_horarios` con 25 peticiones; 25 `history_block` `completed`, uno por día del 2026-11-02 al 2026-11-26, cada uno con `errors: {}`; sus `history_publication` `published`; y `history_finished` `completed`. Un día con un error de Deriv queda publicado sin su horario y el comando no lo vuelve a pedir: el agente se lo dice al propietario, porque hace falta otro PR. Son unos 25 × 2,1 s de peticiones y una publicación por día (estimación). Después, que el paso 7 de `buoh-operaciones` verifica los 25 datasets en los dos modos, detrás de los de las demás secuencias, como los de toda historia: hasta que estén los 25 y verificados, la API rechaza las búsquedas que la llevan (`datasets_not_covered`), y el motor lo vuelve a intentar cada hora.
 4. **Si falla**, se vuelve a correr la misma orden: sigue desde el último horario de su log, sin pedir otra vez los que ya tiene.
 
 ## La llave del agente

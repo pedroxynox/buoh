@@ -468,7 +468,7 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(SPEC, early))).toBe('datasets_not_covered');
   });
 
-  it('la historia de los horarios va entera aunque se publicara antes del final del período, y sin ella, o sin verificar, no lo cubre', () => {
+  it('la historia de los horarios va entera, con sus 25 días, aunque se publicara antes del final del período; incompleta, sin ella o sin verificar, no lo cubre', () => {
     const { all, ids } = world();
     const spec = specWith((value) => ({
       ...SPEC,
@@ -477,10 +477,9 @@ describe('el conjunto de datasets de una búsqueda', () => {
         sequences: [...item.sequences, 'lotes_historia_horarios'].sort(),
       })),
     }));
-    const closed = [
-      dataset('lotes_historia_horarios', 1, [0, 0], { published: day('01-01') }),
-      dataset('lotes_historia_horarios', 1, [1, 1], { published: day('01-01') }),
-    ];
+    const closed = Array.from({ length: 25 }, (_, index) =>
+      dataset('lotes_historia_horarios', 1, [index, index], { published: day('01-01') }),
+    );
     const selection = selectResearchDatasets(spec, [...all, ...closed]);
     expect(selection.set.series).toContainEqual({
       sequence: 'lotes_historia_horarios',
@@ -491,9 +490,13 @@ describe('el conjunto de datasets de una búsqueda', () => {
       dataset_ids: ids('S1', 'S2', 'S3'),
     });
     expect(rejection(() => selectResearchDatasets(spec, all))).toBe('datasets_not_covered');
-    const unverified = [closed[0], { ...closed[1], verified: false }].filter(
-      (item) => item !== undefined,
-    ) as ResearchStoredDataset[];
+    // Un comando que paró a medias: 24 de 25.
+    expect(rejection(() => selectResearchDatasets(spec, [...all, ...closed.slice(0, 24)]))).toBe(
+      'datasets_not_covered',
+    );
+    const unverified = closed.map((item, index) =>
+      index === 24 ? { ...item, verified: false } : item,
+    );
     expect(rejection(() => selectResearchDatasets(spec, [...all, ...unverified]))).toBe(
       'datasets_not_covered',
     );

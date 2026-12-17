@@ -283,18 +283,20 @@ function dataSelection(
  * tiene que haberse publicado en el final del período o después: uno publicado antes solo tiene
  * registros de antes, y la cola de un log detenido publicada tarde no dice nada de los siguientes.
  * Una historia de registros (`CLOSED_RECORD_SEQUENCES`) no recibe nada después de terminar, así que
- * no lo necesita: basta con que tenga algún dataset.
+ * no lo necesita: en su lugar, tiene que estar entera, con todos los datasets de su perfil.
  */
 function recordsSelection(
   datasets: readonly ResearchStoredDataset[],
   to: string,
-  closed: boolean,
+  closedCount: number | null,
 ): ResearchStoredDataset[] {
   const [first] = intervalsOf(datasets);
   if (
     first?.datasets.length !== datasets.length ||
     datasets[0]?.log !== 1 ||
-    (!closed && (datasets.at(-1)?.published_at_utc ?? '') < to)
+    (closedCount === null
+      ? (datasets.at(-1)?.published_at_utc ?? '') < to
+      : datasets.length !== closedCount)
   ) {
     throw new ResearchSearchRejectedError('datasets_not_covered');
   }
@@ -305,11 +307,15 @@ function recordsSelection(
 const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
 
 /**
- * Las secuencias de registros que son una historia, pedida una vez y terminada: la de los horarios
- * que faltan (precisión del PR de los horarios que faltan de ADR-0021 §9), que una serie puede
- * llevar además de las de `RECORD_SEQUENCES`.
+ * Las secuencias de registros que son una historia, pedida una vez y terminada, con cuántos datasets
+ * tiene entera: la de los horarios que faltan (precisión del PR de los horarios que faltan de
+ * ADR-0021 §9), un dataset por día del 2026-11-02 al 2026-11-26, que una serie puede llevar además
+ * de las de `RECORD_SEQUENCES`. Con menos, como la de un comando que paró a medias, el conjunto de
+ * una búsqueda quedaría fijado sin algunos horarios.
  */
-const CLOSED_RECORD_SEQUENCES: ReadonlySet<string> = new Set(['lotes_historia_horarios']);
+const CLOSED_RECORD_SEQUENCES: ReadonlyMap<string, number> = new Map([
+  ['lotes_historia_horarios', 25],
+]);
 
 /**
  * Si las secuencias de datos de una serie se siguen sin hueco, como la historia descargada y la
@@ -394,7 +400,7 @@ export function selectResearchDatasets(
     selected.set(
       name,
       data === 'records'
-        ? recordsSelection(group, to, CLOSED_RECORD_SEQUENCES.has(name))
+        ? recordsSelection(group, to, CLOSED_RECORD_SEQUENCES.get(name) ?? null)
         : dataSelection(group, data, from, to),
     );
   }
