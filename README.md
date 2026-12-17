@@ -114,6 +114,7 @@ Una capa flotante seguirá siendo una capacidad Android opcional, pasiva y de co
 - [ADR-0028: producción en un VPS de OVHcloud](docs/arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md)
 - [ADR-0029: reintento de los huecos de la captura](docs/arquitectura/adr/0029-reintento-de-los-huecos-de-la-captura.md)
 - [ADR-0030: la captura durante un fallo de R2](docs/arquitectura/adr/0030-captura-durante-un-fallo-de-r2.md)
+- [ADR-0031: historia de las paradas previstas de la captura](docs/arquitectura/adr/0031-historia-de-las-paradas-previstas.md)
 - [Plan de la línea visual V1](docs/plan/linea-visual-v1.md)
 - [Guía de marca](docs/diseno/marca-buoh.md)
 - [Concepto de interfaz](docs/diseno/concepto-de-interfaz.md)
