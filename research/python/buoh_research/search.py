@@ -95,8 +95,10 @@ INDICATOR_BYTES: Final = 64 * 1024 * 1024
 # los que todavía usa el lote en curso (`_evict`): al empezar cada lote de mediciones y cada vez
 # que el lote termina con un grupo. Así `work_dir` ocupa como mucho este tope o, si ocupan más, los
 # grupos que el lote todavía usa: los que ya estaban al empezarlo y le quedan por medir, y los que
-# los procesos están armando o midiendo. Cada proceso cierra los grupos que se borraron antes de
-# medir cada candidata (`_prune`), porque el disco no libera un archivo abierto.
+# los procesos están armando o midiendo, más los que acaban de medir mientras el que reparte recoge
+# sus resultados. Cada proceso cierra los grupos que se borraron antes de medir cada candidata
+# (`_prune`), porque el disco no libera un archivo abierto; uno sin partes los retiene, como mucho
+# `GROUP_CACHE`, hasta su candidata siguiente.
 WORK_BYTES: Final = 32 * 1024**3
 # Los eventos de los que una pasada guarda el lugar y el perfil para las decisiones de las
 # finalistas de un grupo (`_finalist_group`): con más, la pasada siguiente sigue con las demás. Es
@@ -1838,9 +1840,10 @@ def finalist_decisions(
     Las finalistas van por grupo y ventana (`_finalist_group`), en `processes` procesos, como en
     `run_search`: cada grupo se arma una vez, y una sola pasada por sus eventos da el lugar y el
     perfil de las decisiones de todas sus finalistas. Con uno o con varios procesos, las decisiones
-    salen iguales. `work_dir` es el de `run_search`; la carpeta de los grupos se vacía al empezar y
-    se borra al terminar, y cada grupo se borra cuando terminan sus finalistas, así que guarda como
-    mucho uno por proceso. `work_bytes` se comprueba como en `run_search`, y no hace falta."""
+    salen iguales. `work_dir` es el de `run_search`, y se vacía entero al empezar (`_fresh_dir`); la
+    carpeta de los grupos se borra al terminar, y cada grupo se borra cuando terminan sus
+    finalistas, así que guarda como mucho uno por proceso. `work_bytes` se comprueba como en
+    `run_search`, y no hace falta."""
     _check_spec(spec, data)
     if _STATE.context is not None:
         raise RuntimeError("Hay una búsqueda en curso.")

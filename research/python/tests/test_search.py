@@ -740,8 +740,8 @@ def _batch_groups(spec: dict[str, Any], data: se.SeriesData) -> list[set[str]]:
 
 
 def test_un_proceso_cierra_los_grupos_que_ya_no_estan_en_work_dir(tmp_path: Path) -> None:
-    """El disco no libera un archivo abierto: antes de medir su parte siguiente, cada proceso
-    cierra los grupos que se borraron de `work_dir` y los que se volvieron a armar."""
+    """El disco no libera un archivo abierto: antes de medir cada candidata, cada proceso cierra
+    los grupos que se borraron de `work_dir` y los que se volvieron a armar."""
     seen: list[set[tuple[str, str, str]]] = []
 
     def watched(context: Any) -> None:
@@ -917,11 +917,17 @@ def test_los_indicadores_de_un_grupo_caben_en_su_tope(monkeypatch: pytest.Monkey
 def test_la_carpeta_de_la_busqueda_se_vacia_al_empezar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patterned: se.SeriesData
 ) -> None:
-    """Lo que dejó una búsqueda cortada, quizá de otra versión del código, no se reutiliza."""
+    """Lo que dejó una búsqueda cortada, quizá de otra versión del código, no se reutiliza, y lo
+    que dejó otra búsqueda que el motor cortó sin terminar, como la del oro de `2b7af29`, se
+    borra (`_fresh_dir`)."""
     small = ds.spec(days=DAYS, train_days=TRAIN_DAYS, random=3, generations=0, structures=0)
     stale = tmp_path / hashlib.sha256(canonical_json(small)).hexdigest()
     stale.mkdir()
     (stale / "sobra").write_text("de otra búsqueda", encoding="utf-8")
+    other = tmp_path / ("0" * 64)
+    other.mkdir()
+    (other / "grupo").write_text("de otra búsqueda cortada", encoding="utf-8")
+    (tmp_path / "suelto.candado").write_text("", encoding="utf-8")
     seen: list[bool] = []
     original = se._stored_group
 
@@ -933,3 +939,4 @@ def test_la_carpeta_de_la_busqueda_se_vacia_al_empezar(
     se.run_search(small, {"market": patterned}, responsible=RESPONSIBLE, work_dir=tmp_path)
     assert seen and not any(seen)
     assert not stale.exists()
+    assert list(tmp_path.iterdir()) == []
