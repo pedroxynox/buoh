@@ -35,8 +35,8 @@ export interface HealthInput {
    * (ADR-0015 §8). Sin él, sale del último evento de conexión del log. Una conexión que no es
    * `connected` nunca deja la salud en `healthy`: con raw durable y el log conectado es una causa
    * más, de mínimo `recovering`, porque la ingesta está reconectando; sin raw durable la salud
-   * sigue en `starting`, y tras un cierre pedido, en `paused`, salvo con las reglas 5.0.0, en las que
-   * su continuidad pendiente la deja en `recovering` (ADR-0031 §7).
+   * sigue en `starting`, y tras un cierre pedido, en `paused`, salvo con las reglas 5.0.0 y su
+   * continuidad pendiente, que la deja en `recovering` (ADR-0031 §7).
    */
   readonly connection_state?: HealthReport['connection_state'];
   readonly derived: DerivedMarketData;
