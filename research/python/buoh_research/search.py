@@ -24,7 +24,8 @@ caché, `buoh_research.cache.CachedSeries`), y con `work_dir` los arrays de cada
 archivos que los procesos abren de solo lectura, sin copiarlos. Siguen creciendo con la serie lo
 que depende de sus puntos, como los indicadores y las reglas de una candidata, y los precios de la
 serie barajada. Con `work_dir`, cada grupo lo arma el proceso que lo pide primero, una vez por
-búsqueda, serie y ventana, salvo si se borró por `work_bytes`, y lo comparten todos; sin él, cada
+búsqueda, serie y ventana, salvo si se borró por `work_bytes`, y lo comparten todos; el tope vale
+también dentro de cada lote, que se mide grupo por grupo (`_Runner._run_stored`). Sin él, cada
 proceso arma los suyos en memoria, para las pruebas y las series cortas.
 """
 
@@ -37,6 +38,7 @@ import itertools
 import json
 import multiprocessing
 import os
+import queue
 import shutil
 from array import array
 from collections import OrderedDict
@@ -89,11 +91,14 @@ GROUP_CACHE: Final = 8
 # Los bytes de los indicadores ya calculados que guarda cada grupo abierto: uno más grande no se
 # guarda.
 INDICATOR_BYTES: Final = 64 * 1024 * 1024
-# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, al
-# empezar cada lote de mediciones, salvo los que usa ese lote (`_evict`): así, al empezar un lote,
-# `work_dir` ocupa como mucho este tope o, si ocupan más, los grupos del lote que ya estaban, y
-# dentro del lote crece con los que arma. Un proceso puede tener abiertos todavía los que se
-# borran, hasta `GROUP_CACHE`, y el disco no los libera hasta que los cierra.
+# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, salvo
+# los que todavía usa el lote en curso (`_evict`): al empezar cada lote de mediciones y cada vez
+# que el lote termina con un grupo. Así `work_dir` ocupa como mucho este tope o, si ocupan más, los
+# grupos que el lote todavía usa: los que ya estaban al empezarlo y le quedan por medir, y los que
+# los procesos están armando o midiendo, más los que acaban de medir mientras el que reparte recoge
+# sus resultados. Cada proceso cierra los grupos que se borraron antes de medir cada candidata
+# (`_prune`), porque el disco no libera un archivo abierto; uno sin partes los retiene, como mucho
+# `GROUP_CACHE`, hasta su candidata siguiente.
 WORK_BYTES: Final = 32 * 1024**3
 # Los eventos de los que una pasada guarda el lugar y el perfil para las decisiones de las
 # finalistas de un grupo (`_finalist_group`): con más, la pasada siguiente sigue con las demás. Es
@@ -306,6 +311,9 @@ class _Group:
     days: frozenset[int]
     indicators: OrderedDict[str, IndicatorValues]
     indicator_bytes: int = 0
+    # El archivo de su `grupo.json` en `work_dir`, su inodo y su hora de escritura en
+    # nanosegundos, o `None` si está en memoria (`_prune`).
+    identity: tuple[int, int] | None = None
 
 
 @dataclass(slots=True)
@@ -457,6 +465,7 @@ def _build_group(
 
 def _open_group(directory: Path, definition: Mapping[str, Any]) -> _Group:
     """Un grupo de `work_dir`, con sus arrays de solo lectura y sin copiarlos."""
+    identity = _identity(directory / _GROUP_FILE)
     layout = json.loads((directory / _GROUP_FILE).read_text(encoding="utf-8"))
     count = int(layout["points"])
     close, high, low, instants = (
@@ -472,7 +481,46 @@ def _open_group(directory: Path, definition: Mapping[str, Any]) -> _Group:
         points=IndicatorSeries(close=close, high=high, low=low, instant_ms=instants),
         days=frozenset(int(day) for day in layout["days"]),
         indicators=OrderedDict(),
+        identity=identity,
     )
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    """El archivo de `path`: su inodo, que el sistema de archivos puede volver a dar a otro después
+    de borrarlo, y su hora de escritura en nanosegundos, que lo distingue de ese otro."""
+    found = path.stat()
+    return found.st_ino, found.st_mtime_ns
+
+
+def _prune(context: _Context) -> None:
+    """Cierra los grupos abiertos en este proceso que ya no están en `work_dir`, o que se borraron
+    y se volvieron a armar, para que el disco libere sus archivos."""
+    if context.work_dir is None:
+        return
+    for key in list(_GROUPS):
+        try:
+            identity: tuple[int, int] | None = _identity(
+                context.work_dir / _store_name(key) / _GROUP_FILE
+            )
+        except FileNotFoundError:
+            identity = None
+        if identity is None or identity != _GROUPS[key].identity:
+            del _GROUPS[key]
+
+
+def _fresh_dir(work_dir: Path, digest: str) -> Path:
+    """La carpeta de los grupos de la búsqueda `digest`, vacía, en un `work_dir` vacío: también se
+    borra lo que dejó otra búsqueda que el motor cortó sin terminar, como una parada con `SIGKILL`.
+    El motor corre una búsqueda o unas decisiones a la vez, y `work_dir` es solo suyo."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    for path in work_dir.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    groups_dir = work_dir / digest
+    groups_dir.mkdir()
+    return groups_dir
 
 
 def _store_name(key: tuple[str, str, str]) -> str:
@@ -523,15 +571,16 @@ def _group(role: str, window: WindowName, definition: Mapping[str, Any]) -> _Gro
 
 def _evict(context: _Context, needed: AbstractSet[str] = frozenset()) -> None:
     """Borra de `work_dir` los grupos menos usados hasta que quedan `work_bytes` o menos, sin
-    borrar los de `needed`, que cuentan en el tope: son los del lote que empieza, que si no los
-    volvería a armar, y ocuparían lo mismo. Solo lo llama el proceso que reparte el trabajo, al
-    empezar un lote, cuando ningún otro arma un grupo."""
+    borrar los de `needed`, que cuentan en el tope: son los que el lote en curso todavía usa, que
+    si no volvería a armar, y ocuparían lo mismo. Solo lo llama el proceso que reparte el trabajo,
+    al empezar un lote y cada vez que el lote termina con un grupo; ningún proceso usa entonces los
+    que no están en `needed`, y los que se están armando, en su carpeta `.parcial`, no cuentan."""
     if context.work_dir is None:
         return
     sizes: dict[str, int] = {}
     for path in context.work_dir.iterdir():
         layout = path / _GROUP_FILE
-        if path.is_dir() and layout.is_file():
+        if path.suffix != ".parcial" and path.is_dir() and layout.is_file():
             sizes[path.name] = int(json.loads(layout.read_text(encoding="utf-8"))["bytes"])
     total = sum(sizes.values())
     order = [name for name in sizes if name not in _RECENT and name not in needed] + [
@@ -543,6 +592,7 @@ def _evict(context: _Context, needed: AbstractSet[str] = frozenset()) -> None:
         shutil.rmtree(context.work_dir / name)
         total -= sizes[name]
         _RECENT.pop(name, None)
+    _prune(context)
 
 
 def _indicator(group: _Group, item: Mapping[str, Any]) -> IndicatorValues:
@@ -736,6 +786,7 @@ type _Answer = tuple[int, Measurement, tuple[tuple[int, int], ...] | None]
 def _measure(task: _Task) -> _Answer:
     _pulse()
     context = _context()
+    _prune(context)
     choices = gr.from_genome(task.genome)
     definition = context.grammar.definition(
         choices,
@@ -765,6 +816,15 @@ def _measure(task: _Task) -> _Answer:
 
 def _measure_chunk(tasks: Sequence[_Task]) -> list[_Answer]:
     return [_measure(task) for task in tasks]
+
+
+def _put(
+    finished: queue.SimpleQueue[tuple[int, list[_Answer] | BaseException]],
+    number: int,
+    outcome: list[_Answer] | BaseException,
+) -> None:
+    """Lo que devuelve, o el error que lanza, la parte `number`, para el proceso que reparte."""
+    finished.put((number, outcome))
 
 
 class _Runner:
@@ -806,14 +866,8 @@ class _Runner:
             )
             key: tuple[str, str, str] = (task.role, task.window, _group_key(definition))
             by_group.setdefault(key, []).append(task)
-        if context.work_dir is not None:
-            # El tope se aplica al empezar el lote, cuando ya se sabe qué grupos usa: los que
-            # siguen en `work_dir` no se borran para volver a armarlos.
-            _evict(context, {_store_name(key) for key in by_group})
-        answers: dict[int, _Answer] = {}
-        if self.pool is None:
-            answers = {answer[0]: answer for answer in _measure_chunk(tasks)}
-        else:
+        if context.work_dir is None:
+            answers: dict[int, _Answer] = {}
             size = max(1, -(-len(tasks) // (self.processes * 2)))
             chunks = [
                 items[start : start + size]
@@ -823,12 +877,78 @@ class _Runner:
             for chunk in self.pool.imap_unordered(_measure_chunk, chunks):
                 for answer in chunk:
                     answers[answer[0]] = answer
-        if context.work_dir is not None:
-            for key in sorted(by_group):
-                name = _store_name(key)
+            return answers
+        return self._run_stored(context, context.work_dir, by_group)
+
+    def _run_stored(
+        self,
+        context: _Context,
+        work_dir: Path,
+        by_group: Mapping[tuple[str, str, str], Sequence[_Task]],
+    ) -> dict[int, _Answer]:
+        """Las mediciones de un lote con los grupos en `work_dir`, grupo por grupo, con el tope
+        (`_evict`) al empezar y cada vez que el lote termina con un grupo. Los grupos que el lote
+        todavía usa no se borran: al empezar, todos los del lote, y después, los que tienen partes
+        sin terminar. Así, por encima del tope, dentro del lote `work_dir` solo guarda los grupos
+        que el lote todavía usa y los que acaba de medir mientras se recogen sus resultados."""
+        size = (
+            max(1, -(-sum(len(items) for items in by_group.values()) // (self.processes * 2)))
+            if self.pool is not None
+            else None
+        )
+        chunks: list[tuple[str, Sequence[_Task]]] = []
+        for key, items in sorted(by_group.items()):
+            step = len(items) if size is None else size
+            chunks.extend(
+                (_store_name(key), items[start : start + step])
+                for start in range(0, len(items), step)
+            )
+        left: dict[str, int] = {}
+        for name, _items in chunks:
+            left[name] = left.get(name, 0) + 1
+        # El tope se aplica al empezar el lote, cuando ya se sabe qué grupos usa: los que siguen en
+        # `work_dir` no se borran para volver a armarlos.
+        _evict(context, set(left))
+        answers: dict[int, _Answer] = {}
+
+        def done(name: str, chunk: Iterable[_Answer]) -> None:
+            for answer in chunk:
+                answers[answer[0]] = answer
+            left[name] -= 1
+            if left[name] == 0:
+                del left[name]
                 _RECENT.pop(name, None)
                 _RECENT[name] = None
+                # En cuanto el lote deja de usarlo, cuenta en el tope.
+                _evict(context, set(left))
+
+        if self.pool is None:
+            for name, items in chunks:
+                done(name, _measure_chunk(items))
+            return answers
+        finished: queue.SimpleQueue[tuple[int, list[_Answer] | BaseException]] = queue.SimpleQueue()
+        for number, (_name, items) in enumerate(chunks):
+            self.pool.apply_async(
+                _measure_chunk,
+                (items,),
+                callback=functools.partial(_put, finished, number),
+                error_callback=functools.partial(_put, finished, number),
+            )
+        names = [name for name, _items in chunks]
+        for _count in range(len(chunks)):
+            self._collect(finished, names, done)
         return answers
+
+    @staticmethod
+    def _collect(
+        finished: queue.SimpleQueue[tuple[int, list[_Answer] | BaseException]],
+        names: Sequence[str],
+        done: Callable[[str, Iterable[_Answer]], None],
+    ) -> None:
+        number, outcome = finished.get()
+        if isinstance(outcome, BaseException):
+            raise outcome
+        done(names[number], outcome)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1513,10 +1633,10 @@ def run_search(
 
     `responsible` es la cuenta de la credencial del motor, el responsable de sus candidatas
     (ADR-0023 §6). Con `work_dir`, los arrays de los grupos quedan en archivos, en una carpeta con
-    el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho al
-    empezar cada lote, salvo si los grupos de ese lote que ya están ocupan más (`WORK_BYTES`); sin
-    él, en la memoria de cada proceso. Da lo mismo de las dos formas. La carpeta se
-    vacía también al empezar: no se reutiliza lo que dejó una búsqueda que se cortó.
+    el SHA-256 de la especificación que se borra al terminar, con `work_bytes` como mucho, salvo
+    los grupos que el lote en curso todavía usa (`WORK_BYTES`); sin él, en la memoria de cada
+    proceso. Da lo mismo de las dos formas. `work_dir` se vacía también al empezar
+    (`_fresh_dir`): no se reutiliza lo que dejó una búsqueda que se cortó.
 
     Con `recorded`, lo que guardó un punto de control, la búsqueda sigue desde él (PR 4d3 de
     ADR-0023 §14): vuelve a recorrer sus etapas desde el principio, con el mismo azar, y de cada
@@ -1560,9 +1680,7 @@ def run_search(
         )
     groups_dir = None
     if work_dir is not None:
-        groups_dir = work_dir / digest
-        shutil.rmtree(groups_dir, ignore_errors=True)
-        groups_dir.mkdir(parents=True)
+        groups_dir = _fresh_dir(work_dir, digest)
     _STATE.context = _new_context(
         spec,
         grammar,
@@ -1722,9 +1840,10 @@ def finalist_decisions(
     Las finalistas van por grupo y ventana (`_finalist_group`), en `processes` procesos, como en
     `run_search`: cada grupo se arma una vez, y una sola pasada por sus eventos da el lugar y el
     perfil de las decisiones de todas sus finalistas. Con uno o con varios procesos, las decisiones
-    salen iguales. `work_dir` es el de `run_search`; la carpeta de los grupos se vacía al empezar y
-    se borra al terminar, y cada grupo se borra cuando terminan sus finalistas, así que guarda como
-    mucho uno por proceso. `work_bytes` se comprueba como en `run_search`, y no hace falta."""
+    salen iguales. `work_dir` es el de `run_search`, y se vacía entero al empezar (`_fresh_dir`); la
+    carpeta de los grupos se borra al terminar, y cada grupo se borra cuando terminan sus
+    finalistas, así que guarda como mucho uno por proceso. `work_bytes` se comprueba como en
+    `run_search`, y no hace falta."""
     _check_spec(spec, data)
     if _STATE.context is not None:
         raise RuntimeError("Hay una búsqueda en curso.")
@@ -1752,9 +1871,7 @@ def finalist_decisions(
     }
     groups_dir = None
     if work_dir is not None:
-        groups_dir = work_dir / digest
-        shutil.rmtree(groups_dir, ignore_errors=True)
-        groups_dir.mkdir(parents=True)
+        groups_dir = _fresh_dir(work_dir, digest)
     context = _new_context(
         spec,
         grammar,
