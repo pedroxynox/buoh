@@ -108,9 +108,12 @@ describe('variante servida por la API (out-api)', () => {
   });
 
   it('Mercados es la variante real: pide el gráfico y el catálogo a la API, sin los datos ficticios', () => {
-    const text = textOf(read(['mercados', 'index.html']));
+    const html = read(['mercados', 'index.html']);
+    const text = textOf(html);
     expect(text).toContain('Cargando el gráfico de R_100');
-    expect(text).toContain('Cargando el catálogo de Deriv');
+    // El catálogo llega cerrado: se pide al abrirlo (ADR-0032 §1).
+    expect(html).toContain('aria-expanded="false" aria-controls="catalogo-deriv"');
+    expect(text).not.toContain('Cargando el catálogo de Deriv');
     expect(text).not.toMatch(/ficticio|\(ejemplo\)|Vantage|Deriv MT5/u);
     for (const route of ['/api/v1/datos/grafico', '/api/v2/datos/catalogo']) {
       const calling = files(OUT_API, '.js').filter((script) =>

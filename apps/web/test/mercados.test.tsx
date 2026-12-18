@@ -37,6 +37,7 @@ import {
   type ChartGapRange,
   type ChartTick,
 } from '../src/components/mercados/grafico';
+import { filterCatalog, searchKey } from '../src/components/mercados/catalogo';
 import {
   CHART_SYMBOL_MAX_HOURS,
   readDataCatalog,
@@ -675,15 +676,20 @@ function render(
   kind: ChartKind = 'ticks',
   hours: ChartHours = 1,
   symbol: DataChartSymbol = 'R_100',
+  catalogOpen = true,
+  catalogQuery = '',
 ): string {
-  const state: MercadosState = { catalog, chart, hours, symbol };
+  const state: MercadosState = { catalog, catalogOpen, chart, hours, symbol };
   return renderToStaticMarkup(
     <MercadosView
       state={state}
       kind={kind}
+      catalogQuery={catalogQuery}
       onHours={() => undefined}
       onSymbol={() => undefined}
       onKind={() => undefined}
+      onCatalogOpen={() => undefined}
+      onCatalogQuery={() => undefined}
     />,
   );
 }
@@ -847,6 +853,65 @@ describe('la vista de Mercados', () => {
     expect(text(render(LOADING, ready({ log: null, catalog: null })))).toContain('no hay catálogo');
   });
 
+  it('el catálogo cerrado: una línea con su título y lo que es, y el botón que lo abre (ADR-0032 §1)', () => {
+    for (const catalog of [LOADING, ready(CATALOG)] as const) {
+      const html = render(LOADING, catalog, 'ticks', 1, 'R_100', false);
+      const plain = text(html);
+      expect(plain).toContain('Catálogo de Deriv');
+      expect(plain).toContain('Los instrumentos activos según Deriv, con sus nombres oficiales');
+      expect(html).toMatch(
+        /aria-expanded="false" aria-controls="catalogo-deriv"[^>]*>Abrir<span class="b-visually-hidden"> el catálogo de Deriv<\/span>/u,
+      );
+      expect(html).toContain('<div id="catalogo-deriv" class="w-stack" hidden="">');
+      expect(plain).not.toContain('Cargando el catálogo de Deriv');
+      expect(plain).not.toContain('Versión 3');
+      expect(plain).not.toContain('EUR/USD');
+      expect(html).not.toContain('catalogo-buscar');
+    }
+    const open = render(LOADING, ready(CATALOG));
+    expect(open).toMatch(/aria-expanded="true" aria-controls="catalogo-deriv"[^>]*>Cerrar</u);
+    expect(open).toContain('<div id="catalogo-deriv" class="w-stack">');
+  });
+
+  it('la búsqueda del catálogo, por símbolo o por nombre, sin distinguir mayúsculas ni tildes (ADR-0032 §1)', () => {
+    const entries = CATALOG.catalog?.entries ?? [];
+    const symbols = (query: string) =>
+      filterCatalog(entries, query).map((entry) => entry.underlying_symbol);
+    expect(filterCatalog(entries, '')).toBe(entries);
+    expect(filterCatalog(entries, '   ')).toBe(entries);
+    expect(symbols('r_100')).toEqual(['R_100']);
+    expect(symbols('VOLATILITY 100')).toEqual(['1HZ100V', 'R_100']);
+    expect(symbols('  gold ')).toEqual(['frxXAUUSD']);
+    expect(symbols('frx')).toEqual(['frxEURUSD', 'frxXAUUSD']);
+    // Ni las tildes de la búsqueda ni las del nombre cuentan, tampoco las mayúsculas.
+    expect(symbols('GÓLD/ÚSD')).toEqual(['frxXAUUSD']);
+    const accented = [
+      { ...ENTRY, underlying_symbol: 'X1', underlying_symbol_name: 'Índice Ñandú' },
+    ];
+    expect(filterCatalog(accented, 'indice nandu')).toHaveLength(1);
+    expect(filterCatalog(accented, 'ÍNDICE')).toHaveLength(1);
+    expect(filterCatalog(accented, 'oro')).toHaveLength(0);
+    // El mercado no se busca: solo el símbolo y el nombre.
+    expect(symbols('forex')).toEqual([]);
+    expect(searchKey(' Árbol ')).toBe('arbol');
+
+    const all = render(LOADING, ready(CATALOG));
+    expect(all).toContain('id="catalogo-buscar"');
+    expect(all).toContain('type="search"');
+    expect(text(all)).toContain('Buscar por símbolo o nombre');
+    expect(text(all)).not.toContain('Se ven');
+    const gold = render(LOADING, ready(CATALOG), 'ticks', 1, 'R_100', true, 'oro');
+    expect(text(gold)).toContain('Ningún instrumento coincide con «oro».');
+    expect(gold).not.toContain('<table');
+    const found = render(LOADING, ready(CATALOG), 'ticks', 1, 'R_100', true, 'Volatility');
+    const plain = text(found);
+    expect(plain).toContain('Se ven 2 de 4 instrumentos.');
+    expect(plain).toContain('Instrumentos 4');
+    expect(plain).toContain('R_100 Se captura');
+    expect(plain).not.toContain('EUR/USD');
+    expect(plain).not.toContain('Gold/USD');
+  });
+
   it('Mercados ya no lleva la marca de datos ficticios en la web servida por la API', () => {
     expect(showsFictitiousDataInApi('/mercados/')).toBe(false);
     expect(showsFictitiousDataInApi('/mercados')).toBe(false);
@@ -930,10 +995,14 @@ const flush = () =>
   });
 
 describe('el almacén de Mercados', () => {
-  it('lee el gráfico y el catálogo al abrir, y el gráfico otra vez según la ventana', async () => {
+  it('lee el gráfico al abrir, el catálogo al abrir su tarjeta, y el gráfico otra vez según la ventana', async () => {
     const fake = fakeStore();
     const stop = fake.store.subscribe(() => undefined);
     expect(fake.charts.map((call) => call.hours)).toEqual([1]);
+    expect(fake.store.snapshot().catalogOpen).toBe(false);
+    expect(fake.catalogs).toHaveLength(0);
+    fake.store.setCatalogOpen(true);
+    expect(fake.store.snapshot().catalogOpen).toBe(true);
     expect(fake.catalogs).toHaveLength(1);
     fake.charts[0]?.settle(CHART);
     fake.catalogs[0]?.(CATALOG);
@@ -991,6 +1060,7 @@ describe('el almacén de Mercados', () => {
   it('un fallo conserva lo anterior, salvo sin sesión, y el catálogo fallido se vuelve a pedir', async () => {
     const fake = fakeStore();
     fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
     fake.charts[0]?.settle(CHART);
     fake.catalogs[0]?.(new Error('sin red'));
     await flush();
@@ -1020,6 +1090,7 @@ describe('el almacén de Mercados', () => {
   it('sin sesión tampoco muestra el catálogo que llegó con ella', async () => {
     const fake = fakeStore();
     fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
     fake.charts[0]?.settle(CHART);
     fake.catalogs[0]?.(CATALOG);
     await flush();
@@ -1036,6 +1107,7 @@ describe('el almacén de Mercados', () => {
   it('si el gráfico llega de otro log, como tras el corte semanal, vuelve a leer el catálogo', async () => {
     const fake = fakeStore();
     fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
     fake.charts[0]?.settle(CHART);
     fake.catalogs[0]?.(CATALOG);
     await flush();
@@ -1067,9 +1139,63 @@ describe('el almacén de Mercados', () => {
     expect(fake.store.snapshot()).toMatchObject({ hours: 1, symbol: 'frxXAUUSD' });
   });
 
+  it('cerrado no pide el catálogo, ni a los 30 minutos ni con otro log; al abrirlo, solo si le toca (ADR-0032 §1)', async () => {
+    const fake = fakeStore();
+    fake.store.subscribe(() => undefined);
+    fake.charts[0]?.settle(CHART);
+    await flush();
+    fake.elapse(CATALOG_REFRESH_MS);
+    const next = CHART.log === null ? 1 : CHART.log + 1;
+    fake.charts[1]?.settle({ ...CHART, log: next });
+    await flush();
+    expect(fake.catalogs).toHaveLength(0);
+    // Abrir y cerrar con una lectura en curso: no pide otra.
+    fake.store.setCatalogOpen(true);
+    fake.store.setCatalogOpen(false);
+    fake.store.setCatalogOpen(true);
+    expect(fake.catalogs).toHaveLength(1);
+    fake.catalogs[0]?.(CATALOG);
+    await flush();
+    // Cerrado otra vez, ni a los 30 minutos ni con otro log.
+    fake.store.setCatalogOpen(false);
+    fake.elapse(CATALOG_REFRESH_MS);
+    fake.charts[2]?.settle({ ...CHART, log: next + 1 });
+    await flush();
+    expect(fake.catalogs).toHaveLength(1);
+    expect(fake.store.snapshot().catalog).toMatchObject({ data: CATALOG, kind: 'ready' });
+    // Al abrirlo después de sus 30 minutos, lo lee en el acto; antes, no.
+    fake.store.setCatalogOpen(true);
+    expect(fake.catalogs).toHaveLength(2);
+    fake.catalogs[1]?.(CATALOG);
+    await flush();
+    fake.store.setCatalogOpen(false);
+    fake.store.setCatalogOpen(true);
+    expect(fake.catalogs).toHaveLength(2);
+    // Con la pestaña oculta tampoco lo lee al abrirlo.
+    fake.store.setCatalogOpen(false);
+    fake.setVisible(false);
+    fake.elapse(CATALOG_REFRESH_MS);
+    fake.store.setCatalogOpen(true);
+    expect(fake.catalogs).toHaveLength(2);
+  });
+
+  it('al volver a la página sin recargar, el catálogo está cerrado otra vez y no se pide', async () => {
+    const fake = fakeStore();
+    const stop = fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
+    fake.charts[0]?.settle(CHART);
+    fake.catalogs[0]?.(new Error('sin red'));
+    await flush();
+    stop();
+    fake.store.subscribe(() => undefined);
+    expect(fake.store.snapshot().catalogOpen).toBe(false);
+    expect(fake.catalogs).toHaveLength(1);
+  });
+
   it('al elegir el oro lee su gráfico en el acto, con la misma ventana o, si no la tiene, su más larga', async () => {
     const fake = fakeStore();
     fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
     fake.charts[0]?.settle(CHART);
     fake.catalogs[0]?.(CATALOG);
     await flush();
