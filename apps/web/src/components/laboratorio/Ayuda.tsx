@@ -25,7 +25,7 @@ export function glossaryHref(topic: HelpTopic): string {
 export function HelpLink({ topic }: { readonly topic: HelpTopic }) {
   const group = ENGINE_HELP.find((item) => item.id === topic);
   return (
-    <Link className="w-link" href={glossaryHref(topic)}>
+    <Link className="w-link w-help-link" href={glossaryHref(topic)}>
       <span aria-hidden="true">?</span>
       <span className="b-visually-hidden">Qué significa cada término: {group?.title ?? topic}</span>
     </Link>

@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { ENGINE_HELP } from '../src/components/laboratorio/ayuda-motor';
 import { NAV_ITEMS } from '../src/navigation';
 
 const OUT_API = fileURLToPath(new URL('../out-api/', import.meta.url));
@@ -239,7 +240,7 @@ describe('variante servida por la API (out-api)', () => {
   it('el glosario tiene sus tablas, sin pedir nada (ADR-0032 §6)', () => {
     const html = read(['laboratorio', 'glosario', 'index.html']);
     expect(textOf(html)).toContain('Qué significa cada término');
-    for (const topic of ['motor', 'busquedas', 'fases', 'datos', 'estrategias']) {
+    for (const topic of ENGINE_HELP.map((group) => group.id)) {
       expect(html, topic).toContain(`id="glosario-${topic}"`);
     }
   });

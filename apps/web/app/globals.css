@@ -202,6 +202,12 @@
   font-size: var(--b-size-sm);
   text-underline-offset: 3px;
 }
+.w-help-link {
+  /* El «?» de cada tarjeta: área táctil de 44 × 44 px (marca de buoh, §10). */
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
 .w-link .b-icon {
   width: 14px;
   height: 14px;

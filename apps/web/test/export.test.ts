@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LOGO_FILES, LOGO_LOCKUP, LOGO_MIN, LOGO_WORDMARK } from '@buoh/design-system';
+import { ENGINE_HELP } from '../src/components/laboratorio/ayuda-motor';
 import { NAV_ITEMS } from '../src/navigation';
 
 const OUT = fileURLToPath(new URL('../out/', import.meta.url));
@@ -90,7 +91,7 @@ describe('prototipo exportado (V1-UI-001)', () => {
     expect(motor).not.toContain('Cargando el estado del motor');
     const glossary = read(pageOf('/laboratorio/glosario/'));
     expect(textOf(mainOf(glossary))).toContain('Qué significa cada término');
-    for (const topic of ['motor', 'busquedas', 'fases', 'datos', 'estrategias']) {
+    for (const topic of ENGINE_HELP.map((group) => group.id)) {
       expect(glossary, topic).toContain(`id="glosario-${topic}"`);
     }
   });
