@@ -1,8 +1,10 @@
 import {
-  DATA_DATASETS_LIMIT,
+  DATA_DATASETS_PAGE_SIZE,
   DATA_EVENTS_LIMIT,
+  dataDatasetsPageCount,
   type DataDataset,
-  type DataDatasets,
+  type DataDatasetsPage,
+  type DataDatasetSummaries,
   type DataEvent,
   type DataEvents,
   type DataHealth,
@@ -19,8 +21,8 @@ import {
   readDatasetPublications,
   readLatestStoredHealth,
   readLogDataEvents,
-  readOlderPublishedDatasets,
-  readPublishedDatasets,
+  readPublishedDatasetSummaries,
+  readPublishedDatasetsPage,
   selectActiveLog,
   type CaptureLog,
   type LogDataEvents,
@@ -55,22 +57,22 @@ export interface DataReader {
    */
   events(): Promise<DataEvents>;
   /**
-   * Los datasets publicados en este entorno (`DataDatasets`, ADR-0020 §10), de `buoh_datasets`,
-   * agrupados por secuencia, los `DATA_DATASETS_LIMIT` más recientes de cada una (ADR-0021 §5), con
-   * su período, sus conteos, cómo terminaron, sus incidencias, la última verificación de cada modo
-   * y, en los de los lotes, sus velas, horarios, ofertas y cotizaciones. No lee R2. Sin el esquema, ninguno. Rechaza
-   * con el error de PostgreSQL si no responde o no se puede leer el esquema, y con
-   * `DatasetIntegrityError` si una fila no pasa sus comprobaciones.
+   * El resumen de cada secuencia con datasets publicados en este entorno (`DataDatasetSummaries`,
+   * ADR-0032 §2), de `buoh_datasets`, sin los datasets: cuántos tiene, cuándo se publicó el último,
+   * cuántos pasaron los dos modos de la verificación, cuántos fallaron alguno, cuántos quedan y
+   * cuántos tienen incidencias. No lee R2. Sin el esquema, ninguna. Rechaza con el error de
+   * PostgreSQL si no responde o no se puede leer el esquema, y con `DatasetIntegrityError` si una
+   * fila no pasa sus comprobaciones.
    */
-  datasets(): Promise<DataDatasets>;
+  datasetSummaries(): Promise<DataDatasetSummaries>;
   /**
-   * La página siguiente de una secuencia (`GET /api/v2/datos/datasets?before=`; ADR-0019 §8): los
-   * `DATA_DATASETS_LIMIT` de la secuencia del dataset publicado como `before` que van detrás de él
-   * en la lista de `datasets`, con lo mismo que ella, en esa secuencia sola o en ninguna si no hay
-   * otros más viejos. `null` si `before` no es una publicación activa de este entorno, o si falta el
-   * esquema. Rechaza como `datasets`.
+   * Una página de `DATA_DATASETS_PAGE_SIZE` datasets de una secuencia (`DataDatasetsPage`, ADR-0032
+   * §2), del más nuevo al más viejo, con su período, sus conteos, cómo terminaron, sus incidencias,
+   * la última verificación de cada modo y, en los de los lotes, sus velas, horarios, ofertas y
+   * cotizaciones; vacía después de la última. `null` si la secuencia no tiene datasets publicados en
+   * este entorno, o si falta el esquema. Rechaza como `datasetSummaries`.
    */
-  olderDatasets(before: string): Promise<DataDatasets | null>;
+  datasetsPage(sequence: string, page: number): Promise<DataDatasetsPage | null>;
 }
 
 export interface DataReaderDeps {
@@ -264,7 +266,7 @@ function newestFirst(a: DataEvent, b: DataEvent): number {
   return idA < idB ? 1 : idA > idB ? -1 : 0;
 }
 
-/** Un dataset de `buoh_datasets` en la forma de `DataDatasets`. */
+/** Un dataset de `buoh_datasets` en la forma de `DataDatasetsPage`. */
 function datasetOf(stored: StoredPublishedDataset): DataDataset {
   const { core } = stored;
   return {
@@ -315,7 +317,7 @@ function batchOf(core: StoredPublishedDataset['core']): DataDataset['batch'] {
     contract_offer_count: core.contract_offer_count,
     contract_quote_count: core.contract_quote_count,
   };
-  // `readPublishedDatasets` ya validó el core, así que esto no pasa; si pasara, no se inventa nada.
+  // `readPublishedDatasetsPage` ya validó el core, así que esto no pasa; si pasara, no se inventa nada.
   if (Object.values(batch).some((value) => value === undefined)) {
     throw new DatasetIntegrityError();
   }
@@ -342,41 +344,33 @@ function bySequenceName<T>([a]: readonly [string, T], [b]: readonly [string, T])
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/**
- * Los datasets leídos, agrupados por secuencia y cortados en `DATA_DATASETS_LIMIT`, con
- * `truncated` si se leyó uno más.
- */
-function datasetsBySequence(stored: readonly StoredPublishedDataset[]): DataDatasets {
-  const groups = [...groupBy(stored, (dataset) => dataset.sequence)].sort(bySequenceName);
-  return {
-    sequences: groups.map(([sequence, datasets]) => ({
-      sequence,
-      datasets: datasets.slice(0, DATA_DATASETS_LIMIT).map(datasetOf),
-      truncated: datasets.length > DATA_DATASETS_LIMIT,
-    })),
-  };
-}
-
 export function createDataReader(deps: DataReaderDeps): DataReader {
   return {
-    datasets: async () => {
-      // De cada secuencia, uno más que el límite: así se sabe si quedan otros fuera.
-      const stored = await readPublishedDatasets(deps.pool, {
+    datasetSummaries: async () => ({
+      sequences: (
+        await readPublishedDatasetSummaries(deps.pool, {
+          source: DERIV_SOURCE,
+          environment: deps.environment,
+        })
+      ).map((summary) => ({ ...summary })),
+    }),
+    datasetsPage: async (sequence, page) => {
+      const stored = await readPublishedDatasetsPage(deps.pool, {
         source: DERIV_SOURCE,
         environment: deps.environment,
-        limitPerSequence: DATA_DATASETS_LIMIT + 1,
+        sequence,
+        pageSize: DATA_DATASETS_PAGE_SIZE,
+        page,
       });
-      return datasetsBySequence(stored);
-    },
-    olderDatasets: async (before) => {
-      // Uno más que el límite, como en la primera página.
-      const stored = await readOlderPublishedDatasets(deps.pool, {
-        source: DERIV_SOURCE,
-        environment: deps.environment,
-        limit: DATA_DATASETS_LIMIT + 1,
-        before,
-      });
-      return stored === null ? null : datasetsBySequence(stored);
+      return stored === null
+        ? null
+        : {
+            sequence,
+            page,
+            page_count: dataDatasetsPageCount(stored.datasetCount),
+            dataset_count: stored.datasetCount,
+            datasets: stored.datasets.map(datasetOf),
+          };
     },
     events: async () => {
       // Los logs que se leen son los de R_100 (`listCaptureLogs`; ADR-0019 §8, precisión del PR 3

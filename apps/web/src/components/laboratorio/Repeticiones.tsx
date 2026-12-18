@@ -1,4 +1,4 @@
-import type { LaboratorySearchBacktests, LaboratorySearchEntry } from '@buoh/contracts';
+import type { LaboratorySearchEntry } from '@buoh/contracts';
 import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
@@ -9,19 +9,6 @@ import { searchResultText } from './palabras-motor';
 import type { SearchesState } from './Busquedas';
 import { LABORATORY_SEARCHES_MAX } from './respuesta-motor';
 import { marketText } from './textos-motor';
-
-/**
- * Pide la página `page` de una búsqueda con `load` y, si pasa de la última, como una pedida con una
- * lista de antes, pide la última (ADR-0032 §2, que §5 aplica a las repeticiones).
- */
-export async function loadPageOrLast(
-  load: (searchId: string, page: number) => Promise<LaboratorySearchBacktests>,
-  searchId: string,
-  page: number,
-): Promise<LaboratorySearchBacktests> {
-  const found = await load(searchId, page);
-  return found.page > found.page_count ? load(searchId, found.page_count) : found;
-}
 
 /** El `id` del cuerpo de la fila de una búsqueda, que abre y cierra su botón. */
 export function searchFoldId(searchId: string): string {

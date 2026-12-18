@@ -4,9 +4,11 @@ import {
   auditEventsResponseSchema,
   dataCatalogSchema,
   dataChartQuerySchema,
-  dataDatasetsQuerySchema,
+  dataDatasetsPageParamsSchema,
+  dataDatasetsPageQuerySchema,
+  dataDatasetsPageSchema,
   dataChartSchema,
-  dataDatasetsSchema,
+  dataDatasetSummariesSchema,
   dataEventsSchema,
   dataHealthSchema,
   emptyRequestSchema,
@@ -45,7 +47,8 @@ import {
   strategyVersionSchema,
   strategyVersionsSchema,
   type DataChartQuery,
-  type DataDatasetsQuery,
+  type DataDatasetsPageParams,
+  type DataDatasetsPageQuery,
   type LaboratoryBacktestParams,
   type LaboratorySearchBacktestsParams,
   type LaboratorySearchBacktestsQuery,
@@ -331,15 +334,31 @@ const DATOS_EVENTOS = {
 
 const DATOS_DATASETS = {
   method: 'GET',
-  url: '/api/v2/datos/datasets',
+  url: '/api/v3/datos/datasets',
   operationId: 'getDatosDatasets',
+  querystring: NO_QUERY,
   summary:
-    'Los datasets publicados más recientes, agrupados por secuencia y del más nuevo al más viejo: su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, leídos de buoh_datasets (ADR-0020 §10; ADR-0021 §5). Con before, la publication_id de un dataset de la lista, la página siguiente de su secuencia: los que van detrás de él en la lista, por published_at_utc y, a igual hora, por publication_id, sin él (ADR-0019 §8).',
-  querystring: dataDatasetsQuerySchema,
-  responses: { 200: dataDatasetsSchema },
+    'El resumen de cada secuencia con datasets publicados, sin los datasets: cuántos tiene, cuándo se publicó el último, cuántos pasaron la verificación en los dos modos, cuántos fallaron alguno, cuántos quedan y cuántos tienen incidencias, leído de buoh_datasets (ADR-0032 §2).',
+  responses: { 200: dataDatasetSummariesSchema },
   errors: {
     401: UNAUTHENTICATED,
-    404: 'before no es una publicación activa de Deriv en este entorno (not_found).',
+    503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const DATOS_DATASETS_SECUENCIA = {
+  method: 'GET',
+  url: '/api/v3/datos/datasets/:sequence',
+  operationId: 'getDatosDatasetsSecuencia',
+  summary:
+    'Una página de 20 datasets publicados de una secuencia, del más nuevo al más viejo por published_at_utc y, a igual hora, por publication_id, con su período, sus conteos, cómo terminaron, sus incidencias y la última verificación de cada modo, y con su número, cuántas páginas hay y cuántos datasets tiene la secuencia; vacía después de la última (ADR-0032 §2).',
+  querystring: dataDatasetsPageQuerySchema,
+  params: dataDatasetsPageParamsSchema,
+  responses: { 200: dataDatasetsPageSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: la secuencia no es de 1 a 64 letras, cifras o guiones bajos, o la página no es un número de 1 a 99999 (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La secuencia no tiene datasets publicados de Deriv en este entorno (not_found).',
     503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
   },
 } as const satisfies ApiRouteSpec;
@@ -664,6 +683,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   DATOS_SALUD,
   DATOS_EVENTOS,
   DATOS_DATASETS,
+  DATOS_DATASETS_SECUENCIA,
   DATOS_GRAFICO,
   DATOS_CATALOGO,
   ESTRATEGIAS,
@@ -1050,15 +1070,25 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
         if (deps.data === null) {
           throw new ApiRequestError(NOT_READY_FAILURE);
         }
-        const { before } = request.query as DataDatasetsQuery;
-        if (before === undefined) {
-          return { status: 200, body: await deps.data.datasets() };
+        return { status: 200, body: await deps.data.datasetSummaries() };
+      },
+    },
+    {
+      ...DATOS_DATASETS_SECUENCIA,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        if (deps.data === null) {
+          throw new ApiRequestError(NOT_READY_FAILURE);
         }
-        const page = await deps.data.olderDatasets(before);
-        if (page === null) {
+        const { sequence } = request.params as DataDatasetsPageParams;
+        const { page } = request.query as DataDatasetsPageQuery;
+        const found = await deps.data.datasetsPage(sequence, Number(page));
+        if (found === null) {
           throw new ApiRequestError(NOT_FOUND_FAILURE);
         }
-        return { status: 200, body: page };
+        return { status: 200, body: found };
       },
     },
     {

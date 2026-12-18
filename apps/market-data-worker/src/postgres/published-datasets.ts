@@ -67,34 +67,43 @@ export interface StoredPublishedDataset {
   };
 }
 
-export interface ReadPublishedDatasetsInput {
+export interface ReadPublishedDatasetSummariesInput {
   readonly source: string;
   /** Solo los publicados en este entorno (`published_manifest_records.deployment_environment`). */
   readonly environment: DeploymentEnvironment;
-  /**
-   * Cuántos lee como mucho de cada secuencia: los publicados más recientemente, para que los de los
-   * lotes no tapen los de la captura en vivo (ADR-0021 §5).
-   */
-  readonly limitPerSequence: number;
 }
 
-export interface ReadOlderPublishedDatasetsInput {
+/**
+ * El resumen de una secuencia (ADR-0032 §2): cuántos datasets de publicación activa tiene, cuándo se
+ * publicó el último y, por la última verificación de cada modo, cuántos pasaron los dos, cuántos
+ * fallaron alguno y cuántos no tienen todavía un resultado de los dos sin que falle ninguno; y
+ * cuántos tienen alguna incidencia.
+ */
+export interface StoredDatasetSequenceSummary {
+  readonly sequence: string;
+  readonly dataset_count: number;
+  readonly latest_published_at_utc: string;
+  readonly verified_count: number;
+  readonly failed_count: number;
+  readonly pending_count: number;
+  readonly with_incidents_count: number;
+}
+
+export interface ReadPublishedDatasetsPageInput {
   readonly source: string;
   readonly environment: DeploymentEnvironment;
-  /** Cuántos lee como mucho, todos de la secuencia de `before`. */
-  readonly limit: number;
-  /**
-   * La `publication_id` de un dataset de la lista: se leen los publicados antes que él en su
-   * secuencia, en el orden de la lista, sin él.
-   */
-  readonly before: string;
+  /** La secuencia de logs (`dataset_log_ranges.sequence`; ADR-0021 §1). */
+  readonly sequence: string;
+  /** Cuántos tiene cada página, uno como mínimo. */
+  readonly pageSize: number;
+  /** El número de la página, desde 1. */
+  readonly page: number;
 }
 
-/** Desde dónde sigue la lista: la secuencia y el puesto, en el orden de la lista, de un dataset. */
-interface PageAnchor {
-  readonly sequence: string;
-  readonly published_at_utc: string;
-  readonly publication_id: string;
+/** Una página de una secuencia, con cuántos datasets tiene la secuencia entera. */
+export interface StoredPublishedDatasetsPage {
+  readonly datasetCount: number;
+  readonly datasets: readonly StoredPublishedDataset[];
 }
 
 /**
@@ -257,146 +266,181 @@ async function schemaMissing(pool: Pick<Pool, 'query'>, error: unknown): Promise
   return rows[0]?.missing === true;
 }
 
-/**
- * Los datasets publicados (ADR-0020 §10): de cada secuencia (ADR-0021 §5), los `limitPerSequence`
- * de `source` en `environment` con la publicación activa más reciente, por secuencia y, dentro de
- * ella, de la más nueva a la más vieja, cada uno con su núcleo, 1.0.0 o 1.1.0, su secuencia, su
- * rango, sus incidencias por tipo y gravedad, en orden, y la última verificación de cada modo de esa
- * publicación (por `verification_id`, un UUIDv7), o `null` si no tiene. Sin el esquema
- * `buoh_datasets`, ninguno; con el esquema, un fallo al leerlo, como sin privilegios (`42501`) o sin
- * una de sus tablas, rechaza con el error de PostgreSQL. Lanza `DatasetIntegrityError` si una fila no
- * pasa sus comprobaciones, también si a un dataset activo le falta su rango, que no se omite. No
- * escribe nada.
- */
-export async function readPublishedDatasets(
-  pool: Pick<Pool, 'query'>,
-  input: ReadPublishedDatasetsInput,
-): Promise<StoredPublishedDataset[]> {
-  checkLimit(input.limitPerSequence);
-  return readDatasets(pool, input.source, input.environment, input.limitPerSequence, null);
+// Los datasets de `source` en `environment` por su publicación activa, con su rango si lo tienen.
+const ACTIVE_DATASETS = (schema: string) => `
+  ${schema}.published_manifest_records r
+  JOIN ${schema}.datasets d USING (dataset_id)
+  LEFT JOIN ${schema}.dataset_log_ranges g USING (dataset_id)
+  WHERE d.source = $1 AND r.deployment_environment = $2 AND r.state = 'active'`;
+
+interface SummaryRow {
+  sequence: string | null;
+  dataset_count: number;
+  latest_published_at_utc: string;
+  verified_count: number;
+  failed_count: number;
+  with_incidents_count: number;
 }
 
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
 /**
- * La página siguiente de una secuencia (ADR-0019 §8, precisión del PR de las páginas de Datos): de
- * la secuencia del dataset publicado como `before` en `environment`, con `source`, los `limit` de
- * publicación activa que van detrás de él en la lista de `readPublishedDatasets`, por su
- * `published_at_utc` y, a igual hora, por su `publication_id`, de la más nueva a la más vieja, sin
- * él y con lo mismo que esa lista. Ninguno si no hay otros más viejos. `null` si `before` no es una
- * publicación activa de `source` en `environment`, o si falta el esquema. Rechaza y lanza como
- * `readPublishedDatasets`; un dataset sin su rango sale como allí, también el de `before`. No
- * escribe nada.
+ * El resumen de cada secuencia (ADR-0032 §2), por su nombre, en el orden de las unidades UTF-16: de
+ * los datasets de `source` en `environment` por su publicación activa, cuántos tiene cada una, cuándo
+ * se publicó el último y, por la última verificación de cada modo de esa publicación (por
+ * `verification_id`, un UUIDv7, como en la página), cuántos pasaron los dos, cuántos fallaron alguno y
+ * cuántos quedan, y cuántos tienen alguna fila en `dataset_quality_incidents`. Una consulta, que no
+ * lee los núcleos de los manifiestos. Sin el esquema `buoh_datasets`, ninguna; con él, un fallo al
+ * leerlo rechaza con el error de PostgreSQL. Lanza `DatasetIntegrityError` si a un dataset activo le
+ * falta su rango, como la página, o si una fila no tiene sus formatos. No escribe nada.
  */
-export async function readOlderPublishedDatasets(
+export async function readPublishedDatasetSummaries(
   pool: Pick<Pool, 'query'>,
-  input: ReadOlderPublishedDatasetsInput,
-): Promise<StoredPublishedDataset[] | null> {
-  checkLimit(input.limit);
-  if (!uuidV7Schema.safeParse(input.before).success) {
-    throw new TypeError('El dataset desde el que sigue la lista es una publication_id.');
-  }
+  input: ReadPublishedDatasetSummariesInput,
+): Promise<StoredDatasetSequenceSummary[]> {
   const schema = pg.escapeIdentifier(DATASETS_SCHEMA);
-  let anchors: { published_at_utc: string; sequence: string | null }[];
+  let rows: SummaryRow[];
   try {
-    ({ rows: anchors } = await pool.query<{ published_at_utc: string; sequence: string | null }>(
-      `SELECT r.published_at_utc, g.sequence
-         FROM ${schema}.published_manifest_records r
-         JOIN ${schema}.datasets d USING (dataset_id)
-         LEFT JOIN ${schema}.dataset_log_ranges g USING (dataset_id)
-        WHERE r.publication_id = $3::uuid AND d.source = $1 AND r.deployment_environment = $2
-          AND r.state = 'active'`,
-      [input.source, input.environment, input.before],
+    ({ rows } = await pool.query<SummaryRow>(
+      `WITH active AS (
+         SELECT r.publication_id, r.published_at_utc, d.dataset_id, g.sequence
+           FROM ${ACTIVE_DATASETS(schema)}
+       ), latest AS (
+         SELECT DISTINCT ON (v.publication_id, v.mode) v.publication_id, v.mode, v.status
+           FROM ${schema}.dataset_verifications v
+           JOIN active a USING (publication_id)
+          ORDER BY v.publication_id, v.mode, v.verification_id DESC
+       ), per_dataset AS (
+         SELECT a.sequence, a.published_at_utc,
+                count(l.mode) FILTER (WHERE l.status = 'passed') = 2 AS verified,
+                coalesce(bool_or(l.status = 'failed'), false) AS failed,
+                EXISTS (SELECT 1 FROM ${schema}.dataset_quality_incidents q
+                         WHERE q.dataset_id = a.dataset_id) AS with_incidents
+           FROM active a
+           LEFT JOIN latest l USING (publication_id)
+          GROUP BY a.publication_id, a.dataset_id, a.sequence, a.published_at_utc
+       )
+       SELECT sequence, count(*)::int AS dataset_count,
+              max(published_at_utc) AS latest_published_at_utc,
+              (count(*) FILTER (WHERE verified))::int AS verified_count,
+              (count(*) FILTER (WHERE failed))::int AS failed_count,
+              (count(*) FILTER (WHERE with_incidents))::int AS with_incidents_count
+         FROM per_dataset
+        GROUP BY sequence`,
+      [input.source, input.environment],
     ));
   } catch (error) {
     if (await schemaMissing(pool, error)) {
-      return null;
+      return [];
     }
     throw error;
   }
-  const [anchor] = anchors;
-  if (anchor === undefined) {
-    return null;
-  }
-  const { published_at_utc: publishedAt, sequence } = anchor;
-  if (
-    typeof sequence !== 'string' ||
-    !SEQUENCE_NAME_PATTERN.test(sequence) ||
-    !utcTimestampMsSchema.safeParse(publishedAt).success
-  ) {
-    throw new DatasetIntegrityError();
-  }
-  return readDatasets(pool, input.source, input.environment, input.limit, {
-    publication_id: input.before,
-    published_at_utc: publishedAt,
-    sequence,
-  });
-}
-
-function checkLimit(limit: number): void {
-  if (!Number.isSafeInteger(limit) || limit < 1) {
-    throw new TypeError('El límite de datasets es un entero positivo.');
-  }
+  return rows
+    .map((row): StoredDatasetSequenceSummary => {
+      const sequence = row.sequence ?? '';
+      // Un dataset que pasó los dos modos no falló ninguno: sus últimas verificaciones pasaron.
+      check(
+        SEQUENCE_NAME_PATTERN.test(sequence) &&
+          utcTimestampMsSchema.safeParse(row.latest_published_at_utc).success &&
+          [row.dataset_count, row.verified_count, row.failed_count, row.with_incidents_count].every(
+            isCount,
+          ) &&
+          row.dataset_count >= 1 &&
+          row.verified_count + row.failed_count <= row.dataset_count &&
+          row.with_incidents_count <= row.dataset_count,
+      );
+      return {
+        dataset_count: row.dataset_count,
+        failed_count: row.failed_count,
+        latest_published_at_utc: row.latest_published_at_utc,
+        pending_count: row.dataset_count - row.verified_count - row.failed_count,
+        sequence,
+        verified_count: row.verified_count,
+        with_incidents_count: row.with_incidents_count,
+      };
+    })
+    .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0));
 }
 
 /**
- * Lo que leen las dos: de cada secuencia, los `limit` más recientes o, con `anchor`, los de su
- * secuencia que van detrás de él.
+ * Una página de una secuencia (ADR-0032 §2): de los datasets de `source` en `environment` por su
+ * publicación activa que están en `sequence`, los `pageSize` de la página `page`, por su
+ * `published_at_utc` y, a igual hora, por su `publication_id`, de la más nueva a la más vieja, cada
+ * uno con su núcleo, 1.0.0 o 1.1.0, su secuencia, su rango, sus incidencias por tipo y gravedad, en
+ * orden, y la última verificación de cada modo de esa publicación (por `verification_id`, un UUIDv7),
+ * o `null` si no tiene; y cuántos tiene la secuencia, contados en la misma consulta que la página.
+ * Una página después de la última va vacía. `null` si la secuencia no tiene ninguno, o si falta el
+ * esquema `buoh_datasets`; con el esquema, un fallo al leerlo, como sin privilegios (`42501`) o sin
+ * una de sus tablas, rechaza con el error de PostgreSQL. Lanza `DatasetIntegrityError` si una fila
+ * no pasa sus comprobaciones, también si a un dataset activo de la fuente le falta su rango, de
+ * cualquier secuencia, que no se omite. No escribe nada.
+ */
+export async function readPublishedDatasetsPage(
+  pool: Pick<Pool, 'query'>,
+  input: ReadPublishedDatasetsPageInput,
+): Promise<StoredPublishedDatasetsPage | null> {
+  for (const value of [input.pageSize, input.page]) {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new TypeError('El tamaño y el número de la página son enteros positivos.');
+    }
+  }
+  if (!SEQUENCE_NAME_PATTERN.test(input.sequence)) {
+    throw new TypeError('La secuencia no tiene el formato de un nombre de secuencia.');
+  }
+  const read = await readDatasets(pool, input);
+  if (read === null || read.datasetCount === 0) {
+    return null;
+  }
+  return read;
+}
+
+// Las columnas de la página son null en la fila que solo lleva los conteos (LEFT JOIN LATERAL).
+type PageRow = { dataset_count: number; orphan_count: number } & {
+  [Key in keyof DatasetRow]: DatasetRow[Key] | null;
+};
+
+/**
+ * Lo que lee la página: los conteos y los datasets de la página, en una consulta, y después sus
+ * incidencias y sus verificaciones. `null` sin el esquema.
  */
 async function readDatasets(
   pool: Pick<Pool, 'query'>,
-  source: string,
-  environment: DeploymentEnvironment,
-  limit: number,
-  anchor: PageAnchor | null,
-): Promise<StoredPublishedDataset[]> {
+  input: ReadPublishedDatasetsPageInput,
+): Promise<StoredPublishedDatasetsPage | null> {
   const schema = pg.escapeIdentifier(DATASETS_SCHEMA);
-  // Con `anchor`, solo su secuencia y los que van detrás de él, con la misma clave del orden. Los de
-  // la secuencia en null, sin su fila de rango, siguen dentro, para que no pasen sus comprobaciones.
-  const page =
-    anchor === null
-      ? ''
-      : `AND (g.sequence = $4 OR g.sequence IS NULL)
-                  AND (r.published_at_utc, r.publication_id) < ($5, $6::uuid)`;
-  const parameters: unknown[] =
-    anchor === null
-      ? [source, environment, limit]
-      : [
-          source,
-          environment,
-          limit,
-          anchor.sequence,
-          anchor.published_at_utc,
-          anchor.publication_id,
-        ];
-  let datasets: DatasetRow[];
+  let rows: PageRow[];
   let incidents: IncidentRow[];
   let verifications: VerificationRow[];
   try {
-    // El puesto de cada dataset en su secuencia, del más nuevo al más viejo: así el límite es por
-    // secuencia, en una sola consulta. Un dataset sin su fila de rango queda con la secuencia en
-    // null, en su propio grupo, y no pasa sus comprobaciones.
-    ({ rows: datasets } = await pool.query<DatasetRow>(
-      `SELECT publication_id, published_at_utc, dataset_id, source, manifest_core_jcs, sequence,
-              log_number, first_segment, last_segment, clean, pending_continuity_symbols,
-              open_condition_types
-         FROM (SELECT r.publication_id::text AS publication_id, r.published_at_utc, d.dataset_id,
-                      d.source, d.manifest_core_jcs, g.sequence, g.log_number, g.first_segment,
-                      g.last_segment, g.clean, g.pending_continuity_symbols,
-                      g.open_condition_types,
-                      row_number() OVER (PARTITION BY g.sequence
-                                         ORDER BY r.published_at_utc DESC,
-                                                  r.publication_id DESC) AS rank
-                 FROM ${schema}.published_manifest_records r
-                 JOIN ${schema}.datasets d USING (dataset_id)
-                 LEFT JOIN ${schema}.dataset_log_ranges g USING (dataset_id)
-                WHERE d.source = $1 AND r.deployment_environment = $2
-                  AND r.state = 'active'
-                  ${page}) ranked
-        WHERE rank <= $3
-        ORDER BY sequence, rank`,
-      parameters,
+    // Los conteos y la página en una sola consulta, para que cuadren entre sí aunque llegue una
+    // publicación. Un dataset activo sin su fila de rango no tiene secuencia: se cuenta aparte
+    // (`orphan_count`) para que no pase sus comprobaciones.
+    ({ rows } = await pool.query<PageRow>(
+      `SELECT c.dataset_count, c.orphan_count, p.*
+         FROM (SELECT (count(*) FILTER (WHERE g.sequence = $3))::int AS dataset_count,
+                      (count(*) FILTER (WHERE g.sequence IS NULL))::int AS orphan_count
+                 FROM ${ACTIVE_DATASETS(schema)}) c
+         LEFT JOIN LATERAL (
+           SELECT r.publication_id::text AS publication_id, r.published_at_utc, d.dataset_id,
+                  d.source, d.manifest_core_jcs, g.sequence, g.log_number, g.first_segment,
+                  g.last_segment, g.clean, g.pending_continuity_symbols, g.open_condition_types
+             FROM ${ACTIVE_DATASETS(schema)} AND g.sequence = $3
+            ORDER BY r.published_at_utc DESC, r.publication_id DESC
+            LIMIT $4 OFFSET $5) p ON true
+        ORDER BY p.published_at_utc DESC, p.publication_id DESC`,
+      [
+        input.source,
+        input.environment,
+        input.sequence,
+        input.pageSize,
+        (input.page - 1) * input.pageSize,
+      ],
     ));
-    const ids = datasets.map((row) => row.dataset_id);
-    const publications = datasets.map((row) => row.publication_id);
+    const ids = rows.flatMap((row) => (row.dataset_id === null ? [] : [row.dataset_id]));
+    const publications = rows.flatMap((row) =>
+      row.publication_id === null ? [] : [row.publication_id],
+    );
     ({ rows: incidents } = await pool.query<IncidentRow>(
       `SELECT dataset_id, incident_type, severity, count(*)::int AS count
          FROM ${schema}.dataset_quality_incidents
@@ -414,56 +458,70 @@ async function readDatasets(
     ));
   } catch (error) {
     if (await schemaMissing(pool, error)) {
-      return [];
+      return null;
     }
     throw error;
   }
-  return datasets.map((row) => {
-    check(
-      uuidV7Schema.safeParse(row.publication_id).success &&
-        utcTimestampMsSchema.safeParse(row.published_at_utc).success,
+  // La fila de los conteos siempre llega, con la página o sin ella.
+  const datasetCount = rows[0]?.dataset_count ?? -1;
+  check(isCount(datasetCount) && rows[0]?.orphan_count === 0);
+  const datasets = rows.filter((row): row is PageRow & DatasetRow => row.publication_id !== null);
+  return {
+    datasetCount,
+    datasets: datasets.map((row) => datasetOf(row, incidents, verifications)),
+  };
+}
+
+/** Un dataset de la página, comprobado, con sus incidencias y sus verificaciones. */
+function datasetOf(
+  row: DatasetRow,
+  incidents: readonly IncidentRow[],
+  verifications: readonly VerificationRow[],
+): StoredPublishedDataset {
+  check(
+    uuidV7Schema.safeParse(row.publication_id).success &&
+      utcTimestampMsSchema.safeParse(row.published_at_utc).success,
+  );
+  const range = rangeOf(row);
+  const core = coreOf(row);
+  const own = incidents
+    .filter((item) => item.dataset_id === row.dataset_id)
+    .map((item): StoredDatasetIncidentCount => {
+      const type = dataQualityIncidentTypeSchema.safeParse(item.incident_type);
+      const severity = severitySchema.safeParse(item.severity);
+      if (!type.success || !severity.success || !Number.isSafeInteger(item.count)) {
+        throw new DatasetIntegrityError();
+      }
+      return { count: item.count, incident_type: type.data, severity: severity.data };
+    })
+    // Por tipo y gravedad, en el orden de las unidades UTF-16, como el contrato: el de la base
+    // depende de su intercalación.
+    .sort((a, b) => {
+      const left = `${a.incident_type} ${a.severity}`;
+      const right = `${b.incident_type} ${b.severity}`;
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  // Las incidencias de su núcleo, ni una más ni una menos: los grupos suman su `incident_count`.
+  check(own.reduce((sum, item) => sum + item.count, 0) === core.incident_count);
+  const latest = (mode: string) => {
+    const found = verifications.find(
+      (item) => item.publication_id === row.publication_id && item.mode === mode,
     );
-    const range = rangeOf(row);
-    const core = coreOf(row);
-    const own = incidents
-      .filter((item) => item.dataset_id === row.dataset_id)
-      .map((item): StoredDatasetIncidentCount => {
-        const type = dataQualityIncidentTypeSchema.safeParse(item.incident_type);
-        const severity = severitySchema.safeParse(item.severity);
-        if (!type.success || !severity.success || !Number.isSafeInteger(item.count)) {
-          throw new DatasetIntegrityError();
-        }
-        return { count: item.count, incident_type: type.data, severity: severity.data };
-      })
-      // Por tipo y gravedad, en el orden de las unidades UTF-16, como el contrato: el de la base
-      // depende de su intercalación.
-      .sort((a, b) => {
-        const left = `${a.incident_type} ${a.severity}`;
-        const right = `${b.incident_type} ${b.severity}`;
-        return left < right ? -1 : left > right ? 1 : 0;
-      });
-    // Las incidencias de su núcleo, ni una más ni una menos: los grupos suman su `incident_count`.
-    check(own.reduce((sum, item) => sum + item.count, 0) === core.incident_count);
-    const latest = (mode: string) => {
-      const found = verifications.find(
-        (item) => item.publication_id === row.publication_id && item.mode === mode,
-      );
-      return found === undefined ? null : verificationOf(found);
-    };
-    return {
-      clean: range.clean,
-      core,
-      dataset_id: row.dataset_id,
-      first_segment: range.first_segment,
-      incidents: own,
-      last_segment: range.last_segment,
-      log: range.log,
-      open_condition_types: range.open_condition_types,
-      pending_continuity_symbols: range.pending_continuity_symbols,
-      publication_id: row.publication_id,
-      published_at_utc: row.published_at_utc,
-      sequence: range.sequence,
-      verifications: { recompute: latest('recompute'), verify_only: latest('verify-only') },
-    };
-  });
+    return found === undefined ? null : verificationOf(found);
+  };
+  return {
+    clean: range.clean,
+    core,
+    dataset_id: row.dataset_id,
+    first_segment: range.first_segment,
+    incidents: own,
+    last_segment: range.last_segment,
+    log: range.log,
+    open_condition_types: range.open_condition_types,
+    pending_continuity_symbols: range.pending_continuity_symbols,
+    publication_id: row.publication_id,
+    published_at_utc: row.published_at_utc,
+    sequence: range.sequence,
+    verifications: { recompute: latest('recompute'), verify_only: latest('verify-only') },
+  };
 }

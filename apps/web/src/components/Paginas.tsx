@@ -1,3 +1,14 @@
+/**
+ * Pide la página `page` de una lista con `load` y, si pasa de la última, como una pedida con una
+ * lista de antes, pide la última (ADR-0032 §2, que §5 aplica a las repeticiones).
+ */
+export async function loadPageOrLast<
+  T extends { readonly page: number; readonly page_count: number },
+>(load: (id: string, page: number) => Promise<T>, id: string, page: number): Promise<T> {
+  const found = await load(id, page);
+  return found.page > found.page_count ? load(id, found.page_count) : found;
+}
+
 /** Un número de página que se muestra, o un hueco entre dos que no son seguidos. */
 export type PageItem = number | 'gap';
 

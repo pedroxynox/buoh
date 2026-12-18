@@ -16,9 +16,8 @@ import type {
   DataCatalog,
   DataChart,
   DataChartSymbol,
-  DataDataset,
-  DataDatasets,
-  DataDatasetsSequence,
+  DataDatasetSummaries,
+  DataDatasetsPage,
   DataEvents,
   DataHealth,
   LaboratoryBacktest,
@@ -40,7 +39,7 @@ import type {
   Theme,
 } from '@buoh/contracts';
 import { readDataEvents } from '../auditoria/respuesta';
-import { readDataDatasets, readDatasetsPage } from '../datos/respuesta';
+import { readDatasetSummaries, readDatasetsPage } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
 import {
   readLaboratoryBacktest,
@@ -219,37 +218,35 @@ export const api = {
     return events;
   },
   /**
-   * Los datasets publicados (ADR-0020 §10), para la sección Datos, sin el token CSRF, como la salud.
-   * Una respuesta sin la forma de `DataDatasets` es `unexpected`.
+   * El resumen de cada secuencia con datasets publicados (ADR-0032 §2), para la sección Datos, sin
+   * el token CSRF, como la salud. Una respuesta sin la forma de `DataDatasetSummaries` es
+   * `unexpected`.
    */
-  dataDatasets: async (): Promise<DataDatasets> => {
-    const datasets = readDataDatasets(await request<unknown>('GET', '/api/v2/datos/datasets'));
-    if (datasets === null) {
+  dataDatasetSummaries: async (): Promise<DataDatasetSummaries> => {
+    const summaries = readDatasetSummaries(await request<unknown>('GET', '/api/v3/datos/datasets'));
+    if (summaries === null) {
       throw new ApiCallError({ code: 'unexpected' });
     }
-    return datasets;
+    return summaries;
   },
   /**
-   * La página siguiente de la secuencia `sequence`, los datasets que van detrás de `before` en su
-   * lista (ADR-0019 §8), sin el token CSRF, como la primera; `null` si no hay otros más viejos. Una
-   * respuesta que no es esa página es `unexpected`.
+   * La página `page` de 20 datasets de la secuencia `sequence` (ADR-0032 §2), sin el token CSRF,
+   * como el resumen. La secuencia va codificada en la ruta. Una respuesta de otra secuencia o de otra
+   * página es `unexpected`.
    */
-  dataDatasetsBefore: async (
-    sequence: string,
-    before: DataDataset,
-  ): Promise<DataDatasetsSequence | null> => {
+  dataDatasetsPage: async (sequence: string, page: number): Promise<DataDatasetsPage> => {
     const read = readDatasetsPage(
       await request<unknown>(
         'GET',
-        `/api/v2/datos/datasets?before=${encodeURIComponent(before.publication_id)}`,
+        `/api/v3/datos/datasets/${encodeURIComponent(sequence)}?page=${String(page)}`,
       ),
       sequence,
-      before,
+      page,
     );
-    if (read === undefined) {
+    if (read === null) {
       throw new ApiCallError({ code: 'unexpected' });
     }
-    return read.page;
+    return read;
   },
   /**
    * Las versiones de estrategia de la cuenta (ADR-0022 §10), para el Laboratorio, sin el token CSRF,
