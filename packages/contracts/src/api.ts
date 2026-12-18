@@ -575,10 +575,10 @@ const chartHistories = ['recovered', 'partial', 'unavailable', 'pending', 'not_r
  *   con los ticks que faltan en `recovered_ticks`, que el gráfico no dibuja; `partial` o
  *   `unavailable`, sin resolver, con el motivo de su `event_gap_unresolved` en `reason`; o `pending`,
  *   todavía sin resultado.
- * - `capture_stopped`: tras un cierre pedido, como el de un despliegue. En un log de reglas 3.0.0,
- *   como los del perfil v1, `history` es `not_requested`, porque no se recupera; en uno de reglas
- *   5.0.0, como los del perfil v2, dice lo que trajo su historia, como el de `connection_lost`
- *   (ADR-0031 §7).
+ * - `capture_stopped`: tras un cierre pedido, como el de un despliegue. Con reglas anteriores a las
+ *   5.0.0, como las de los perfiles de medición y v1, `history` es `not_requested`, porque no se
+ *   recupera; con las 5.0.0, las del perfil v2, dice lo que trajo su historia, como el de
+ *   `connection_lost` (ADR-0031 §7).
  */
 const chartGapSchema = z
   .strictObject({

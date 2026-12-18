@@ -38,7 +38,7 @@ export const E = '019b76da-a800-7000-8000-00000000e000';
 export const ms = (epoch: number, milliseconds = 0) => epoch * 1000 + milliseconds;
 
 /** El principio de una ventana sin nada antes. */
-export const NO_START = { lost: false, stopped: false, watermark_ms: null } as const;
+export const NO_START = { pending: null, stopped: false, watermark_ms: null } as const;
 
 /** Ticks cada 2 s, de `from` a `to` incluidos, con cotizaciones que cambian. */
 export function ticksBetween(

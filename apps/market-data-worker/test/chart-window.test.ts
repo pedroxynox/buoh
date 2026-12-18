@@ -40,7 +40,13 @@ import {
   writeCapture,
 } from './support/chart-capture.js';
 import { checkpointRowsOf } from './support/live-checkpoint-rows.js';
-import { eventsOf, measurement, publicationV5, SYMBOL } from './support/live-corpus.js';
+import {
+  eventsOf,
+  measurement,
+  publicationV3,
+  publicationV5,
+  SYMBOL,
+} from './support/live-corpus.js';
 import { MemoryObjectStore, MemorySourceLogStore } from './support/memory-stores.js';
 
 // El gráfico de una ventana (ADR-0019 §8; concepto de interfaz §9): los ticks del flujo, uno por
@@ -276,7 +282,7 @@ describe('assembleChartWindow', () => {
       from_ms: ms(T0 + 100),
       items: [tickItem(T0 + 140, '104.000')],
       pending: [],
-      start: { lost: false, stopped: true, watermark_ms: ms(T0 + 40) },
+      start: { pending: null, stopped: true, watermark_ms: ms(T0 + 40) },
       to_ms: ms(T0 + 200),
     });
     expect(window.gaps).toEqual([
@@ -447,23 +453,26 @@ describe('assembleChartWindow con las reglas 5.0.0 (ADR-0031 §7)', () => {
     ]);
   });
 
-  it.each([
-    ['parada', { lost: false, stopped: true }, 'capture_stopped'],
-    ['sin conexión tras una conexión perdida', { lost: true, stopped: true }, 'connection_lost'],
-    ['con conexión y sin parada', { lost: false, stopped: false }, 'connection_lost'],
-  ] as const)('al principio de la ventana, %s', (_name, start, cause) => {
-    const window = assembleChartWindow({
-      from_ms: ms(T0 + 100),
-      items: [tickItem(T0 + 140, '104.000')],
-      pending: [{ from_ms: ms(T0 + 40, 1), to_ms: ms(T0 + 139, 999) }],
-      requested_close_pending: true,
-      start: { ...start, watermark_ms: ms(T0 + 40) },
-      to_ms: ms(T0 + 200),
-    });
-    expect(window.gaps).toEqual([
-      gap(ms(T0 + 40, 1), ms(T0 + 139, 999), { cause, history: 'pending' }),
-    ]);
-  });
+  it.each(['capture_stopped', 'connection_lost'] as const)(
+    'un hueco pendiente al principio de la ventana lleva la causa del principio: %s',
+    (cause) => {
+      const window = assembleChartWindow({
+        from_ms: ms(T0 + 100),
+        items: [tickItem(T0 + 140, '104.000')],
+        pending: [{ from_ms: ms(T0 + 40, 1), to_ms: ms(T0 + 139, 999) }],
+        requested_close_pending: true,
+        start: {
+          pending: { cause, from_ms: ms(T0 + 40, 1) },
+          stopped: cause === 'capture_stopped',
+          watermark_ms: ms(T0 + 40),
+        },
+        to_ms: ms(T0 + 200),
+      });
+      expect(window.gaps).toEqual([
+        gap(ms(T0 + 40, 1), ms(T0 + 139, 999), { cause, history: 'pending' }),
+      ]);
+    },
+  );
 });
 
 describe('chartItemsOf', () => {
@@ -832,20 +841,73 @@ describe('readChartWindow', () => {
     });
     for (const [from, to, expected] of [
       [ms(T0), ms(T0 + 700), [stoppedRecovered, stoppedPending]],
-      // La parada empezó antes de la ventana, con la conexión del log siguiente ya abierta.
-      [ms(T0 + 550), ms(T0 + 700), [stoppedPending]],
+      // La parada empezó antes de la ventana, que la lee de la última parada antes de ella.
+      [ms(T0 + 650), ms(T0 + 700), [stoppedPending]],
     ] as const) {
       const window = await log.read(from, to);
       expect(window.gaps).toEqual(expected);
       expect(window).toEqual(wholeLogChart(events, from, to, publicationV5));
     }
-    // Con las reglas 3.0.0, las mismas paradas no se recuperan: el resultado no decide nada.
-    const v1 = await memoryLog(eventsOf(stimuli, measurement));
+    // Con las reglas 3.0.0 (perfil v1), las paradas no se recuperan: el resultado de la historia
+    // sale como una conexión perdida, y las demás paradas como not_requested.
+    const v1 = await memoryLog(eventsOf(stimuli, publicationV3), () => false, publicationV3);
     expect((await v1.read(ms(T0), ms(T0 + 700))).gaps.map((item) => item.history)).toEqual([
       'recovered',
       'not_requested',
       'not_requested',
     ]);
+  });
+
+  describe('con las reglas 5.0.0, la causa del hueco que ya estaba pendiente al principio de la ventana', () => {
+    /** Lee la ventana desde los puntos de control y la compara con el log entero. */
+    async function gapsOf(stimuli: unknown[], from: number, to: number) {
+      const events = eventsOf(stimuli, publicationV5);
+      const log = await memoryLog(events, () => false, publicationV5);
+      const window = await log.read(from, to);
+      expect(window).toEqual(wholeLogChart(events, from, to, publicationV5));
+      // El principio de la ventana sale de un punto de control y la lee el log entero desde el 0.
+      return window.gaps;
+    }
+
+    it('sin conexión tras una conexión perdida', async () => {
+      const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
+      ticksBetween(stimuli, A, T0, T0 + 100);
+      stimuli.push(close(stimuli.length + 1, A, at(T0 + 101), 'timeout'));
+      stimuli.push(open(stimuli.length + 1, B, A, at(T0 + 400)));
+      ticksBetween(stimuli, B, T0 + 402, T0 + 500);
+      expect(await gapsOf(stimuli, ms(T0 + 300), ms(T0 + 600))).toEqual([
+        gap(ms(T0 + 100, 1), ms(T0 + 401, 999), { cause: 'connection_lost', history: 'pending' }),
+      ]);
+    });
+
+    it('con conexión tras una parada, sin ningún tick nuevo todavía', async () => {
+      const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
+      ticksBetween(stimuli, A, T0, T0 + 100);
+      stimuli.push(close(stimuli.length + 1, A, at(T0 + 101), 'requested'));
+      stimuli.push(open(stimuli.length + 1, B, A, at(T0 + 150)));
+      for (let epoch = T0 + 151; epoch <= T0 + 400; epoch += 2) {
+        stimuli.push(ping(stimuli.length + 1, B, at(epoch)));
+      }
+      ticksBetween(stimuli, B, T0 + 402, T0 + 500);
+      expect(await gapsOf(stimuli, ms(T0 + 300), ms(T0 + 600))).toEqual([
+        gap(ms(T0 + 100, 1), ms(T0 + 401, 999), { cause: 'capture_stopped', history: 'pending' }),
+      ]);
+    });
+
+    it('sin conexión tras una parada y una conexión perdida antes del resultado de su historia', async () => {
+      const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
+      ticksBetween(stimuli, A, T0, T0 + 100);
+      stimuli.push(close(stimuli.length + 1, A, at(T0 + 101), 'requested'));
+      stimuli.push(open(stimuli.length + 1, B, A, at(T0 + 150)));
+      ticksBetween(stimuli, B, T0 + 160, T0 + 200);
+      stimuli.push(close(stimuli.length + 1, B, at(T0 + 201), 'timeout'));
+      stimuli.push(open(stimuli.length + 1, C, B, at(T0 + 450)));
+      ticksBetween(stimuli, C, T0 + 452, T0 + 500);
+      // El hueco conserva el inicio de la parada (ADR-0031 §2): su causa es la parada.
+      expect(await gapsOf(stimuli, ms(T0 + 300), ms(T0 + 600))).toEqual([
+        gap(ms(T0 + 100, 1), ms(T0 + 451, 999), { cause: 'capture_stopped', history: 'pending' }),
+      ]);
+    });
   });
 
   it('con dos paradas, cuenta la última: la primera ya terminó con un tick nuevo', async () => {

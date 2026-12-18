@@ -52,8 +52,8 @@ export function gapsOf(chart: DataChart): ChartGapRange[] {
 }
 
 /**
- * Si al hueco le faltan datos: una conexión perdida cuya historia no lo cubrió o todavía no llegó, o
- * una parada de la captura, que no se recupera. En uno recuperado, la historia trajo los ticks.
+ * Si al hueco le faltan datos: uno cuya historia no lo cubrió o todavía no llegó, o una parada de la
+ * captura que no se recupera (`not_requested`). En uno recuperado, la historia trajo los ticks.
  */
 export function isUnresolved(gap: ChartGapRange): boolean {
   return gap.history !== 'recovered';

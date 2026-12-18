@@ -13,14 +13,15 @@
  *   de su incidencia `event_gap_unresolved`. Mientras la historia no lo decide, el hueco pendiente
  *   del estado vivo del final (`liveDerivationView`), sin fin si todavía no llegó un tick después;
  * - **una parada pedida** (`capture_stopped`): tras un cierre `requested`, como el de un despliegue,
- *   hasta el primer tick posterior; volver a conectar no la termina. En un log de reglas 3.0.0, como
- *   los del perfil v1, no se recupera (ADR-0015, «Despliegue o reinicio programado»), y su historia
+ *   hasta el primer tick posterior; volver a conectar no la termina. Con reglas anteriores a las
+ *   5.0.0, como las de los perfiles de medición y v1, no se recupera (ADR-0015, «Despliegue o reinicio programado»), y su historia
  *   es `not_requested`. Si la cubre un hueco de conexión, como cuando la parada llega tras una
  *   conexión perdida sin ningún tick nuevo todavía, cuenta ese. En un log de reglas 5.0.0, como los
  *   del perfil v2, la parada deja la continuidad pendiente (ADR-0031 §2), y su hueco es el de esa
  *   continuidad, con lo que dijo su historia, como el de una conexión perdida (ADR-0031 §7): el del
  *   resultado de la historia o el pendiente del estado vivo, con la causa del primer cierre que lo
- *   abrió. Si un tick posterior demuestra la continuidad sin historia, no falta ninguno y no hay
+ *   abrió (al principio de la ventana, con el límite de `ChartBoundary.pending`). Si un tick posterior
+ *   demuestra la continuidad sin historia, no falta ninguno y no hay
  *   hueco.
  *
  * Los dos van del high-watermark del símbolo + 1 ms al primer tick posterior − 1 ms, como los rangos
@@ -129,8 +130,8 @@ export interface ChartGap {
   readonly cause: 'capture_stopped' | 'connection_lost';
   /**
    * Lo que dice el log de los ticks que faltan: `recovered`, `partial` o `unavailable`, del resultado
-   * de la historia; `pending`, mientras no llega; `not_requested`, en una parada pedida de un log de
-   * reglas 3.0.0.
+   * de la historia; `pending`, mientras no llega; `not_requested`, en una parada pedida con reglas
+   * anteriores a las 5.0.0.
    */
   readonly history: 'not_requested' | 'partial' | 'pending' | 'recovered' | 'unavailable';
   /** El motivo de `partial` y `unavailable`, el de su `event_gap_unresolved`; si no, `null`. */
@@ -155,11 +156,14 @@ export interface ChartBoundary {
    */
   readonly stopped: boolean;
   /**
-   * Si la captura estaba sin conexión tras un cierre no pedido: con la condición `connection_lost`
-   * abierta. En un log de reglas 5.0.0, su hueco es de una conexión perdida aunque `stopped` diga
-   * que la captura estaba parada (`assembleChartWindow`).
+   * La continuidad pendiente del símbolo, o `null` sin ella: el inicio de su hueco (su high-watermark
+   * + 1 ms) y la causa de su primer cierre, que cuenta con las reglas 5.0.0 (`assembleChartWindow`).
+   * Es una parada si el último segmento que cerró una parada de `ingest` (`lastStop`) terminó con el
+   * mismo high-watermark: entonces la continuidad pendiente llegó a esa parada sin ningún tick nuevo.
+   * Si no, es una conexión perdida. Si las dos llegaron sin ningún tick entre ellas, cuenta la
+   * parada, aunque la conexión perdida fuera antes: el estado vivo no guarda su orden.
    */
-  readonly lost: boolean;
+  readonly pending: { readonly from_ms: number; readonly cause: ChartGap['cause'] } | null;
 }
 
 /** El high-watermark del símbolo en un estado vivo, o `undefined` si no tiene ningún tick suyo. */
@@ -173,8 +177,10 @@ function watermarkOf(state: LiveDerivationState, symbol: string): string | undef
  * el último con `close_reason` `requested`, o `null` si no hay ninguno). Con algún tick antes, la
  * captura está parada:
  * - sin conexión en el log, tras un cierre pedido o uno no pedido; del segundo sale además un hueco
- *   de conexión, que cubre el de la parada. La continuidad pendiente no cambia nada: un cierre
- *   pedido no la toca (ADR-0015 §10), así que una cuyo fin ya llegó no cubre la parada posterior;
+ *   de conexión, que cubre el de la parada. Con reglas anteriores a las 5.0.0, la continuidad
+ *   pendiente no cambia nada: un cierre pedido no la toca (ADR-0015 §10), así que una cuyo fin ya
+ *   llegó no cubre la parada posterior. Con las 5.0.0, la de una parada también es su hueco
+ *   (`pending`);
  * - con conexión, si desde `lastStop` no llegó ningún tick posterior a su high-watermark: volver a
  *   conectar no termina la parada, solo un tick nuevo.
  */
@@ -185,13 +191,20 @@ export function chartBoundaryOf(
 ): ChartBoundary {
   const watermark = watermarkOf(state, symbol);
   if (watermark === undefined) {
-    return { lost: false, stopped: false, watermark_ms: null };
+    return { pending: null, stopped: false, watermark_ms: null };
   }
+  const pending = state.pending_continuity.find((item) => item.symbol === symbol);
   return {
-    lost:
-      !state.connected_in_log &&
-      // Solo una condición `connection_lost` lleva la conexión que cerró.
-      state.open_conditions.some((item) => item.closed_connection_id !== null),
+    pending:
+      pending === undefined
+        ? null
+        : {
+            cause:
+              lastStop !== null && watermarkOf(lastStop, symbol) === pending.watermark_utc
+                ? 'capture_stopped'
+                : 'connection_lost',
+            from_ms: Date.parse(pending.watermark_utc) + 1,
+          },
     stopped:
       !state.connected_in_log || (lastStop !== null && watermarkOf(lastStop, symbol) === watermark),
     watermark_ms: Date.parse(watermark),
@@ -214,12 +227,12 @@ function overlaps(left: ChartGap, right: ChartGap): boolean {
  * - los huecos de los resultados de la historia; si dos tienen el mismo rango, como un `partial` y
  *   el `complete` que lo resuelve después, el último;
  * - los huecos pendientes;
- * - y, con `requested_close_pending` `false` (reglas 3.0.0), las paradas pedidas que no cubre
+ * - y, con `requested_close_pending` `false` (reglas anteriores a las 5.0.0), las paradas pedidas que no cubre
  *   ninguno de esos. Con `true` (reglas 5.0.0, ADR-0031 §7), una parada pedida deja la continuidad
  *   pendiente, y los dos anteriores ya cubren su hueco: cada uno lleva la causa del primer cierre
  *   cuyo high-watermark + 1 ms es su inicio, la parada (`capture_stopped`) o la conexión perdida.
- *   El principio de la ventana cuenta como ese primer cierre si la captura estaba parada o sin
- *   conexión. Sin cierre conocido, es una conexión perdida, como hoy.
+ *   Si el hueco ya estaba pendiente al principio de la ventana, cuenta la causa que da el principio
+ *   (`ChartBoundary.pending`). Sin cierre conocido, es una conexión perdida.
  *
  * Solo quedan los huecos que tocan la ventana, aunque empiecen antes. Es una función pura.
  */
@@ -254,8 +267,8 @@ export function assembleChartWindow(input: {
       causes.set(watermark + 1, cause);
     }
   };
-  if (input.start.lost || input.start.stopped) {
-    closedAt(input.start.lost ? 'connection_lost' : 'capture_stopped');
+  if (input.start.pending !== null) {
+    causes.set(input.start.pending.from_ms, input.start.pending.cause);
   }
   for (const item of input.items) {
     switch (item.kind) {
@@ -535,9 +548,13 @@ export async function readChartWindow(input: ReadChartWindowInput): Promise<Char
     }
     return state;
   };
-  // Con conexión al principio, la parada sigue si desde la última no llegó ningún tick nuevo.
+  // Con conexión al principio, la parada sigue si desde la última no llegó ningún tick nuevo. Con
+  // las reglas 5.0.0, la última parada dice además la causa de la continuidad pendiente.
   let lastStop: LiveDerivationState | null = null;
-  if (startState.connected_in_log && watermarkOf(startState, symbol) !== undefined) {
+  if (
+    (startState.connected_in_log || profile.rules.requested_close_pending) &&
+    watermarkOf(startState, symbol) !== undefined
+  ) {
     let stopRow: ClosedSourceSegment | null;
     try {
       stopRow = await input.segments.lastRequestedSegmentBelow(log.source, first);
