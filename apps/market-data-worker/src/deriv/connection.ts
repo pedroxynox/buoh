@@ -204,6 +204,11 @@ interface ClosePlan {
   readonly end: DerivSessionEnd;
   /** Límite que el consumidor registra antes del cierre. */
   readonly limit?: Omit<Extract<Work, { kind: 'limit' }>, 'kind'>;
+  /**
+   * La hora del `ConnectionClosed`: la de la señal que lo causó, si el socket de un corte la guardó
+   * (ADR-0031 §5). Sin ella, la de ahora.
+   */
+  readonly occurred_at_utc?: string;
   /** Motivo del `ConnectionClosed`. */
   readonly reason: string;
 }
@@ -363,8 +368,8 @@ export class DerivConnection {
     const adopt = this.#input.adopt;
     if (
       adopt?.attach(
-        (signal) => {
-          this.#onSignal(signal);
+        (signal, atUtc) => {
+          this.#onSignal(signal, atUtc);
         },
         () => {
           this.#socket = adopt.socket;
@@ -392,10 +397,10 @@ export class DerivConnection {
     });
     this.#relay = relay;
     try {
+      // Sin una función creada aquí: retendría esta conexión mientras el socket viva, también en el
+      // log siguiente (`SocketRelay.forwarder`).
       this.#socket = this.#input.connect({
-        onSignal: (signal) => {
-          relay.deliver(signal);
-        },
+        onSignal: relay.forwarder(),
         url: this.#input.endpoint,
       });
     } catch (error) {
@@ -584,8 +589,10 @@ export class DerivConnection {
       end: { status: 'completed' },
       reason: LOG_CUT_CLOSE_REASON,
     });
+    const queue = this.#queue;
     return new HandedOverSocket({
       alert: this.#input.alert,
+      backlog: () => ({ bytes: queue.byteCount, frames: queue.frameCount }),
       handed_over_at_utc: this.#input.now(),
       last_req_id: this.#lastReqId,
       now: this.#input.now,
@@ -677,13 +684,14 @@ export class DerivConnection {
     }
   }
 
-  #onSignal(signal: SocketSignal): void {
+  /** Una señal del socket; con `atUtc`, la hora en que llegó una que guardó el socket de un corte. */
+  #onSignal(signal: SocketSignal, atUtc?: string): void {
     switch (signal.kind) {
       case 'open':
         this.#onOpen();
         return;
       case 'text':
-        this.#onText(signal.text, signal.byte_length, signal.received_at_utc);
+        this.#onText(signal.text, signal.byte_length, atUtc);
         return;
       case 'binary':
         // Un `RawSourceFrame` solo admite texto UTF-8 (ADR-0012 §3).
@@ -691,11 +699,12 @@ export class DerivConnection {
           closure_type: 'transport_error',
           drop_waiting: false,
           end: disconnected('binary_frame'),
+          ...(atUtc === undefined ? {} : { occurred_at_utc: atUtc }),
           reason: 'binary_frame',
         });
         return;
       case 'frame_too_large':
-        this.#onFrameTooLarge(signal.observed_value);
+        this.#onFrameTooLarge(signal.observed_value, atUtc);
         return;
       case 'error':
         this.#close({
@@ -705,11 +714,12 @@ export class DerivConnection {
             this.#connectionId === null ? 'connect_failed' : 'transport_error',
             signal.code,
           ),
+          ...(atUtc === undefined ? {} : { occurred_at_utc: atUtc }),
           reason: signal.code,
         });
         return;
       case 'closed':
-        this.#onSocketClosed(signal.code);
+        this.#onSocketClosed(signal.code, atUtc);
         return;
     }
   }
@@ -796,7 +806,8 @@ export class DerivConnection {
     }
   }
 
-  #onFrameTooLarge(observedValue: number | null): void {
+  #onFrameTooLarge(observedValue: number | null, atUtc: string | undefined): void {
+    const at = atUtc === undefined ? {} : { occurred_at_utc: atUtc };
     const violation =
       observedValue === null ? null : evaluateSourceLimit('websocket_frame', observedValue);
     if (violation === null) {
@@ -805,6 +816,7 @@ export class DerivConnection {
         closure_type: 'transport_error',
         drop_waiting: true,
         end: failed('frame_size_unavailable'),
+        ...at,
         reason: 'websocket_frame',
       });
       return;
@@ -813,8 +825,9 @@ export class DerivConnection {
       closure_type: 'transport_error',
       drop_waiting: true,
       end: paused('websocket_frame'),
+      ...at,
       limit: {
-        observed_at_utc: this.#input.now(),
+        observed_at_utc: atUtc ?? this.#input.now(),
         // El frame cortado nunca llegó entero, pero recibe su `observation_id` al detectarse.
         observed_ref: this.#input.nextId(),
         violation,
@@ -823,7 +836,7 @@ export class DerivConnection {
     });
   }
 
-  #onSocketClosed(code: number): void {
+  #onSocketClosed(code: number, atUtc: string | undefined): void {
     this.#socketClosed = true;
     // 1006: la conexión se cortó sin un cierre ordenado (RFC 6455 §7.4.1).
     const abnormal = code === 1006;
@@ -834,6 +847,7 @@ export class DerivConnection {
         this.#connectionId === null
           ? disconnected('connect_failed', String(code))
           : disconnected(abnormal ? 'transport_error' : 'remote_closed', String(code)),
+      ...(atUtc === undefined ? {} : { occurred_at_utc: atUtc }),
       reason: `close_code_${String(code)}`,
     });
     this.#finishIfDone();
@@ -886,7 +900,7 @@ export class DerivConnection {
           connection_id: connectionId,
           event_id: this.#input.nextId(),
           kind: 'connection_closed',
-          occurred_at_utc: this.#input.now(),
+          occurred_at_utc: plan.occurred_at_utc ?? this.#input.now(),
           reason: plan.reason,
           schema_version: CONTRACT_SCHEMA_VERSION,
           source: this.#input.profile.source,

@@ -26,6 +26,7 @@ import {
   MemoryRequestedResponseIncidentStore,
   MemorySourceLogStore,
 } from './memory-stores.js';
+import type { LogCutHandover } from '../../src/deriv/socket-handover.js';
 
 // La sesión de ingesta armada sobre almacenes en memoria (ADR-0015 §3): reloj y temporizador
 // manuales, sockets falsos, IDs secuenciales desde 1, esquemas sintéticos descargados de un `fetch`
@@ -161,6 +162,8 @@ const SCHEMA_URL = 'https://schemas.invalid/schemas.zip';
 let archive: ReturnType<typeof syntheticSchemaArchive> | null = null;
 
 export interface SessionHarnessOptions {
+  /** Dónde deja el corte su socket (ADR-0031 §5); por defecto, ninguno, y `cut` es `stop`. */
+  readonly handover?: LogCutHandover;
   /** El servidor responde enseguida cada `ping`: para conexiones de más de 45 000 ms. */
   readonly answerPings?: boolean;
   /** La hora del reloj manual al arrancar; por defecto, `START`. */
@@ -315,6 +318,7 @@ export async function sessionHarness(options: SessionHarnessOptions = {}) {
 
   const session = startDerivSession({
     alert: (payload) => alerts.push(payload),
+    ...(options.handover === undefined ? {} : { handover: options.handover }),
     catalog: new MemoryCatalogStore(),
     ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }),
     ...(options.interruptAfterMs === undefined

@@ -1145,6 +1145,95 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     expect(run.profileReads).toEqual([2, 3]);
   });
 
+  it('el corte forzado, también con una recuperación de historia en curso, cierra la conexión como hoy: forget_all, su símbolo afectado y otro socket en el log siguiente (ADR-0031 §5)', async () => {
+    const run = await ingestHarness();
+    run.startup.firstWrites.set(2, START);
+    run.startup.prepared.add(3);
+    const { command } = await startProduction(run);
+    await subscribe(run, 1);
+    // La conexión se pierde, y la siguiente, un minuto después, pide la historia del hueco.
+    run.socket(1).emit({ code: 1006, kind: 'closed' });
+    await settleHandover();
+    run.clock.jumpWallClock(60_000);
+    await run.clock.advance(1000);
+    await settleHandover();
+    await subscribe(run, 2);
+    await run.clock.advance(2000);
+    await settle();
+    expect(
+      run
+        .socket(2)
+        .requests()
+        .some((request) => 'ticks_history' in request),
+    ).toBe(true);
+    // A las 24 horas de la hora de corte, con la recuperación todavía en curso.
+    run.clock.jumpWallClock(
+      Date.parse(CUT_TIME) +
+        LOG_CUT_FORCE_AFTER_MS -
+        Date.parse(run.clock.now()) -
+        LOG_CUT_CHECK_MS,
+    );
+    await run.clock.advance(LOG_CUT_CHECK_MS);
+    expect(run.alerts).toContainEqual({ event: 'log_cut', forced: 'true', log: '2', next: '3' });
+    expect(forgetAll(run.socket(2))).toHaveLength(1);
+    answerForgetAll(run.socket(2));
+    await settleHandover();
+    const log2 = eventsOf(run.storesOf('buoh_log_000002'));
+    expect(log2.at(-1)).toMatchObject({
+      affected_symbols: ['R_100'],
+      closure_type: 'requested',
+      kind: 'connection_closed',
+      reason: 'requested',
+    });
+    expect(log2.some((event) => event.kind === 'history_recovery_result')).toBe(false);
+    expect(run.socket(2).ended).toBe('close');
+    // El log 3 abre su propia conexión.
+    expect(run.sockets).toHaveLength(3);
+    await subscribe(run, 3);
+    run.raise();
+    answerForgetAll(run.socket(3));
+    expect((await command).exitCode).toBe(0);
+  });
+
+  it('el corte forzado de un log limpio, cuando el siguiente se prepara pasadas las 24 horas, también cierra la conexión como hoy (ADR-0031 §5)', async () => {
+    const run = await ingestHarness();
+    run.startup.firstWrites.set(2, START);
+    const { command } = await startProduction(run);
+    await subscribe(run, 1);
+    run.clock.jumpWallClock(
+      Date.parse(CUT_TIME) +
+        LOG_CUT_FORCE_AFTER_MS -
+        Date.parse(run.clock.now()) -
+        LOG_CUT_CHECK_MS,
+    );
+    await run.clock.advance(LOG_CUT_CHECK_MS);
+    expect(run.alerts.map((alert) => alert['event'])).toContain('log_cut_blocked');
+    // El log 3 se prepara: el corte ya es forzado, aunque el log 2 está limpio. El keepalive sale
+    // a los 45 s de la conexión y se responde, para que la conexión siga.
+    run.startup.prepared.add(3);
+    await run.clock.advance(15_000);
+    const ping = run
+      .socket(1)
+      .requests()
+      .find((request) => 'ping' in request);
+    run.socket(1).text(derivMessages.ping(ping?.['req_id'] as number));
+    await settle();
+    await run.clock.advance(LOG_CUT_CHECK_MS - 15_000);
+    expect(run.alerts).toContainEqual({ event: 'log_cut', forced: 'true', log: '2', next: '3' });
+    expect(forgetAll(run.socket(1))).toHaveLength(1);
+    answerForgetAll(run.socket(1));
+    await settleHandover();
+    expect(eventsOf(run.storesOf('buoh_log_000002')).at(-1)).toMatchObject({
+      affected_symbols: ['R_100'],
+      reason: 'requested',
+    });
+    expect(run.sockets).toHaveLength(2);
+    await subscribe(run, 2);
+    run.raise();
+    answerForgetAll(run.socket(2));
+    expect((await command).exitCode).toBe(0);
+  });
+
   it('la sesión nueva del corte arma el perfil del log siguiente con su fila, no con la del log que deja (ADR-0020 §4)', async () => {
     const run = await ingestHarness();
     run.startup.firstWrites.set(2, START);

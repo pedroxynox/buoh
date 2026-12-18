@@ -125,7 +125,7 @@ Se descarta el `WebSocket` global de Node porque reúne el mensaje entero antes 
 
 ### 5. Correlación, keepalive y tiempos de espera
 
-- Cada petición lleva un `req_id` entero creciente por conexión, desde 1, y espera respuesta 15 000 ms con reloj inyectable.
+- Cada petición lleva un `req_id` entero creciente por conexión, desde 1, y espera respuesta 15 000 ms con reloj inyectable. (Precisión del PR 2b1 de [ADR-0031](0031-historia-de-las-paradas-previstas.md) §5.) La primera conexión de un log tras el corte sin cerrar la conexión sigue el socket de la última del log anterior, y sus `req_id` siguen a los de esa conexión, sin volver a 1.
 - Una respuesta se empareja por `req_id` y por el `msg_type` que espera cada petición:
 
   | Petición | `msg_type` esperado | Si la respuesta trae `error` o no cumple su esquema |

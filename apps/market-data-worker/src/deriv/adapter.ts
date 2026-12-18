@@ -352,6 +352,17 @@ export function assertDuration(durationMs: number): void {
  * programación (`TypeError`), y entonces no repara nada.
  */
 export async function startDerivAttempt(input: DerivAttemptInput): Promise<DerivAttempt> {
+  try {
+    return await startAttempt(input);
+  } catch (error) {
+    // Sin conexión, el socket del corte no llega al log siguiente: se cierra (ADR-0031 §8).
+    input.adopt?.discard();
+    throw error;
+  }
+}
+
+/** `startDerivAttempt`, sin el descarte del socket del corte cuando lanza. */
+async function startAttempt(input: DerivAttemptInput): Promise<DerivAttempt> {
   if (input.durationMs !== undefined) {
     assertDuration(input.durationMs);
   }

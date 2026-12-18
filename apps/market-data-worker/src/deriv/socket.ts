@@ -12,17 +12,7 @@ export const CONNECT_TIMEOUT_MS = 10_000;
  */
 export type SocketSignal =
   | { readonly kind: 'open' }
-  | {
-      readonly byte_length: number;
-      readonly kind: 'text';
-      /**
-       * La hora de recepción de un frame que guardó el socket de un corte mientras esperaba a la
-       * conexión del log siguiente (`HandedOverSocket`, ADR-0031 §5). Sin ella, el frame se recibe
-       * al llegar.
-       */
-      readonly received_at_utc?: string;
-      readonly text: string;
-    }
+  | { readonly byte_length: number; readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'binary' }
   /**
    * `ws` cortó un mensaje por `maxPayload`. `observed_value` es la suma de las longitudes declaradas

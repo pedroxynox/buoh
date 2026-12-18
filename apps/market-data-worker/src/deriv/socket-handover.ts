@@ -10,12 +10,16 @@ import type { DerivSocket, SocketSignal } from './socket.js';
 // del cierre del log n es de ese log, y lo que llega después, del siguiente.
 
 /**
- * Lo que espera, como mucho, el socket de un corte a la conexión del log siguiente. Sin ningún `ping`
- * mientras tanto, y con el último enviado hasta 45 000 ms antes, queda lejos de los 2 minutos sin
- * actividad tras los que Deriv cierra una conexión. Pasado ese tiempo, el socket se cierra y el log
- * siguiente abre otra conexión, como antes de ADR-0031: el hueco queda entre los dos logs (§8).
+ * Lo que espera, como mucho, el socket de un corte a la conexión del log siguiente. Mientras espera no
+ * sale ninguna petición; con el último `ping` hasta 45 000 ms antes, el cliente no pasa de 60 s sin
+ * enviar nada, el máximo de los 30 a 60 s en que Deriv recomienda un `ping` (ADR-0004 §2). El corte
+ * del 2026-11-09 tardó unos 4 s (ADR-0031, «Contexto»). Pasado ese tiempo, el socket se cierra y el
+ * log siguiente abre otra conexión, como antes de ADR-0031: el hueco queda entre los dos logs (§8).
  */
-export const LOG_CUT_HANDOVER_MAX_MS = 30_000;
+export const LOG_CUT_HANDOVER_MAX_MS = 15_000;
+
+/** Quien recibe las señales del socket; con `atUtc`, la hora en que llegó una señal guardada. */
+export type SocketListener = (signal: SocketSignal, atUtc?: string) => void;
 
 /**
  * El destino de las señales de un socket, que cambia en el corte: la conexión que lo abrió, el
@@ -23,10 +27,20 @@ export const LOG_CUT_HANDOVER_MAX_MS = 30_000;
  * del log anterior.
  */
 export class SocketRelay {
-  #listener: (signal: SocketSignal) => void;
+  #listener: SocketListener;
 
-  constructor(listener: (signal: SocketSignal) => void) {
+  constructor(listener: SocketListener) {
     this.#listener = listener;
+  }
+
+  /**
+   * El `onSignal` que se da al socket. Se crea aquí, fuera de la conexión: una función creada en un
+   * método de la conexión compartiría su contexto y la retendría mientras el socket viva.
+   */
+  forwarder(): (signal: SocketSignal) => void {
+    return (signal) => {
+      this.deliver(signal);
+    };
   }
 
   /** La señal, al destino de ahora. */
@@ -35,13 +49,25 @@ export class SocketRelay {
   }
 
   /** Cambia el destino de las señales siguientes. */
-  redirect(listener: (signal: SocketSignal) => void): void {
+  redirect(listener: SocketListener): void {
     this.#listener = listener;
   }
 }
 
+/** Lo que todavía retiene la cola del log n: frames y bytes. */
+export interface QueueBacklog {
+  readonly bytes: number;
+  readonly frames: number;
+}
+
 export interface HandedOverSocketInput {
   readonly alert: OperationalAlert;
+  /**
+   * Lo que todavía retiene la cola de ingesta del log n. Cuenta con lo guardado para los límites de
+   * ADR-0004 §7, así que entre las dos nunca retienen más que una cola (ADR-0012 §4). Se deja de
+   * leer al adoptarlo o al perderlo.
+   */
+  readonly backlog: () => QueueBacklog;
   /** La hora del cierre del log n: la del `ConnectionOpened` del log n+1. */
   readonly handed_over_at_utc: string;
   /** El último `req_id` enviado: los del log n+1 siguen después (ADR-0031 §5). */
@@ -59,9 +85,9 @@ export type HandoverLossReason = 'expired' | 'not_adopted' | 'queue_limit';
 
 /**
  * El socket de un corte, suscrito, mientras espera a la conexión del log siguiente (ADR-0031 §5).
- * Guarda cada señal en orden, y cada frame con su hora de recepción, dentro de los límites de la cola
- * de ingesta (ADR-0004 §7). La conexión del log siguiente lo adopta con `attach`, una vez, y recibe lo
- * guardado antes que lo que llega después.
+ * Guarda cada señal en orden, con la hora en que llegó, dentro de los límites de la cola de ingesta
+ * (ADR-0004 §7), que cuentan también lo que retiene todavía la cola del log n. La conexión del log
+ * siguiente lo adopta con `attach`, una vez, y recibe lo guardado antes que lo que llega después.
  *
  * Si nadie lo adopta en `LOG_CUT_HANDOVER_MAX_MS`, si lo guardado pasa de esos límites o si lo
  * descarta quien lo tiene (`discard`), cierra el socket, olvida lo guardado y deja la alerta
@@ -74,20 +100,25 @@ export class HandedOverSocket {
   readonly relay: SocketRelay;
   readonly socket: DerivSocket;
   readonly subscription_id: string | null;
-  readonly #input: HandedOverSocketInput;
-  readonly #buffer: SocketSignal[] = [];
+  readonly #alert: OperationalAlert;
+  readonly #now: () => string;
+  readonly #buffer: { readonly at: string; readonly signal: SocketSignal }[] = [];
+  #backlog: (() => QueueBacklog) | null;
   #frames = 0;
   #bytes = 0;
   #state: 'adopted' | 'discarded' | 'waiting' = 'waiting';
   #cancelExpiry: (() => void) | null;
 
   constructor(input: HandedOverSocketInput) {
-    this.#input = input;
+    // Sin guardar `input`: `backlog` lee la cola del log n, y se suelta al adoptarlo o al perderlo.
+    this.#alert = input.alert;
+    this.#now = input.now;
     this.handed_over_at_utc = input.handed_over_at_utc;
     this.last_req_id = input.last_req_id;
     this.relay = input.relay;
     this.socket = input.socket;
     this.subscription_id = input.subscription_id;
+    this.#backlog = input.backlog;
     input.relay.redirect((signal) => {
       this.#receive(signal);
     });
@@ -104,22 +135,24 @@ export class HandedOverSocket {
 
   /**
    * La adopción por la conexión del log siguiente: `opened` primero, para que su `ConnectionOpened`
-   * vaya antes que todo lo guardado; después, lo guardado, en orden, a `listener`, y desde entonces,
-   * cada señal que llega. Devuelve `false`, sin llamar a nada, si ya no espera.
+   * vaya antes que todo lo guardado; después, lo guardado, en orden, a `listener`, cada señal con la
+   * hora en que llegó, y desde entonces, cada señal que llega. Devuelve `false`, sin llamar a nada, si
+   * ya no espera.
    */
-  attach(listener: (signal: SocketSignal) => void, opened: () => void): boolean {
+  attach(listener: SocketListener, opened: () => void): boolean {
     if (this.#state !== 'waiting') {
       return false;
     }
     this.#state = 'adopted';
+    this.#backlog = null;
     this.#cancelExpiry?.();
     this.#cancelExpiry = null;
     opened();
     const saved = this.#buffer.splice(0, this.#buffer.length);
     this.#frames = 0;
     this.#bytes = 0;
-    for (const signal of saved) {
-      listener(signal);
+    for (const { at, signal } of saved) {
+      listener(signal, at);
     }
     this.relay.redirect(listener);
     return true;
@@ -135,19 +168,21 @@ export class HandedOverSocket {
       return;
     }
     if (signal.kind === 'text') {
+      const backlog = this.#backlog?.() ?? { bytes: 0, frames: 0 };
       const violation =
-        evaluateSourceLimit('in_memory_queue_events', this.#frames + 1) ??
-        evaluateSourceLimit('in_memory_queue_bytes', this.#bytes + signal.byte_length);
+        evaluateSourceLimit('in_memory_queue_events', backlog.frames + this.#frames + 1) ??
+        evaluateSourceLimit(
+          'in_memory_queue_bytes',
+          backlog.bytes + this.#bytes + signal.byte_length,
+        );
       if (violation !== null) {
         this.#lose('queue_limit');
         return;
       }
       this.#frames += 1;
       this.#bytes += signal.byte_length;
-      this.#buffer.push({ ...signal, received_at_utc: this.#input.now() });
-      return;
     }
-    this.#buffer.push(signal);
+    this.#buffer.push({ at: this.#now(), signal });
   }
 
   #lose(reason: HandoverLossReason): void {
@@ -155,13 +190,14 @@ export class HandedOverSocket {
       return;
     }
     this.#state = 'discarded';
+    this.#backlog = null;
     this.#cancelExpiry?.();
     this.#cancelExpiry = null;
     this.#buffer.length = 0;
     this.#frames = 0;
     this.#bytes = 0;
     this.socket.close();
-    this.#input.alert({ event: 'log_cut_handover_lost', reason });
+    this.#alert({ event: 'log_cut_handover_lost', reason });
   }
 }
 

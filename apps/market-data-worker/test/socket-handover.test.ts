@@ -1,3 +1,6 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
 import type { SourceEvent } from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
@@ -9,7 +12,8 @@ import {
 } from '../src/deriv/socket-handover.js';
 import { connectionHarness, settle, START_EPOCH } from './support/connection-harness.js';
 import { catalogEntry, derivMessages } from './support/deriv-fixtures.js';
-import { REQUEST } from './support/recovery-harness.js';
+import { REQUEST, S, unresolvedGapEvents } from './support/recovery-harness.js';
+import { sessionHarness } from './support/session-harness.js';
 
 // El corte semanal sin cerrar la conexión (ADR-0031 §5): la conexión del log n deja su socket,
 // suscrito, y la primera del log n+1 lo adopta. Cada harness es un log, con sus almacenes; los dos
@@ -51,14 +55,16 @@ function handOver(run: Harness): HandedOverSocket {
 describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
   it('no pierde ni duplica frames, también con frames en la cola: lo de antes del cierre va al log n y lo de después, al n+1, con su hora de recepción', async () => {
     const n = await logN();
-    // Un tick todavía en la cola cuando se decide el corte.
+    // Tres ticks en la cola cuando se decide el corte: uno en curso y dos que esperan detrás.
     n.socket().text(tick(1));
+    n.socket().text(tick(2));
+    n.socket().text(tick(3));
     const handed = handOver(n);
     // Mientras espera a la conexión del log siguiente, el socket guarda lo que llega.
     const savedAt = n.clock.now();
-    n.socket().text(tick(2));
+    n.socket().text(tick(4));
     n.clock.jumpWallClock(1500);
-    n.socket().text(tick(3));
+    n.socket().text(tick(5));
     const secondAt = n.clock.now();
     await settle();
     const result = await n.run;
@@ -78,7 +84,7 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
     n.clock.jumpWallClock(2000);
     const next = await logNext(n, handed);
     // Lo que llega después de la adopción, también al log n+1.
-    n.socket().text(tick(4));
+    n.socket().text(tick(6));
     await settle();
 
     const eventsN = await n.events();
@@ -96,11 +102,11 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
     });
     const ticksN = frames(eventsN).filter((frame) => frame.payload.includes('"tick"'));
     const ticksNext = frames(eventsNext).filter((frame) => frame.payload.includes('"tick"'));
-    expect(ticksN.map((frame) => frame.payload)).toEqual([tick(0), tick(1)]);
+    expect(ticksN.map((frame) => frame.payload)).toEqual([tick(0), tick(1), tick(2), tick(3)]);
     expect(ticksNext).toEqual([
-      { payload: tick(2), received_at_utc: savedAt },
-      { payload: tick(3), received_at_utc: secondAt },
-      { payload: tick(4), received_at_utc: n.clock.now() },
+      { payload: tick(4), received_at_utc: savedAt },
+      { payload: tick(5), received_at_utc: secondAt },
+      { payload: tick(6), received_at_utc: n.clock.now() },
     ]);
     // El catálogo del log n+1 sale por el mismo socket, con el req_id siguiente, sin suscribirse otra
     // vez; su respuesta queda en el log n+1.
@@ -127,8 +133,11 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
     const n = await logN();
     const handed = handOver(n);
     n.socket().text(tick(1));
+    n.clock.jumpWallClock(700);
+    const lostAt = n.clock.now();
     n.socket().emit({ code: 1006, kind: 'closed' });
     await n.run;
+    n.clock.jumpWallClock(3000);
     const next = await logNext(n, handed);
     await settle();
     const result = await next.run;
@@ -143,9 +152,11 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
       'raw_source_frame',
       'connection_closed',
     ]);
+    // El cierre lleva la hora en que se perdió la conexión, no la de la adopción.
     expect(events.at(-1)).toMatchObject({
       affected_symbols: ['SYNTH_100'],
       closure_type: 'transport_error',
+      occurred_at_utc: lostAt,
     });
     // El log n terminó limpio, como si nada se hubiera perdido en él.
     expect((await n.events()).at(-1)).toMatchObject({ affected_symbols: [], reason: 'log_cut' });
@@ -251,6 +262,95 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
     expect(handed.waiting).toBe(false);
     expect(n.socket().ended).toBe('close');
     expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'queue_limit' });
+  });
+
+  it('el límite por bytes también cuenta, con lo que retiene todavía la cola del log n', async () => {
+    const n = await logN();
+    // Un frame grande en la cola del log n, que todavía no se escribió.
+    n.socket().emit({ byte_length: 20_000_000, kind: 'text', text: tick(1) });
+    const handed = handOver(n);
+    // Cabe solo, pero no junto con lo que retiene la cola: 33 554 432 bytes entre las dos.
+    n.socket().emit({ byte_length: 14_000_000, kind: 'text', text: tick(2) });
+    expect(handed.waiting).toBe(false);
+    expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'queue_limit' });
+  });
+
+  it('el socket adoptado no retiene la conexión del log anterior', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const created = async () => {
+      const n = await logN();
+      const handed = handOver(n);
+      await n.run;
+      const next = await logNext(n, handed);
+      return { next, previous: new WeakRef(n.connection), socket: n.socket() };
+    };
+    const { next, previous, socket } = await created();
+    await new Promise((resolve) => setImmediate(resolve));
+    gc();
+    expect(previous.deref()).toBeUndefined();
+    // El socket sigue llegando a la conexión del log siguiente.
+    socket.text(tick(1));
+    await settle();
+    expect(frames(await next.events()).map((frame) => frame.payload)).toContain(tick(1));
+  });
+
+  it('en la sesión, un corte con un reintento de ADR-0029 en curso cierra como hoy: forget_all, su símbolo afectado y ningún socket para el log siguiente', async () => {
+    const handover = new LogCutHandover();
+    const run = await sessionHarness({
+      answerPings: true,
+      events: unresolvedGapEvents(),
+      handover,
+    });
+    await run.subscribe(run.socket(1), START_EPOCH, '100.75');
+    // El primer reintento del hueco sin resolver sale a los 295 000 ms.
+    await run.clock.advance(295_000);
+    await settle();
+    expect(
+      run
+        .socket(1)
+        .requests()
+        .some((request) => request['ticks_history'] === 'SYNTH_100' && request['start'] === S),
+    ).toBe(true);
+    run.session.cut();
+    const forget = run
+      .socket(1)
+      .requests()
+      .find((request) => 'forget_all' in request);
+    expect(forget).toBeDefined();
+    run.socket(1).text(derivMessages.forgetAll(forget?.['req_id'] as number));
+    const result = await run.done;
+    expect(result.end).toEqual({ status: 'completed' });
+    expect(handover.take()).toBeNull();
+    expect((await run.events()).at(-1)).toMatchObject({
+      affected_symbols: ['SYNTH_100'],
+      closure_type: 'requested',
+      reason: 'requested',
+    });
+    expect(run.socket(1).ended).toBe('close');
+  });
+
+  it('en la sesión, un corte limpio deja el socket en el handover y termina sin forget_all', async () => {
+    const handover = new LogCutHandover();
+    const run = await sessionHarness({ handover });
+    await run.subscribe(run.socket(1), START_EPOCH);
+    run.session.cut();
+    const result = await run.done;
+    expect(result.end).toEqual({ status: 'completed' });
+    expect(
+      run
+        .socket(1)
+        .requests()
+        .some((request) => 'forget_all' in request),
+    ).toBe(false);
+    expect(run.socket(1).ended).toBeNull();
+    expect((await run.events()).at(-1)).toMatchObject({
+      affected_symbols: [],
+      reason: 'log_cut',
+    });
+    const socket = handover.take();
+    expect(socket?.waiting).toBe(true);
+    socket?.discard();
   });
 
   it('LogCutHandover: da el socket una vez, y descarta el que nadie adoptó', async () => {
