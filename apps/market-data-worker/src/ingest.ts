@@ -14,6 +14,7 @@ import {
   type SessionLock,
   type SessionLockProvider,
 } from './deriv/session.js';
+import { LogCutHandover } from './deriv/socket-handover.js';
 import type { SocketFactory } from './deriv/socket.js';
 import {
   checkIngestConfig,
@@ -94,6 +95,11 @@ export interface IngestInput {
   /** Archivo de esquemas esperado; por defecto, la release fijada. */
   readonly expected?: ExpectedSchemaArchive;
   readonly fetch: typeof fetch;
+  /**
+   * Dónde deja el corte semanal su socket para la sesión del log siguiente (ADR-0031 §5): en
+   * `production`, uno por captura, que comparten sus sesiones sucesivas.
+   */
+  readonly handover?: LogCutHandover;
   /** El bloqueo de la fuente: `PostgresSessionLockProvider` en `ingest`. */
   readonly lock: SessionLockProvider;
   readonly nextId: () => string;
@@ -225,6 +231,7 @@ export async function runIngest(input: IngestInput): Promise<IngestReport> {
     connect: input.connect,
     ...(input.expected === undefined ? {} : { expected: input.expected }),
     fetch: input.fetch,
+    ...(input.handover === undefined ? {} : { handover: input.handover }),
     lock: input.lock,
     ...(input.logProfile === undefined ? {} : { logProfile: input.logProfile }),
     nextId: input.nextId,
@@ -440,7 +447,7 @@ export async function ingestCommand(
     lock: SessionLockProvider,
     production: { readonly profile: LogQualityProfileRow | null } | null,
     of: { readonly alert?: OperationalAlert; readonly symbol: string },
-    cut?: Pick<IngestInput, 'releaseLock' | 'watchSession'>,
+    cut?: Pick<IngestInput, 'handover' | 'releaseLock' | 'watchSession'>,
   ): Promise<{ readonly exitCode: 0 | 1 | 2; readonly line: string }> => {
     const stores = openStores(target, of.alert ?? ports.alert ?? stderrAlert);
     try {
@@ -526,6 +533,27 @@ export async function ingestCommand(
       readonly symbol: string;
     },
   ): Promise<{ readonly exitCode: 0 | 1 | 2; readonly line: string }> => {
+    // El socket que deja cada corte para la sesión del log siguiente (ADR-0031 §5). Al terminar la
+    // captura, el que nadie adoptó se cierra.
+    const handover = new LogCutHandover();
+    try {
+      return await captureLogs(provider, reads, of, handover);
+    } finally {
+      handover.discard();
+    }
+  };
+
+  /** Las sesiones sucesivas de `captureProduction`, con el socket de cada corte en `handover`. */
+  const captureLogs = async (
+    provider: SessionLockProvider,
+    reads: StartupReads,
+    of: {
+      readonly alert: OperationalAlert;
+      readonly sequence: LogSequence;
+      readonly symbol: string;
+    },
+    handover: LogCutHandover,
+  ): Promise<{ readonly exitCode: 0 | 1 | 2; readonly line: string }> => {
     const { alert, sequence } = of;
     let after: number | null = null;
     let retained: SessionLock | null = null;
@@ -590,6 +618,7 @@ export async function ingestCommand(
           { profile },
           { alert, symbol: of.symbol },
           {
+            handover,
             releaseLock: retention.release,
             watchSession: (session) => {
               const watch = new LogCutWatch({

@@ -16,8 +16,11 @@ import {
 // lunes a las 00:00 UTC posterior a su primera escritura. Desde esa hora, `ingest` corta en el
 // primer momento en que el log está limpio (conectado, sin continuidad pendiente y sin
 // `connection_lost` abierta) y, si en 24 horas no llega, corta igual. Cortar es parar la sesión del
-// log n como una parada (ADR-0015 §3) y seguir, en el mismo proceso, con una sesión nueva sobre el
-// log n+1. Si el log n+1 no está preparado, no corta: sigue en el n, con la alerta `log_cut_blocked`.
+// log n y seguir, en el mismo proceso, con una sesión nueva sobre el log n+1. Desde ADR-0031 §5, el
+// corte en un momento limpio no cierra la conexión con Deriv: la sesión del log n deja su socket,
+// suscrito, a la del log n+1. El corte forzado, y el que no puede dejar el socket, paran la sesión
+// como una parada (ADR-0015 §3). Si el log n+1 no está preparado, no corta: sigue en el n, con la
+// alerta `log_cut_blocked`.
 
 /** Un día, en milisegundos. */
 const DAY_MS = 86_400_000;
@@ -150,8 +153,10 @@ async function usable(reads: Pick<LogCutReads, 'readiness'>, log: LogLocation): 
   return (await reads.readiness(log)) !== 'not_prepared';
 }
 
-/** Lo que el corte necesita de la sesión del log: su estado vivo, si sigue y la parada. */
+/** Lo que el corte necesita de la sesión del log: su estado vivo, si sigue, la parada y el corte. */
 export interface LogCutSession {
+  /** `DerivSession.cut`: el corte sin cerrar la conexión, si se puede, o la parada (ADR-0031 §5). */
+  cut(): void;
   /** `DerivSession.liveView`. */
   liveView(): Promise<LiveDerivationView | null>;
   /** `DerivSession.running`: `false` desde que se pidió su parada o terminó. */
@@ -175,7 +180,7 @@ export interface LogCutWatchInput {
   readonly log: LogLocation;
   /** La hora UTC con milisegundos (`toISOString()`). */
   readonly now: () => string;
-  /** Justo antes de pedir la parada del corte: quien la llama retiene el bloqueo para la sesión siguiente. */
+  /** Justo antes de pedir el corte a la sesión: quien la llama retiene el bloqueo para la sesión siguiente. */
   readonly onCut: (decision: LogCutDecision) => void;
   readonly reads: Pick<LogCutReads, 'firstWrite' | 'readiness'>;
   readonly scheduler: Scheduler;
@@ -198,8 +203,9 @@ export interface LogCutWatchInput {
  * 4. si lo está, si el log está limpio (`isCleanForCut`), salvo a partir de las 24 horas de la hora
  *    de corte, cuando corta igual, con la alerta `log_cut_forced` y lo que quedó abierto.
  *
- * Al cortar deja la alerta `log_cut`, llama a `onCut` y pide la parada a la sesión, sin esperar nada
- * entre las tres cosas. Si la sesión ya no sigue, porque una señal la paró o terminó por su cuenta,
+ * Al cortar deja la alerta `log_cut`, llama a `onCut` y pide el corte a la sesión (`cut`, ADR-0031
+ * §5) o, si es forzado, su parada (`stop`), que cierra la conexión como antes, sin esperar nada entre
+ * las tres cosas. Si la sesión ya no sigue, porque una señal la paró o terminó por su cuenta,
  * no corta ni deja ninguna alerta. Una lectura que falla deja `log_cut_check_unavailable` con su
  * motivo saneado y se vuelve a intentar: la captura va antes que el corte. `stop` la detiene sin
  * cortar.
@@ -331,7 +337,11 @@ export class LogCutWatch {
         next: String(next.number),
       });
       this.#input.onCut(decision);
-      session.stop();
+      if (forced) {
+        session.stop();
+      } else {
+        session.cut();
+      }
     } catch (error) {
       if (this.#isStopped()) {
         return;

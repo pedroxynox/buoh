@@ -245,6 +245,8 @@ function watchHarness(
   const decisions: LogCutDecision[] = [];
   const session = {
     reads: 0,
+    /** Los cortes sin cerrar la conexión que pidió la vigilancia (ADR-0031 §5). */
+    cuts: 0,
     /** Si la sesión sigue: la parada, por una señal o por el corte, lo pone en `false`. */
     running: true,
     stops: 0,
@@ -266,6 +268,10 @@ function watchHarness(
     scheduler: clock.scheduler,
     ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
     session: {
+      cut: () => {
+        session.cuts += 1;
+        session.running = false;
+      },
       liveView: () => {
         session.reads += 1;
         const current = session.view;
@@ -299,7 +305,7 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
     expect(run.decisions).toEqual([]);
   });
 
-  it('justo a la hora de corte, con el log limpio y el siguiente preparado, corta: log_cut, onCut y la parada de la sesión, una vez', async () => {
+  it('justo a la hora de corte, con el log limpio y el siguiente preparado, corta: log_cut, onCut y el corte de la sesión sin cerrar la conexión, una vez (ADR-0031 §5)', async () => {
     const run = watchHarness();
     run.watch.start();
     await run.clock.advance(0);
@@ -314,7 +320,8 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
     const decision = { forced: false, log: logLocation(2), next: logLocation(3) };
     expect(run.decisions).toEqual([decision]);
     expect(run.watch.decision).toEqual(decision);
-    expect(run.session.stops).toBe(1);
+    expect(run.session.cuts).toBe(1);
+    expect(run.session.stops).toBe(0);
     expect(run.fake.calls).toEqual(['first:2', 'prepared:3']);
     expect(run.alerts).toEqual([{ event: 'log_cut', forced: 'false', log: '2', next: '3' }]);
     expect(run.clock.pendingDelays()).toEqual([]);
@@ -370,6 +377,7 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
     await run.clock.advance(LOG_CUT_CHECK_MS * 4);
     expect(run.decisions).toEqual([]);
     expect(run.session.stops).toBe(0);
+    expect(run.session.cuts).toBe(0);
   });
 
   it('sin el log siguiente preparado no corta: sigue en el log, con log_cut_blocked una vez por minuto, sin leer el estado vivo; con él preparado, corta', async () => {
@@ -415,7 +423,9 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
     await run.clock.advance(10);
 
     expect(run.decisions).toEqual([{ forced: true, log: logLocation(2), next: logLocation(3) }]);
+    // El forzado para la sesión, que cierra la conexión como antes (ADR-0031 §5, «Cuándo no»).
     expect(run.session.stops).toBe(1);
+    expect(run.session.cuts).toBe(0);
     expect(run.alerts).toEqual([
       {
         event: 'log_cut_forced',
@@ -532,6 +542,7 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
       expect(run.decisions).toEqual([]);
       expect(run.alerts).toEqual([]);
       expect(run.session.stops).toBe(0);
+      expect(run.session.cuts).toBe(0);
     }
   });
 
@@ -551,6 +562,7 @@ describe('LogCutWatch: la vigilancia del corte mientras la sesión captura (ADR-
     await settle();
     expect(run.decisions).toEqual([]);
     expect(run.session.stops).toBe(0);
+    expect(run.session.cuts).toBe(0);
     expect(run.clock.pendingDelays()).toEqual([]);
   });
 });

@@ -1011,11 +1011,36 @@ async function subscribe(run: Awaited<ReturnType<typeof ingestHarness>>, number:
   await settle();
 }
 
+/**
+ * La conexión del log siguiente tras un corte sin cerrar la conexión (ADR-0031 §5): responde por el
+ * socket `number`, el del log anterior, a su última petición `active_symbols`, con su `req_id`, y
+ * entrega un tick de la suscripción que sigue, la del `req_id` 2.
+ */
+async function answerCatalog(
+  run: Awaited<ReturnType<typeof ingestHarness>>,
+  number: number,
+  entries: readonly unknown[] = R_100_CATALOG,
+  symbol = 'R_100',
+) {
+  const socket = run.socket(number);
+  const request = socket
+    .requests()
+    .filter((item) => 'active_symbols' in item)
+    .at(-1) as { req_id?: number } | undefined;
+  if (request?.req_id === undefined) {
+    throw new TypeError('El socket no envió active_symbols.');
+  }
+  socket.text(derivMessages.catalog(request.req_id, entries));
+  await settle();
+  socket.text(derivMessages.tick(2, epochNow(run), '100.25', symbol));
+  await settle();
+}
+
 /** La hora de corte de un log escrito por primera vez en `START`, un lunes: el lunes siguiente. */
 const CUT_TIME = '2026-03-09T00:00:00.000Z';
 
 describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
-  it('a su hora de corte, con el log limpio y el siguiente preparado, corta como una parada y sigue en el siguiente con el mismo bloqueo, sin soltarlo', async () => {
+  it('a su hora de corte, con el log limpio y el siguiente preparado, corta sin cerrar la conexión y sigue en el siguiente con el mismo socket y el mismo bloqueo, sin soltarlo (ADR-0031 §5)', async () => {
     const run = await ingestHarness();
     run.startup.firstWrites.set(2, START);
     run.startup.prepared.add(3);
@@ -1028,18 +1053,30 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     await run.clock.advance(LOG_CUT_CHECK_MS);
     expect(run.alerts).toEqual([{ event: 'log_cut', forced: 'false', log: '2', next: '3' }]);
     // Dos lecturas de la primera escritura en la espera, antes y después de tomar el bloqueo, y una
-    // de la vigilancia del corte, que después ya no la vuelve a leer.
-    expect(run.cutReads).toEqual(['first:2', 'first:2', 'first:2', 'prepared:3']);
-    // La parada pedida de la sesión del log 2.
-    answerForgetAll(run.socket(1));
+    // de la vigilancia del corte, que después ya no la vuelve a leer. El corte no espera a
+    // forget_all: la espera del log 3 y su vigilancia ya empezaron.
+    expect(run.cutReads).toEqual([
+      'first:2',
+      'first:2',
+      'first:2',
+      'prepared:3',
+      'prepared:3',
+      'prepared:3',
+      'first:3',
+    ]);
+    // El corte no pide forget_all ni cierra el socket: la sesión del log 2 termina sola.
     await settleHandover();
-    expect(run.sockets).toHaveLength(2);
+    expect(run.sockets).toHaveLength(1);
+    expect(forgetAll(run.socket(1))).toEqual([]);
+    expect(run.socket(1).ended).toBeNull();
 
-    // El log 2 terminó con un cierre pedido y su segmento cerrado.
+    // El log 2 terminó con un cierre pedido sin símbolos afectados y su segmento cerrado.
     const log2 = run.storesOf('buoh_log_000002');
     expect(eventsOf(log2).at(-1)).toMatchObject({
+      affected_symbols: [],
       closure_type: 'requested',
       kind: 'connection_closed',
+      reason: 'log_cut',
     });
     expect(log2.sourceLog.closed.at(-1)?.close_reason).toBe('requested');
     // El log 3: el esquema de fuente guardado y una primera conexión sin anterior.
@@ -1048,14 +1085,27 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     expect(log3.objects.objects.get(schemaKey)).toEqual(
       run.fixture.entries['ticks_response.schema.json'],
     );
-    await subscribe(run, 2);
-    expect(eventsOf(log3)[0]).toMatchObject({
+    // La conexión del log 3 pide su catálogo por el mismo socket, con el req_id siguiente, y no se
+    // vuelve a suscribir.
+    expect(run.socket(1).requests()).toEqual([
+      expect.objectContaining({ active_symbols: 'brief', req_id: 1 }),
+      expect.objectContaining({ req_id: 2, ticks: 'R_100' }),
+      expect.objectContaining({ active_symbols: 'brief', req_id: 3 }),
+    ]);
+    await answerCatalog(run, 1);
+    const log3Events = eventsOf(log3);
+    expect(log3Events[0]).toMatchObject({
       kind: 'connection_opened',
       supersedes_connection_id: null,
     });
+    expect(log3Events.filter((event) => event.kind === 'raw_source_frame')).toHaveLength(2);
     expect(log3.catalog).not.toBe(log2.catalog);
+    expect(
+      (await log3.catalog.latest(DERIV_SOURCE, 'deriv_active_symbols'))?.snapshot,
+    ).toBeDefined();
     run.raise();
-    answerForgetAll(run.socket(2));
+    // La parada del log 3 sí cierra la conexión, como hoy.
+    answerForgetAll(run.socket(1));
 
     const { exitCode, line } = await command;
     expect(exitCode).toBe(0);
@@ -1078,11 +1128,11 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
       'pending:buoh_log_000003',
       'locate',
       'open',
-      'connect:2',
       'release:1',
       'close',
       'reads:close',
     ]);
+    expect(run.socket(1).ended).toBe('close');
     expect(run.configs.at(-1)).toMatchObject({
       postgres: { schema: 'buoh_log_000003' },
       s3: { keyPrefix: 'logs/000003/' },
@@ -1093,6 +1143,95 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     );
     // La sesión nueva del corte arma el perfil del log 3, que lee la espera (ADR-0020 §4).
     expect(run.profileReads).toEqual([2, 3]);
+  });
+
+  it('el corte forzado, también con una recuperación de historia en curso, cierra la conexión como hoy: forget_all, su símbolo afectado y otro socket en el log siguiente (ADR-0031 §5)', async () => {
+    const run = await ingestHarness();
+    run.startup.firstWrites.set(2, START);
+    run.startup.prepared.add(3);
+    const { command } = await startProduction(run);
+    await subscribe(run, 1);
+    // La conexión se pierde, y la siguiente, un minuto después, pide la historia del hueco.
+    run.socket(1).emit({ code: 1006, kind: 'closed' });
+    await settleHandover();
+    run.clock.jumpWallClock(60_000);
+    await run.clock.advance(1000);
+    await settleHandover();
+    await subscribe(run, 2);
+    await run.clock.advance(2000);
+    await settle();
+    expect(
+      run
+        .socket(2)
+        .requests()
+        .some((request) => 'ticks_history' in request),
+    ).toBe(true);
+    // A las 24 horas de la hora de corte, con la recuperación todavía en curso.
+    run.clock.jumpWallClock(
+      Date.parse(CUT_TIME) +
+        LOG_CUT_FORCE_AFTER_MS -
+        Date.parse(run.clock.now()) -
+        LOG_CUT_CHECK_MS,
+    );
+    await run.clock.advance(LOG_CUT_CHECK_MS);
+    expect(run.alerts).toContainEqual({ event: 'log_cut', forced: 'true', log: '2', next: '3' });
+    expect(forgetAll(run.socket(2))).toHaveLength(1);
+    answerForgetAll(run.socket(2));
+    await settleHandover();
+    const log2 = eventsOf(run.storesOf('buoh_log_000002'));
+    expect(log2.at(-1)).toMatchObject({
+      affected_symbols: ['R_100'],
+      closure_type: 'requested',
+      kind: 'connection_closed',
+      reason: 'requested',
+    });
+    expect(log2.some((event) => event.kind === 'history_recovery_result')).toBe(false);
+    expect(run.socket(2).ended).toBe('close');
+    // El log 3 abre su propia conexión.
+    expect(run.sockets).toHaveLength(3);
+    await subscribe(run, 3);
+    run.raise();
+    answerForgetAll(run.socket(3));
+    expect((await command).exitCode).toBe(0);
+  });
+
+  it('el corte forzado de un log limpio, cuando el siguiente se prepara pasadas las 24 horas, también cierra la conexión como hoy (ADR-0031 §5)', async () => {
+    const run = await ingestHarness();
+    run.startup.firstWrites.set(2, START);
+    const { command } = await startProduction(run);
+    await subscribe(run, 1);
+    run.clock.jumpWallClock(
+      Date.parse(CUT_TIME) +
+        LOG_CUT_FORCE_AFTER_MS -
+        Date.parse(run.clock.now()) -
+        LOG_CUT_CHECK_MS,
+    );
+    await run.clock.advance(LOG_CUT_CHECK_MS);
+    expect(run.alerts.map((alert) => alert['event'])).toContain('log_cut_blocked');
+    // El log 3 se prepara: el corte ya es forzado, aunque el log 2 está limpio. El keepalive sale
+    // a los 45 s de la conexión y se responde, para que la conexión siga.
+    run.startup.prepared.add(3);
+    await run.clock.advance(15_000);
+    const ping = run
+      .socket(1)
+      .requests()
+      .find((request) => 'ping' in request);
+    run.socket(1).text(derivMessages.ping(ping?.['req_id'] as number));
+    await settle();
+    await run.clock.advance(LOG_CUT_CHECK_MS - 15_000);
+    expect(run.alerts).toContainEqual({ event: 'log_cut', forced: 'true', log: '2', next: '3' });
+    expect(forgetAll(run.socket(1))).toHaveLength(1);
+    answerForgetAll(run.socket(1));
+    await settleHandover();
+    expect(eventsOf(run.storesOf('buoh_log_000002')).at(-1)).toMatchObject({
+      affected_symbols: ['R_100'],
+      reason: 'requested',
+    });
+    expect(run.sockets).toHaveLength(2);
+    await subscribe(run, 2);
+    run.raise();
+    answerForgetAll(run.socket(2));
+    expect((await command).exitCode).toBe(0);
   });
 
   it('la sesión nueva del corte arma el perfil del log siguiente con su fila, no con la del log que deja (ADR-0020 §4)', async () => {
@@ -1110,12 +1249,16 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     await run.clock.advance(0);
     run.clock.jumpWallClock(Date.parse(CUT_TIME) - Date.parse(run.clock.now()) - LOG_CUT_CHECK_MS);
     await run.clock.advance(LOG_CUT_CHECK_MS);
-    expect(run.alerts).toEqual([{ event: 'log_cut', forced: 'false', log: '2', next: '3' }]);
-    answerForgetAll(run.socket(1));
+    // Nadie adoptó el socket del corte: se cierra al terminar la captura (ADR-0031 §8).
+    expect(run.alerts).toEqual([
+      { event: 'log_cut', forced: 'false', log: '2', next: '3' },
+      { event: 'log_cut_handover_lost', reason: 'not_adopted' },
+    ]);
     await settleHandover();
     const { exitCode, line } = await command;
     expect(run.profileReads).toEqual([2, 3]);
     expect(run.sockets).toHaveLength(1);
+    expect(run.socket(1).ended).toBe('close');
     expect(exitCode).toBe(1);
     expect(JSON.parse(line)).toMatchObject({
       end: { detail: 'LogProfileUnknownError', reason: 'log_not_derivable', status: 'failed' },
@@ -1134,13 +1277,13 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     await subscribe(run, 1);
     await run.clock.advance(0);
     expect(run.alerts).toEqual([{ event: 'log_cut', forced: 'false', log: '2', next: '3' }]);
-    answerForgetAll(run.socket(1));
     await settleHandover();
     expect(run.configs.at(-1)?.postgres.schema).toBe('buoh_log_000003');
-    await subscribe(run, 2);
+    await answerCatalog(run, 1);
     run.raise();
-    answerForgetAll(run.socket(2));
+    answerForgetAll(run.socket(1));
     expect((await command).exitCode).toBe(0);
+    expect(run.sockets).toHaveLength(1);
     expect(eventsOf(run.storesOf('buoh_log_000002'))[0]).toMatchObject({
       kind: 'connection_opened',
     });
@@ -1214,12 +1357,11 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     const { command } = await startProduction(run);
     await subscribe(run, 1);
     await run.clock.advance(0);
-    run.clock.jumpWallClock(Date.parse(CUT_TIME) - Date.parse(run.clock.now()) - LOG_CUT_CHECK_MS);
-    await run.clock.advance(LOG_CUT_CHECK_MS);
-    expect(run.alerts.map((alert) => alert['event'])).toEqual(['log_cut']);
     // Cerrar los almacenes del log 2 falla, después de que la sesión retuvo el bloqueo.
     run.storesOf('buoh_log_000002').close = () => Promise.reject(new RangeError('cierre roto'));
-    answerForgetAll(run.socket(1));
+    run.clock.jumpWallClock(Date.parse(CUT_TIME) - Date.parse(run.clock.now()) - LOG_CUT_CHECK_MS);
+    await run.clock.advance(LOG_CUT_CHECK_MS);
+    expect(run.alerts.map((alert) => alert['event'])).toEqual(['log_cut', 'log_cut_handover_lost']);
 
     expect(await command).toEqual({
       exitCode: 1,
@@ -1227,6 +1369,8 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     });
     expect(run.timeline.slice(-2)).toEqual(['release:1', 'reads:close']);
     expect(run.sockets).toHaveLength(1);
+    // El socket del corte tampoco queda abierto.
+    expect(run.socket(1).ended).toBe('close');
   });
 
   it('si el proceso termina entre el corte y la primera escritura del log siguiente, el arranque siguiente retoma el log cortado y lo vuelve a cortar (ADR-0018 §6, «Cortar»)', async () => {
@@ -1252,7 +1396,6 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     await run.clock.advance(0);
     run.clock.jumpWallClock(Date.parse(CUT_TIME) - Date.parse(run.clock.now()) - LOG_CUT_CHECK_MS);
     await run.clock.advance(LOG_CUT_CHECK_MS);
-    answerForgetAll(run.socket(1));
     // La sesión del log 3 termina failed antes de escribir nada, sin llegar a pedir el bloqueo, que
     // se suelta después de cerrar sus almacenes.
     const ended = await first.command;
@@ -1262,6 +1405,8 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     const log3 = run.storesOf('buoh_log_000003');
     expect(log3.sourceLog.rows).toEqual([]);
     expect(log3.ingestionStatus.heartbeats).toEqual([]);
+    // El socket del corte, que nadie adoptó, se cerró: el hueco queda entre los dos logs.
+    expect(run.socket(1).ended).toBe('close');
 
     // El reinicio: el log 2 sigue siendo el activo, y su hora de corte pasó hace menos de 24 horas.
     const second = await start(run, PRODUCTION_ARGV, PRODUCTION_ENV);
@@ -1276,13 +1421,13 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     expect(eventsOf(log2).filter((event) => event.kind === 'connection_opened')).toHaveLength(2);
     await run.clock.advance(LOG_CUT_CHECK_MS);
     expect(run.alerts.filter((alert) => alert['event'] === 'log_cut')).toHaveLength(2);
-    answerForgetAll(run.socket(2));
     await settleHandover();
     expect(run.configs.at(-1)?.postgres.schema).toBe('buoh_log_000003');
-    await subscribe(run, 3);
+    await answerCatalog(run, 2);
     run.raise();
-    answerForgetAll(run.socket(3));
+    answerForgetAll(run.socket(2));
     expect((await second.command).exitCode).toBe(0);
+    expect(run.sockets).toHaveLength(2);
   });
 
   it('una señal entre el corte y la sesión del log siguiente la para: salida 0 con WAIT_STOPPED, sin abrir el log siguiente, y suelta el bloqueo retenido', async () => {
@@ -1312,12 +1457,13 @@ describe('ingestCommand en production: el corte semanal (ADR-0018 §6)', () => {
     await run.clock.advance(0);
     run.clock.jumpWallClock(Date.parse(CUT_TIME) - Date.parse(run.clock.now()) - LOG_CUT_CHECK_MS);
     await run.clock.advance(LOG_CUT_CHECK_MS);
-    answerForgetAll(run.socket(1));
 
     expect(await command).toEqual({
       exitCode: 0,
       line: JSON.stringify({ code: WAIT_STOPPED, status: 'stopped', waiting: null }),
     });
+    // El socket del corte se cierra sin llegar al log 3.
+    expect(run.socket(1).ended).toBe('close');
     expect(run.timeline.slice(-5)).toEqual([
       'close',
       'locate',
@@ -1490,9 +1636,8 @@ describe('ingestCommand en production con varios símbolos (ADR-0021 §1)', () =
       { event: 'postgres_connection_lost', reason: 'ECONNRESET' },
       { event: 'log_cut', forced: 'false', log: '2', next: '3' },
     ]);
-    answerForgetAll(run.socket(1));
     await settleHandover();
-    expect(run.sockets).toHaveLength(2);
+    expect(run.sockets).toHaveLength(1);
     // La vigilancia y la espera miran el log 3 del oro, nunca el de R_100.
     expect(opened.filter((item) => item.startsWith('readiness:'))).toEqual([
       'readiness:buoh_frxxauusd_log_000003',
@@ -1502,9 +1647,9 @@ describe('ingestCommand en production con varios símbolos (ADR-0021 §1)', () =
     expect(
       run.configs.map((config) => config.postgres.schema).filter((schema) => schema !== 'public'),
     ).toEqual(['buoh_frxxauusd_log_000002', 'buoh_frxxauusd_log_000003']);
-    await subscribeGold(run, 2);
+    await answerCatalog(run, 1, [catalogEntry('frxXAUUSD', 'Gold/USD')], 'frxXAUUSD');
     run.raise();
-    answerForgetAll(run.socket(2));
+    answerForgetAll(run.socket(1));
     const { exitCode, line } = await command;
     expect(exitCode).toBe(0);
     expect(JSON.parse(line)).toMatchObject({ status: 'completed', symbol: 'frxXAUUSD' });

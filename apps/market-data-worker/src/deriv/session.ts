@@ -50,6 +50,7 @@ import {
   type StoredCursors,
 } from './log-check.js';
 import { DERIV_SCHEMA_RELEASE, SOURCE_SCHEMA_ENTRY } from './schema-release.js';
+import type { LogCutHandover } from './socket-handover.js';
 
 /** El bloqueo de la fuente que tiene la sesión (ADR-0012 §9): `SourceLock` en PostgreSQL. */
 export interface SessionLock {
@@ -122,6 +123,11 @@ export interface DerivSessionInput extends Pick<
   | 'sink'
   | 'symbol'
 > {
+  /**
+   * Dónde deja el corte semanal su socket para la sesión del log siguiente y de dónde lo toma el
+   * primer intento de esta sesión (ADR-0031 §5; `cut`). Sin él, el corte para la sesión como hoy.
+   */
+  readonly handover?: LogCutHandover;
   readonly lock: SessionLockProvider;
   /**
    * Abre el log con el almacén protegido por ese bloqueo (`lockedSourceLogStore` en PostgreSQL). Si
@@ -300,6 +306,13 @@ export interface DerivSession {
   running(): boolean;
   /** La parada por señal (ADR-0015 §3, «Parada»). No hace nada si ya se pidió. */
   stop(): void;
+  /**
+   * El corte semanal sin cerrar la conexión (ADR-0031 §5): si la conexión en curso puede dejar su
+   * socket al log siguiente (`DerivConnection.handOver`), lo deja en `handover`, y después para la
+   * sesión como `stop`. Si no puede, porque no hay conexión suscrita, hay una recuperación de
+   * historia en curso o la sesión no tiene `handover`, es `stop`, que cierra la conexión como hoy.
+   */
+  cut(): void;
 }
 
 type SessionEnd = DerivSessionResult['end'];
@@ -528,6 +541,19 @@ class SessionRun {
     this.#cancelWait?.();
     this.#abort?.abort();
     this.#stopConnection();
+  }
+
+  /** `DerivSession.cut`. */
+  cut(): void {
+    if (this.#stopped) {
+      return;
+    }
+    const { handover } = this.#input;
+    const socket = handover === undefined ? null : (this.#connection?.handOver() ?? null);
+    if (socket !== null) {
+      handover?.put(socket);
+    }
+    this.stop();
   }
 
   /**
@@ -995,7 +1021,10 @@ class SessionRun {
     try {
       // Sin `durationMs`: el cierre previsto es de toda la sesión, nunca de cada conexión por su
       // cuenta (ADR-0015 §4 y §9).
+      // El socket del corte del log anterior, en el primer intento de la sesión (ADR-0031 §5).
+      const adopt = input.handover?.take() ?? null;
       attempt = await startDerivAttempt({
+        ...(adopt === null ? {} : { adopt }),
         ...(input.alert === undefined ? {} : { alert: input.alert }),
         catalog: input.catalog,
         connect: input.connect,
@@ -1595,6 +1624,9 @@ export function startDerivSession(input: DerivSessionInput): DerivSession {
   const run = new SessionRun(input);
   return {
     done: run.done,
+    cut: () => {
+      run.cut();
+    },
     liveView: () => run.liveView(),
     running: () => run.running(),
     stop: () => {
