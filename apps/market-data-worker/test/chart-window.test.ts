@@ -7,6 +7,7 @@ import type { OperationalAlert } from '../src/operational/registry.js';
 import {
   assembleChartWindow,
   CHART_FOLD_LIMIT,
+  CHART_STOP_LIMIT,
   ChartCheckpointError,
   chartItemsOf,
   readChartWindow,
@@ -31,6 +32,7 @@ import {
 import {
   captureEvents,
   D,
+  E,
   ms,
   NO_START,
   reconnectedEvents,
@@ -860,11 +862,13 @@ describe('readChartWindow', () => {
 
   describe('con las reglas 5.0.0, la causa del hueco que ya estaba pendiente al principio de la ventana', () => {
     /** Lee la ventana desde los puntos de control y la compara con el log entero. */
-    async function gapsOf(stimuli: unknown[], from: number, to: number) {
+    async function gapsOf(stimuli: unknown[], from: number, to: number, whole = true) {
       const events = eventsOf(stimuli, publicationV5);
       const log = await memoryLog(events, () => false, publicationV5);
       const window = await log.read(from, to);
-      expect(window).toEqual(wholeLogChart(events, from, to, publicationV5));
+      if (whole) {
+        expect(window).toEqual(wholeLogChart(events, from, to, publicationV5));
+      }
       // El principio de la ventana sale de un punto de control y la lee el log entero desde el 0.
       return window.gaps;
     }
@@ -907,6 +911,43 @@ describe('readChartWindow', () => {
         gap(ms(T0 + 100, 1), ms(T0 + 451, 999), { cause: 'capture_stopped', history: 'pending' }),
       ]);
     });
+
+    it.each([
+      [8, 'capture_stopped'],
+      [9, 'connection_lost'],
+    ] as const)(
+      'con %i paradas durante la continuidad pendiente: %s (CHART_STOP_LIMIT)',
+      async (count, cause) => {
+        expect(CHART_STOP_LIMIT).toBe(8);
+        const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
+        ticksBetween(stimuli, A, T0, T0 + 100);
+        stimuli.push(close(stimuli.length + 1, A, at(T0 + 101), 'requested'));
+        const ids = [B, C, D, E];
+        let epoch = T0 + 150;
+        let previous = A;
+        for (let stop = 1; stop < count; stop += 1) {
+          const connection = ids[stop % ids.length] ?? B;
+          stimuli.push(open(stimuli.length + 1, connection, previous, at(epoch)));
+          ticksBetween(stimuli, connection, epoch + 10, epoch + 20);
+          stimuli.push(close(stimuli.length + 1, connection, at(epoch + 21), 'requested'));
+          previous = connection;
+          epoch += 30;
+        }
+        const last = ids[count % ids.length] ?? B;
+        stimuli.push(open(stimuli.length + 1, last, previous, at(epoch + 300)));
+        ticksBetween(stimuli, last, epoch + 302, epoch + 400);
+        // Pasado el tope, el log entero sigue diciendo que fue una parada: es el límite.
+        const gaps = await gapsOf(
+          stimuli,
+          ms(epoch + 200),
+          ms(epoch + 500),
+          count <= CHART_STOP_LIMIT,
+        );
+        expect(gaps).toEqual([
+          gap(ms(T0 + 100, 1), ms(epoch + 301, 999), { cause, history: 'pending' }),
+        ]);
+      },
+    );
 
     it('sin conexión tras una parada y una conexión perdida antes del resultado de su historia', async () => {
       const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];

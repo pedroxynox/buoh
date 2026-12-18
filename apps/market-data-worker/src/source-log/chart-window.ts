@@ -162,7 +162,8 @@ export interface ChartBoundary {
    * hueco (`stops`) terminó con su mismo high-watermark: entonces la continuidad pendiente llegó a
    * esa parada sin ningún tick nuevo. Si no, es una conexión perdida. Si una conexión perdida y una
    * parada de `ingest` llegaron sin ningún tick entre ellas, cuenta la parada, aunque la conexión
-   * perdida fuera antes: el estado vivo no guarda su orden.
+   * perdida fuera antes: el estado vivo no guarda su orden. Con más de `CHART_STOP_LIMIT` paradas, o
+   * si la que abrió el hueco no cerró su segmento con `requested`, cuenta la conexión perdida.
    */
   readonly pending: { readonly from_ms: number; readonly cause: ChartGap['cause'] } | null;
 }
@@ -479,7 +480,10 @@ async function mapLimited<T, R>(
  *    foto del abierto: el principio dice si la captura estaba parada, y el final, los huecos
  *    pendientes. Si al principio la captura tenía conexión y algún tick, busca además el último
  *    segmento que cerró una parada (`lastRequestedSegmentBelow`) y su estado vivo, desde su punto de
- *    control y con el mismo tope: la parada sigue si desde entonces no llegó ningún tick nuevo;
+ *    control y con el mismo tope: la parada sigue si desde entonces no llegó ningún tick nuevo. Con
+ *    las reglas 5.0.0, lo busca también sin conexión y, si el principio tiene una continuidad
+ *    pendiente, las paradas anteriores, hacia atrás, hasta `CHART_STOP_LIMIT`, para la causa de su
+ *    hueco (`ChartBoundary.pending`);
  * 6. arma el gráfico (`assembleChartWindow`).
  *
  * Lanza `LogReadError` si un almacén no responde, `LogIntegrityError` si el contenido no pasa sus
