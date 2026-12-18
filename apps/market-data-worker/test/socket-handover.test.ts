@@ -289,6 +289,12 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
         kind: 'connection_closed',
         occurred_at_utc: at,
       });
+      if (signal.kind === 'frame_too_large') {
+        // El límite que registra también lleva esa hora.
+        expect(next.operational.incidents).toEqual([
+          expect.objectContaining({ observed_at_utc: at }),
+        ]);
+      }
     },
   );
 
