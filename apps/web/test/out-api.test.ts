@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { ENGINE_HELP } from '../src/components/laboratorio/ayuda-motor';
 import { NAV_ITEMS } from '../src/navigation';
 
 const OUT_API = fileURLToPath(new URL('../out-api/', import.meta.url));
@@ -63,8 +64,8 @@ describe('variante servida por la API (out-api)', () => {
     expect(html).toMatch(/pattern="\[0-9\]\{6\}"/);
   });
 
-  it('el inicio de sesión y el enlace llevan las insignias de la barra superior, sin la marca: no muestran datos', () => {
-    for (const screen of ['acceso', 'enlace']) {
+  it('el inicio de sesión, el enlace y el glosario llevan las insignias de la barra superior, sin la marca: no muestran datos', () => {
+    for (const screen of ['acceso', 'enlace', join('laboratorio', 'glosario')]) {
       const text = textOf(topBarOf(read([screen, 'index.html'])));
       for (const mark of ['Modo:', 'Salud:']) {
         expect(text, `${screen} ${mark}`).toContain(mark);
@@ -85,7 +86,7 @@ describe('variante servida por la API (out-api)', () => {
 
   it('la marca de datos ficticios va solo en las secciones que siguen con datos ficticios', () => {
     const real = NAV_ITEMS.filter((item) => item.realInApi === true).map((item) => item.href);
-    expect(real).toEqual(['/', '/mercados/', '/datos/', '/laboratorio/', '/auditoria/']);
+    expect(real).toEqual(['/', '/mercados/', '/datos/', '/laboratorio/', '/motor/', '/auditoria/']);
     for (const item of NAV_ITEMS) {
       const text = textOf(topBarOf(read(pageOf(item.href))));
       if (item.realInApi === true) {
@@ -195,7 +196,13 @@ describe('variante servida por la API (out-api)', () => {
     const text = textOf(read(['laboratorio', 'index.html']));
     expect(text).toContain('Versiones de estrategia');
     expect(text).toContain('Cargando las versiones de estrategia');
-    expect(text).toContain('Cargando el estado del motor');
+    // El panel del motor está en su sección, y el glosario en su página (ADR-0032 §4 y §6); la
+    // página sigue pidiendo el motor, sin mostrarlo, para marcar la búsqueda en curso.
+    expect(text).not.toContain('Cargando el estado del motor');
+    expect(text).not.toContain('Una línea para cada uno');
+    expect(read(['laboratorio', 'index.html'])).toContain(
+      'href="/laboratorio/glosario/#glosario-busquedas"',
+    );
     expect(text).toContain('Cargando las búsquedas');
     expect(text).toContain('Cargando los informes');
     expect(text).toContain('Cargando las repeticiones');
@@ -221,5 +228,20 @@ describe('variante servida por la API (out-api)', () => {
       readFileSync(script, 'utf8').includes('/api/v1/estrategias'),
     );
     expect(calling.length).toBeGreaterThan(0);
+  });
+
+  it('la sección Motor es la variante real: pide el motor a la API (ADR-0032 §4)', () => {
+    const text = textOf(read(['motor', 'index.html']));
+    expect(text).toContain('Motor de investigación');
+    expect(text).toContain('Cargando el estado del motor');
+    expect(text).not.toContain('El motor solo se ve en la web servida por la API');
+  });
+
+  it('el glosario tiene sus tablas, sin pedir nada (ADR-0032 §6)', () => {
+    const html = read(['laboratorio', 'glosario', 'index.html']);
+    expect(textOf(html)).toContain('Qué significa cada término');
+    for (const topic of ENGINE_HELP.map((group) => group.id)) {
+      expect(html, topic).toContain(`id="glosario-${topic}"`);
+    }
   });
 });

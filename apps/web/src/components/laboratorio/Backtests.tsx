@@ -3,6 +3,7 @@ import { Badge, Callout, Card, MetricWithContext } from '@buoh/design-system/rea
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { HelpLink } from './Ayuda';
 import { LABORATORY_BACKTESTS_MAX } from './respuesta-backtests';
 import {
   apartText,
@@ -107,6 +108,7 @@ export function BacktestsView({
       title="Repeticiones de las finalistas"
       subtitle="Backtests con el evaluador de buoh, en el VPS"
       headingLevel={2}
+      actions={<HelpLink topic="filtros" />}
     >
       {state.kind === 'loading' ? (
         <p className="b-secondary">Cargando las repeticiones…</p>
@@ -353,7 +355,12 @@ function BacktestDetail({
  */
 export function BacktestView({ state }: { readonly state: BacktestState }) {
   return (
-    <Card title="Resultado y contexto" subtitle="La cifra nunca va sola" headingLevel={2}>
+    <Card
+      title="Resultado y contexto"
+      subtitle="La cifra nunca va sola"
+      headingLevel={2}
+      actions={<HelpLink topic="filtros" />}
+    >
       <div id={BACKTEST_CARD_ID} aria-live="polite">
         {state.kind === 'none' ? (
           <p className="b-secondary">

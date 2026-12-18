@@ -3,6 +3,7 @@ import { Badge, Callout, Card, MetricWithContext } from '@buoh/design-system/rea
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { HelpLink } from './Ayuda';
 import { BACKTEST_CARD_ID } from './Backtests';
 import { strategyRules, versionTitle } from './reglas';
 import {
@@ -180,6 +181,7 @@ export function FinalistasView({
       title="Las 5 finalistas con menor caída"
       subtitle="Solo para mirar: no es evidencia"
       headingLevel={2}
+      actions={<HelpLink topic="busquedas" />}
     >
       <div className="w-stack" aria-live="polite">
         <p>

@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { HelpLink } from './Ayuda';
 import { reportSentences } from './palabras-motor';
 import { decimalText, spanishList, SYMBOL_NAMES } from './reglas';
 import { LABORATORY_REPORTS_MAX } from './respuesta-motor';
@@ -67,7 +68,12 @@ export function InformesView({
   readonly onSelect?: (reportId: string) => void;
 }) {
   return (
-    <Card title="Informes semanales" subtitle="Cada lunes a las 00:00 UTC" headingLevel={2}>
+    <Card
+      title="Informes semanales"
+      subtitle="Cada lunes a las 00:00 UTC"
+      headingLevel={2}
+      actions={<HelpLink topic="controles" />}
+    >
       {state.kind === 'loading' ? (
         <p className="b-secondary">Cargando los informes…</p>
       ) : state.kind === 'error' ? (
@@ -326,6 +332,7 @@ export function InformeView({ state }: { readonly state: ReportState }) {
       title="Informe de la semana"
       subtitle="Un resultado negativo se muestra entero"
       headingLevel={2}
+      actions={<HelpLink topic="controles" />}
     >
       <div id={REPORT_CARD_ID} aria-live="polite">
         {state.kind === 'none' ? (

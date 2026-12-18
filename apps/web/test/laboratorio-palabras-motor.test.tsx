@@ -19,7 +19,13 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { AyudaView, HELP_CARD_ID } from '../src/components/laboratorio/Ayuda';
+import {
+  AyudaView,
+  GLOSSARY_PATH,
+  glossaryAnchor,
+  glossaryHref,
+  HelpLink,
+} from '../src/components/laboratorio/Ayuda';
 import { ENGINE_HELP } from '../src/components/laboratorio/ayuda-motor';
 import { BusquedasView, BusquedaView } from '../src/components/laboratorio/Busquedas';
 import { InformeView } from '../src/components/laboratorio/Informes';
@@ -480,16 +486,32 @@ describe('la ayuda de una línea para cada término (punto 11)', () => {
     }
   });
 
-  it('la tarjeta: una tabla por tema, con su id, y el motor enlaza a ella', () => {
+  it('el glosario: una tabla por tema, cada una con su ancla, y el motor enlaza a la suya (ADR-0032 §6)', () => {
     const html = renderToStaticMarkup(<AyudaView />);
     expect(html).toContain('Qué significa cada término');
-    expect(html).toContain(`id="${HELP_CARD_ID}"`);
     expect(html.match(/<table/gu)).toHaveLength(ENGINE_HELP.length);
+    // Cada tema, con su ancla, una sola vez.
+    expect(new Set(ENGINE_HELP.map((group) => group.id)).size).toBe(ENGINE_HELP.length);
+    for (const group of ENGINE_HELP) {
+      expect(html.split(`id="${glossaryAnchor(group.id)}"`)).toHaveLength(2);
+    }
     expect(html).toContain(
       '<th scope="row" class="w-small">Probabilidad de sobreajuste (PBO)</th>',
     );
     expect(html).not.toContain('<button');
     const motor = renderToStaticMarkup(<MotorView state={{ kind: 'loading' }} />);
-    expect(motor).toContain(`href="#${HELP_CARD_ID}"`);
+    expect(motor).toContain(`href="${GLOSSARY_PATH}#glosario-motor"`);
+    expect(motor).not.toContain('más abajo');
+  });
+
+  it('el «?» de una tarjeta lleva a la tabla de su tema, con su nombre para el lector de pantalla', () => {
+    expect(GLOSSARY_PATH).toBe('/laboratorio/glosario');
+    expect(glossaryHref('busquedas')).toBe('/laboratorio/glosario#glosario-busquedas');
+    const html = renderToStaticMarkup(<HelpLink topic="motor" />);
+    expect(html).toContain('href="/laboratorio/glosario#glosario-motor"');
+    expect(html).toContain('<span aria-hidden="true">?</span>');
+    expect(html).toContain(
+      '<span class="b-visually-hidden">Qué significa cada término: El motor y su VPS</span>',
+    );
   });
 });

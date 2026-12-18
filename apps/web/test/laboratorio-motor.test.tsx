@@ -32,6 +32,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../src/components/auth/api';
 import { LaboratorioReal } from '../src/components/LaboratorioReal';
+import { MotorDesktop } from '../src/components/MotorDesktop';
+import { MotorReal } from '../src/components/MotorReal';
 import {
   BusquedasView,
   BusquedaView,
@@ -1236,15 +1238,39 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(invalid).toContain('Este informe no es válido');
   });
 
-  it('la página pide el motor, sus búsquedas y sus informes al abrirse, sin controles', () => {
+  it('el Laboratorio pide sus búsquedas y sus informes al abrirse, sin el panel del motor ni el glosario y sin controles (ADR-0032 §5 y §6)', () => {
     const html = renderToStaticMarkup(<LaboratorioReal />);
-    expect(html).toContain('Cargando el estado del motor…');
+    expect(html).not.toContain('Motor de investigación</h2>');
+    expect(html).not.toContain('Cargando el estado del motor…');
+    expect(html).not.toContain('Una línea para cada uno, en palabras sencillas');
+    // Cada tarjeta, con su «?» a la tabla de su tema en el glosario.
+    for (const topic of ['busquedas', 'controles', 'estrategias', 'filtros']) {
+      expect(html, topic).toContain(`href="/laboratorio/glosario#glosario-${topic}"`);
+    }
     expect(html).toContain('Cargando las búsquedas…');
     expect(html).toContain('Cargando los informes…');
     expect(html).toContain('Cargando las versiones de estrategia…');
     // Las tarjetas de detalle solo aparecen con elementos en su lista.
     expect(html).not.toContain('Especificación y resumen');
     expect(html).not.toContain('Informe de la semana');
+    expect(html).not.toMatch(/<button|<input|<form/u);
+  });
+
+  it('la sección Motor muestra la tarjeta del motor, con su «?», sin controles (ADR-0032 §4)', () => {
+    const html = renderToStaticMarkup(<MotorReal />);
+    expect(html).toContain('Motor de investigación</h2>');
+    expect(html).toContain('Cargando el estado del motor…');
+    expect(html).toContain('href="/laboratorio/glosario#glosario-motor"');
+    expect(html).not.toContain('Cargando las búsquedas…');
+    expect(html).not.toMatch(/<button|<input|<form/u);
+    expect(html).not.toContain('Datos ficticios');
+  });
+
+  it('la sección Motor del escritorio dice dónde se ve el motor, sin datos (ADR-0032 §4)', () => {
+    const html = renderToStaticMarkup(<MotorDesktop />);
+    expect(html).toContain('El motor solo se ve en la web servida por la API');
+    expect(html).toContain('href="/laboratorio/glosario"');
+    expect(html).not.toContain('Cargando el estado del motor…');
     expect(html).not.toMatch(/<button|<input|<form/u);
   });
 });

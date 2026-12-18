@@ -1019,6 +1019,12 @@ describe('la marca «Datos ficticios» en la web servida por la API (concepto de
     ['/datos', false],
     ['/datos/', false],
     ['/laboratorio/', false],
+    ['/motor/', false],
+    ['/motor', false],
+    // El glosario no muestra datos (ADR-0032 §6).
+    ['/laboratorio/glosario/', false],
+    ['/laboratorio/glosario', false],
+    ['/laboratorio/otra/', true],
     ['/senales/', true],
     ['/guia/', true],
     ['/_not-found', true],

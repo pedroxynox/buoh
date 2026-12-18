@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { HelpLink } from './Ayuda';
 import { searchResultText, summarySentences } from './palabras-motor';
 import { SYMBOL_NAMES } from './reglas';
 import { LABORATORY_SEARCHES_MAX } from './respuesta-motor';
@@ -76,6 +77,7 @@ export function BusquedasView({
       title="Búsquedas del motor"
       subtitle="Registradas antes de mirar ningún resultado"
       headingLevel={2}
+      actions={<HelpLink topic="busquedas" />}
     >
       {state.kind === 'loading' ? (
         <p className="b-secondary">Cargando las búsquedas…</p>
@@ -312,6 +314,7 @@ export function BusquedaView({ state }: { readonly state: SearchState }) {
       title="Especificación y resumen"
       subtitle="Lo que podía probar y lo que dejó"
       headingLevel={2}
+      actions={<HelpLink topic="busquedas" />}
     >
       <div id={SEARCH_CARD_ID} aria-live="polite">
         {state.kind === 'none' ? (

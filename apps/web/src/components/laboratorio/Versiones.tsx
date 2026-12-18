@@ -3,6 +3,7 @@ import { Badge, Callout, Card, ModeBadge } from '@buoh/design-system/react';
 import { formatUtc, LIFECYCLE_PRESENTATION } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { HelpLink } from './Ayuda';
 import { LIFECYCLE_ACTORS, strategyRules, timeframeText, versionTitle } from './reglas';
 import { STRATEGY_LIFECYCLE_EVENTS_MAX, STRATEGY_VERSIONS_MAX } from './respuesta';
 
@@ -87,6 +88,7 @@ export function VersionesView({
       title="Versiones de estrategia"
       subtitle="Inmutables: un cambio crea otra"
       headingLevel={2}
+      actions={<HelpLink topic="estrategias" />}
     >
       {state.kind === 'loading' ? (
         <p className="b-secondary">Cargando las versiones de estrategia…</p>
@@ -293,6 +295,7 @@ export function VersionView({ state }: { readonly state: VersionState }) {
       title="Reglas y ciclo de vida"
       subtitle="Lo que hace la versión, en palabras"
       headingLevel={2}
+      actions={<HelpLink topic="estrategias" />}
     >
       <div id={VERSION_CARD_ID} aria-live="polite">
         {state.kind === 'none' ? (

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LOGO_FILES, LOGO_LOCKUP, LOGO_MIN, LOGO_WORDMARK } from '@buoh/design-system';
+import { ENGINE_HELP } from '../src/components/laboratorio/ayuda-motor';
 import { NAV_ITEMS } from '../src/navigation';
 
 const OUT = fileURLToPath(new URL('../out/', import.meta.url));
@@ -82,6 +83,17 @@ describe('prototipo exportado (V1-UI-001)', () => {
     expect(readFileSync(new URL('../app/icon.svg', import.meta.url), 'utf8')).toBe(
       LOGO_FILES['buoh-icono.svg'],
     );
+  });
+
+  it('el Motor dice que se ve solo en la web servida por la API, y el glosario tiene sus tablas (ADR-0032 §4 y §6)', () => {
+    const motor = textOf(mainOf(read(pageOf('/motor/'))));
+    expect(motor).toContain('El motor solo se ve en la web servida por la API');
+    expect(motor).not.toContain('Cargando el estado del motor');
+    const glossary = read(pageOf('/laboratorio/glosario/'));
+    expect(textOf(mainOf(glossary))).toContain('Qué significa cada término');
+    for (const topic of ENGINE_HELP.map((group) => group.id)) {
+      expect(glossary, topic).toContain(`id="glosario-${topic}"`);
+    }
   });
 
   it('exporta una página por cada sección de la navegación', () => {
