@@ -4,7 +4,7 @@
 - **Fecha:** 2026-12-17
 - **Ámbito:** Fase 2: las pantallas de `apps/web` con datos reales (`F2-UI-001`) y lo que la sección Laboratorio muestra del motor (`F2-RESEARCH-001`, [ADR-0027](0027-panel-del-motor.md)). Amplía `apps/web`, `apps/api` y `packages/contracts`, que ya están en el corte del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md) (§6), sin dependencias nuevas.
 - **Decisores:** Propietario de buoh (aligerar Mercados, Datos y Laboratorio, con la sección Motor aparte, las ventanas flotantes, las páginas de 20 datasets y de 10 repeticiones, y el glosario en su propia página, con lo que le recomendó el agente, decididos el 2026-12-17; fusionar los PR sin esperar al día 8 de la mudanza, decidido el mismo día), a propuesta de la dirección técnica (lo demás).
-- **Precisa:** la aceptación de `F2-UI-001` en Datos y en Mercados (plan de Fase 2, §7); [ADR-0019](0019-api-cuentas-y-auditoria.md) §8, con la lista de datasets de cada secuencia por páginas numeradas de 20 en `GET /api/v3/datos/datasets` (§2), en lugar de las páginas de 200 de su precisión del PR de las páginas de Datos; [ADR-0024](0024-semantica-del-backtest.md) §12, PR 6, «Las rutas», con las repeticiones de cada búsqueda por páginas de 10 en lugar de la lista de las 500 más nuevas (§5); y [ADR-0027](0027-panel-del-motor.md) §6, «La pantalla», con el panel en su propia sección, Motor (§4).
+- **Precisa:** la aceptación de `F2-UI-001` en Datos y en Mercados (plan de Fase 2, §7); [ADR-0019](0019-api-cuentas-y-auditoria.md) §8, con un resumen de cada secuencia en `GET /api/v3/datos/datasets` y su lista por páginas numeradas de 20 en `GET /api/v3/datos/datasets/{sequence}?page=<n>` (§2), en lugar de las páginas de 200 de su precisión del PR de las páginas de Datos; [ADR-0024](0024-semantica-del-backtest.md) §12, PR 6, «Las rutas», con las repeticiones de cada búsqueda por páginas de 10 en lugar de la lista de las 500 más nuevas (§5); y [ADR-0027](0027-panel-del-motor.md) §6, con el panel en su propia sección, Motor, en «La pantalla» (§4), y la ayuda en su propia página, en «El historial, el informe y la ayuda» (§6).
 
 ## Resumen para el propietario
 
@@ -12,14 +12,14 @@
 - **Para qué.** Hoy Datos pide hasta 200 datasets de cada secuencia al abrirse, más de mil filas, y Laboratorio pone todo en una sola página muy larga. Así cargan menos y se leen mejor.
 - **Lo que no cambia.** El motor no lee la web, sino la API, y sus rutas no cambian. Ningún dato se borra ni se esconde del todo: el identificador y las incidencias siguen a un clic, como pide la regla de no ocultar los problemas de calidad.
 - **Costo.** Ninguno nuevo: Datos y las repeticiones leen solo PostgreSQL, como hoy, y el catálogo se pide solo al abrirlo.
-- **Riesgo.** No hay llaves, permisos ni datos nuevos, y no cambia nada de dinero real. Los PR de código despliegan la API y la web en el VPS de producción: decidiste fusionarlos sin esperar al día 8 de la mudanza, aunque un fallo de la web de más de 30 minutos durante esos 7 días cuenta contra ellos.
+- **Riesgo.** No hay llaves, permisos ni datos nuevos, y no cambia nada de dinero real. Los PR de código despliegan la API y la web en el VPS de producción: decidiste fusionarlos sin esperar al día 8 de la mudanza, aunque, durante esos 7 días, un fallo de la web de más de 30 minutos sin arreglo lleva a presentarte la vuelta atrás.
 - **Qué apruebas al fusionarla.** Todo lo de arriba y el orden de sus PR (§8).
 
 ## Contexto
 
 El propietario pidió el 2026-12-17 aligerar tres pantallas ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Pantallas más ligeras»). Lo que hacen hoy, en `main` después del PR #253:
 
-- **Mercados** muestra el gráfico de R_100 o del oro y, debajo, el catálogo de Deriv entero, con todos sus instrumentos, abierto y al final de la página, y lo pide al abrirla y cada 30 minutos (`CATALOG_REFRESH_MS`, [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §11).
+- **Mercados** muestra el gráfico de R_100 o del oro y, debajo, el catálogo de Deriv entero, con todos sus instrumentos y la insignia «Se captura» en R_100 y en el oro (`CAPTURED_SYMBOLS` en `MercadosReal.tsx`), abierto y al final de la página, y lo pide al abrirla y cada 30 minutos (`CATALOG_REFRESH_MS`, [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §11).
 - **Datos** pide `GET /api/v2/datos/datasets`, que trae hasta 200 datasets de cada secuencia (`DATA_DATASETS_LIMIT`), y dibuja una tabla por secuencia, con las columnas «Identificador» e «Incidencias» (concepto de interfaz §14).
 - **Laboratorio** reúne en una página el motor, sus búsquedas, las 5 finalistas de la búsqueda elegida, las repeticiones, los informes, «Qué significa cada término» y las versiones (`LaboratorioReal.tsx`). El detalle de una búsqueda y el de una repetición se despliegan debajo de su tabla. Las repeticiones llegan de `GET /api/v1/laboratorio/backtests`, las 500 más nuevas (`LABORATORY_BACKTESTS_MAX`), y cada búsqueda registra unas 300, así que la lista solo alcanza la última búsqueda y parte de la anterior (`truncated`).
 
@@ -29,7 +29,7 @@ El propietario pidió el 2026-12-17 aligerar tres pantallas ([decisiones vigente
 
 - El catálogo de Deriv va cerrado, en una línea con su título y lo que es, y se abre y se cierra con un clic, con el estado abierto o cerrado dicho también para el lector de pantalla.
 - La página no pide el catálogo hasta que se abre por primera vez. Abierto, lo vuelve a pedir con la misma cadencia de hoy; cerrado, no lo pide.
-- Abierto muestra lo de hoy, con su versión, su fecha, su release de esquemas y su `content_sha256`, y suma una caja para buscar por símbolo o por nombre, sin distinguir mayúsculas ni tildes, y una insignia con texto e icono, «Capturado por buoh», en R_100 y en el oro (`CHART_SYMBOLS`).
+- Abierto muestra lo de hoy, con su versión, su fecha, su release de esquemas y su `content_sha256`, con la insignia «Se captura» de hoy, y suma una caja para buscar por símbolo o por nombre, sin distinguir mayúsculas ni tildes.
 - (Precisión de `F2-UI-001`.) El catálogo con su versión y su fecha se muestra al abrirlo.
 
 ### 2. Datos: un resumen por secuencia y páginas de 20
@@ -59,10 +59,10 @@ Una sola, en `apps/web`, para el detalle de un dataset, de una búsqueda y de un
 ### 5. Laboratorio
 
 - **Las búsquedas.** La tabla de hoy, sin «Identificador». «Ver especificación y resumen» abre la ventana flotante con el detalle de hoy: el mercado, lo que puede probar y el resumen, con su identidad entera.
-- **Las repeticiones y las finalistas.** Una fila cerrada por búsqueda con resumen, las únicas que tienen finalistas, con su mercado, su registro y su resultado. Al abrirla muestra la tarjeta de sus 5 finalistas (ADR-0027 §6, «Las 5 finalistas») y sus repeticiones, de 10 en 10, en páginas numeradas como las de Datos (§2). «Ver resultado y contexto», y «Ver su repetición» en una finalista, abren la ventana flotante con el detalle de hoy.
+- **Las repeticiones y las finalistas.** Una fila cerrada por búsqueda con resumen, las únicas que tienen finalistas, con su mercado, su registro y su resultado. Al abrirla muestra la tarjeta de sus 5 finalistas (ADR-0027 §6, «Las 5 finalistas») y sus repeticiones, sin «Identificador», de 10 en 10, en páginas numeradas como las de Datos (§2). «Ver resultado y contexto», y «Ver su repetición» en una finalista, abren la ventana flotante con el detalle de hoy.
 - **La API.** `GET /api/v1/laboratorio/busquedas/{id}/repeticiones?page=<n>` da una página de 10 repeticiones de la búsqueda, de la más nueva a la más vieja por su hora de registro, con su número, cuántas páginas hay y cuántas tiene, de `research_backtests`, sin leer `permanente/`, con sesión y la misma regla de cuenta que las demás rutas del Laboratorio (ADR-0023 §14, PR 6a). Una página después de la última devuelve la lista vacía con esos totales, y una búsqueda que no es de la cuenta es `not_found`. `GET /api/v1/laboratorio/backtests` desaparece en el mismo commit, porque solo la lee la web; `/backtests/{id}` sigue igual. Los nombres de los campos los fijan el PR 4 y los contratos de dominio.
 - **El motor detrás.** La lista de búsquedas sigue marcando la que está en curso y se vuelve a pedir cuando cambia (ADR-0027 §6, precisión del PR 4a), así que Laboratorio sigue pidiendo `GET /api/v1/laboratorio/motor` cada 30 segundos con la página a la vista, sin mostrar el panel. Con una sola página a la vista, las lecturas de R2 por hora no cambian (ADR-0027 §7).
-- **Los informes semanales y las versiones** no cambian.
+- **Los informes semanales, las versiones**, que conservan su «Identificador», **y las tarjetas «Cómo llega una versión a shadow» y «Qué todavía no está»** no cambian, en el orden de hoy, después de las repeticiones.
 
 ### 6. El glosario
 
@@ -72,7 +72,7 @@ Una sola, en `apps/web`, para el detalle de un dataset, de una búsqueda y de un
 
 - Las rutas nuevas tienen la sesión, la regla de cuenta y el rol de lectura de las que sustituyen. No hay credenciales, permisos ni datos nuevos.
 - Datos y las repeticiones leen solo PostgreSQL, como hoy, con consultas de 20 y de 10 filas y un conteo por secuencia o por búsqueda. El catálogo se pide menos, porque solo se pide abierto. El plan de Fase 2 (§11) no cambia.
-- Los PR de código despliegan la API y la web en el VPS de producción. El propietario decidió fusionarlos sin esperar al día 8 de la mudanza (ADR-0028 §13), aunque un fallo de la web de más de 30 minutos sin arreglo durante esos 7 días cuenta contra ellos (runbook de producción en el VPS, «El día 8»).
+- Los PR de código despliegan la API y la web en el VPS de producción. El propietario decidió fusionarlos sin esperar al día 8 de la mudanza (ADR-0028 §13), aunque un fallo de la web de más de 30 minutos sin arreglo durante esos 7 días lleva a presentarle la vuelta atrás (runbook de producción en el VPS, «Volver atrás»).
 
 ### 8. Secuencia de entrega
 
@@ -103,10 +103,10 @@ Sus pruebas salen de esta ADR: las páginas, con la primera, la última, una des
 
 ## Condiciones de revisión
 
-- Si una secuencia o una búsqueda llega a tantas páginas que los números no sirven, se revisa §2 con un filtro por fecha.
+- Si saltar por número no basta para encontrar un día en las secuencias largas, como las historias, se revisa §2 con un filtro por fecha.
 - Si la web se usa en dos pestañas a la vez y la medición de ADR-0027 §7 sube por la nota que pide Laboratorio, se revisa §5.
 
 ## Referencias verificadas
 
-- El código citado, en `main` el 2026-12-17, después del PR #253: `DATA_DATASETS_LIMIT` y `LABORATORY_BACKTESTS_MAX` en `packages/contracts/src/api.ts`, `CATALOG_REFRESH_MS` y `CHART_SYMBOLS` en `apps/web/src/components/mercados/store.ts`, `LaboratorioReal.tsx`, `laboratorio/Motor.tsx`, `laboratorio/Ayuda.tsx`, `datos/DatasetsPublicados.tsx`, `NAV_ITEMS` y `API_SCREENS_WITHOUT_DATA` en `apps/web/src/navigation.ts`, y los lectores de `GET /api/v1/laboratorio/backtests` y `GET /api/v2/datos/datasets`, que solo están en `apps/web`.
-- Las unas 300 repeticiones por búsqueda: ADR-0027 §6, «Cómo la entrega».
+- El código citado, en `main` el 2026-12-17, después del PR #253: `DATA_DATASETS_LIMIT` y `LABORATORY_BACKTESTS_MAX` en `packages/contracts/src/api.ts`, `CATALOG_REFRESH_MS` en `apps/web/src/components/mercados/store.ts`, `CAPTURED_SYMBOLS` en `MercadosReal.tsx`, `LaboratorioReal.tsx`, `laboratorio/Motor.tsx`, `laboratorio/Ayuda.tsx`, `datos/DatasetsPublicados.tsx`, `NAV_ITEMS` y `API_SCREENS_WITHOUT_DATA` en `apps/web/src/navigation.ts`, y los lectores de `GET /api/v1/laboratorio/backtests` y `GET /api/v2/datos/datasets`, que solo están en `apps/web`.
+- Las unas 300 repeticiones por búsqueda: ADR-0027 §6, «Las 5 finalistas», «Cómo la entrega» (precisión del PR 5b).
