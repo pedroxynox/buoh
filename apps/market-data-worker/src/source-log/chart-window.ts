@@ -164,7 +164,8 @@ export interface ChartBoundary {
    * parada de `ingest` llegaron sin ningún tick entre ellas, cuenta la parada, aunque la conexión
    * perdida fuera antes: el estado vivo no guarda su orden. Cuenta la conexión perdida si ninguna de
    * las paradas que llegaron sin ningún tick nuevo desde el inicio del hueco cerró su segmento con
-   * `requested`, o si después de la última de ellas hubo `CHART_STOP_LIMIT` paradas o más.
+   * `requested`, o si después de la última de ellas hubo `CHART_STOP_LIMIT` paradas o más que
+   * cerraron su segmento con `requested`.
    */
   readonly pending: { readonly from_ms: number; readonly cause: ChartGap['cause'] } | null;
 }
@@ -389,7 +390,9 @@ export const CHART_SEGMENT_MARGIN_MS = 60_000;
 /**
  * Lo más que retrocede el principio de la ventana por las paradas de `ingest` anteriores, con las
  * reglas 5.0.0, buscando una que llegara sin ningún tick nuevo desde el inicio de la continuidad
- * pendiente (`readChartWindow`). Sin ninguna hasta ahí, el hueco cuenta como una conexión perdida. Una continuidad pendiente dura casi siempre segundos.
+ * pendiente (`readChartWindow`), contando solo los segmentos cerrados con `requested`. Sin ninguna
+ * hasta ahí, el hueco cuenta como una conexión perdida. Una continuidad pendiente dura casi siempre
+ * segundos.
  */
 export const CHART_STOP_LIMIT = 8;
 
