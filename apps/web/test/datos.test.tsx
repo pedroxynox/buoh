@@ -643,6 +643,10 @@ describe('la vista de los datasets publicados', () => {
     expect(html.match(/aria-expanded="false"/gu)?.length).toBe(2);
     expect(html).toContain(`aria-controls="${sequenceFoldId('R_100')}"`);
     expect(html).not.toContain('<table');
+    // Cerrada, también su intervalo (ADR-0032 §2).
+    expect(html).toContain(
+      'Cada dataset tiene un día de velas de 1 minuto, cortado a la medianoche UTC, con el horario de ese día.',
+    );
     expect(html).toContain('Los datasets no vencen');
     expect(html).toContain(
       'Resumen leído el 14 nov 2026, 15:50:12 UTC; la página no se actualiza sola.',
@@ -764,6 +768,15 @@ describe('la vista de los datasets publicados', () => {
     expect(html).toContain('R_100 en vivo');
     expect(html).toContain('Log 1 · segmentos 0–71');
     expect(html).toContain('Pasó, el 14 nov 2026, 12:21:33 UTC');
+    // Los símbolos, que la lista ya no dice debajo de las tablas.
+    expect(
+      renderToStaticMarkup(
+        <DatasetDetalle
+          dataset={{ ...CANDLES, symbols: ['frxXAUUSD', 'R_100'] }}
+          sequence="lotes_velas"
+        />,
+      ),
+    ).toContain('frxXAUUSD, R_100');
     expect(html).toContain('3.0.0, perfil deriv_options-publication-v1-R_100');
     const none = renderToStaticMarkup(
       <DatasetDetalle dataset={{ ...OPEN, incident_count: 0, incidents: [] }} sequence="R_100" />,

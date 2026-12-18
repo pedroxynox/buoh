@@ -39,6 +39,11 @@ function CopyButton({ text }: { readonly text: string }) {
         type="button"
         className="b-button b-button--secondary"
         onClick={() => {
+          // Fuera de HTTPS el navegador no da el portapapeles: `clipboard` no existe.
+          if (typeof navigator === 'undefined' || !('clipboard' in navigator)) {
+            setState('failed');
+            return;
+          }
           navigator.clipboard.writeText(text).then(
             () => {
               setState('copied');
@@ -108,6 +113,7 @@ export function DatasetDetalle({
         <DataMeta
           items={[
             ['Secuencia', sequenceTitle(sequence)],
+            ['Símbolos', dataset.symbols.join(', ')],
             ['Publicado', formatUtc(dataset.published_at_utc)],
             ['Período', datasetPeriod(dataset)],
             ['Origen', datasetOrigin(dataset)],

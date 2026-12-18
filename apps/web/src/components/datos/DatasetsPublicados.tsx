@@ -202,13 +202,11 @@ function SequenceBody({
 }) {
   const shown = shownPage(pages);
   const title = sequenceTitle(summary.sequence);
-  const interval = sequenceInterval(summary.sequence);
   return (
     <>
       {shown === null ? null : (
         <PageTable datasets={shown.page.datasets} openId={openId} onOpen={onOpen} />
       )}
-      {interval === null ? null : <p className="b-secondary w-small">{interval}</p>}
       <div aria-live="polite">
         {pages.loading !== null ? (
           <p className="b-secondary w-small">{`Cargando la página ${String(pages.loading)}…`}</p>
@@ -236,7 +234,7 @@ function SequenceBody({
 /**
  * Los datasets publicados en la sección Datos (concepto de interfaz §14; ADR-0020 §10; ADR-0032 §2):
  * una tarjeta cerrada por secuencia, para que los de los lotes no tapen los de la captura en vivo,
- * con su nombre y su resumen en una línea. La abierta muestra una página de 20 datasets, del más
+ * con su nombre, su resumen en una línea y su intervalo. La abierta muestra una página de 20 datasets, del más
  * nuevo al más viejo, con su publicación, su período, su log y sus segmentos, sus registros, cómo
  * terminó, la última verificación de cada modo y el botón de su detalle, con una insignia si tiene
  * incidencias, y debajo sus páginas. Los botones solo eligen qué se ve; no cambian nada. Recibe el
@@ -278,6 +276,7 @@ export function DatasetsPublicadosView({
             const { sequence } = summary;
             const own = pages?.get(sequence) ?? CLOSED;
             const foldId = sequenceFoldId(sequence);
+            const interval = sequenceInterval(sequence);
             return (
               <section key={sequence} className="w-fold">
                 <div className="w-fold__head">
@@ -294,6 +293,7 @@ export function DatasetsPublicadosView({
                   </button>
                 </div>
                 <p className="w-small">{summaryText(summary)}</p>
+                {interval === null ? null : <p className="b-secondary w-small">{interval}</p>}
                 <div id={foldId} hidden={!own.open} className="w-stack">
                   {own.open ? (
                     <SequenceBody
