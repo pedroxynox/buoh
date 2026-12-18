@@ -24,6 +24,7 @@ import {
 } from './schema-archive.js';
 import type { ExpectedSchemaArchive } from './schema-release.js';
 import type { SocketFactory } from './socket.js';
+import type { HandedOverSocket } from './socket-handover.js';
 
 export interface DerivAdapterInput {
   /**
@@ -112,6 +113,12 @@ export interface DerivPreparationFailure {
 
 /** Lo que necesita un intento: la preparación y el ingestor de la sesión, y los puertos de la conexión. */
 export interface DerivAttemptInput {
+  /**
+   * El socket que dejó el corte del log anterior (ADR-0031 §5), para la primera conexión del log
+   * siguiente: la conexión lo adopta si todavía espera (`DerivConnectionInput.adopt`). Si el intento
+   * no llega a conectar, lo descarta.
+   */
+  readonly adopt?: HandedOverSocket;
   /**
    * Alerta saneada, en stderr por defecto: la del reloj por detrás del log, `{ event:
    * 'clock_behind_log', now_utc, previous_close_utc }`, y las de la conexión.
@@ -354,6 +361,7 @@ export async function startDerivAttempt(input: DerivAttemptInput): Promise<Deriv
   // Antes del socket: la conexión anterior sale del log, nunca de la memoria (ADR-0015 §3).
   const repair = await ingestor.repairUnrecordedClose({ affected_symbols: [symbol] });
   if (repair.status === 'not_durable') {
+    input.adopt?.discard();
     return {
       end: { detail: repair.stage, reason: 'persistence_unavailable', status: 'paused' },
       status: 'not_connected',
@@ -372,9 +380,11 @@ export async function startDerivAttempt(input: DerivAttemptInput): Promise<Deriv
   }
   // Una parada que llegó durante la reparación o la espera: la conexión ya no se abre.
   if (signal?.aborted === true) {
+    input.adopt?.discard();
     return { end: { status: 'completed' }, status: 'not_connected' };
   }
   const connection = new DerivConnection({
+    ...(input.adopt === undefined ? {} : { adopt: input.adopt }),
     alert,
     catalog: input.catalog,
     catalogSchema: createCatalogResponseSchema({

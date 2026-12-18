@@ -49,6 +49,7 @@ import type {
 } from './ports.js';
 import { encodeRequest, EXPECTED_MSG_TYPE, type DerivRequest } from './requests.js';
 import type { DerivSchemaSet } from './schema-archive.js';
+import { HandedOverSocket, SocketRelay } from './socket-handover.js';
 import {
   CONNECT_TIMEOUT_MS,
   type DerivSocket,
@@ -89,6 +90,9 @@ export function marketOpensAt(message: string | null): string | null {
 
 /** Intervalo del `ping` de keepalive: Deriv recomienda de 30 a 60 s (ADR-0004 §2). */
 export const KEEPALIVE_INTERVAL_MS = 45_000;
+
+/** Motivo del `ConnectionClosed` del corte semanal sin cerrar la conexión (ADR-0031 §5). */
+export const LOG_CUT_CLOSE_REASON = 'log_cut';
 
 type ClosureType = ConnectionClosed['closure_type'];
 
@@ -140,6 +144,13 @@ export interface DerivConnectionResult {
 }
 
 export interface DerivConnectionInput {
+  /**
+   * El socket que dejó el corte del log anterior, suscrito (ADR-0031 §5). Si todavía espera, la
+   * conexión lo adopta en lugar de abrir otro: su `ConnectionOpened`, con la hora del corte, va antes
+   * de lo que el socket guardó, la conexión ya está suscrita y pide el catálogo por ese socket, sin
+   * volver a suscribirse, y sus `req_id` siguen a los del log anterior. Si ya no espera, abre otro.
+   */
+  readonly adopt?: HandedOverSocket;
   readonly alert: OperationalAlert;
   readonly catalog: CatalogStore;
   readonly catalogSchema: CatalogResponseSchema;
@@ -291,7 +302,13 @@ export class DerivConnection {
   readonly #pendingAtClose = new Map<number, DerivRequest>();
   readonly #done = Promise.withResolvers<DerivConnectionResult>();
   #socket: DerivSocket | null = null;
+  /** El destino de las señales del socket, que el corte cambia (`handOver`). */
+  #relay: SocketRelay | null = null;
   #socketClosed = false;
+  /** El corte dejó el socket al log siguiente: esta conexión ya no lo cierra ni lo sigue. */
+  #handedOver = false;
+  /** El socket es el del corte del log anterior: la suscripción ya existía al abrirse. */
+  #adopted = false;
   #connectionId: string | null = null;
   #lastReqId = 0;
   #cancelConnect: (() => void) | null = null;
@@ -343,6 +360,25 @@ export class DerivConnection {
    * ejemplo, el `LogIntegrityError` de un log que, al reabrirse, no pasa sus comprobaciones.
    */
   run(): Promise<DerivConnectionResult> {
+    const adopt = this.#input.adopt;
+    if (
+      adopt?.attach(
+        (signal) => {
+          this.#onSignal(signal);
+        },
+        () => {
+          this.#socket = adopt.socket;
+          this.#relay = adopt.relay;
+          this.#lastReqId = adopt.last_req_id;
+          this.#adopted = true;
+          this.#subscribed = true;
+          this.#subscriptionId = adopt.subscription_id;
+          this.#onOpen(adopt.handed_over_at_utc);
+        },
+      ) === true
+    ) {
+      return this.#done.promise;
+    }
     this.#cancelConnect = this.#input.scheduler.schedule(CONNECT_TIMEOUT_MS, () => {
       this.#close({
         closure_type: 'timeout',
@@ -351,10 +387,14 @@ export class DerivConnection {
         reason: 'connect_timeout',
       });
     });
+    const relay = new SocketRelay((signal) => {
+      this.#onSignal(signal);
+    });
+    this.#relay = relay;
     try {
       this.#socket = this.#input.connect({
         onSignal: (signal) => {
-          this.#onSignal(signal);
+          relay.deliver(signal);
         },
         url: this.#input.endpoint,
       });
@@ -509,6 +549,54 @@ export class DerivConnection {
   }
 
   /**
+   * El corte semanal sin cerrar la conexión (ADR-0031 §5): cierra la entrada con `requested`, motivo
+   * `log_cut` y `affected_symbols` vacío, sin `forget_all` y sin cerrar el socket, que sigue suscrito
+   * y pasa, con lo que llegue desde ahora, al `HandedOverSocket` que devuelve. Lo que ya estaba en la
+   * cola se escribe en este log, antes del cierre, y termina `completed`. Desde entonces no empieza
+   * ninguna recuperación de historia.
+   *
+   * Solo con la conexión abierta y suscrita, sin la respuesta a la suscripción pendiente, sin una
+   * recuperación de historia en curso, como un reintento de ADR-0029, y sin el cierre decidido ni
+   * `forget_all` pedido. Si no, no hace nada y devuelve `null`: quien la sigue la para como hoy, con
+   * `stop`.
+   */
+  handOver(): HandedOverSocket | null {
+    const socket = this.#socket;
+    const relay = this.#relay;
+    if (
+      socket === null ||
+      relay === null ||
+      this.#socketClosed ||
+      this.#connectionId === null ||
+      this.#closing !== null ||
+      this.#forgetAllSent ||
+      !this.#subscribed ||
+      this.#recovery !== null ||
+      [...this.#pending.values()].some(({ request }) => request.operation === 'ticks')
+    ) {
+      return null;
+    }
+    this.#closeAsked = true;
+    this.#handedOver = true;
+    this.#close({
+      closure_type: 'requested',
+      drop_waiting: false,
+      end: { status: 'completed' },
+      reason: LOG_CUT_CLOSE_REASON,
+    });
+    return new HandedOverSocket({
+      alert: this.#input.alert,
+      handed_over_at_utc: this.#input.now(),
+      last_req_id: this.#lastReqId,
+      now: this.#input.now,
+      relay,
+      scheduler: this.#input.scheduler,
+      socket,
+      subscription_id: this.#subscriptionId,
+    });
+  }
+
+  /**
    * Corta el propio transporte, como si la conexión se perdiera: cierra con `transport_error` y
    * motivo `reason`, corta el socket y termina con `disconnected` y ese motivo. Lo usa el smoke de
    * reconexión (ADR-0015 §9, `smoke_interrupt`). No hace nada si el cierre ya está decidido. Un
@@ -595,7 +683,7 @@ export class DerivConnection {
         this.#onOpen();
         return;
       case 'text':
-        this.#onText(signal.text, signal.byte_length);
+        this.#onText(signal.text, signal.byte_length, signal.received_at_utc);
         return;
       case 'binary':
         // Un `RawSourceFrame` solo admite texto UTF-8 (ADR-0012 §3).
@@ -626,7 +714,8 @@ export class DerivConnection {
     }
   }
 
-  #onOpen(): void {
+  /** La apertura del socket o, con el socket de un corte, su adopción, con la hora del corte. */
+  #onOpen(occurredAtUtc?: string): void {
     if (this.#closing !== null || this.#connectionId !== null) {
       return;
     }
@@ -637,7 +726,7 @@ export class DerivConnection {
       connection_id: this.#connectionId,
       event_id: this.#input.nextId(),
       kind: 'connection_opened',
-      occurred_at_utc: this.#input.now(),
+      occurred_at_utc: occurredAtUtc ?? this.#input.now(),
       schema_version: CONTRACT_SCHEMA_VERSION,
       source: this.#input.profile.source,
       supersedes_connection_id: this.#input.supersedes_connection_id,
@@ -645,7 +734,7 @@ export class DerivConnection {
     this.#queue.pushControl({ event, kind: 'opened' });
   }
 
-  #onText(text: string, byteLength: number): void {
+  #onText(text: string, byteLength: number, receivedAtUtc: string | undefined): void {
     const connectionId = this.#connectionId;
     // Después de decidir el cierre, la entrada ya no acepta frames.
     if (this.#closing !== null || connectionId === null) {
@@ -655,7 +744,7 @@ export class DerivConnection {
       connection_id: connectionId,
       observation_id: this.#input.nextId(),
       payload_utf8: text,
-      received_at_utc: this.#input.now(),
+      received_at_utc: receivedAtUtc ?? this.#input.now(),
     };
     const offer = this.#queue.offerFrame({ frame, kind: 'frame' }, byteLength);
     if (offer.status === 'rejected') {
@@ -771,7 +860,10 @@ export class DerivConnection {
     if (plan.drop_waiting) {
       this.#queue.dropWaitingFrames();
     }
-    if (!this.#socketClosed) {
+    if (this.#handedOver) {
+      // El socket sigue en el log siguiente: para esta conexión, ya está cerrado.
+      this.#socketClosed = true;
+    } else if (!this.#socketClosed) {
       if (plan.closure_type === 'requested') {
         this.#socket?.close();
       } else {
@@ -788,7 +880,8 @@ export class DerivConnection {
       }
       this.#queue.pushControl({
         event: connectionClosedSchema.parse({
-          affected_symbols: this.#subscribed ? [this.#input.symbol] : [],
+          // En el corte, la suscripción sigue en el log siguiente: ningún símbolo pierde datos.
+          affected_symbols: this.#subscribed && !this.#handedOver ? [this.#input.symbol] : [],
           closure_type: plan.closure_type,
           connection_id: connectionId,
           event_id: this.#input.nextId(),
@@ -1234,14 +1327,25 @@ export class DerivConnection {
       });
       return;
     }
-    if (this.#closing === null) {
-      this.#subscribed = true;
-      this.#send({ operation: 'ticks', symbol });
+    if (this.#closing !== null) {
+      return;
     }
+    if (this.#adopted) {
+      // La suscripción del log anterior sigue: no se vuelve a pedir (ADR-0031 §5).
+      this.#afterSubscribed();
+      return;
+    }
+    this.#subscribed = true;
+    this.#send({ operation: 'ticks', symbol });
   }
 
   #onSubscribed(root: JsonObject): void {
     this.#subscriptionId = stringMember(root.entries.get('subscription'), 'id');
+    this.#afterSubscribed();
+  }
+
+  /** Con la suscripción confirmada: la duración y la hora del servidor, si se piden. */
+  #afterSubscribed(): void {
     const { durationMs } = this.#input;
     if (durationMs !== undefined) {
       this.#cancelDuration = this.#input.scheduler.schedule(durationMs, () => {

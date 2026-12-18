@@ -15,6 +15,7 @@ import { openSchemaArchive, type DerivSchemaSet } from '../../src/deriv/schema-a
 import type { SchemaEntryName } from '../../src/deriv/schema-release.js';
 import { RawFirstIngestor } from '../../src/ingestion/raw-first-ingestor.js';
 import { RawWriteRetry } from '../../src/ingestion/raw-write-retry.js';
+import type { HandedOverSocket } from '../../src/deriv/socket-handover.js';
 import { OperationalRegistry, type OperationalAlert } from '../../src/operational/registry.js';
 import { SourceEventLog } from '../../src/source-log/source-event-log.js';
 import {
@@ -85,6 +86,15 @@ export class PongingSocket extends FakeDerivSocket {
 }
 
 export interface ConnectionHarnessOptions {
+  /**
+   * El socket que dejó el corte de otra conexión (ADR-0031 §5): la conexión lo adopta, como la primera
+   * del log siguiente. Con él, `socket()` falla si la conexión no abrió uno propio.
+   */
+  readonly adopt?: HandedOverSocket;
+  /** El reloj y el temporizador; por defecto, uno nuevo desde `START`. Para compartirlos entre logs. */
+  readonly clock?: ManualClock;
+  /** El primer número de los IDs secuenciales, menos uno; por defecto, 0. Para no repetirlos. */
+  readonly firstId?: number;
   /** El servidor responde enseguida cada `ping`: para pruebas que pasan de 45 000 ms. */
   readonly answerPings?: boolean;
   /** El socket falso avisa del cierre solo con `finishClose`, como `ws`. */
@@ -113,8 +123,8 @@ export interface ConnectionHarnessOptions {
  * perfil de medición. La conexión ya corre; su socket se abre con `socket().open()`.
  */
 export async function connectionHarness(options: ConnectionHarnessOptions = {}) {
-  const clock = new ManualClock(START);
-  let sequence = 0;
+  const clock = options.clock ?? new ManualClock(START);
+  let sequence = options.firstId ?? 0;
   const nextId = () => uuid((sequence += 1));
   const objects = new MemoryObjectStore();
   const sourceLog = new MemorySourceLogStore();
@@ -166,6 +176,7 @@ export async function connectionHarness(options: ConnectionHarnessOptions = {}) 
     },
   });
   const connection = new DerivConnection({
+    ...(options.adopt === undefined ? {} : { adopt: options.adopt }),
     alert: (payload) => alerts.push(payload),
     catalog: new MemoryCatalogStore(),
     catalogSchema: createCatalogResponseSchema({
