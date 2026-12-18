@@ -1,7 +1,8 @@
 /**
  * La lectura de Mercados con datos reales (concepto de interfaz §11): el gráfico de R_100 o del oro
  * en la ventana elegida, `GET /api/v1/datos/grafico?hours=<n>&symbol=<s>`, y el catálogo de Deriv, `GET
- * /api/v2/datos/catalogo` (ADR-0019 §8). Como la salud, las lecturas van sin el token CSRF, así que no
+ * /api/v2/datos/catalogo` (ADR-0019 §8), que solo se pide con su tarjeta abierta (ADR-0032 §1).
+ * Como la salud, las lecturas van sin el token CSRF, así que no
  * renuevan la inactividad de la sesión (ADR-0019 §2), y con la pestaña oculta no lee. Solo lo importan
  * componentes de `out-api` (`F2-UI-001`).
  */
@@ -48,7 +49,10 @@ export const CHART_REFRESH_MS: Readonly<Record<ChartHours, number>> = {
   24: 5 * 60_000,
 };
 
-/** Cada cuánto se vuelve a leer el catálogo, que solo cambia cuando Deriv cambia sus instrumentos. */
+/**
+ * Cada cuánto se vuelve a leer el catálogo con su tarjeta abierta, que solo cambia cuando Deriv cambia
+ * sus instrumentos.
+ */
 export const CATALOG_REFRESH_MS = 30 * 60_000;
 
 /** Una lectura: cargando, fallida sin datos, o lista, con lo último que llegó. */
@@ -73,10 +77,13 @@ export interface MercadosState {
   readonly hours: ChartHours;
   readonly chart: Load<DataChart>;
   readonly catalog: Load<DataCatalog>;
+  /** Si la tarjeta del catálogo está abierta: cerrada, el catálogo no se pide (ADR-0032 §1). */
+  readonly catalogOpen: boolean;
 }
 
 const INITIAL_STATE: MercadosState = {
   catalog: LOADING,
+  catalogOpen: false,
   chart: LOADING,
   hours: DEFAULT_HOURS,
   symbol: DEFAULT_SYMBOL,
@@ -105,6 +112,12 @@ export interface MercadosStore {
    * gráfico de antes deja de mostrarse y se lee el nuevo en el acto.
    */
   readonly setSymbol: (symbol: DataChartSymbol) => void;
+  /**
+   * Abre o cierra la tarjeta del catálogo. Al abrirla, lo lee en el acto si nunca llegó, si falló, si
+   * pasaron `CATALOG_REFRESH_MS` desde la última lectura buena o si después de ella llegó un gráfico
+   * de R_100 de otro log.
+   */
+  readonly setCatalogOpen: (open: boolean) => void;
 }
 
 function failureOf(caught: unknown): ApiFailure {
@@ -112,12 +125,13 @@ function failureOf(caught: unknown): ApiFailure {
 }
 
 /**
- * El estado y sus suscriptores. Al llegar el primero, la ventana vuelve a la de abrir la página, y
- * lee el gráfico y el catálogo; después vuelve a leer el gráfico `CHART_REFRESH_MS` después de
+ * El estado y sus suscriptores. Al llegar el primero, la ventana vuelve a la de abrir la página, con
+ * el catálogo cerrado, y lee el gráfico; después lo vuelve a leer `CHART_REFRESH_MS` después de
  * terminar cada lectura, y al volver a la pestaña; con ella oculta, o sin suscriptores, no lee. El
- * catálogo se vuelve a leer con el gráfico cuando pasaron `CATALOG_REFRESH_MS`, cuando falló o cuando
- * el gráfico de R_100 llega de otro log, como tras el corte semanal: el catálogo es el del log activo
- * de R_100, y el oro cuenta sus logs aparte. Un fallo después de una lectura buena la conserva y lo
+ * catálogo no se pide hasta que se abre su tarjeta (ADR-0032 §1). Abierta, se vuelve a leer con el
+ * gráfico cuando pasaron `CATALOG_REFRESH_MS`, cuando falló o cuando el gráfico de R_100 llega de otro
+ * log, como tras el corte semanal: el catálogo es el del log activo de R_100, y el oro cuenta sus logs
+ * aparte; cerrada, no se lee. Un fallo después de una lectura buena la conserva y lo
  * anota, salvo sin sesión, que la quita, también la del catálogo. Una respuesta de una ventana o de un
  * símbolo que ya no está elegido no se muestra.
  */
@@ -129,6 +143,11 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
   let reading = 0;
   let lastId = 0;
   let catalogReading = false;
+  /**
+   * Si un gráfico de R_100 llegó de otro log que el catálogo que se muestra: se vuelve a leer con la
+   * tarjeta abierta, o al abrirla. Lo borra la lectura buena siguiente del catálogo.
+   */
+  let catalogStale = false;
   let stopWatching: (() => void) | null = null;
 
   function publish(next: MercadosState) {
@@ -158,10 +177,14 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
 
   function catalogDue(): boolean {
     const { catalog } = state;
+    if (!state.catalogOpen || catalogReading) {
+      return false;
+    }
     return (
       catalog.kind !== 'ready' ||
       catalog.refreshFailure !== null ||
-      deps.now() - catalog.receivedAtMs >= CATALOG_REFRESH_MS
+      deps.now() - catalog.receivedAtMs >= CATALOG_REFRESH_MS ||
+      catalogStale
     );
   }
 
@@ -170,6 +193,7 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     try {
       const data = await deps.fetchCatalog();
       const now = deps.now();
+      catalogStale = false;
       publish({
         ...state,
         catalog: { checkedAtMs: now, data, kind: 'ready', receivedAtMs: now, refreshFailure: null },
@@ -185,7 +209,7 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     if (reading !== 0) {
       return;
     }
-    if (!catalogReading && catalogDue()) {
+    if (catalogDue()) {
       void refreshCatalog();
     }
     lastId += 1;
@@ -200,15 +224,14 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
           ...state,
           chart: { checkedAtMs: now, data, kind: 'ready', receivedAtMs: now, refreshFailure: null },
         });
-        // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer.
+        // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer
+        // con la tarjeta abierta, o al abrirla.
         const { catalog } = state;
-        if (
-          !catalogReading &&
-          catalog.kind === 'ready' &&
-          data.symbol === 'R_100' &&
-          catalog.data.log !== data.log
-        ) {
-          void refreshCatalog();
+        if (data.symbol === 'R_100' && catalog.kind === 'ready' && catalog.data.log !== data.log) {
+          catalogStale = true;
+          if (state.catalogOpen && !catalogReading) {
+            void refreshCatalog();
+          }
         }
       }
     } catch (caught) {
@@ -253,10 +276,14 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
-        // Al volver a la página sin recargar, se abre otra vez con R_100 y la última hora.
+        // Al volver a la página sin recargar, se abre otra vez con R_100, la última hora y el catálogo
+        // cerrado.
         if (state.hours !== DEFAULT_HOURS || state.symbol !== DEFAULT_SYMBOL) {
           reading = 0;
           state = { ...state, chart: LOADING, hours: DEFAULT_HOURS, symbol: DEFAULT_SYMBOL };
+        }
+        if (state.catalogOpen) {
+          state = { ...state, catalogOpen: false };
         }
         stopWatching = deps.watchVisibility(onVisible);
         if (deps.visible()) {
@@ -285,6 +312,15 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     setSymbol(symbol) {
       if (symbol !== state.symbol) {
         choose(symbol, hoursFor(symbol, state.hours));
+      }
+    },
+    setCatalogOpen(open) {
+      if (open === state.catalogOpen) {
+        return;
+      }
+      publish({ ...state, catalogOpen: open });
+      if (open && listeners.size > 0 && deps.visible() && catalogDue()) {
+        void refreshCatalog();
       }
     },
   };
@@ -328,19 +364,24 @@ const setHoursShared = (hours: ChartHours) => {
 const setSymbolShared = (symbol: DataChartSymbol) => {
   sharedStore().setSymbol(symbol);
 };
+const setCatalogOpenShared = (open: boolean) => {
+  sharedStore().setCatalogOpen(open);
+};
 
 /**
- * Mercados para un componente de `out-api`, y cómo cambiar la ventana y el símbolo. En la exportación,
- * leyendo.
+ * Mercados para un componente de `out-api`, y cómo cambiar la ventana y el símbolo y abrir o cerrar
+ * el catálogo. En la exportación, leyendo.
  */
 export function useMercados(): readonly [
   MercadosState,
   (hours: ChartHours) => void,
   (symbol: DataChartSymbol) => void,
+  (open: boolean) => void,
 ] {
   return [
     useSyncExternalStore(subscribeShared, snapshotShared, serverSnapshot),
     setHoursShared,
     setSymbolShared,
+    setCatalogOpenShared,
   ];
 }

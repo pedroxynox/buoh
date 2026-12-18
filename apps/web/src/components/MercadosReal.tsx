@@ -1,6 +1,6 @@
 'use client';
 
-import { Badge, Callout, Card } from '@buoh/design-system/react';
+import { Badge, Callout, Card, Field } from '@buoh/design-system/react';
 import type { DataCatalog, DataChart, DataChartSymbol } from '@buoh/contracts';
 import { formatUtc, formatUtcTime } from '@buoh/prototype-data';
 import Link from 'next/link';
@@ -17,6 +17,7 @@ import {
   ticksOf,
   type ChartGapRange,
 } from './mercados/grafico';
+import { filterCatalog, type CatalogEntry } from './mercados/catalogo';
 import { CandleChart, GapList, TickChart } from './mercados/MarketCharts';
 import {
   CHART_HOURS,
@@ -272,19 +273,34 @@ function ChartBody({ state, kind }: { readonly state: MercadosState; readonly ki
   }
 }
 
-function entryState(entry: NonNullable<DataCatalog['catalog']>['entries'][number]): string {
+function entryState(entry: CatalogEntry): string {
   if (entry.is_trading_suspended === 1) {
     return 'Suspendido';
   }
   return entry.exchange_is_open === 1 ? 'Abierto' : 'Cerrado';
 }
 
+/** El `id` del cuerpo de la tarjeta del catálogo, que abre y cierra su botón. */
+const CATALOG_BODY_ID = 'catalogo-deriv';
+
+/** Cuántos instrumentos se ven con la búsqueda, o que ninguno coincide (ADR-0032 §1). */
+function catalogSearchText(query: string, shown: number, total: number): string {
+  if (shown === 0) {
+    return `Ningún instrumento coincide con «${query.trim()}».`;
+  }
+  return `Se ven ${String(shown)} de ${String(total)} instrumentos.`;
+}
+
 function CatalogReady({
   data,
   receivedAtMs,
+  query,
+  onQuery,
 }: {
   readonly data: DataCatalog;
   readonly receivedAtMs: number;
+  readonly query: string;
+  readonly onQuery: (query: string) => void;
 }) {
   const { catalog, log } = data;
   if (catalog === null) {
@@ -314,78 +330,162 @@ function CatalogReady({
           ['Leído', `a las ${formatUtcTime(iso(receivedAtMs))}`],
         ]}
       />
-      <div className="w-table-wrap">
-        <table className="b-table">
-          <caption className="b-visually-hidden">
-            {`Catálogo de Deriv, versión ${String(catalog.version)}: ${String(catalog.entries.length)} instrumentos con sus nombres oficiales.`}
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Símbolo oficial</th>
-              <th scope="col">Nombre</th>
-              <th scope="col">Mercado</th>
-              <th scope="col">Submercado</th>
-              <th scope="col">Grupo</th>
-              <th scope="col">Tamaño del pip</th>
-              <th scope="col">Estado</th>
-            </tr>
-          </thead>
-          <tbody>
-            {catalog.entries.map((entry) => (
-              <tr key={entry.underlying_symbol}>
-                <td className="b-num">
-                  {entry.underlying_symbol}
-                  {CAPTURED_SYMBOLS.has(entry.underlying_symbol) ? (
-                    <>
-                      {' '}
-                      <Badge icon="database">Se captura</Badge>
-                    </>
-                  ) : null}
-                </td>
-                <td>{entry.underlying_symbol_name}</td>
-                <td>{entry.market}</td>
-                <td>{entry.submarket}</td>
-                <td>{entry.subgroup}</td>
-                <td className="b-num">{entry.pip_size}</td>
-                <td>{entryState(entry)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Field
+        id="catalogo-buscar"
+        type="search"
+        label="Buscar por símbolo o nombre"
+        hint="Sin distinguir mayúsculas ni tildes"
+        autoComplete="off"
+        spellCheck={false}
+        value={query}
+        onChange={(event) => {
+          onQuery(event.currentTarget.value);
+        }}
+      />
+      <CatalogTable catalog={catalog} query={query} />
     </div>
   );
 }
 
-function CatalogBody({ catalog }: { readonly catalog: Load<DataCatalog> }) {
+function CatalogTable({
+  catalog,
+  query,
+}: {
+  readonly catalog: NonNullable<DataCatalog['catalog']>;
+  readonly query: string;
+}) {
+  const entries = filterCatalog(catalog.entries, query);
+  const searching = entries !== catalog.entries;
+  return (
+    <>
+      <p className="b-secondary w-small" aria-live="polite">
+        {searching ? catalogSearchText(query, entries.length, catalog.entries.length) : ''}
+      </p>
+      {entries.length === 0 ? null : (
+        <div className="w-table-wrap">
+          <table className="b-table">
+            <caption className="b-visually-hidden">
+              {searching
+                ? `Catálogo de Deriv, versión ${String(catalog.version)}: ${String(entries.length)} de ${String(catalog.entries.length)} instrumentos con la búsqueda «${query.trim()}».`
+                : `Catálogo de Deriv, versión ${String(catalog.version)}: ${String(catalog.entries.length)} instrumentos con sus nombres oficiales.`}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Símbolo oficial</th>
+                <th scope="col">Nombre</th>
+                <th scope="col">Mercado</th>
+                <th scope="col">Submercado</th>
+                <th scope="col">Grupo</th>
+                <th scope="col">Tamaño del pip</th>
+                <th scope="col">Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry) => (
+                <tr key={entry.underlying_symbol}>
+                  <td className="b-num">
+                    {entry.underlying_symbol}
+                    {CAPTURED_SYMBOLS.has(entry.underlying_symbol) ? (
+                      <>
+                        {' '}
+                        <Badge icon="database">Se captura</Badge>
+                      </>
+                    ) : null}
+                  </td>
+                  <td>{entry.underlying_symbol_name}</td>
+                  <td>{entry.market}</td>
+                  <td>{entry.submarket}</td>
+                  <td>{entry.subgroup}</td>
+                  <td className="b-num">{entry.pip_size}</td>
+                  <td>{entryState(entry)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function CatalogBody({
+  catalog,
+  query,
+  onQuery,
+}: {
+  readonly catalog: Load<DataCatalog>;
+  readonly query: string;
+  readonly onQuery: (query: string) => void;
+}) {
   switch (catalog.kind) {
     case 'loading':
       return <Loading text="Cargando el catálogo de Deriv" />;
     case 'failed':
       return <FailureCallout title="No se pudo leer el catálogo" failure={catalog.failure} />;
     case 'ready':
-      return <CatalogReady data={catalog.data} receivedAtMs={catalog.receivedAtMs} />;
+      return (
+        <CatalogReady
+          data={catalog.data}
+          receivedAtMs={catalog.receivedAtMs}
+          query={query}
+          onQuery={onQuery}
+        />
+      );
   }
+}
+
+/**
+ * El botón que abre y cierra la tarjeta del catálogo, con su estado para el lector de pantalla
+ * (`aria-expanded`; ADR-0032 §1).
+ */
+function CatalogToggle({
+  open,
+  onOpen,
+}: {
+  readonly open: boolean;
+  readonly onOpen: (open: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="b-button b-button--secondary"
+      aria-expanded={open}
+      aria-controls={CATALOG_BODY_ID}
+      onClick={() => {
+        onOpen(!open);
+      }}
+    >
+      {open ? 'Cerrar' : 'Abrir'}
+      <span className="b-visually-hidden"> el catálogo de Deriv</span>
+    </button>
+  );
 }
 
 /**
  * Mercados con los datos de producción (`F2-UI-001`; concepto de interfaz §11): el gráfico de R_100
  * o del oro, el que se elige, en la ventana elegida, en ticks o en velas, con los huecos que marca el
- * log y su motivo, y el catálogo de Deriv con su versión y su fecha. Es una vista pura: la lectura
- * llega en `state`.
+ * log y su motivo, y el catálogo de Deriv, cerrado hasta que se abre, con su versión, su fecha y su
+ * búsqueda (ADR-0032 §1). Es una vista pura: la lectura llega en `state`, y la búsqueda, en
+ * `catalogQuery`.
  */
 export function MercadosView({
   state,
   kind,
+  catalogQuery,
   onHours,
   onSymbol,
   onKind,
+  onCatalogOpen,
+  onCatalogQuery,
 }: {
   readonly state: MercadosState;
   readonly kind: ChartKind;
+  readonly catalogQuery: string;
   readonly onHours: (hours: ChartHours) => void;
   readonly onSymbol: (symbol: DataChartSymbol) => void;
   readonly onKind: (kind: ChartKind) => void;
+  readonly onCatalogOpen: (open: boolean) => void;
+  readonly onCatalogQuery: (query: string) => void;
 }) {
   const chartGaps = state.chart.kind === 'ready' ? gapsOf(state.chart.data) : null;
   return (
@@ -434,11 +534,17 @@ export function MercadosView({
       <Card
         title="Catálogo de Deriv"
         subtitle="Los instrumentos activos según Deriv, con sus nombres oficiales"
+        actions={<CatalogToggle open={state.catalogOpen} onOpen={onCatalogOpen} />}
         headingLevel={2}
       >
-        <div className="w-stack">
-          <RefreshFailure load={state.catalog} />
-          <CatalogBody catalog={state.catalog} />
+        {/* Sin clase: `.w-stack` es una rejilla, que anularía `hidden`. */}
+        <div id={CATALOG_BODY_ID} hidden={!state.catalogOpen}>
+          {state.catalogOpen ? (
+            <div className="w-stack">
+              <RefreshFailure load={state.catalog} />
+              <CatalogBody catalog={state.catalog} query={catalogQuery} onQuery={onCatalogQuery} />
+            </div>
+          ) : null}
         </div>
       </Card>
 
@@ -453,15 +559,19 @@ export function MercadosView({
 
 /** Mercados con los datos reales de la API. */
 export function MercadosReal() {
-  const [state, setHours, setSymbol] = useMercados();
+  const [state, setHours, setSymbol, setCatalogOpen] = useMercados();
   const [kind, setKind] = useState<ChartKind>('ticks');
+  const [catalogQuery, setCatalogQuery] = useState('');
   return (
     <MercadosView
       state={state}
       kind={kind}
+      catalogQuery={catalogQuery}
       onHours={setHours}
       onSymbol={setSymbol}
       onKind={setKind}
+      onCatalogOpen={setCatalogOpen}
+      onCatalogQuery={setCatalogQuery}
     />
   );
 }
