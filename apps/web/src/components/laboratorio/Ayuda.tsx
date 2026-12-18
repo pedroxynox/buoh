@@ -1,12 +1,41 @@
 import { Card } from '@buoh/design-system/react';
-import { ENGINE_HELP } from './ayuda-motor';
-
-/** El `id` de la ayuda, al que enlaza la tarjeta del motor. */
-export const HELP_CARD_ID = 'laboratorio-ayuda';
+import Link from 'next/link';
+import { ENGINE_HELP, type HelpTopic } from './ayuda-motor';
 
 /**
- * La ayuda de una línea para cada término técnico del Laboratorio (ADR-0027 §1, punto 11; concepto
- * de interfaz §16): una tabla por tema, con el término y lo que significa. Texto fijo; no pide nada.
+ * La página del glosario (ADR-0032 §6). Sin la barra final, como los demás enlaces: `Link` la añade
+ * en la exportación (`trailingSlash`).
+ */
+export const GLOSSARY_PATH = '/laboratorio/glosario';
+
+/** El `id` de la tabla de un tema en el glosario. */
+export function glossaryAnchor(topic: HelpTopic): string {
+  return `glosario-${topic}`;
+}
+
+/** La dirección de la tabla de un tema en el glosario. */
+export function glossaryHref(topic: HelpTopic): string {
+  return `${GLOSSARY_PATH}#${glossaryAnchor(topic)}`;
+}
+
+/**
+ * El «?» junto al título de una tarjeta de Laboratorio o de Motor, que lleva a la tabla de su tema
+ * en el glosario, con su nombre para el lector de pantalla (ADR-0032 §6).
+ */
+export function HelpLink({ topic }: { readonly topic: HelpTopic }) {
+  const group = ENGINE_HELP.find((item) => item.id === topic);
+  return (
+    <Link className="w-link" href={glossaryHref(topic)}>
+      <span aria-hidden="true">?</span>
+      <span className="b-visually-hidden">Qué significa cada término: {group?.title ?? topic}</span>
+    </Link>
+  );
+}
+
+/**
+ * El glosario, en su propia página (ADR-0027 §1, punto 11; ADR-0032 §6; concepto de interfaz §16):
+ * una tabla por tema, con el término y lo que significa, y el ancla de cada una. Texto fijo; no pide
+ * nada.
  */
 export function AyudaView() {
   return (
@@ -15,9 +44,9 @@ export function AyudaView() {
       subtitle="Una línea para cada uno, en palabras sencillas"
       headingLevel={2}
     >
-      <div id={HELP_CARD_ID} className="w-stack">
+      <div className="w-stack">
         {ENGINE_HELP.map((group) => (
-          <section key={group.title}>
+          <section key={group.id} id={glossaryAnchor(group.id)}>
             <h3>{group.title}</h3>
             <div className="w-table-wrap">
               <table className="b-table">
@@ -43,8 +72,8 @@ export function AyudaView() {
         ))}
       </div>
       <p className="b-secondary w-small">
-        Lo que dice este panel lo calcula el motor y no es evidencia: la evidencia llega con la
-        evaluación, con la prueba fuera de muestra.
+        Lo que dicen el Laboratorio y el Motor de las búsquedas lo calcula el motor y no es
+        evidencia: la evidencia llega con la evaluación, con la prueba fuera de muestra.
       </p>
     </Card>
   );

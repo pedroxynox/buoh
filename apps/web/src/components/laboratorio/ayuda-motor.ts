@@ -12,8 +12,16 @@ export interface HelpTerm {
   readonly help: string;
 }
 
+/**
+ * Cada tema del glosario, con el ancla de su tabla en `/laboratorio/glosario/`, a la que enlaza el
+ * «?» de cada tarjeta de Laboratorio y de Motor (ADR-0032 §6).
+ */
+export type HelpTopic =
+  'motor' | 'busquedas' | 'fases' | 'controles' | 'filtros' | 'patrones' | 'datos' | 'estrategias';
+
 /** Los términos de un tema, en el orden en que aparecen en la página. */
 export interface HelpGroup {
+  readonly id: HelpTopic;
   readonly title: string;
   readonly terms: readonly HelpTerm[];
 }
@@ -68,6 +76,7 @@ function fromNames<K extends string>(
 /** La ayuda de cada término, por temas. */
 export const ENGINE_HELP: readonly HelpGroup[] = [
   {
+    id: 'motor',
     title: 'El motor y su VPS',
     terms: [
       {
@@ -118,6 +127,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
     ],
   },
   {
+    id: 'busquedas',
     title: 'Las búsquedas',
     terms: [
       {
@@ -192,8 +202,9 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
     ],
   },
-  { title: 'Las fases de una búsqueda', terms: fromNames(PHASE_NAMES, PHASE_HELP) },
+  { id: 'fases', title: 'Las fases de una búsqueda', terms: fromNames(PHASE_NAMES, PHASE_HELP) },
   {
+    id: 'controles',
     title: 'Los controles',
     terms: [
       {
@@ -208,6 +219,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
     ],
   },
   {
+    id: 'filtros',
     title: 'Los filtros y la estadística',
     terms: [
       {
@@ -258,6 +270,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
     ],
   },
   {
+    id: 'patrones',
     title: 'Los patrones del estudio',
     terms: [
       ...fromNames(PATTERN_NAMES, PATTERN_HELP),
@@ -269,6 +282,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
     ],
   },
   {
+    id: 'datos',
     title: 'Los datos',
     terms: [
       {
@@ -322,6 +336,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
     ],
   },
   {
+    id: 'estrategias',
     title: 'Las estrategias',
     terms: [
       {

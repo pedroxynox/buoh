@@ -4,7 +4,7 @@ import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
-import { AyudaView } from './laboratorio/Ayuda';
+import { HelpLink } from './laboratorio/Ayuda';
 import {
   BACKTEST_CARD_ID,
   BacktestsView,
@@ -14,7 +14,6 @@ import {
 import { BusquedasView, BusquedaView, type SearchState } from './laboratorio/Busquedas';
 import { FinalistasView, type FinalistsState } from './laboratorio/Finalistas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
-import { MotorView } from './laboratorio/Motor';
 import {
   currentSearchId,
   knownSearchId,
@@ -83,20 +82,6 @@ function useSearchGeneration(id: string | null | undefined): number {
   return next.generation;
 }
 
-/** La hora del navegador cada segundo, para decir hace cuánto llegó el motor, sin pedir nada. */
-function useNowMs(): number | null {
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    const handle = window.setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(handle);
-    };
-  }, []);
-  return now;
-}
-
 /**
  * Lo que se pide al elegir un elemento de una lista: ninguno, leyendo, la respuesta o el fallo. La
  * respuesta de uno elegido antes no reemplaza la del último.
@@ -154,21 +139,22 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
  * §14; ADR-0024 §10, PR 6b de su §12; ADR-0027 §6, PR 3a y PR 4a de su §9; concepto de interfaz
- * §15 a §17): pide al abrir la página la última nota o el último estado del motor de
- * investigación, sus búsquedas, las repeticiones de sus finalistas, sus informes semanales y las
- * versiones de estrategia de la cuenta y, al elegir una búsqueda, una repetición, un informe o una
- * versión, su detalle, y guarda la hora de cada lectura. Al elegir una búsqueda pide también sus 5
+ * §15 a §17): pide al abrir la página las búsquedas del motor de investigación, las repeticiones
+ * de sus finalistas, sus informes semanales y las versiones de estrategia de la cuenta y, al elegir
+ * una búsqueda, una repetición, un informe o una versión, su detalle, y guarda la hora de cada
+ * lectura. Al elegir una búsqueda pide también sus 5
  * finalistas con menor caída (ADR-0027 §6, PR 5b de su §9), que se muestran si tiene resumen, y el
- * botón de cada una abre su repetición. El motor se vuelve a pedir cada 30
- * segundos con la página a la vista (`store-motor.ts`), y las búsquedas y los informes, cuando
- * cambia su búsqueda en curso; lo demás no se actualiza solo. El resultado de cada búsqueda y el
- * informe semanal van también en frases, y la ayuda explica cada término en una línea (ADR-0027
- * §1, puntos 8, 9 y 11). No aprueba, no rechaza, no arranca ni para nada: la aprobación llega con
+ * botón de cada una abre su repetición. El panel del motor está en su propia sección, Motor, y el
+ * glosario en `/laboratorio/glosario/` (ADR-0032 §4 y §6), pero la página sigue pidiendo la nota
+ * del motor cada 30 segundos con la página a la vista (`store-motor.ts`), sin mostrarla, para
+ * marcar la búsqueda en curso y volver a pedir las búsquedas y los informes cuando cambia (ADR-0032
+ * §5); lo demás no se actualiza solo. El resultado de cada búsqueda y el informe semanal van
+ * también en frases, y el «?» de cada tarjeta lleva a su tabla del glosario (ADR-0027 §1, puntos 8,
+ * 9 y 11). No aprueba, no rechaza, no arranca ni para nada: la aprobación llega con
  * la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
-  const nowMs = useNowMs();
   const generation = useSearchGeneration(currentSearchId(engine));
   const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.', generation);
   const backtests = useLoaded(loadBacktests, 'No se pudieron cargar las repeticiones.');
@@ -246,10 +232,9 @@ export function LaboratorioReal() {
       <PageHeader
         eyebrow="Laboratorio"
         title="¿Esta estrategia tiene evidencia?"
-        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta. Aquí se ven su estado, sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con la evaluación."
+        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta; su estado está en la sección Motor. Aquí se ven sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con la evaluación."
       />
 
-      <MotorView state={engine} nowMs={nowMs} />
       <BusquedasView
         state={searches}
         selectedId={searchId}
@@ -275,12 +260,15 @@ export function LaboratorioReal() {
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />
       ) : null}
-      <AyudaView />
       <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
       {hasVersions ? <VersionView state={versionState} /> : null}
 
       <div className="w-grid w-grid--2">
-        <Card title="Cómo llega una versión a shadow" subtitle="Ciclo de vida">
+        <Card
+          title="Cómo llega una versión a shadow"
+          subtitle="Ciclo de vida"
+          actions={<HelpLink topic="estrategias" />}
+        >
           <ol className="b-secondary w-small w-stack">
             <li>Borrador: el motor de investigación la congela y la registra.</li>
             <li>
@@ -303,7 +291,11 @@ export function LaboratorioReal() {
             </li>
           </ol>
         </Card>
-        <Card title="Qué todavía no está" subtitle="Lo que llega con las entregas siguientes">
+        <Card
+          title="Qué todavía no está"
+          subtitle="Lo que llega con las entregas siguientes"
+          actions={<HelpLink topic="filtros" />}
+        >
           <ul className="b-secondary w-small w-stack">
             <li>
               El informe de evidencia de cada versión, con sus tramos fuera de muestra, sus costes y

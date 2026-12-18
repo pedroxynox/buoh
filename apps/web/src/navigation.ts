@@ -35,6 +35,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     primary: true,
     realInApi: true,
   },
+  { href: '/motor/', label: 'Motor', icon: 'progress', primary: false, realInApi: true },
   { href: '/senales/', label: 'Señales', icon: 'radar', primary: true },
   { href: '/ejecucion/', label: 'Ejecución', icon: 'send', lockedUntil: '4', primary: false },
   { href: '/riesgo/', label: 'Riesgo', icon: 'shield', lockedUntil: '4', primary: false },
@@ -43,8 +44,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/guia/', label: 'Guía visual', icon: 'palette', primary: false },
 ];
 
-/** Las pantallas de la web servida por la API que no muestran datos: el acceso y el enlace de alta. */
-const API_SCREENS_WITHOUT_DATA: readonly string[] = ['/acceso/', '/enlace/'];
+/**
+ * Las pantallas de la web servida por la API que no muestran datos: el acceso, el enlace de alta y el
+ * glosario de Laboratorio y de Motor (ADR-0032 §6).
+ */
+const API_SCREENS_WITHOUT_DATA: readonly string[] = [
+  '/acceso/',
+  '/enlace/',
+  '/laboratorio/glosario/',
+];
 
 /**
  * Si la ruta lleva la marca «Datos ficticios» en la web servida por la API: todas menos las secciones
