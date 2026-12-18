@@ -1223,6 +1223,54 @@ describe('el almacén de Mercados', () => {
     }
   });
 
+  it('con el oro elegido y el catálogo de un log posterior al último gráfico de R_100, no lo vuelve a pedir en cada lectura', async () => {
+    const fake = fakeStore();
+    fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
+    fake.charts[0]?.settle(CHART);
+    fake.catalogs[0]?.(CATALOG);
+    await flush();
+    fake.store.setSymbol('frxXAUUSD');
+    const gold = { ...CHART, log: 1, symbol: 'frxXAUUSD' } as const;
+    fake.charts.at(-1)?.settle(gold);
+    await flush();
+    // A los 30 minutos llega el catálogo del log siguiente de R_100, como tras el corte semanal.
+    fake.elapse(CATALOG_REFRESH_MS);
+    expect(fake.catalogs).toHaveLength(2);
+    fake.catalogs[1]?.({ ...CATALOG, log: (CATALOG.log ?? 0) + 1 });
+    fake.charts.at(-1)?.settle(gold);
+    await flush();
+    for (let round = 0; round < 5; round += 1) {
+      fake.elapse(CHART_REFRESH_MS[1]);
+      fake.charts.at(-1)?.settle(gold);
+      await flush();
+    }
+    fake.store.setCatalogOpen(false);
+    fake.store.setCatalogOpen(true);
+    expect(fake.catalogs).toHaveLength(2);
+  });
+
+  it('con el catálogo fallando, lo pide una sola vez en cada lectura del gráfico de R_100', async () => {
+    const fake = fakeStore();
+    fake.store.subscribe(() => undefined);
+    fake.store.setCatalogOpen(true);
+    fake.catalogs[0]?.(new Error('sin red'));
+    await flush();
+    fake.charts[0]?.settle(CHART);
+    await flush();
+    expect(fake.catalogs).toHaveLength(1);
+    for (let round = 1; round <= 3; round += 1) {
+      fake.elapse(CHART_REFRESH_MS[1]);
+      expect(fake.catalogs).toHaveLength(round + 1);
+      // El catálogo falla antes de que llegue el gráfico, de otro log: no se pide otra vez en la vuelta.
+      fake.catalogs[round]?.(new Error('sin red'));
+      await flush();
+      fake.charts[round]?.settle({ ...CHART, log: (CHART.log ?? 0) + round });
+      await flush();
+      expect(fake.catalogs).toHaveLength(round + 1);
+    }
+  });
+
   it('al volver a la página sin recargar, el catálogo está cerrado otra vez y no se pide', async () => {
     const fake = fakeStore();
     const stop = fake.store.subscribe(() => undefined);

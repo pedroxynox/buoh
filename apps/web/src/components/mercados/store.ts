@@ -114,8 +114,8 @@ export interface MercadosStore {
   readonly setSymbol: (symbol: DataChartSymbol) => void;
   /**
    * Abre o cierra la tarjeta del catálogo. Al abrirla, lo lee en el acto si nunca llegó, si falló, si
-   * pasaron `CATALOG_REFRESH_MS` desde la última lectura buena o si el último gráfico de R_100 llegó
-   * de otro log.
+   * pasaron `CATALOG_REFRESH_MS` desde la última lectura buena o si después de ella llegó un gráfico
+   * de R_100 de otro log.
    */
   readonly setCatalogOpen: (open: boolean) => void;
 }
@@ -143,8 +143,11 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
   let reading = 0;
   let lastId = 0;
   let catalogReading = false;
-  /** El log del último gráfico de R_100 que llegó, o `undefined` si todavía no llegó ninguno. */
-  let r100Log: number | null | undefined;
+  /**
+   * Si un gráfico de R_100 llegó de otro log que el catálogo que se muestra: se vuelve a leer con la
+   * tarjeta abierta, o al abrirla. Lo borra la lectura buena siguiente del catálogo.
+   */
+  let catalogStale = false;
   let stopWatching: (() => void) | null = null;
 
   function publish(next: MercadosState) {
@@ -181,7 +184,7 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
       catalog.kind !== 'ready' ||
       catalog.refreshFailure !== null ||
       deps.now() - catalog.receivedAtMs >= CATALOG_REFRESH_MS ||
-      (r100Log !== undefined && catalog.data.log !== r100Log)
+      catalogStale
     );
   }
 
@@ -190,6 +193,7 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     try {
       const data = await deps.fetchCatalog();
       const now = deps.now();
+      catalogStale = false;
       publish({
         ...state,
         catalog: { checkedAtMs: now, data, kind: 'ready', receivedAtMs: now, refreshFailure: null },
@@ -222,9 +226,10 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
         });
         // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer
         // con la tarjeta abierta, o al abrirla.
-        if (data.symbol === 'R_100') {
-          r100Log = data.log;
-          if (catalogDue()) {
+        const { catalog } = state;
+        if (data.symbol === 'R_100' && catalog.kind === 'ready' && catalog.data.log !== data.log) {
+          catalogStale = true;
+          if (state.catalogOpen && !catalogReading) {
             void refreshCatalog();
           }
         }
