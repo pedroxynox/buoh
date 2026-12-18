@@ -80,8 +80,12 @@ export interface HandedOverSocketInput {
   readonly subscription_id: string | null;
 }
 
-/** Por qué un socket del corte no llegó al log siguiente. */
-export type HandoverLossReason = 'expired' | 'not_adopted' | 'queue_limit';
+/**
+ * Por qué un socket del corte no llegó al log siguiente: nadie lo adoptó a tiempo (`expired`, o
+ * `socket_closed` si además la conexión se cerró mientras esperaba), nadie lo va a adoptar
+ * (`not_adopted`) o lo guardado no cabe (`queue_limit`).
+ */
+export type HandoverLossReason = 'expired' | 'not_adopted' | 'queue_limit' | 'socket_closed';
 
 /**
  * El socket de un corte, suscrito, mientras espera a la conexión del log siguiente (ADR-0031 §5).
@@ -107,6 +111,13 @@ export class HandedOverSocket {
   #frames = 0;
   #bytes = 0;
   #state: 'adopted' | 'discarded' | 'waiting' = 'waiting';
+  /** La conexión se cerró mientras esperaba. */
+  #socketClosed = false;
+  /**
+   * Entrega lo guardado a la conexión que lo adoptó: lo que llega mientras tanto, como el cierre del
+   * socket que esa conexión corta al recibir un error guardado, va detrás, en orden.
+   */
+  #replaying = false;
   #cancelExpiry: (() => void) | null;
 
   constructor(input: HandedOverSocketInput) {
@@ -124,7 +135,7 @@ export class HandedOverSocket {
     });
     this.#cancelExpiry = input.scheduler.schedule(LOG_CUT_HANDOVER_MAX_MS, () => {
       this.#cancelExpiry = null;
-      this.#lose('expired');
+      this.#lose(this.#socketClosed ? 'socket_closed' : 'expired');
     });
   }
 
@@ -148,12 +159,13 @@ export class HandedOverSocket {
     this.#cancelExpiry?.();
     this.#cancelExpiry = null;
     opened();
-    const saved = this.#buffer.splice(0, this.#buffer.length);
+    this.#replaying = true;
+    for (let entry = this.#buffer.shift(); entry !== undefined; entry = this.#buffer.shift()) {
+      listener(entry.signal, entry.at);
+    }
+    this.#replaying = false;
     this.#frames = 0;
     this.#bytes = 0;
-    for (const { at, signal } of saved) {
-      listener(signal, at);
-    }
     this.relay.redirect(listener);
     return true;
   }
@@ -164,6 +176,12 @@ export class HandedOverSocket {
   }
 
   #receive(signal: SocketSignal): void {
+    if (this.#replaying) {
+      // La conexión ya lo adoptó: va detrás de lo guardado, sin los límites de la espera, que su
+      // propia cola aplica.
+      this.#buffer.push({ at: this.#now(), signal });
+      return;
+    }
     if (this.#state !== 'waiting') {
       return;
     }
@@ -181,6 +199,8 @@ export class HandedOverSocket {
       }
       this.#frames += 1;
       this.#bytes += signal.byte_length;
+    } else if (signal.kind === 'closed') {
+      this.#socketClosed = true;
     }
     this.#buffer.push({ at: this.#now(), signal });
   }

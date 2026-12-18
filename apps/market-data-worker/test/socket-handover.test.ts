@@ -4,7 +4,10 @@ import { runInNewContext } from 'node:vm';
 import type { SourceEvent } from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
+import { startDerivAttempt, type DerivPreparation } from '../src/deriv/adapter.js';
 import { LOG_CUT_CLOSE_REASON } from '../src/deriv/connection.js';
+import type { SocketSignal } from '../src/deriv/socket.js';
+import type { RawFirstIngestor } from '../src/ingestion/raw-first-ingestor.js';
 import {
   LOG_CUT_HANDOVER_MAX_MS,
   LogCutHandover,
@@ -261,6 +264,85 @@ describe('El corte sin cerrar la conexión (ADR-0031 §5)', () => {
     }
     expect(handed.waiting).toBe(false);
     expect(n.socket().ended).toBe('close');
+    expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'queue_limit' });
+  });
+
+  it.each<[string, SocketSignal]>([
+    ['un error de transporte', { code: 'ECONNRESET', kind: 'error' }],
+    ['un mensaje binario', { kind: 'binary' }],
+    ['un frame demasiado grande', { kind: 'frame_too_large', observed_value: 20_000_000 }],
+  ])(
+    'si %s llega mientras el socket espera, el cierre del log n+1 lleva la hora en que llegó',
+    async (_what, signal) => {
+      const n = await logN();
+      const handed = handOver(n);
+      n.clock.jumpWallClock(400);
+      const at = n.clock.now();
+      n.socket().emit(signal);
+      await n.run;
+      n.clock.jumpWallClock(3000);
+      const next = await logNext(n, handed);
+      await settle();
+      await next.run;
+      expect((await next.events()).at(-1)).toMatchObject({
+        affected_symbols: ['SYNTH_100'],
+        kind: 'connection_closed',
+        occurred_at_utc: at,
+      });
+    },
+  );
+
+  it('si la conexión se cierra mientras espera y nadie lo adopta, la alerta dice socket_closed', async () => {
+    const n = await logN();
+    handOver(n);
+    n.socket().emit({ code: 1000, kind: 'closed' });
+    await n.clock.advance(LOG_CUT_HANDOVER_MAX_MS);
+    expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'socket_closed' });
+  });
+
+  it('un intento que falla antes de conectar descarta el socket del corte', async () => {
+    const n = await logN();
+    const handed = handOver(n);
+    await n.run;
+    const failing = startDerivAttempt({
+      adopt: handed,
+      alert: (payload) => n.alerts.push(payload),
+      catalog: null as never,
+      connect: () => {
+        throw new TypeError('No se abre ningún socket.');
+      },
+      ingestor: {
+        repairUnrecordedClose: () => Promise.reject(new RangeError('log roto')),
+      } as unknown as RawFirstIngestor,
+      nextId: () => 'sin uso',
+      now: n.clock.now,
+      preparation: {
+        profile: n.profile,
+        schemas: null,
+        symbol: 'SYNTH_100',
+      } as unknown as DerivPreparation,
+      requestedResponses: n.requested,
+      scheduler: n.clock.scheduler,
+      serverTime: false,
+    });
+    await expect(failing).rejects.toThrow(RangeError);
+    expect(handed.waiting).toBe(false);
+    expect(n.socket().ended).toBe('close');
+    expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'not_adopted' });
+  });
+
+  it('el límite por frames cuenta también lo que retiene todavía la cola del log n', async () => {
+    const n = await logN();
+    // 600 frames en la cola del log n, que todavía no se escribieron.
+    for (let index = 1; index <= 600; index += 1) {
+      n.socket().text(tick(index));
+    }
+    const handed = handOver(n);
+    // 401 más no caben con ellos en los 1000 de la cola, aunque caben solos.
+    for (let index = 601; index <= 1001; index += 1) {
+      n.socket().text(tick(index));
+    }
+    expect(handed.waiting).toBe(false);
     expect(n.alerts).toContainEqual({ event: 'log_cut_handover_lost', reason: 'queue_limit' });
   });
 
