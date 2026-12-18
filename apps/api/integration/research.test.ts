@@ -10,10 +10,9 @@ import {
   deriveBacktestResultLogicalSha256,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
-  LABORATORY_BACKTESTS_MAX,
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsSchema,
   laboratorySearchFinalistsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
@@ -55,6 +54,7 @@ import {
 } from '../src/research/laboratory.js';
 import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
+import { insertResearchBacktest } from '../src/research/store.js';
 import {
   createResearchCommandService,
   createResearchService,
@@ -1476,14 +1476,16 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
     expect(rows).toEqual([{ status: 'failed', error_code: 'interrupted' }]);
   });
 
-  it('el Laboratorio lista las repeticiones de la cuenta y da cada una con lo suyo de permanente/ (PR 6a de ADR-0024 §12)', async () => {
+  it('el Laboratorio da las repeticiones de cada búsqueda de 10 en 10 y cada una con lo suyo de permanente/ (ADR-0032 §5)', async () => {
     const at = (iso: string) => services(testClock(Date.parse(iso))).research;
+    const paged = await searchOf(410);
+    const other = await searchOf(411);
     const stored = [
-      await storedBacktest(await searchOf(410)),
-      await storedBacktest(await searchOf(411)),
-      await storedBacktest(await searchOf(412), { failed: true }),
+      await storedBacktest(paged),
+      await storedBacktest(paged, { window: 'validation' }),
+      await storedBacktest(other, { failed: true }),
     ];
-    // Las dos primeras con la misma hora; la fallida, después.
+    // Las dos de la primera búsqueda con la misma hora; la fallida, de la otra, después.
     for (const [index, item] of stored.entries()) {
       await at(
         index < 2 ? '2026-12-05T11:00:00.000Z' : '2026-12-05T12:00:00.000Z',
@@ -1508,27 +1510,54 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       lastActivityMs: 0,
     });
     const own = session(principal.accountId);
-    const listed = laboratoryBacktestsSchema.parse(await laboratory.backtests(own));
-    const { rows } = await ready(admin).query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM buoh_api.research_backtests WHERE account_id = $1',
-      [principal.accountId],
+    const searchId = paged.registration.search_id;
+    const listed = laboratorySearchBacktestsSchema.parse(
+      await laboratory.searchBacktests(own, searchId, 1),
     );
-    expect(listed.backtests).toHaveLength(Math.min(rows[0]?.count ?? 0, LABORATORY_BACKTESTS_MAX));
-    // La más nueva primero y, con la misma hora, de la identidad mayor a la menor.
-    const [failed, ...twins] = [stored[2], stored[0], stored[1]].map((item) => item?.body);
-    expect(listed.backtests[0]).toMatchObject({
-      backtest_id: failed?.backtest_id,
-      status: 'failed',
-      error_code: 'interrupted',
-      parity: 'not_compared',
-      registered_at_utc: '2026-12-05T12:00:00.000Z',
+    expect(listed).toMatchObject({
+      search_id: searchId,
+      page: 1,
+      page_count: 1,
+      backtest_count: 2,
     });
-    expect(listed.backtests.slice(1, 3).map((item) => item.backtest_id)).toEqual(
-      twins
-        .map((body) => body?.backtest_id)
+    // Con la misma hora, de la identidad mayor a la menor, y solo las de la búsqueda.
+    expect(listed.backtests.map((item) => item.backtest_id)).toEqual(
+      [stored[0], stored[1]]
+        .map((item) => item?.body.backtest_id)
         .sort()
         .reverse(),
     );
+    // Una página después de la última va vacía, con sus totales.
+    expect(await laboratory.searchBacktests(own, searchId, 2)).toEqual({
+      search_id: searchId,
+      page: 2,
+      page_count: 1,
+      backtest_count: 2,
+      backtests: [],
+    });
+    const failed = stored[2]?.body;
+    expect(
+      laboratorySearchBacktestsSchema.parse(
+        await laboratory.searchBacktests(own, other.registration.search_id, 1),
+      ).backtests,
+    ).toMatchObject([
+      {
+        backtest_id: failed?.backtest_id,
+        status: 'failed',
+        error_code: 'interrupted',
+        parity: 'not_compared',
+        registered_at_utc: '2026-12-05T12:00:00.000Z',
+      },
+    ]);
+    // Una búsqueda de la cuenta sin repeticiones tiene una página vacía.
+    const empty = await searchOf(413);
+    expect(await laboratory.searchBacktests(own, empty.registration.search_id, 1)).toEqual({
+      search_id: empty.registration.search_id,
+      page: 1,
+      page_count: 1,
+      backtest_count: 0,
+      backtests: [],
+    });
     const first = stored[0];
     expect(
       laboratoryBacktestSchema.parse(await laboratory.backtest(own, first?.body.backtest_id ?? '')),
@@ -1548,10 +1577,102 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       spec: first?.spec,
       result: first?.result,
     });
-    // Otra cuenta no ve ninguna.
+    // Otra cuenta no ve la búsqueda ni sus repeticiones.
     const stranger = session(nextUuid());
-    expect(await laboratory.backtests(stranger)).toEqual({ backtests: [], truncated: false });
+    expect(await laboratory.searchBacktests(stranger, searchId, 1)).toBeNull();
     expect(await laboratory.backtest(stranger, first?.body.backtest_id ?? '')).toBeNull();
+  });
+
+  it('las páginas de las repeticiones de una búsqueda en PostgreSQL: 21, con dos a la misma hora en cada borde de página, y 10 justas (ADR-0032 §5)', async () => {
+    const laboratory = createResearchLaboratory({
+      pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
+    });
+    const own: AuthenticatedSession = {
+      sessionId: nextUuid(),
+      sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+      accountId: principal.accountId,
+      lastActivityMs: 0,
+    };
+    const hex = (text: string) => createHash('sha256').update(text).digest('hex');
+    /**
+     * `count` filas de la búsqueda, insertadas en un orden que no es el de la lista: la hora baja un
+     * segundo cada dos filas, desde la segunda, así que las filas 9 y 10 (el borde de las páginas 1 y
+     * 2) y las 19 y 20 tienen la misma hora; a igual hora decide la identidad, que es un hash.
+     */
+    const insertRows = async (searchId: string, count: number) => {
+      const rows = Array.from({ length: count }, (_, index) => ({
+        backtestId: `sha256:${hex(`${searchId} ${String(index)}`)}`,
+        registeredAtUtc: new Date(
+          Date.parse('2026-12-05T13:00:00.000Z') - Math.floor((index + 1) / 2) * 1000,
+        ).toISOString(),
+      }));
+      for (const row of rows) {
+        await insertResearchBacktest(ready(admin), {
+          accountId: principal.accountId,
+          credentialId: principal.credentialId,
+          backtestId: row.backtestId,
+          searchId,
+          strategyVersionId: `sha256:${hex(`versión ${row.backtestId}`)}`,
+          window: 'train',
+          variant: null,
+          resultSha256: hex(`resultado ${row.backtestId}`),
+          resultLogicalSha256: hex(`lógico ${row.backtestId}`),
+          status: 'completed',
+          errorCode: null,
+          parity: 'match',
+          registeredAtUtc: row.registeredAtUtc,
+        });
+      }
+      return [...rows]
+        .sort((a, b) =>
+          a.registeredAtUtc !== b.registeredAtUtc
+            ? a.registeredAtUtc < b.registeredAtUtc
+              ? 1
+              : -1
+            : a.backtestId < b.backtestId
+              ? 1
+              : -1,
+        )
+        .map((row) => row.backtestId);
+    };
+    const pageIds = async (searchId: string, page: number) =>
+      laboratorySearchBacktestsSchema
+        .parse(await laboratory.searchBacktests(own, searchId, page))
+        .backtests.map((item) => item.backtest_id);
+
+    const many = (await searchOf(414)).registration.search_id;
+    const expected = await insertRows(many, 21);
+    const first = laboratorySearchBacktestsSchema.parse(
+      await laboratory.searchBacktests(own, many, 1),
+    );
+    expect(first).toMatchObject({ page: 1, page_count: 3, backtest_count: 21 });
+    // Cada página sigue a la anterior, sin repetir ni saltar ninguna, también en los bordes.
+    expect([
+      ...first.backtests.map((item) => item.backtest_id),
+      ...(await pageIds(many, 2)),
+      ...(await pageIds(many, 3)),
+    ]).toEqual(expected);
+    expect(await pageIds(many, 3)).toHaveLength(1);
+    expect(await laboratory.searchBacktests(own, many, 4)).toEqual({
+      search_id: many,
+      page: 4,
+      page_count: 3,
+      backtest_count: 21,
+      backtests: [],
+    });
+
+    const exact = (await searchOf(415)).registration.search_id;
+    const ten = await insertRows(exact, 10);
+    expect(
+      laboratorySearchBacktestsSchema.parse(await laboratory.searchBacktests(own, exact, 1)),
+    ).toMatchObject({ page: 1, page_count: 1, backtest_count: 10 });
+    expect(await pageIds(exact, 1)).toEqual(ten);
+    expect(await pageIds(exact, 2)).toEqual([]);
   });
 
   it('las finalistas de una búsqueda: su repetición sobre validación, no la de entrenamiento (PR 5b de ADR-0027 §9)', async () => {

@@ -1,13 +1,14 @@
 /**
  * La forma de las respuestas del Laboratorio sobre los backtests (ADR-0024 §10; PR 6b de su §12),
  * comprobada en el navegador antes de dibujarla (CONTRIBUTING, «Reglas de implementación»):
- * `GET /api/v1/laboratorio/backtests` (`LaboratoryBacktests`) y `/backtests/{id}`
- * (`LaboratoryBacktest`). Como la del motor (`respuesta-motor.ts`), no usa los esquemas de
+ * `GET /api/v1/laboratorio/busquedas/{id}/repeticiones` (`LaboratorySearchBacktests`, ADR-0032 §5) y
+ * `/backtests/{id}` (`LaboratoryBacktest`). Como la del motor (`respuesta-motor.ts`), no usa los esquemas de
  * `@buoh/contracts`, cuya entrada principal carga módulos de Node, y repite sus reglas de forma:
  * objetos estrictos y los valores, formatos, rangos y topes de cada campo de la fila, del
  * `BacktestSpec` y del `BacktestResult`. De las respuestas comprueba además las tres reglas de cada
  * fila (el código solo en las fallidas, la variante solo en la validación y `not_compared`
- * exactamente en las variantes y en las fallidas), cada repetición una vez, su orden, que el detalle
+ * exactamente en las variantes y en las fallidas), cada repetición una vez, su orden, que la página
+ * sea la pedida, de la búsqueda pedida, con sus totales y las repeticiones que le tocan, que el detalle
  * sea el pedido, y que su `BacktestSpec` y su resultado sean de su fila: la misma versión de
  * estrategia, la misma identidad y el mismo estado con el mismo código.
  *
@@ -30,13 +31,21 @@
  */
 import type {
   LaboratoryBacktest,
-  LaboratoryBacktests,
+  LaboratoryBacktestEntry,
+  LaboratorySearchBacktests,
   LaboratorySearchFinalists,
 } from '@buoh/contracts';
 import { isDefinition } from './respuesta';
 
-/** Cuántas repeticiones trae como mucho la lista (`LABORATORY_BACKTESTS_MAX` de los contratos). */
-export const LABORATORY_BACKTESTS_MAX = 500;
+/** Cuántas repeticiones trae cada página (`LABORATORY_BACKTESTS_PAGE_SIZE` de los contratos). */
+export const LABORATORY_BACKTESTS_PAGE_SIZE = 10;
+/** La página más alta que se pide (`LABORATORY_BACKTESTS_PAGE_MAX` de los contratos). */
+export const LABORATORY_BACKTESTS_PAGE_MAX = 99_999;
+
+/** Cuántas páginas tiene una lista de `count` repeticiones (`laboratoryBacktestsPageCount`). */
+export function laboratoryBacktestsPageCount(count: number): number {
+  return Math.max(1, Math.ceil(count / LABORATORY_BACKTESTS_PAGE_SIZE));
+}
 
 /** Los patrones de los escalares de los contratos (`scalars.ts`, `backtest.ts` y `api.ts`). */
 const UTC_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
@@ -52,7 +61,7 @@ const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,12
 const PACKAGE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/u;
 const MIB = 1024 * 1024;
 
-type Entry = LaboratoryBacktests['backtests'][number];
+type Entry = LaboratoryBacktestEntry;
 type Spec = NonNullable<LaboratoryBacktest['spec']>;
 type Result = NonNullable<LaboratoryBacktest['result']>;
 type Metrics = NonNullable<Result['metrics']>;
@@ -462,23 +471,49 @@ function isResult(value: unknown): value is Result {
   );
 }
 
-/** La lista de repeticiones como `LaboratoryBacktests` si cumple el contrato, o `null`. */
-export function readLaboratoryBacktests(value: unknown): LaboratoryBacktests | null {
+/**
+ * Una página de las repeticiones de una búsqueda como `LaboratorySearchBacktests` si cumple el
+ * contrato y es la pedida, de la búsqueda pedida, o `null`.
+ */
+export function readLaboratorySearchBacktests(
+  value: unknown,
+  searchId: string,
+  page: number,
+): LaboratorySearchBacktests | null {
   if (
-    !isStrict(value, ['backtests', 'truncated']) ||
-    typeof value.truncated !== 'boolean' ||
-    !isListOf(value.backtests, 0, LABORATORY_BACKTESTS_MAX, isEntry)
+    !isStrict(value, ['search_id', 'page', 'page_count', 'backtest_count', 'backtests']) ||
+    value.search_id !== searchId ||
+    value.page !== page ||
+    !isInteger(value.page, 1, LABORATORY_BACKTESTS_PAGE_MAX) ||
+    !isPositive(value.page_count) ||
+    !isCount(value.backtest_count) ||
+    value.page_count !== laboratoryBacktestsPageCount(value.backtest_count) ||
+    !isListOf(value.backtests, 0, LABORATORY_BACKTESTS_PAGE_SIZE, isEntry)
   ) {
     return null;
   }
   const backtests = value.backtests as Entry[];
+  const expected =
+    page > value.page_count
+      ? 0
+      : Math.min(
+          LABORATORY_BACKTESTS_PAGE_SIZE,
+          value.backtest_count - (page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
+        );
   const ids = backtests.map((item) => item.backtest_id);
   const ordered = backtests.every((item, index) => {
     const newer = index === 0 ? undefined : backtests[index - 1];
-    return newer === undefined || newer.registered_at_utc >= item.registered_at_utc;
+    return (
+      newer === undefined ||
+      newer.registered_at_utc > item.registered_at_utc ||
+      (newer.registered_at_utc === item.registered_at_utc && newer.backtest_id > item.backtest_id)
+    );
   });
-  return new Set(ids).size === ids.length && ordered
-    ? (value as unknown as LaboratoryBacktests)
+  return backtests.length === expected &&
+    new Set(ids).size === ids.length &&
+    ordered &&
+    backtests.every((item) => item.search_id === searchId)
+    ? (value as unknown as LaboratorySearchBacktests)
     : null;
 }
 

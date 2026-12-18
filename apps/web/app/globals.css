@@ -704,3 +704,92 @@
     display: none;
   }
 }
+
+/* La ventana flotante (ADR-0032 §3): la página de detrás no se mueve, y el contenido se desplaza dentro. */
+html:has(.w-dialog[open]) {
+  overflow: hidden;
+}
+.w-dialog {
+  width: min(56rem, calc(100vw - 2 * var(--b-space-6)));
+  max-height: calc(100dvh - 2 * var(--b-space-6));
+  padding: 0;
+  border: 1px solid var(--b-border);
+  border-radius: var(--b-radius-lg);
+  background: var(--b-bg-raised);
+  color: var(--b-text);
+}
+.w-dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+.w-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+.w-dialog__header {
+  display: flex;
+  align-items: center;
+  gap: var(--b-space-2);
+  padding: var(--b-space-4) var(--b-space-5);
+  border-bottom: 1px solid var(--b-border-subtle);
+}
+.w-dialog__title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--b-size-lg);
+}
+.w-dialog__body {
+  overflow: auto;
+  padding: var(--b-space-5);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-dialog[open] {
+    animation: w-dialog-in var(--b-duration-fast) var(--b-ease);
+  }
+}
+@keyframes w-dialog-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Las páginas de una lista (ADR-0032 §2 y §5). */
+.w-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--b-space-2);
+}
+
+/* Una fila que se abre y se cierra, como las de las repeticiones de cada búsqueda (ADR-0032 §5). */
+.w-fold {
+  border-top: 1px solid var(--b-border-subtle);
+  padding: var(--b-space-3) 0;
+}
+.w-fold__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--b-space-3);
+}
+.w-fold__title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--b-size-md);
+}
+
+@media (max-width: 960px) {
+  .w-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  /* El panel llena la pantalla: un clic en ella no cae fuera. */
+  .w-dialog__panel {
+    height: 100%;
+  }
+}

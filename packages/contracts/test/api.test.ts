@@ -55,11 +55,14 @@ import {
   researchSearchSummaryRegistrationSchema,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
-  LABORATORY_BACKTESTS_MAX,
+  LABORATORY_BACKTESTS_PAGE_MAX,
+  LABORATORY_BACKTESTS_PAGE_SIZE,
+  laboratoryBacktestsPageCount,
   LABORATORY_DATASETS_SEQUENCES_MAX,
   laboratoryBacktestParamsSchema,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsQuerySchema,
+  laboratorySearchBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -2069,28 +2072,86 @@ describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
     registered_at_utc: '2026-12-05T09:00:00.000Z',
   };
 
-  it('LaboratoryBacktests: de la más nueva a la más vieja, cada una una vez, con las reglas de su tabla', () => {
-    const list = (backtests: readonly unknown[], truncated = false) => ({ backtests, truncated });
-    expect(accepts(laboratoryBacktestsSchema, list([entry, failedEntry]))).toBe(true);
-    expect(accepts(laboratoryBacktestsSchema, list([]))).toBe(true);
-    expect(accepts(laboratoryBacktestsSchema, list([failedEntry, entry]))).toBe(false);
-    expect(accepts(laboratoryBacktestsSchema, list([entry, entry]))).toBe(false);
-    expect(LABORATORY_BACKTESTS_MAX).toBe(500);
+  it('LaboratorySearchBacktests: una página de 10, de la más nueva a la más vieja, cada una una vez y de su búsqueda, con las reglas de su tabla', () => {
+    const SEARCH = entry.search_id;
+    const page = (
+      backtests: readonly unknown[],
+      { number = 1, count = backtests.length }: { number?: number; count?: number } = {},
+    ) => ({
+      search_id: SEARCH,
+      page: number,
+      page_count: laboratoryBacktestsPageCount(count),
+      backtest_count: count,
+      backtests,
+    });
+    const many = (length: number, from = 0) =>
+      Array.from({ length }, (_, index) => ({
+        ...entry,
+        backtest_id: `sha256:${(from + index).toString(16).padStart(64, '0')}`,
+        registered_at_utc: new Date(
+          Date.UTC(2026, 11, 5, 10) - (from + index) * 1000,
+        ).toISOString(),
+      }));
+    expect(LABORATORY_BACKTESTS_PAGE_SIZE).toBe(10);
+    expect(accepts(laboratorySearchBacktestsSchema, page([entry, failedEntry]))).toBe(true);
+    // Sin repeticiones, una página vacía de una; una después de la última, vacía con sus totales.
+    expect(accepts(laboratorySearchBacktestsSchema, page([]))).toBe(true);
+    expect(laboratoryBacktestsPageCount(0)).toBe(1);
+    expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 2, count: 0 }))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 4, count: 30 }))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 3, count: 30 }))).toBe(
+      false,
+    );
+    // 10 justas son una página llena; 20, dos; 21, tres, con una en la última.
+    expect(laboratoryBacktestsPageCount(10)).toBe(1);
+    expect(laboratoryBacktestsPageCount(11)).toBe(2);
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(10)))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 2, count: 10 }))).toBe(true);
+    expect(laboratoryBacktestsPageCount(20)).toBe(2);
+    expect(laboratoryBacktestsPageCount(21)).toBe(3);
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(10), { number: 2, count: 20 }))).toBe(
+      true,
+    );
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(1), { number: 3, count: 21 }))).toBe(
+      true,
+    );
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(9), { number: 1, count: 21 }))).toBe(
+      false,
+    );
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(2), { number: 3, count: 21 }))).toBe(
+      false,
+    );
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(11), { count: 11 }))).toBe(false);
+    expect(
+      accepts(laboratorySearchBacktestsSchema, {
+        ...page(many(10), { count: 20 }),
+        page_count: 3,
+      }),
+    ).toBe(false);
     expect(
       accepts(
-        laboratoryBacktestsSchema,
-        list(
-          Array.from({ length: LABORATORY_BACKTESTS_MAX + 1 }, (_, index) => ({
-            ...entry,
-            backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-          })),
-          true,
-        ),
+        laboratorySearchBacktestsSchema,
+        page([], { number: LABORATORY_BACKTESTS_PAGE_MAX + 1 }),
+      ),
+    ).toBe(false);
+    // El orden, también a igual hora por la identidad; cada una una vez y de su búsqueda.
+    expect(accepts(laboratorySearchBacktestsSchema, page([failedEntry, entry]))).toBe(false);
+    expect(accepts(laboratorySearchBacktestsSchema, page([entry, entry]))).toBe(false);
+    const [high, low] = many(2).map((item) => ({
+      ...item,
+      registered_at_utc: entry.registered_at_utc,
+    }));
+    expect(accepts(laboratorySearchBacktestsSchema, page([low, high]))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([high, low]))).toBe(false);
+    expect(
+      accepts(
+        laboratorySearchBacktestsSchema,
+        page([{ ...entry, search_id: `sha256:${'6'.repeat(64)}` }]),
       ),
     ).toBe(false);
     // Una variante es de la validación, sin paridad comparada.
     const variant = { ...entry, variant: 'latency_2000', parity: 'not_compared' };
-    expect(accepts(laboratoryBacktestsSchema, list([variant]))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([variant]))).toBe(true);
     for (const broken of [
       { ...entry, error_code: 'timeout' },
       { ...failedEntry, error_code: null },
@@ -2102,10 +2163,21 @@ describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
       { ...entry, result_sha256: `sha256:${RESULT_SHA256}` },
       { ...entry, result_logical_sha256: RESULT_SHA256 },
     ]) {
-      expect(accepts(laboratoryBacktestsSchema, list([broken])), JSON.stringify(broken)).toBe(
+      expect(accepts(laboratorySearchBacktestsSchema, page([broken])), JSON.stringify(broken)).toBe(
         false,
       );
     }
+  });
+
+  it('la consulta de las repeticiones: la página, desde 1 y con cinco cifras como mucho', () => {
+    for (const good of ['1', '9', '10', '99999']) {
+      expect(accepts(laboratorySearchBacktestsQuerySchema, { page: good }), good).toBe(true);
+    }
+    for (const bad of ['0', '01', '-1', '1.5', '', '100000', ' 1']) {
+      expect(accepts(laboratorySearchBacktestsQuerySchema, { page: bad }), bad).toBe(false);
+    }
+    expect(accepts(laboratorySearchBacktestsQuerySchema, {})).toBe(false);
+    expect(accepts(laboratorySearchBacktestsQuerySchema, { page: '1', size: '20' })).toBe(false);
   });
 
   it('LaboratoryBacktest: el BacktestSpec y el resultado son del backtest, o null', () => {

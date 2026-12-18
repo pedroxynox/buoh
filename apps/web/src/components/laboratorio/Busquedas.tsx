@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { focusOpener } from '../Ventana';
 import { HelpLink } from './Ayuda';
 import { searchResultText, summarySentences } from './palabras-motor';
 import { SYMBOL_NAMES } from './reglas';
@@ -16,7 +17,6 @@ import {
   percentText,
   ROLE_NAMES,
   shortHex,
-  shortId,
   specRows,
 } from './textos-motor';
 
@@ -38,9 +38,6 @@ export type SearchState =
     }
   | { readonly kind: 'ready'; readonly data: LaboratorySearch; readonly readAtUtc: string };
 
-/** El `id` de la tarjeta de la búsqueda elegida, que controla el botón de cada fila. */
-export const SEARCH_CARD_ID = 'laboratorio-busqueda';
-
 type Summary = NonNullable<LaboratorySearch['summary']>['summary'];
 
 function SessionLink({ show }: { readonly show: boolean }) {
@@ -55,8 +52,9 @@ function SessionLink({ show }: { readonly show: boolean }) {
 
 /**
  * Las búsquedas del motor (ADR-0023 §6 y §10; concepto de interfaz §16): una fila por búsqueda, de la
- * más nueva a la más vieja, con su mercado, sus ventanas y lo esencial de su resumen. El botón de cada
- * fila elige la búsqueda que se muestra debajo; no cambia nada. El resultado de cada una va en
+ * más nueva a la más vieja, con su mercado, sus ventanas y lo esencial de su resumen, sin su
+ * identificador, que está en su detalle (ADR-0032 §5). El botón de cada fila abre su detalle en la
+ * ventana flotante; no cambia nada. El resultado de cada una va en
  * palabras (ADR-0027 §1, punto 8), que dice si el motor la tiene en curso con `currentSearchId`, la
  * de lo más nuevo que entrega la API del motor si es una nota o un estado válidos (`knownSearchId`
  * de `store-motor.ts`). Recibe el estado y no pide nada.
@@ -101,7 +99,6 @@ export function BusquedasView({
                 <th scope="col">Entrenamiento</th>
                 <th scope="col">Validación</th>
                 <th scope="col">Resultado</th>
-                <th scope="col">Identificador</th>
                 <th scope="col">Detalle</th>
               </tr>
             </thead>
@@ -113,14 +110,16 @@ export function BusquedasView({
                   <td className="b-num w-small">{intervalText(search.windows.train)}</td>
                   <td className="b-num w-small">{intervalText(search.windows.validation)}</td>
                   <td className="w-small">{searchResultText(search, currentSearchId)}</td>
-                  <td className="b-num w-small">{shortId(search.search_id)}</td>
                   <td>
                     <button
                       type="button"
                       className="b-button b-button--secondary"
-                      aria-controls={SEARCH_CARD_ID}
-                      aria-pressed={selectedId === search.search_id}
-                      onClick={() => onSelect?.(search.search_id)}
+                      aria-haspopup="dialog"
+                      aria-current={selectedId === search.search_id ? 'true' : undefined}
+                      onClick={(event) => {
+                        focusOpener(event);
+                        onSelect?.(search.search_id);
+                      }}
                     >
                       Ver especificación y resumen
                     </button>
@@ -303,35 +302,31 @@ function SearchDetail({
   );
 }
 
+/** El título de la ventana con el detalle de una búsqueda. */
+export const SEARCH_DIALOG_TITLE = 'Especificación y resumen';
+
 /**
- * La tarjeta de la búsqueda elegida (ADR-0023 §6 y §10; concepto de interfaz §16): su especificación
- * en palabras, sus controles y su resumen, sin controles para cambiar nada. Recibe el estado y no pide
- * nada.
+ * El detalle de la búsqueda elegida (ADR-0023 §6 y §10; concepto de interfaz §16), que va en la
+ * ventana flotante (ADR-0032 §3 y §5): su especificación en palabras, sus controles y su resumen,
+ * con su identidad entera, sin controles para cambiar nada. Recibe el estado y no pide nada.
  */
 export function BusquedaView({ state }: { readonly state: SearchState }) {
   return (
-    <Card
-      title="Especificación y resumen"
-      subtitle="Lo que podía probar y lo que dejó"
-      headingLevel={2}
-      actions={<HelpLink topic="busquedas" />}
-    >
-      <div id={SEARCH_CARD_ID} aria-live="polite">
-        {state.kind === 'none' ? (
-          <p className="b-secondary">
-            Elige una búsqueda de la lista para ver su especificación en palabras y su resumen.
-          </p>
-        ) : state.kind === 'loading' ? (
-          <p className="b-secondary">Cargando la búsqueda…</p>
-        ) : state.kind === 'error' ? (
-          <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la búsqueda">
-            {state.message}
-            <SessionLink show={state.unauthenticated} />
-          </Callout>
-        ) : (
-          <SearchDetail search={state.data} readAtUtc={state.readAtUtc} />
-        )}
-      </div>
-    </Card>
+    <div aria-live="polite">
+      {state.kind === 'none' ? (
+        <p className="b-secondary">
+          Elige una búsqueda de la lista para ver su especificación en palabras y su resumen.
+        </p>
+      ) : state.kind === 'loading' ? (
+        <p className="b-secondary">Cargando la búsqueda…</p>
+      ) : state.kind === 'error' ? (
+        <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la búsqueda">
+          {state.message}
+          <SessionLink show={state.unauthenticated} />
+        </Callout>
+      ) : (
+        <SearchDetail search={state.data} readAtUtc={state.readAtUtc} />
+      )}
+    </div>
   );
 }

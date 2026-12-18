@@ -1096,8 +1096,12 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('R_100 · ticks de buoh');
     expect(html).toContain('Terminó con 1 finalista medida en validación.');
     expect(html).toContain('Sin resumen todavía: en curso o sin terminar.');
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('aria-pressed="false"');
+    // Sin el identificador, que está en su detalle, en la ventana flotante (ADR-0032 §5).
+    expect(html).not.toContain('Identificador');
+    expect(html).not.toContain(`${SEARCH_ID.slice(0, 19)}…`);
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html.match(/aria-current="true"/gu)).toHaveLength(1);
+    expect(html).not.toContain('aria-pressed');
     expect(html).not.toContain('hay otras más viejas');
     expect(html).not.toMatch(NO_CONTROLS);
     expect(
