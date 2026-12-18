@@ -7,6 +7,7 @@ import {
   createDerivPublicationProfileFromSourceSchema,
   DERIV_PUBLICATION_THRESHOLDS,
   derivPublicationQualityProfile,
+  type DerivPublicationVersion,
 } from './profile.js';
 
 // El perfil de cada log (ADR-0020 §4): la fila de `log_quality_profile` (migración 0007 de los logs)
@@ -38,20 +39,49 @@ export class LogProfileUnknownError extends LogIntegrityError {
   }
 }
 
-/** La fila del perfil de publicación del símbolo, la que da `buoh-operaciones` (ADR-0020 §4). */
-export function derivLogProfileRow(symbol: string): LogQualityProfileRow {
-  const profile = derivPublicationQualityProfile(symbol);
+/**
+ * La fila del perfil de publicación del símbolo (ADR-0020 §4), la v1 si no se da otra versión. Desde
+ * el PR 2b2 de ADR-0031, `buoh-operaciones` da la v2 a los logs nuevos (ADR-0031 §3).
+ */
+export function derivLogProfileRow(
+  symbol: string,
+  version: DerivPublicationVersion = 'v1',
+): LogQualityProfileRow {
+  const profile = derivPublicationQualityProfile(symbol, version);
   return {
     profile_id: profile.profile_id,
     quality_profile_sha256: sha256Hex(canonicalJson(profile)),
   };
 }
 
+const PUBLICATION_VERSIONS: readonly DerivPublicationVersion[] = ['v1', 'v2'];
+
+/**
+ * La versión del perfil de publicación del símbolo cuya fila es `row`, con el mismo `profile_id` y
+ * el mismo SHA-256, o `null` si no es ninguna de las que arma este código. Rechaza un símbolo sin
+ * umbrales medidos, como `derivLogProfileRow`.
+ */
+export function derivLogProfileVersion(
+  row: LogQualityProfileRow,
+  symbol: string,
+): DerivPublicationVersion | null {
+  for (const version of PUBLICATION_VERSIONS) {
+    const known = derivLogProfileRow(symbol, version);
+    if (
+      row.profile_id === known.profile_id &&
+      row.quality_profile_sha256 === known.quality_profile_sha256
+    ) {
+      return version;
+    }
+  }
+  return null;
+}
+
 /**
  * El perfil con el que se deriva un log (ADR-0020 §4), con el esquema de fuente y la release que
  * tiene quien lo arma: sin fila, el de medición, como un log de antes del PR 5; con la del perfil de
- * publicación del símbolo, ese perfil, con el mismo SHA-256. Cualquier otra fila lanza
- * `LogProfileUnknownError`.
+ * publicación del símbolo, v1 o v2 (ADR-0031 §3), ese perfil, con el mismo SHA-256. Cualquier otra
+ * fila lanza `LogProfileUnknownError`.
  */
 export function createDerivLogProfile(input: {
   readonly row: LogQualityProfileRow | null;
@@ -68,14 +98,11 @@ export function createDerivLogProfile(input: {
       `El log tiene el perfil ${row.profile_id}, y ${input.symbol} no tiene umbrales medidos.`,
     );
   }
-  const known = derivLogProfileRow(input.symbol);
-  if (
-    row.profile_id !== known.profile_id ||
-    row.quality_profile_sha256 !== known.quality_profile_sha256
-  ) {
+  const version = derivLogProfileVersion(row, input.symbol);
+  if (version === null) {
     throw new LogProfileUnknownError(
       `El log tiene el perfil ${row.profile_id}, que este código no arma para ${input.symbol}.`,
     );
   }
-  return createDerivPublicationProfileFromSourceSchema(source);
+  return createDerivPublicationProfileFromSourceSchema({ ...source, version });
 }

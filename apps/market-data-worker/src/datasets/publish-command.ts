@@ -15,9 +15,10 @@ import {
 } from '../deriv/batch-profile.js';
 import { historyPlan } from '../deriv/history-pages.js';
 import { batchProfileKindOf } from '../deriv/batch-rounds.js';
-import type { LogQualityProfileRow } from '../deriv/log-profile.js';
+import { derivLogProfileVersion, type LogQualityProfileRow } from '../deriv/log-profile.js';
 import {
   createDerivPublicationProfileFromSourceSchema,
+  type DerivPublicationVersion,
   DERIV_PUBLICATION_THRESHOLDS,
   DERIV_SOURCE,
 } from '../deriv/profile.js';
@@ -366,8 +367,27 @@ interface LogDerivation {
 }
 
 /**
- * Lo que necesita la publicación de un log, leído de él: en vivo, su esquema de fuente, con el que
- * se arma el perfil de publicación del símbolo; en los lotes, la fila de su perfil, que tiene que ser
+ * La versión del perfil de publicación de un log en vivo (ADR-0031 §3): la de su fila, v1 o v2. Un
+ * log sin fila se publica con la v1, como antes del PR 2b2 de ADR-0031. Cualquier otra fila, como el
+ * perfil de otro símbolo, no se puede derivar (`profile_mismatch`).
+ */
+function liveProfileVersion(
+  row: LogQualityProfileRow | null,
+  symbol: string,
+): DerivPublicationVersion {
+  if (row === null) {
+    return 'v1';
+  }
+  const version = derivLogProfileVersion(row, symbol);
+  if (version === null) {
+    throw new NotDerivableError('profile_mismatch');
+  }
+  return version;
+}
+
+/**
+ * Lo que necesita la publicación de un log, leído de él: en vivo, la fila de su perfil y su esquema
+ * de fuente, con los que se arma el perfil de publicación del símbolo con su versión; en los lotes, la fila de su perfil, que tiene que ser
  * la de su secuencia, y su esquema de fuente (precisión del PR 5d2 de ADR-0021 §9). Sin ellos, el log
  * no se puede derivar (`NotDerivableError`).
  */
@@ -377,6 +397,7 @@ async function logDerivation(
   schemas: ExpectedSchemaArchive,
 ): Promise<LogDerivation> {
   if (args.kind === 'live') {
+    const version = liveProfileVersion(await reader.profile(), args.symbol);
     const schema = await reader.sourceSchema();
     if (schema.status !== 'found') {
       throw new NotDerivableError(`source_schema_${schema.status}`);
@@ -385,6 +406,7 @@ async function logDerivation(
       source_schema_bytes: schema.bytes,
       source_schema_release: schemas.release,
       symbol: args.symbol,
+      version,
     });
     return { plan: (input) => planDataset({ ...input, profile }), source: { profile } };
   }

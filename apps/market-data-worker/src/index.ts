@@ -143,6 +143,7 @@ export { DATASETS_PREFIX, DATASETS_SCHEMA } from './datasets/location.js';
 export {
   createDerivLogProfile,
   derivLogProfileRow,
+  derivLogProfileVersion,
   LOG_PROFILE_SYMBOL,
   LogProfileUnknownError,
   type LogQualityProfileRow,

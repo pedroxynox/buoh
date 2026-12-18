@@ -703,10 +703,34 @@ describe('DataChart', () => {
     expect(accepts(dataChartSchema, { ...none, log_started_at_utc: FROM })).toBe(false);
   });
 
+  it('una parada pedida lleva lo que dijo su historia, como una conexión perdida, o not_requested (ADR-0031 §7)', () => {
+    for (const gap of [
+      { ...recovered, cause: 'capture_stopped' },
+      { ...recovered, cause: 'capture_stopped', history: 'partial', reason: 'history_page_limit' },
+      {
+        ...recovered,
+        cause: 'capture_stopped',
+        history: 'unavailable',
+        reason: 'history_timeout',
+        recovered_ticks: null,
+      },
+      { ...recovered, cause: 'capture_stopped', history: 'pending', recovered_ticks: null },
+      {
+        ...recovered,
+        cause: 'capture_stopped',
+        history: 'pending',
+        recovered_ticks: null,
+        to_utc: null,
+      },
+      { ...recovered, cause: 'capture_stopped', history: 'not_requested', recovered_ticks: null },
+    ]) {
+      expect(accepts(dataChartSchema, { ...empty, gaps: [gap] }), JSON.stringify(gap)).toBe(true);
+    }
+  });
+
   it('cada hueco lleva lo de su clase, toca la ventana y van en orden de inicio', () => {
     for (const gap of [
-      // Una parada pedida no se recupera, y solo ella es not_requested.
-      { ...recovered, cause: 'capture_stopped' },
+      // Solo una parada pedida puede no pedir la historia.
       { ...recovered, history: 'not_requested', recovered_ticks: null },
       // Solo un hueco sin resolver lleva motivo.
       { ...recovered, reason: 'history_page_limit' },

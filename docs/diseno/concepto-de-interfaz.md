@@ -177,7 +177,8 @@ En `apps/web/out-api`, Mercados muestra el gráfico de R_100 o el del oro, el qu
 
   | En la respuesta | Lo que dice la vista |
   |---|---|
-  | `capture_stopped` | «Captura parada»: como en un despliegue o un reinicio, y no se recupera |
+  | `capture_stopped` con `not_requested` | «Captura parada»: como en un despliegue o un reinicio, y no se recupera |
+  | `capture_stopped` con `recovered`, `partial`, `unavailable` o `pending` | «Captura parada, recuperada», «sin recuperar» o «pendiente», con lo que dijo la historia, como una conexión perdida: desde el PR 2b2 de [ADR-0031](../arquitectura/adr/0031-historia-de-las-paradas-previstas.md) §7, en los logs del perfil v2 |
   | `connection_lost` con `recovered` | «Conexión perdida, recuperada», con los ticks que trajo la historia |
   | `connection_lost` con `partial` o `unavailable` | «Conexión perdida, sin recuperar», con su motivo |
   | `connection_lost` con `pending` | «Conexión perdida, pendiente»: la historia todavía no llegó |

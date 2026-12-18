@@ -13,9 +13,15 @@
  *   de su incidencia `event_gap_unresolved`. Mientras la historia no lo decide, el hueco pendiente
  *   del estado vivo del final (`liveDerivationView`), sin fin si todavía no llegó un tick después;
  * - **una parada pedida** (`capture_stopped`): tras un cierre `requested`, como el de un despliegue,
- *   hasta el primer tick posterior; volver a conectar no la termina. No se recupera (ADR-0015,
- *   «Despliegue o reinicio programado»). Si la cubre un hueco de conexión, como cuando la parada
- *   llega tras una conexión perdida sin ningún tick nuevo todavía, cuenta ese.
+ *   hasta el primer tick posterior; volver a conectar no la termina. En un log de reglas 3.0.0, como
+ *   los del perfil v1, no se recupera (ADR-0015, «Despliegue o reinicio programado»), y su historia
+ *   es `not_requested`. Si la cubre un hueco de conexión, como cuando la parada llega tras una
+ *   conexión perdida sin ningún tick nuevo todavía, cuenta ese. En un log de reglas 5.0.0, como los
+ *   del perfil v2, la parada deja la continuidad pendiente (ADR-0031 §2), y su hueco es el de esa
+ *   continuidad, con lo que dijo su historia, como el de una conexión perdida (ADR-0031 §7): el del
+ *   resultado de la historia o el pendiente del estado vivo, con la causa del primer cierre que lo
+ *   abrió. Si un tick posterior demuestra la continuidad sin historia, no falta ninguno y no hay
+ *   hueco.
  *
  * Los dos van del high-watermark del símbolo + 1 ms al primer tick posterior − 1 ms, como los rangos
  * del dominio (`pendingGapOf`). El gráfico nunca deduce un hueco de la distancia entre dos ticks.
@@ -50,6 +56,8 @@ export type ChartItem =
     }
   /** Un cierre pedido de una conexión que tenía el símbolo. */
   | { readonly kind: 'stop' }
+  /** Un cierre no pedido de una conexión que tenía el símbolo. */
+  | { readonly kind: 'lost' }
   /** Un `HistoryRecoveryResult` del símbolo. */
   | {
       readonly kind: 'recovery';
@@ -64,8 +72,8 @@ export type ChartItem =
 
 /**
  * Lo que aportan al gráfico de `symbol` unos source events: sus ticks, normalizados con el perfil
- * de medición como en la derivación (`normalizeRawFrame`), sus cierres pedidos y sus resultados de
- * historia. Un frame que no da un tick del símbolo, como un `pong`, no aporta nada. Lanza lo que
+ * del log como en la derivación (`normalizeRawFrame`), sus cierres, pedidos y no pedidos, y sus
+ * resultados de historia. Un frame que no da un tick del símbolo, como un `pong`, no aporta nada. Lanza lo que
  * lance el normalizador.
  */
 export function chartItemsOf(
@@ -89,8 +97,8 @@ export function chartItemsOf(
         break;
       }
       case 'connection_closed':
-        if (event.closure_type === 'requested' && event.affected_symbols.includes(symbol)) {
-          items.push({ kind: 'stop' });
+        if (event.affected_symbols.includes(symbol)) {
+          items.push({ kind: event.closure_type === 'requested' ? 'stop' : 'lost' });
         }
         break;
       case 'history_recovery_result':
@@ -121,7 +129,8 @@ export interface ChartGap {
   readonly cause: 'capture_stopped' | 'connection_lost';
   /**
    * Lo que dice el log de los ticks que faltan: `recovered`, `partial` o `unavailable`, del resultado
-   * de la historia; `pending`, mientras no llega; `not_requested`, en una parada pedida.
+   * de la historia; `pending`, mientras no llega; `not_requested`, en una parada pedida de un log de
+   * reglas 3.0.0.
    */
   readonly history: 'not_requested' | 'partial' | 'pending' | 'recovered' | 'unavailable';
   /** El motivo de `partial` y `unavailable`, el de su `event_gap_unresolved`; si no, `null`. */
@@ -145,6 +154,12 @@ export interface ChartBoundary {
    * conexión perdida, su hueco cubre el de la parada, y cuenta ese (`assembleChartWindow`).
    */
   readonly stopped: boolean;
+  /**
+   * Si la captura estaba sin conexión tras un cierre no pedido: con la condición `connection_lost`
+   * abierta. En un log de reglas 5.0.0, su hueco es de una conexión perdida aunque `stopped` diga
+   * que la captura estaba parada (`assembleChartWindow`).
+   */
+  readonly lost: boolean;
 }
 
 /** El high-watermark del símbolo en un estado vivo, o `undefined` si no tiene ningún tick suyo. */
@@ -170,9 +185,13 @@ export function chartBoundaryOf(
 ): ChartBoundary {
   const watermark = watermarkOf(state, symbol);
   if (watermark === undefined) {
-    return { stopped: false, watermark_ms: null };
+    return { lost: false, stopped: false, watermark_ms: null };
   }
   return {
+    lost:
+      !state.connected_in_log &&
+      // Solo una condición `connection_lost` lleva la conexión que cerró.
+      state.open_conditions.some((item) => item.closed_connection_id !== null),
     stopped:
       !state.connected_in_log || (lastStop !== null && watermarkOf(lastStop, symbol) === watermark),
     watermark_ms: Date.parse(watermark),
@@ -195,7 +214,12 @@ function overlaps(left: ChartGap, right: ChartGap): boolean {
  * - los huecos de los resultados de la historia; si dos tienen el mismo rango, como un `partial` y
  *   el `complete` que lo resuelve después, el último;
  * - los huecos pendientes;
- * - y las paradas pedidas que no cubre ninguno de esos.
+ * - y, con `requested_close_pending` `false` (reglas 3.0.0), las paradas pedidas que no cubre
+ *   ninguno de esos. Con `true` (reglas 5.0.0, ADR-0031 §7), una parada pedida deja la continuidad
+ *   pendiente, y los dos anteriores ya cubren su hueco: cada uno lleva la causa del primer cierre
+ *   cuyo high-watermark + 1 ms es su inicio, la parada (`capture_stopped`) o la conexión perdida.
+ *   El principio de la ventana cuenta como ese primer cierre si la captura estaba parada o sin
+ *   conexión. Sin cierre conocido, es una conexión perdida, como hoy.
  *
  * Solo quedan los huecos que tocan la ventana, aunque empiecen antes. Es una función pura.
  */
@@ -205,6 +229,11 @@ export function assembleChartWindow(input: {
   readonly start: ChartBoundary;
   readonly items: readonly ChartItem[];
   readonly pending: readonly { readonly from_ms: number; readonly to_ms: number | null }[];
+  /**
+   * `rules.requested_close_pending` del perfil del log: si una parada pedida se recupera. Sin él,
+   * `false`, como con las reglas 3.0.0.
+   */
+  readonly requested_close_pending?: boolean;
 }): ChartWindow {
   const { from_ms: from, to_ms: to } = input;
   const byTime = new Map<
@@ -218,6 +247,16 @@ export function assembleChartWindow(input: {
     input.start.stopped && watermark !== null
       ? { from_ms: watermark + 1, watermark_ms: watermark }
       : null;
+  /** La causa del primer cierre de cada inicio de hueco (el high-watermark + 1 ms), con las 5.0.0. */
+  const causes = new Map<number, ChartGap['cause']>();
+  const closedAt = (cause: ChartGap['cause']) => {
+    if (watermark !== null && !causes.has(watermark + 1)) {
+      causes.set(watermark + 1, cause);
+    }
+  };
+  if (input.start.lost || input.start.stopped) {
+    closedAt(input.start.lost ? 'connection_lost' : 'capture_stopped');
+  }
   for (const item of input.items) {
     switch (item.kind) {
       case 'tick': {
@@ -240,6 +279,10 @@ export function assembleChartWindow(input: {
         if (stop === null && watermark !== null) {
           stop = { from_ms: watermark + 1, watermark_ms: watermark };
         }
+        closedAt('capture_stopped');
+        break;
+      case 'lost':
+        closedAt('connection_lost');
         break;
       case 'recovery': {
         const key = `${String(item.from_ms)}:${String(item.to_ms)}`;
@@ -253,9 +296,13 @@ export function assembleChartWindow(input: {
     stops.push({ from_ms: stop.from_ms, to_ms: null });
   }
 
+  const causeOf = (from_ms: number): ChartGap['cause'] =>
+    input.requested_close_pending === true
+      ? (causes.get(from_ms) ?? 'connection_lost')
+      : 'connection_lost';
   const lost: ChartGap[] = [
     ...[...recoveries.values()].map((item): ChartGap => ({
-      cause: 'connection_lost',
+      cause: causeOf(item.from_ms),
       from_ms: item.from_ms,
       history: item.status === 'complete' ? 'recovered' : item.status,
       reason: item.reason,
@@ -263,7 +310,7 @@ export function assembleChartWindow(input: {
       to_ms: item.to_ms,
     })),
     ...input.pending.map((gap): ChartGap => ({
-      cause: 'connection_lost',
+      cause: causeOf(gap.from_ms),
       from_ms: gap.from_ms,
       history: 'pending',
       reason: null,
@@ -271,7 +318,8 @@ export function assembleChartWindow(input: {
       to_ms: gap.to_ms,
     })),
   ];
-  const stopped = stops
+  // Con las 5.0.0, el hueco de una parada ya está en `lost`, o no falta ningún tick.
+  const stopped = (input.requested_close_pending === true ? [] : stops)
     .map((gap): ChartGap => ({
       cause: 'capture_stopped',
       from_ms: gap.from_ms,
@@ -342,7 +390,7 @@ export interface ReadChartWindowInput {
   readonly log: SourceEventLog;
   /** Los segmentos cerrados de la ventana, del mismo log. */
   readonly segments: ClosedSegmentFinder;
-  /** Los puntos de control del log, con el perfil de medición y el símbolo del gráfico. */
+  /** Los puntos de control del log, con el perfil del log y el símbolo del gráfico. */
   readonly lookup: LiveCheckpointLookup;
   /** La ventana, con milisegundos (`toISOString()`). */
   readonly fromUtc: string;
@@ -518,6 +566,7 @@ export async function readChartWindow(input: ReadChartWindowInput): Promise<Char
     from_ms: from,
     items: [...items.flat(), ...derived(() => chartItemsOf(open.events, profile, symbol))],
     pending,
+    requested_close_pending: profile.rules.requested_close_pending,
     start: chartBoundaryOf(startState, symbol, lastStop),
     to_ms: to,
   });

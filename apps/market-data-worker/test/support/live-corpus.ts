@@ -26,6 +26,7 @@ export const {
   eventsOf,
   measurement,
   publication,
+  publicationV5,
   randomStimuli,
   vectorProfile,
 } = liveCorpus({ createPipelineProfile, deriveMarketData, ingestSyntheticStimuli });

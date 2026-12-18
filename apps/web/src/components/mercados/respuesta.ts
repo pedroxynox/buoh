@@ -150,12 +150,13 @@ function isGap(value: unknown): value is DataChartGap {
   ) {
     return false;
   }
-  // Una parada pedida no se recupera, y solo ella; solo un hueco sin resolver lleva su motivo; solo
-  // la historia que trajo ticks los cuenta; y solo un hueco que sigue no tiene fin.
+  // Solo una parada pedida puede no pedir la historia, aunque desde el PR 2b2 de ADR-0031 también
+  // puede llevar lo que dijo la suya; solo un hueco sin resolver lleva su motivo; solo la historia
+  // que trajo ticks los cuenta; y solo un hueco que sigue no tiene fin.
   const unresolved = history === 'partial' || history === 'unavailable';
   const brought = history === 'recovered' || history === 'partial';
   return (
-    (cause === 'capture_stopped') === (history === 'not_requested') &&
+    (cause === 'capture_stopped' || history !== 'not_requested') &&
     (reason !== null) === unresolved &&
     (recovered !== null) === brought &&
     (to === null ? history === 'pending' || history === 'not_requested' : to >= from)

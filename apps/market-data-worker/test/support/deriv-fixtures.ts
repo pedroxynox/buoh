@@ -273,8 +273,8 @@ export const SYNTH_100 = catalogEntry('SYNTH_100', 'Synthetic 100 Index');
 export const SYNTH_50 = catalogEntry('SYNTH_50', 'Synthetic 50 Index');
 
 /** Eco de una petición `ticks_history`: solo los campos que no cambian de una página a otra. */
-function historyEcho(id: number) {
-  return { count: 1000, req_id: id, style: 'ticks', ticks_history: 'SYNTH_100' };
+function historyEcho(id: number, symbol = 'SYNTH_100') {
+  return { count: 1000, req_id: id, style: 'ticks', ticks_history: symbol };
 }
 
 /** Mensajes sintéticos con la forma de las respuestas de Deriv. Ningún valor es de mercado real. */
@@ -325,8 +325,9 @@ export const derivMessages = {
     times: readonly number[],
     prices: readonly string[],
     pipSize: number | string = 2,
+    symbol = 'SYNTH_100',
   ) =>
-    `{"echo_req":${JSON.stringify(historyEcho(id))},"history":{"prices":[${prices.join(',')}],"times":[${times.map(String).join(',')}]},"msg_type":"history","pip_size":${String(pipSize)},"req_id":${String(id)}}`,
+    `{"echo_req":${JSON.stringify(historyEcho(id, symbol))},"history":{"prices":[${prices.join(',')}],"times":[${times.map(String).join(',')}]},"msg_type":"history","pip_size":${String(pipSize)},"req_id":${String(id)}}`,
   /** Petición de historia rechazada: `msg_type` `ticks_history` con un objeto `error`. */
   historyError: (id: number, code: string) =>
     JSON.stringify({

@@ -239,38 +239,45 @@ export function isFalling(candle: Candle): boolean {
 
 const tickCount = (count: number) => (count === 1 ? '1 tick' : `${String(count)} ticks`);
 
-/** Qué pasó en un hueco, en una frase: su causa y lo que dijo la historia. */
+/**
+ * Qué pasó en un hueco, en una frase: su causa y lo que dijo la historia. Desde el PR 2b2 de
+ * ADR-0031, una parada pedida de un log v2 también pide su historia (ADR-0031 §7); la de un log v1
+ * no se recupera (`not_requested`).
+ */
 export function gapCauseText(gap: ChartGapRange): string {
-  if (gap.cause === 'capture_stopped') {
-    return 'Captura parada, como en un despliegue o un reinicio. No se recupera.';
-  }
+  const cause =
+    gap.cause === 'capture_stopped'
+      ? 'Captura parada, como en un despliegue o un reinicio.'
+      : 'Conexión perdida.';
   switch (gap.history) {
     case 'recovered':
-      return `Conexión perdida. La historia la recuperó con ${tickCount(gap.recoveredTicks ?? 0)}, que todavía no se dibujan.`;
+      return `${cause} La historia la recuperó con ${tickCount(gap.recoveredTicks ?? 0)}, que todavía no se dibujan.`;
     case 'partial':
-      return `Conexión perdida. La historia trajo ${tickCount(gap.recoveredTicks ?? 0)}, pero no la cubre entera (${gap.reason ?? 'sin motivo'}).`;
+      return `${cause} La historia trajo ${tickCount(gap.recoveredTicks ?? 0)}, pero no la cubre entera (${gap.reason ?? 'sin motivo'}).`;
     case 'unavailable':
-      return `Conexión perdida. La historia no la pudo recuperar (${gap.reason ?? 'sin motivo'}).`;
+      return `${cause} La historia no la pudo recuperar (${gap.reason ?? 'sin motivo'}).`;
     case 'pending':
+      return `${cause} La historia todavía no llegó.`;
     case 'not_requested':
-      return 'Conexión perdida. La historia todavía no llegó.';
+      return gap.cause === 'capture_stopped'
+        ? `${cause} No se recupera.`
+        : `${cause} La historia todavía no llegó.`;
   }
 }
 
 /** El nombre corto de un hueco, para su nota y su fila. */
 export function gapShortText(gap: ChartGapRange): string {
-  if (gap.cause === 'capture_stopped') {
-    return 'Captura parada';
-  }
+  const cause = gap.cause === 'capture_stopped' ? 'Captura parada' : 'Conexión perdida';
   switch (gap.history) {
     case 'recovered':
-      return 'Conexión perdida, recuperada';
+      return `${cause}, recuperada`;
     case 'partial':
     case 'unavailable':
-      return 'Conexión perdida, sin recuperar';
+      return `${cause}, sin recuperar`;
     case 'pending':
+      return `${cause}, pendiente`;
     case 'not_requested':
-      return 'Conexión perdida, pendiente';
+      return gap.cause === 'capture_stopped' ? cause : `${cause}, pendiente`;
   }
 }
 

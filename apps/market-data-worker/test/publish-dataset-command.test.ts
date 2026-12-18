@@ -22,7 +22,7 @@ import {
   type PublicationStores,
   type PublishCommandDependencies,
 } from '../src/index.js';
-import type { LogQualityProfileRow } from '../src/deriv/log-profile.js';
+import { derivLogProfileRow, type LogQualityProfileRow } from '../src/deriv/log-profile.js';
 import { createDerivPublicationProfile, DERIV_SOURCE } from '../src/deriv/profile.js';
 import { SOURCE_SCHEMA_ENTRY } from '../src/deriv/schema-release.js';
 import { GOLD_SEQUENCE, type LogSequence } from '../src/successive-logs.js';
@@ -43,6 +43,11 @@ import { liveEvents, writeLiveLog, type LiveConnection } from './support/live-lo
 
 const fixture = syntheticSchemaArchive();
 const profile = createDerivPublicationProfile({ schemas: syntheticSchemas(), symbol: 'R_100' });
+const profileV2 = createDerivPublicationProfile({
+  schemas: syntheticSchemas(),
+  symbol: 'R_100',
+  version: 'v2',
+});
 const goldProfile = createDerivPublicationProfile({
   schemas: syntheticSchemas(),
   symbol: 'frxXAUUSD',
@@ -75,7 +80,11 @@ interface FakeLog {
 async function fakeLog(
   number: number,
   connections: readonly LiveConnection[],
-  options: { schema?: boolean; sequence?: LogSequence } = {},
+  options: {
+    profile?: LogQualityProfileRow | null;
+    schema?: boolean;
+    sequence?: LogSequence;
+  } = {},
 ): Promise<FakeLog> {
   const objects = new MemoryObjectStore('buoh-captura');
   const store = new InMemorySourceLogStore();
@@ -89,7 +98,10 @@ async function fakeLog(
   const events =
     sequence === GOLD_SEQUENCE
       ? liveEvents(goldProfile, connections, GOLD_SEQUENCE.name)
-      : liveEvents(profile, connections);
+      : liveEvents(
+          options.profile?.profile_id.includes('-v2-') === true ? profileV2 : profile,
+          connections,
+        );
   if (events.length > 0) {
     await writeLiveLog({ events, objects, source: DERIV_SOURCE, store });
   }
@@ -98,6 +110,7 @@ async function fakeLog(
     lastWriteUtc: last === undefined ? null : new Date(last.toMs).toISOString(),
     number,
     objects,
+    ...(options.profile === undefined ? {} : { profile: options.profile }),
     readable: true,
     sequence,
     store,
@@ -618,6 +631,72 @@ describe('datasets:publish (ADR-0020 §8, paso 6)', () => {
     });
     expect(datasets.records).toHaveLength(1);
     expect((await run()).report).toMatchObject({ log: 1, sequence: 'R_100', status: 'published' });
+  });
+});
+
+describe('la publicación con el perfil del log (ADR-0031 §3, PR 2b2)', () => {
+  it('un log con la fila de la v2 se publica con la v2 y las reglas 5.0.0, y se reproduce en los dos modos', async () => {
+    const log = await fakeLog(1, [requested(T0, T0 + 20 * 60_000)], {
+      profile: derivLogProfileRow('R_100', 'v2'),
+    });
+    const next = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)]);
+    const { datasetObjects, datasets, run } = harness([log, next], '2026-11-11T01:00:00.000Z');
+    const { exitCode, report } = await run();
+    expect(exitCode).toBe(0);
+    expect(report).toMatchObject({ log: 1, sequence: 'R_100', status: 'published' });
+    const datasetId = String(report['dataset_id']);
+    const core = JSON.parse(datasets.datasets.get(datasetId) ?? '{}') as Record<string, unknown>;
+    expect(core['quality_profile_id']).toBe('deriv_options-publication-v2-R_100');
+    expect(core['quality_profile_sha256']).toBe(profileV2.quality_profile_sha256);
+    expect(core['quality_rule_version']).toBe('5.0.0');
+    const root = new InMemoryObjectStore('buoh-captura', datasetObjects.objects);
+    for (const mode of ['verify-only', 'recompute'] as const) {
+      const replay = await replayDataset({
+        datasetId,
+        environment: 'production',
+        keyPrefix: DATASETS_PREFIX,
+        metadata: datasets,
+        mode,
+        objects: root,
+      });
+      expect(replay.dataset_id).toBe(datasetId);
+    }
+  });
+
+  it.each([
+    ['la v1', derivLogProfileRow('R_100'), 'deriv_options-publication-v1-R_100'],
+    [
+      'ninguna, como los logs de antes del PR 5 de ADR-0020',
+      null,
+      'deriv_options-publication-v1-R_100',
+    ],
+  ] as const)('un log con %s se publica con la v1, como hoy', async (_name, row, expected) => {
+    const log = await fakeLog(1, [requested(T0, T0 + 20 * 60_000)], { profile: row });
+    const next = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)]);
+    const { datasets, run } = harness([log, next], '2026-11-11T01:00:00.000Z');
+    const { report } = await run();
+    expect(report).toMatchObject({ status: 'published' });
+    const core = JSON.parse(datasets.datasets.get(String(report['dataset_id'])) ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(core['quality_profile_id']).toBe(expected);
+  });
+
+  it.each([
+    ['el perfil del oro', derivLogProfileRow('frxXAUUSD', 'v2')],
+    [
+      'un SHA-256 que no es el suyo',
+      { ...derivLogProfileRow('R_100', 'v2'), quality_profile_sha256: 'a'.repeat(64) },
+    ],
+  ] as const)('un log con %s no se puede derivar: profile_mismatch', async (_name, row) => {
+    const log = await fakeLog(1, [requested(T0, T0 + 20 * 60_000)], { profile: row });
+    const next = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)]);
+    const { datasets, run } = harness([log, next], '2026-11-11T01:00:00.000Z');
+    const { report } = await run();
+    expect(report).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(report)).toContain('profile_mismatch');
+    expect(datasets.records).toHaveLength(0);
   });
 });
 

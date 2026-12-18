@@ -1,5 +1,10 @@
 import type { SourceEvent } from '@buoh/contracts';
-import { emptyLiveDerivationState, foldLiveDerivation, liveDerivationView } from '@buoh/domain';
+import {
+  emptyLiveDerivationState,
+  foldLiveDerivation,
+  liveDerivationView,
+  type PipelineProfile,
+} from '@buoh/domain';
 
 import {
   assembleChartWindow,
@@ -33,7 +38,7 @@ export const E = '019b76da-a800-7000-8000-00000000e000';
 export const ms = (epoch: number, milliseconds = 0) => epoch * 1000 + milliseconds;
 
 /** El principio de una ventana sin nada antes. */
-export const NO_START = { stopped: false, watermark_ms: null } as const;
+export const NO_START = { lost: false, stopped: false, watermark_ms: null } as const;
 
 /** Ticks cada 2 s, de `from` a `to` incluidos, con cotizaciones que cambian. */
 export function ticksBetween(
@@ -153,17 +158,19 @@ export function wholeLogChart(
   events: readonly SourceEvent[],
   from: number,
   to: number,
+  profile: PipelineProfile = measurement,
 ): ChartWindow {
-  const state = foldLiveDerivation(emptyLiveDerivationState(), events, measurement);
+  const state = foldLiveDerivation(emptyLiveDerivationState(), events, profile);
   return assembleChartWindow({
     from_ms: from,
-    items: chartItemsOf(events, measurement, SYMBOL),
+    items: chartItemsOf(events, profile, SYMBOL),
     pending: liveDerivationView(state)
       .pendingGaps.filter((item) => item.symbol === SYMBOL)
       .map((item) => ({
         from_ms: Date.parse(item.from_event_time_utc),
         to_ms: item.to_event_time_utc === null ? null : Date.parse(item.to_event_time_utc),
       })),
+    requested_close_pending: profile.rules.requested_close_pending,
     start: NO_START,
     to_ms: to,
   });

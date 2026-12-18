@@ -1,7 +1,10 @@
+import { connectionClosedSchema } from '@buoh/contracts';
 import { deriveMarketData } from '@buoh/domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDerivLogProfile, derivLogProfileRow } from '../src/deriv/log-profile.js';
 import { createDerivMeasurementProfile } from '../src/deriv/profile.js';
+import { buildRawSourceFrame } from '../src/ingestion/raw-first-ingestor.js';
 import { contentKey } from '../src/object-keys.js';
 import { settle, START_EPOCH, syntheticSchemas, uuid } from './support/connection-harness.js';
 import { derivMessages, type FakeDerivSocket } from './support/deriv-fixtures.js';
@@ -207,6 +210,66 @@ describe('startDerivSession: cuándo pide la historia (ADR-0015 §4, «Cuándo»
       }),
     ]);
   });
+
+  it.each([
+    ['v2', 'la pide 2000 ms después del primer tick de la conexión nueva', 1],
+    ['v1', 'no pide nada: no se recupera, como antes del PR 2b2', 0],
+  ] as const)(
+    'tras una parada pedida de una ejecución anterior, con el perfil %s de R_100, %s (ADR-0031 §4)',
+    async (version, _name, expectedPages) => {
+      const symbol = 'R_100';
+      const row = derivLogProfileRow(symbol, version);
+      const logProfile = createDerivLogProfile({
+        row,
+        source_schema_bytes: syntheticSchemas().schema('ticks', 'response').bytes,
+        source_schema_release: syntheticSchemas().release,
+        symbol,
+      });
+      // La ejecución anterior paró con SIGTERM: el cierre pedido con su símbolo afectado.
+      const [opened, , closed] = previousConnectionEvents();
+      if (opened === undefined || closed === undefined) {
+        throw new TypeError('Faltan los eventos de la conexión anterior.');
+      }
+      const events = [
+        opened,
+        buildRawSourceFrame(
+          {
+            connection_id: PREVIOUS,
+            observation_id: uuid(9003),
+            payload_utf8: derivMessages.tick(2, S, '100.25', symbol),
+            received_at_utc: '2026-03-02T09:59:00.000Z',
+          },
+          logProfile,
+        ),
+        connectionClosedSchema.parse({
+          ...closed,
+          affected_symbols: [symbol],
+          closure_type: 'requested',
+          reason: 'requested',
+        }),
+      ];
+      const run = await sessionHarness({ events, logProfile: row, symbol });
+      await run.subscribe(run.socket(1), E, '100.75');
+      await run.clock.advance(HISTORY_DELAY_MS);
+      const asked = pages(run.socket(1));
+      expect(asked).toHaveLength(expectedPages);
+      if (expectedPages === 1) {
+        expect(asked).toEqual([{ ...page(3, S, E), ticks_history: symbol }]);
+        run.socket(1).text(derivMessages.history(3, [S, E], ['100.25', '100.75'], 2, symbol));
+        await settle();
+        expect(deriveMarketData([await run.events()], logProfile).pendingGaps).toEqual([]);
+        const result = await stopSession(run, run.socket(1), 4);
+        expect(result.recoveries).toEqual([
+          expect.objectContaining({
+            result: expect.objectContaining({ status: 'complete' }) as unknown,
+            status: 'finished',
+          }),
+        ]);
+      } else {
+        await stopSession(run, run.socket(1), 3);
+      }
+    },
+  );
 
   it('un hueco cuyo fin ya se conoce al empezar la conexión, porque la ejecución anterior paró tras el primer tick posterior al cierre, se pide 2000 ms después del primer tick de la conexión nueva, con el rango de entonces', async () => {
     const run = await sessionHarness({ events: stoppedBeforeRecoveryEvents() });

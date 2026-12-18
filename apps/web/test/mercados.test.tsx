@@ -29,6 +29,7 @@ import {
   gapBandOf,
   isFalling,
   gapCauseText,
+  gapShortText,
   gapsOf,
   qualityText,
   tickPath,
@@ -209,6 +210,28 @@ describe('la forma de las respuestas, como los esquemas de @buoh/contracts', () 
         },
       ],
     },
+    // Las paradas pedidas de un log v2, con lo que dijo su historia (ADR-0031 §7).
+    {
+      ...CHART,
+      gaps: [
+        {
+          from_utc: at(4, 1),
+          to_utc: at(9, 999),
+          cause: 'capture_stopped',
+          history: 'recovered',
+          reason: null,
+          recovered_ticks: 2,
+        },
+        {
+          from_utc: at(21, 1),
+          to_utc: null,
+          cause: 'capture_stopped',
+          history: 'pending',
+          reason: null,
+          recovered_ticks: null,
+        },
+      ],
+    },
   ];
   const catalogSamples: unknown[] = [
     CATALOG,
@@ -256,7 +279,6 @@ describe('la forma de las respuestas, como los esquemas de @buoh/contracts', () 
       { ...EMPTY, gaps: [gap] },
       { ...EMPTY, log_started_at_utc: FROM },
       { ...CHART, gaps: [CHART.gaps[1], CHART.gaps[0]] },
-      { ...CHART, gaps: [{ ...gap, cause: 'capture_stopped' }] },
       { ...CHART, gaps: [{ ...gap, history: 'not_requested', recovered_ticks: null }] },
       { ...CHART, gaps: [{ ...gap, reason: 'history_timeout' }] },
       { ...CHART, gaps: [{ ...gap, history: 'partial' }] },
@@ -541,6 +563,34 @@ describe('los ticks, la línea y los huecos, en su hora', () => {
         recoveredTicks: null,
       }),
     ).toBe('Conexión perdida. La historia no la pudo recuperar (history_timeout).');
+    // Desde el PR 2b2 de ADR-0031, una parada pedida de un log v2 dice lo que trajo su historia.
+    const stopped = { ...base, cause: 'capture_stopped' } as const;
+    expect(gapCauseText(stopped)).toBe(
+      'Captura parada, como en un despliegue o un reinicio. La historia trajo 3 ticks, pero no la cubre entera (history_page_limit).',
+    );
+    expect(gapCauseText({ ...stopped, history: 'recovered', reason: null })).toBe(
+      'Captura parada, como en un despliegue o un reinicio. La historia la recuperó con 3 ticks, que todavía no se dibujan.',
+    );
+    expect(
+      gapCauseText({ ...stopped, history: 'pending', reason: null, recoveredTicks: null }),
+    ).toBe('Captura parada, como en un despliegue o un reinicio. La historia todavía no llegó.');
+    expect(
+      gapCauseText({ ...stopped, history: 'not_requested', reason: null, recoveredTicks: null }),
+    ).toBe('Captura parada, como en un despliegue o un reinicio. No se recupera.');
+    expect(
+      (['recovered', 'partial', 'unavailable', 'pending', 'not_requested'] as const).map(
+        (history) => gapShortText({ ...stopped, history }),
+      ),
+    ).toEqual([
+      'Captura parada, recuperada',
+      'Captura parada, sin recuperar',
+      'Captura parada, sin recuperar',
+      'Captura parada, pendiente',
+      'Captura parada',
+    ]);
+    expect(qualityText([{ ...stopped, history: 'recovered', reason: null }])).toBe(
+      '1 hueco recuperado',
+    );
     expect(qualityText([])).toBe('Sin huecos');
     expect(qualityText([base])).toBe('1 hueco sin recuperar');
     expect(qualityText(gaps)).toBe('3 huecos, 2 sin recuperar');

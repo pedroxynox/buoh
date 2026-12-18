@@ -173,7 +173,8 @@ export function nextLogToPrepare(
  * una secuencia por lotes, la de su perfil de los lotes (precisión del PR 5b de ADR-0021 §9); en una
  * en vivo, la del perfil de publicación de su símbolo, si tiene umbrales medidos (ADR-0020 §1), como
  * R_100 y, desde el PR 7 de ADR-0021 §9, el oro; si no, ninguna, y sus logs se derivan con el perfil
- * de medición, como los del oro preparados antes de ese PR.
+ * de medición, como los del oro preparados antes de ese PR. Desde el PR 2b2 de ADR-0031, la v2 del
+ * perfil de publicación (ADR-0031 §3); los logs ya preparados se quedan con la v1.
  * Una secuencia por lotes sin perfil (`batchProfileKindOf`) lanza `TypeError`: sus logs no se
  * preparan.
  */
@@ -182,7 +183,7 @@ function sequenceProfileRow(sequence: LogSequence): LogQualityProfileRow | null 
     return derivBatchLogProfileRow(batchProfileKindOf(sequence));
   }
   return Object.hasOwn(DERIV_PUBLICATION_THRESHOLDS, sequence.name)
-    ? derivLogProfileRow(sequence.name)
+    ? derivLogProfileRow(sequence.name, 'v2')
     : null;
 }
 

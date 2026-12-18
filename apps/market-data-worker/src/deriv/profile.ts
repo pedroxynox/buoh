@@ -109,7 +109,7 @@ export type DerivPublicationVersion = keyof typeof DERIV_PUBLICATION_RULES;
 /**
  * El perfil de calidad de publicación del símbolo, `deriv_options-publication-<versión>-<símbolo>`
  * (ADR-0020 §2 y ADR-0031 §3), sin el esquema de fuente: sus bytes son su JCS. Rechaza un símbolo
- * sin umbrales medidos. Hasta el PR 2b de ADR-0031, ningún log usa la v2.
+ * sin umbrales medidos. Desde el PR 2b2 de ADR-0031, `buoh-operaciones` da la v2 a los logs nuevos.
  */
 export function derivPublicationQualityProfile(
   symbol: string,
@@ -137,17 +137,20 @@ export function derivPublicationQualityProfile(
 /**
  * Perfil de publicación de los datasets vivos (ADR-0020 §2): `deriv_options-publication-v1-<símbolo>`,
  * con los umbrales medidos del símbolo, las reglas 3.0.0 y las mismas respuestas que no son ticks
- * que el perfil de medición, que no cambia. El esquema de fuente es `ticks_response.schema.json` de la
- * release cargada, como el de medición. Rechaza un símbolo sin umbrales medidos.
+ * que el perfil de medición, que no cambia, o, con `version` `v2`, el mismo con las reglas 5.0.0
+ * (ADR-0031 §3). El esquema de fuente es `ticks_response.schema.json` de la release cargada, como el
+ * de medición. Rechaza un símbolo sin umbrales medidos.
  */
 export function createDerivPublicationProfile(input: {
   readonly schemas: DerivSchemaSet;
   readonly symbol: string;
+  readonly version?: DerivPublicationVersion;
 }): PipelineProfile {
   return createDerivPublicationProfileFromSourceSchema({
     source_schema_bytes: input.schemas.schema('ticks', 'response').bytes,
     source_schema_release: input.schemas.release,
     symbol: input.symbol,
+    ...(input.version === undefined ? {} : { version: input.version }),
   });
 }
 
@@ -159,10 +162,14 @@ export function createDerivPublicationProfileFromSourceSchema(input: {
   readonly source_schema_bytes: Uint8Array;
   readonly source_schema_release: string;
   readonly symbol: string;
+  /** La versión del perfil (ADR-0031 §3): la v1 si no se da. */
+  readonly version?: DerivPublicationVersion;
 }): PipelineProfile {
   return createPipelineProfile({
     connector_version: DERIV_CONNECTOR_VERSION,
-    quality_profile_bytes: utf8(canonicalJson(derivPublicationQualityProfile(input.symbol))),
+    quality_profile_bytes: utf8(
+      canonicalJson(derivPublicationQualityProfile(input.symbol, input.version ?? 'v1')),
+    ),
     source_schema_bytes: input.source_schema_bytes,
     source_schema_release: input.source_schema_release,
   });
