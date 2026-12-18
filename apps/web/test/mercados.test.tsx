@@ -1250,7 +1250,7 @@ describe('el almacén de Mercados', () => {
     expect(fake.catalogs).toHaveLength(2);
   });
 
-  it('con el catálogo fallando, lo pide una sola vez en cada lectura del gráfico de R_100', async () => {
+  it('con el catálogo fallando sin haber llegado nunca, lo pide una sola vez en cada lectura del gráfico de R_100', async () => {
     const fake = fakeStore();
     fake.store.subscribe(() => undefined);
     fake.store.setCatalogOpen(true);
