@@ -6,9 +6,12 @@ import type { DataCatalog } from '@buoh/contracts';
 
 export type CatalogEntry = NonNullable<DataCatalog['catalog']>['entries'][number];
 
-/** El texto sin tildes ni otras marcas, en minúsculas y sin espacios en los extremos. */
+/**
+ * El texto sin tildes ni otras marcas, en minúsculas, con cada tramo de espacios en uno solo, también
+ * los duros, y sin espacios en los extremos.
+ */
 export function searchKey(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
 /**

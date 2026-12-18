@@ -365,7 +365,9 @@ function CatalogTable({
         <div className="w-table-wrap">
           <table className="b-table">
             <caption className="b-visually-hidden">
-              {`Catálogo de Deriv, versión ${String(catalog.version)}: ${String(catalog.entries.length)} instrumentos con sus nombres oficiales.`}
+              {searching
+                ? `Catálogo de Deriv, versión ${String(catalog.version)}: ${String(entries.length)} de ${String(catalog.entries.length)} instrumentos con la búsqueda «${query.trim()}».`
+                : `Catálogo de Deriv, versión ${String(catalog.version)}: ${String(catalog.entries.length)} instrumentos con sus nombres oficiales.`}
             </caption>
             <thead>
               <tr>
@@ -535,12 +537,13 @@ export function MercadosView({
         actions={<CatalogToggle open={state.catalogOpen} onOpen={onCatalogOpen} />}
         headingLevel={2}
       >
-        <div id={CATALOG_BODY_ID} className="w-stack" hidden={!state.catalogOpen}>
+        {/* Sin clase: `.w-stack` es una rejilla, que anularía `hidden`. */}
+        <div id={CATALOG_BODY_ID} hidden={!state.catalogOpen}>
           {state.catalogOpen ? (
-            <>
+            <div className="w-stack">
               <RefreshFailure load={state.catalog} />
               <CatalogBody catalog={state.catalog} query={catalogQuery} onQuery={onCatalogQuery} />
-            </>
+            </div>
           ) : null}
         </div>
       </Card>

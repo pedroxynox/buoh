@@ -1,7 +1,8 @@
 /**
  * La lectura de Mercados con datos reales (concepto de interfaz §11): el gráfico de R_100 o del oro
  * en la ventana elegida, `GET /api/v1/datos/grafico?hours=<n>&symbol=<s>`, y el catálogo de Deriv, `GET
- * /api/v2/datos/catalogo` (ADR-0019 §8), que solo se pide con su tarjeta abierta (ADR-0032 §1). Como la salud, las lecturas van sin el token CSRF, así que no
+ * /api/v2/datos/catalogo` (ADR-0019 §8), que solo se pide con su tarjeta abierta (ADR-0032 §1).
+ * Como la salud, las lecturas van sin el token CSRF, así que no
  * renuevan la inactividad de la sesión (ADR-0019 §2), y con la pestaña oculta no lee. Solo lo importan
  * componentes de `out-api` (`F2-UI-001`).
  */
@@ -112,8 +113,9 @@ export interface MercadosStore {
    */
   readonly setSymbol: (symbol: DataChartSymbol) => void;
   /**
-   * Abre o cierra la tarjeta del catálogo. Al abrirla, lo lee en el acto si nunca llegó, si falló o si
-   * pasaron `CATALOG_REFRESH_MS` desde la última lectura buena.
+   * Abre o cierra la tarjeta del catálogo. Al abrirla, lo lee en el acto si nunca llegó, si falló, si
+   * pasaron `CATALOG_REFRESH_MS` desde la última lectura buena o si el último gráfico de R_100 llegó
+   * de otro log.
    */
   readonly setCatalogOpen: (open: boolean) => void;
 }
@@ -141,6 +143,8 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
   let reading = 0;
   let lastId = 0;
   let catalogReading = false;
+  /** El log del último gráfico de R_100 que llegó, o `undefined` si todavía no llegó ninguno. */
+  let r100Log: number | null | undefined;
   let stopWatching: (() => void) | null = null;
 
   function publish(next: MercadosState) {
@@ -176,7 +180,8 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
     return (
       catalog.kind !== 'ready' ||
       catalog.refreshFailure !== null ||
-      deps.now() - catalog.receivedAtMs >= CATALOG_REFRESH_MS
+      deps.now() - catalog.receivedAtMs >= CATALOG_REFRESH_MS ||
+      (r100Log !== undefined && catalog.data.log !== r100Log)
     );
   }
 
@@ -215,16 +220,13 @@ export function createMercadosStore(deps: MercadosStoreDeps): MercadosStore {
           ...state,
           chart: { checkedAtMs: now, data, kind: 'ready', receivedAtMs: now, refreshFailure: null },
         });
-        // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer.
-        const { catalog } = state;
-        if (
-          state.catalogOpen &&
-          !catalogReading &&
-          catalog.kind === 'ready' &&
-          data.symbol === 'R_100' &&
-          catalog.data.log !== data.log
-        ) {
-          void refreshCatalog();
+        // El catálogo es el del log activo de R_100: si su gráfico ya es de otro log, se vuelve a leer
+        // con la tarjeta abierta, o al abrirla.
+        if (data.symbol === 'R_100') {
+          r100Log = data.log;
+          if (catalogDue()) {
+            void refreshCatalog();
+          }
         }
       }
     } catch (caught) {

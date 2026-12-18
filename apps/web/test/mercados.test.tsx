@@ -862,7 +862,7 @@ describe('la vista de Mercados', () => {
       expect(html).toMatch(
         /aria-expanded="false" aria-controls="catalogo-deriv"[^>]*>Abrir<span class="b-visually-hidden"> el catálogo de Deriv<\/span>/u,
       );
-      expect(html).toContain('<div id="catalogo-deriv" class="w-stack" hidden="">');
+      expect(html).toContain('<div id="catalogo-deriv" hidden=""></div>');
       expect(plain).not.toContain('Cargando el catálogo de Deriv');
       expect(plain).not.toContain('Versión 3');
       expect(plain).not.toContain('EUR/USD');
@@ -870,7 +870,7 @@ describe('la vista de Mercados', () => {
     }
     const open = render(LOADING, ready(CATALOG));
     expect(open).toMatch(/aria-expanded="true" aria-controls="catalogo-deriv"[^>]*>Cerrar</u);
-    expect(open).toContain('<div id="catalogo-deriv" class="w-stack">');
+    expect(open).toContain('<div id="catalogo-deriv"><div class="w-stack">');
   });
 
   it('la búsqueda del catálogo, por símbolo o por nombre, sin distinguir mayúsculas ni tildes (ADR-0032 §1)', () => {
@@ -886,14 +886,25 @@ describe('la vista de Mercados', () => {
     // Ni las tildes de la búsqueda ni las del nombre cuentan, tampoco las mayúsculas.
     expect(symbols('GÓLD/ÚSD')).toEqual(['frxXAUUSD']);
     const accented = [
-      { ...ENTRY, underlying_symbol: 'X1', underlying_symbol_name: 'Índice Ñandú' },
+      {
+        ...ENTRY,
+        underlying_symbol: 'X1',
+        underlying_symbol_name: 'Índice Ñandú',
+        submarket: 'major_pairs',
+        subgroup: 'baskets',
+      },
     ];
     expect(filterCatalog(accented, 'indice nandu')).toHaveLength(1);
     expect(filterCatalog(accented, 'ÍNDICE')).toHaveLength(1);
     expect(filterCatalog(accented, 'oro')).toHaveLength(0);
-    // El mercado no se busca: solo el símbolo y el nombre.
+    // El mercado, el submercado y el grupo no se buscan: solo el símbolo y el nombre.
     expect(symbols('forex')).toEqual([]);
-    expect(searchKey(' Árbol ')).toBe('arbol');
+    expect(filterCatalog(accented, 'major')).toHaveLength(0);
+    expect(filterCatalog(accented, 'baskets')).toHaveLength(0);
+    // Los tramos de espacios, también los duros, cuentan como uno.
+    expect(symbols('volatility  100')).toEqual(['1HZ100V', 'R_100']);
+    expect(symbols('volatility\u00a0100')).toEqual(['1HZ100V', 'R_100']);
+    expect(searchKey(' Árbol \t Ñu ')).toBe('arbol nu');
 
     const all = render(LOADING, ready(CATALOG));
     expect(all).toContain('id="catalogo-buscar"');
@@ -906,6 +917,7 @@ describe('la vista de Mercados', () => {
     const found = render(LOADING, ready(CATALOG), 'ticks', 1, 'R_100', true, 'Volatility');
     const plain = text(found);
     expect(plain).toContain('Se ven 2 de 4 instrumentos.');
+    expect(plain).toContain('versión 3: 2 de 4 instrumentos con la búsqueda «Volatility».');
     expect(plain).toContain('Instrumentos 4');
     expect(plain).toContain('R_100 Se captura');
     expect(plain).not.toContain('EUR/USD');
@@ -1154,19 +1166,20 @@ describe('el almacén de Mercados', () => {
     fake.store.setCatalogOpen(false);
     fake.store.setCatalogOpen(true);
     expect(fake.catalogs).toHaveLength(1);
-    fake.catalogs[0]?.(CATALOG);
+    const current = { ...CATALOG, log: next };
+    fake.catalogs[0]?.(current);
     await flush();
-    // Cerrado otra vez, ni a los 30 minutos ni con otro log.
+    // Cerrado otra vez, ni a los 30 minutos.
     fake.store.setCatalogOpen(false);
     fake.elapse(CATALOG_REFRESH_MS);
-    fake.charts[2]?.settle({ ...CHART, log: next + 1 });
+    fake.charts[2]?.settle({ ...CHART, log: next });
     await flush();
     expect(fake.catalogs).toHaveLength(1);
-    expect(fake.store.snapshot().catalog).toMatchObject({ data: CATALOG, kind: 'ready' });
+    expect(fake.store.snapshot().catalog).toMatchObject({ data: current, kind: 'ready' });
     // Al abrirlo después de sus 30 minutos, lo lee en el acto; antes, no.
     fake.store.setCatalogOpen(true);
     expect(fake.catalogs).toHaveLength(2);
-    fake.catalogs[1]?.(CATALOG);
+    fake.catalogs[1]?.(current);
     await flush();
     fake.store.setCatalogOpen(false);
     fake.store.setCatalogOpen(true);
@@ -1177,6 +1190,37 @@ describe('el almacén de Mercados', () => {
     fake.elapse(CATALOG_REFRESH_MS);
     fake.store.setCatalogOpen(true);
     expect(fake.catalogs).toHaveLength(2);
+  });
+
+  it('al abrirlo, lo vuelve a pedir si el gráfico de R_100 llegó de otro log mientras estaba cerrado, también con el oro elegido', async () => {
+    for (const goldAfter of [false, true]) {
+      const fake = fakeStore();
+      fake.store.subscribe(() => undefined);
+      fake.store.setCatalogOpen(true);
+      fake.charts[0]?.settle(CHART);
+      fake.catalogs[0]?.(CATALOG);
+      await flush();
+      fake.store.setCatalogOpen(false);
+      const next = CHART.log === null ? 1 : CHART.log + 1;
+      fake.elapse(CHART_REFRESH_MS[1]);
+      fake.charts[1]?.settle({ ...CHART, log: next });
+      await flush();
+      expect(fake.catalogs).toHaveLength(1);
+      if (goldAfter) {
+        // El oro cuenta sus logs aparte: su gráfico no cambia el log de R_100 que se recuerda.
+        fake.store.setSymbol('frxXAUUSD');
+        fake.charts.at(-1)?.settle({ ...CHART, log: 1, symbol: 'frxXAUUSD' });
+        await flush();
+      }
+      fake.store.setCatalogOpen(true);
+      expect(fake.catalogs).toHaveLength(2);
+      fake.catalogs[1]?.({ ...CATALOG, log: next });
+      await flush();
+      // Con el catálogo ya del log nuevo, cerrar y abrir no lo vuelve a pedir.
+      fake.store.setCatalogOpen(false);
+      fake.store.setCatalogOpen(true);
+      expect(fake.catalogs).toHaveLength(2);
+    }
   });
 
   it('al volver a la página sin recargar, el catálogo está cerrado otra vez y no se pide', async () => {
