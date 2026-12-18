@@ -2,6 +2,7 @@ import type { LaboratorySearchFinalists } from '@buoh/contracts';
 import { Badge, Callout, Card, MetricWithContext } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
+import { focusOpener } from '../Ventana';
 import { DataMeta } from '../Pieces';
 import { HelpLink } from './Ayuda';
 import { strategyRules, versionTitle } from './reglas';
@@ -42,24 +43,31 @@ function SessionLink({ show }: { readonly show: boolean }) {
   ) : null;
 }
 
+/** Los niveles de los títulos de cada finalista: el suyo, debajo del de la tarjeta, y el de sus partes. */
+type ItemLevel = 3 | 4 | 5;
+
 function FinalistDetail({
   finalist,
   place,
+  level,
   onOpen,
 }: {
   readonly finalist: Finalist;
   readonly place: number;
+  readonly level: ItemLevel;
   readonly onOpen?: (backtestId: string) => void;
 }) {
   const { backtest, result, spec, definition } = finalist;
   const { metrics } = result;
+  const Title = `h${String(level)}` as 'h3' | 'h4' | 'h5';
+  const Part = `h${String(level + 1)}` as 'h4' | 'h5' | 'h6';
   return (
     <li className="w-stack">
-      <h3>
+      <Title>
         {`${String(place)}. Candidata ${String(finalist.candidate_number)}`}
         {definition === null ? '' : ` · ${versionTitle(definition)}`}
-      </h3>
-      <h4>Sus reglas</h4>
+      </Title>
+      <Part>Sus reglas</Part>
       {definition === null ? (
         <p className="b-secondary">
           Sus reglas no están guardadas, o la definición guardada no vale. El motor guarda la de
@@ -80,7 +88,7 @@ function FinalistDetail({
           </table>
         </div>
       )}
-      <h4>Su repetición sobre validación</h4>
+      <Part>Su repetición sobre validación</Part>
       {metrics === null ? null : spec === null ? (
         <p className="b-secondary">
           Sin su BacktestSpec, buoh no muestra ninguna cifra de esta finalista: le faltarían su
@@ -121,7 +129,10 @@ function FinalistDetail({
           type="button"
           className="b-button b-button--secondary"
           aria-haspopup="dialog"
-          onClick={() => onOpen?.(backtest.backtest_id)}
+          onClick={(event) => {
+            focusOpener(event);
+            onOpen?.(backtest.backtest_id);
+          }}
         >
           Ver su repetición
         </button>
@@ -133,10 +144,12 @@ function FinalistDetail({
 function FinalistsDetail({
   data,
   readAtUtc,
+  level,
   onOpen,
 }: {
   readonly data: LaboratorySearchFinalists;
   readonly readAtUtc: string;
+  readonly level: ItemLevel;
   readonly onOpen?: (backtestId: string) => void;
 }) {
   return (
@@ -150,6 +163,7 @@ function FinalistsDetail({
               key={finalist.candidate_number}
               finalist={finalist}
               place={index + 1}
+              level={level}
               {...(onOpen === undefined ? {} : { onOpen })}
             />
           ))}
@@ -165,8 +179,9 @@ function FinalistsDetail({
 /**
  * La tarjeta de las 5 finalistas con menor caída de la búsqueda elegida (ADR-0027 §6, «Las 5
  * finalistas»; concepto de interfaz §16), marcada «No es evidencia»: sus reglas en palabras y las
- * cifras de su repetición sobre validación con su contexto, y un botón que la abre en el detalle de
- * las repeticiones. No cambia nada del motor. Recibe el estado y no pide nada.
+ * cifras de su repetición sobre validación con su contexto, y un botón que abre su repetición en la
+ * ventana flotante (ADR-0032 §5). Cada finalista lleva su título un nivel debajo del de la tarjeta
+ * (`headingLevel`). No cambia nada del motor. Recibe el estado y no pide nada.
  */
 export function FinalistasView({
   state,
@@ -208,6 +223,7 @@ export function FinalistasView({
           <FinalistsDetail
             data={state.data}
             readAtUtc={state.readAtUtc}
+            level={(headingLevel + 1) as ItemLevel}
             {...(onOpen === undefined ? {} : { onOpen })}
           />
         )}

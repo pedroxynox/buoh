@@ -26,7 +26,9 @@ export function pageItems(current: number, count: number): readonly PageItem[] {
 
 /**
  * Las páginas de una lista (ADR-0032 §2 y §5): «Anterior», los números y «Siguiente», con la que se ve
- * marcada (`aria-current`). Recibe la página y no pide nada: `onPage` pide otra.
+ * marcada (`aria-current`). «Anterior» en la primera y «Siguiente» en la última van desactivados con
+ * `aria-disabled`, no con `disabled`, para que el botón que se acaba de pulsar no pierda el foco del
+ * teclado (concepto de interfaz §14). Recibe la página y no pide nada: `onPage` pide otra.
  */
 export function Paginas({
   label,
@@ -47,8 +49,10 @@ export function Paginas({
       <button
         type="button"
         className="b-button b-button--secondary"
-        disabled={current <= 1}
-        onClick={() => onPage?.(current - 1)}
+        aria-disabled={current <= 1}
+        onClick={() => {
+          if (current > 1) onPage?.(current - 1);
+        }}
       >
         Anterior
       </button>
@@ -73,8 +77,10 @@ export function Paginas({
       <button
         type="button"
         className="b-button b-button--secondary"
-        disabled={current >= count}
-        onClick={() => onPage?.(current + 1)}
+        aria-disabled={current >= count}
+        onClick={() => {
+          if (current < count) onPage?.(current + 1);
+        }}
       >
         Siguiente
       </button>

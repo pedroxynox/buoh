@@ -2,6 +2,7 @@
 
 import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LaboratorySearchBacktests } from '@buoh/contracts';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
 import { HelpLink } from './laboratorio/Ayuda';
@@ -18,7 +19,7 @@ import {
   type SearchState,
 } from './laboratorio/Busquedas';
 import { type FinalistsState } from './laboratorio/Finalistas';
-import { RepeticionesView } from './laboratorio/Repeticiones';
+import { loadPageOrLast, RepeticionesView } from './laboratorio/Repeticiones';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
 import {
   currentSearchId,
@@ -143,16 +144,10 @@ const loadSearch = (id: string) => api.laboratorySearch(id);
 const loadFinalists = (id: string) => api.laboratorySearchFinalists(id);
 /** La clave de una página de repeticiones: la búsqueda y el número, separados por un espacio. */
 const pageKey = (searchId: string, page: number) => `${searchId} ${String(page)}`;
-/**
- * Una página de repeticiones por su clave. Si la pedida pasa de la última, como una que se pidió con
- * la lista de antes, pide la última (ADR-0032 §5).
- */
-const loadBacktestsPage = async (key: string) => {
+/** Una página de repeticiones por su clave, o la última si pasa de ella. */
+const loadBacktestsPage = (key: string) => {
   const [searchId = '', page = '1'] = key.split(' ');
-  const found = await api.laboratorySearchBacktests(searchId, Number(page));
-  return found.page > found.page_count
-    ? api.laboratorySearchBacktests(searchId, found.page_count)
-    : found;
+  return loadPageOrLast(api.laboratorySearchBacktests, searchId, Number(page));
 };
 const loadBacktest = (id: string) => api.laboratoryBacktest(id);
 const loadReports = () => api.laboratoryReports();
@@ -201,6 +196,12 @@ export function LaboratorioReal() {
   );
   // La fila abierta, una a la vez: abrirla pide sus finalistas y su página 1; cerrarla las olvida.
   const [openSearchId, setOpenSearchId] = useState<string | null>(null);
+  // La última página que llegó, que sigue a la vista mientras llega otra de la misma búsqueda. Se
+  // ajusta al pintar, como `useSearchGeneration`.
+  const [shownPage, setShownPage] = useState<LaboratorySearchBacktests | null>(null);
+  if (backtestsPage.kind === 'ready' && shownPage !== backtestsPage.data) {
+    setShownPage(backtestsPage.data);
+  }
   const toggleSearch = useCallback(
     (id: string) => {
       if (openSearchId === id) {
@@ -243,9 +244,17 @@ export function LaboratorioReal() {
       : finalists;
   const pageOf = (key: string) => Number(key.split(' ')[1] ?? '1');
   const backtestsPageState: BacktestsPageState =
-    backtestsPage.kind === 'loading' || backtestsPage.kind === 'error'
+    backtestsPage.kind === 'error'
       ? { ...backtestsPage, page: pageOf(backtestsPage.id) }
-      : backtestsPage;
+      : backtestsPage.kind === 'loading'
+        ? {
+            kind: 'loading',
+            page: pageOf(backtestsPage.id),
+            ...(shownPage !== null && shownPage.search_id === openSearchId
+              ? { previous: shownPage }
+              : {}),
+          }
+        : backtestsPage;
   const reportState: ReportState =
     report.kind === 'loading' || report.kind === 'error'
       ? { ...report, reportId: report.id }

@@ -1592,6 +1592,13 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}:
     expect(second).toMatchObject({ page: 2, page_count: 2, backtest_count: 20 });
     expect(second.backtests).toHaveLength(10);
     expect(laboratorySearchBacktestsSchema.parse(await pageOf(exact, 3)).backtests).toEqual([]);
+    // 10 justas: una página llena, y la 2, vacía.
+    const ten = fakePool({ searches: [SEARCH], backtests: rowsOf(10) });
+    expect(laboratorySearchBacktestsSchema.parse(await pageOf(ten, 1))).toMatchObject({
+      page_count: 1,
+      backtest_count: 10,
+    });
+    expect(laboratorySearchBacktestsSchema.parse(await pageOf(ten, 2)).backtests).toEqual([]);
     // Una búsqueda sin repeticiones tiene una página, vacía.
     expect(await pageOf(fakePool({ searches: [SEARCH] }), 1)).toEqual({
       search_id: FIXTURE.search_id,

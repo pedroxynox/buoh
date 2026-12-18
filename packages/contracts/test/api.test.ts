@@ -2102,7 +2102,11 @@ describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
     expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 3, count: 30 }))).toBe(
       false,
     );
-    // 20 justas son dos páginas llenas; 21, tres, con una en la última.
+    // 10 justas son una página llena; 20, dos; 21, tres, con una en la última.
+    expect(laboratoryBacktestsPageCount(10)).toBe(1);
+    expect(laboratoryBacktestsPageCount(11)).toBe(2);
+    expect(accepts(laboratorySearchBacktestsSchema, page(many(10)))).toBe(true);
+    expect(accepts(laboratorySearchBacktestsSchema, page([], { number: 2, count: 10 }))).toBe(true);
     expect(laboratoryBacktestsPageCount(20)).toBe(2);
     expect(laboratoryBacktestsPageCount(21)).toBe(3);
     expect(accepts(laboratorySearchBacktestsSchema, page(many(10), { number: 2, count: 20 }))).toBe(

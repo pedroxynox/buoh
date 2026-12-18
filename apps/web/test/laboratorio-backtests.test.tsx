@@ -160,6 +160,9 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
       pageWith([], { page: 4, count: 30 }),
       pageWith(distinct(1), { page: 3, count: 21 }),
       pageWith(distinct(10), { page: 2, count: 20 }),
+      // 10 justas son una página llena, y la 2, vacía.
+      pageWith(distinct(10)),
+      pageWith([], { page: 2, count: 10 }),
     ]) {
       expect(laboratorySearchBacktestsSchema.safeParse(sample).success).toBe(true);
       expect(readPage(sample)).toEqual(sample);
@@ -669,8 +672,9 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(html).not.toContain(`${BACKTEST_ID.slice(0, 19)}…`);
     expect(html).not.toContain(`${SEARCH_ID.slice(0, 19)}…`);
     expect(html).toContain('aria-haspopup="dialog"');
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('aria-pressed="false"');
+    // La que está abierta va marcada, sin aria-pressed: el botón no alterna nada.
+    expect(html.match(/aria-current="true"/gu)).toHaveLength(1);
+    expect(html).not.toContain('aria-pressed');
     expect(html).toContain('es investigación, no evidencia');
     expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; esta lista no se actualiza sola.');
     // La lista no lleva cifras de desempeño: van con su contexto en el detalle.
@@ -687,6 +691,18 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(middle).toContain('Anterior');
     expect(middle).toContain('Siguiente');
     expect(middle).toMatch(/aria-current="page"[^>]*>(?:<span[^>]*>Página <\/span>)?2</u);
+    // Mientras llega otra, sigue a la vista la que se veía, y la línea de estado lo dice.
+    const next = renderList({
+      kind: 'loading',
+      page: 3,
+      previous: pageWith(distinct(10), { page: 2, count: 25 }),
+    });
+    expect(next).toContain('<table');
+    expect(next).toContain(
+      '<p class="b-secondary w-small" aria-live="polite">Cargando la página 3 de las repeticiones…</p>',
+    );
+    expect(next).toContain('Anterior');
+    expect(next).not.toContain('25 repeticiones; página 2 de 3.');
     const mismatch = renderList({
       kind: 'ready',
       data: pageWith([{ ...ENTRY, parity: 'mismatch' }]),

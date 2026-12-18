@@ -54,6 +54,7 @@ import {
 } from '../src/research/laboratory.js';
 import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
+import { insertResearchBacktest } from '../src/research/store.js';
 import {
   createResearchCommandService,
   createResearchService,
@@ -1580,6 +1581,98 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
     const stranger = session(nextUuid());
     expect(await laboratory.searchBacktests(stranger, searchId, 1)).toBeNull();
     expect(await laboratory.backtest(stranger, first?.body.backtest_id ?? '')).toBeNull();
+  });
+
+  it('las páginas de las repeticiones de una búsqueda en PostgreSQL: 21, con dos a la misma hora en cada borde de página, y 10 justas (ADR-0032 §5)', async () => {
+    const laboratory = createResearchLaboratory({
+      pool: ready(api),
+      reader: ready(reader),
+      environment: 'test',
+      objects: researchObjects,
+      clock: () => Date.parse('2026-12-05T15:00:00.000Z'),
+      log: () => undefined,
+    });
+    const own: AuthenticatedSession = {
+      sessionId: nextUuid(),
+      sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+      accountId: principal.accountId,
+      lastActivityMs: 0,
+    };
+    const hex = (text: string) => createHash('sha256').update(text).digest('hex');
+    /**
+     * `count` filas de la búsqueda, insertadas en un orden que no es el de la lista: la hora baja un
+     * segundo cada dos filas, desde la segunda, así que las filas 9 y 10 (el borde de las páginas 1 y
+     * 2) y las 19 y 20 tienen la misma hora; a igual hora decide la identidad, que es un hash.
+     */
+    const insertRows = async (searchId: string, count: number) => {
+      const rows = Array.from({ length: count }, (_, index) => ({
+        backtestId: `sha256:${hex(`${searchId} ${String(index)}`)}`,
+        registeredAtUtc: new Date(
+          Date.parse('2026-12-05T13:00:00.000Z') - Math.floor((index + 1) / 2) * 1000,
+        ).toISOString(),
+      }));
+      for (const row of rows) {
+        await insertResearchBacktest(ready(admin), {
+          accountId: principal.accountId,
+          credentialId: principal.credentialId,
+          backtestId: row.backtestId,
+          searchId,
+          strategyVersionId: `sha256:${hex(`versión ${row.backtestId}`)}`,
+          window: 'train',
+          variant: null,
+          resultSha256: hex(`resultado ${row.backtestId}`),
+          resultLogicalSha256: hex(`lógico ${row.backtestId}`),
+          status: 'completed',
+          errorCode: null,
+          parity: 'match',
+          registeredAtUtc: row.registeredAtUtc,
+        });
+      }
+      return [...rows]
+        .sort((a, b) =>
+          a.registeredAtUtc !== b.registeredAtUtc
+            ? a.registeredAtUtc < b.registeredAtUtc
+              ? 1
+              : -1
+            : a.backtestId < b.backtestId
+              ? 1
+              : -1,
+        )
+        .map((row) => row.backtestId);
+    };
+    const pageIds = async (searchId: string, page: number) =>
+      laboratorySearchBacktestsSchema
+        .parse(await laboratory.searchBacktests(own, searchId, page))
+        .backtests.map((item) => item.backtest_id);
+
+    const many = (await searchOf(414)).registration.search_id;
+    const expected = await insertRows(many, 21);
+    const first = laboratorySearchBacktestsSchema.parse(
+      await laboratory.searchBacktests(own, many, 1),
+    );
+    expect(first).toMatchObject({ page: 1, page_count: 3, backtest_count: 21 });
+    // Cada página sigue a la anterior, sin repetir ni saltar ninguna, también en los bordes.
+    expect([
+      ...first.backtests.map((item) => item.backtest_id),
+      ...(await pageIds(many, 2)),
+      ...(await pageIds(many, 3)),
+    ]).toEqual(expected);
+    expect(await pageIds(many, 3)).toHaveLength(1);
+    expect(await laboratory.searchBacktests(own, many, 4)).toEqual({
+      search_id: many,
+      page: 4,
+      page_count: 3,
+      backtest_count: 21,
+      backtests: [],
+    });
+
+    const exact = (await searchOf(415)).registration.search_id;
+    const ten = await insertRows(exact, 10);
+    expect(
+      laboratorySearchBacktestsSchema.parse(await laboratory.searchBacktests(own, exact, 1)),
+    ).toMatchObject({ page: 1, page_count: 1, backtest_count: 10 });
+    expect(await pageIds(exact, 1)).toEqual(ten);
+    expect(await pageIds(exact, 2)).toEqual([]);
   });
 
   it('las finalistas de una búsqueda: su repetición sobre validación, no la de entrenamiento (PR 5b de ADR-0027 §9)', async () => {

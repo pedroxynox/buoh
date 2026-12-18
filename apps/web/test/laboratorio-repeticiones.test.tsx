@@ -7,12 +7,13 @@
  */
 import { readFileSync } from 'node:fs';
 
-import type { LaboratorySearches } from '@buoh/contracts';
+import type { LaboratorySearchBacktests, LaboratorySearches } from '@buoh/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { pageItems, Paginas } from '../src/components/Paginas';
 import {
+  loadPageOrLast,
   RepeticionesView,
   searchFoldId,
   summarizedSearches,
@@ -65,11 +66,13 @@ describe('los números de las páginas (ADR-0032 §2 y §5)', () => {
     expect(renderToStaticMarkup(<Paginas label="Páginas" current={1} count={1} />)).toBe('');
     const first = renderToStaticMarkup(<Paginas label="Páginas" current={1} count={3} />);
     expect(first).toContain('aria-label="Páginas"');
-    expect(first).toMatch(/<button[^>]*disabled=""[^>]*>Anterior<\/button>/u);
-    expect(first).not.toMatch(/disabled=""[^>]*>Siguiente/u);
+    // Desactivados con aria-disabled, que no quita el foco al botón pulsado.
+    expect(first).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Anterior<\/button>/u);
+    expect(first).toMatch(/<button[^>]*aria-disabled="false"[^>]*>Siguiente<\/button>/u);
+    expect(first).not.toContain('disabled=""');
     expect(first.match(/aria-current="page"/gu)).toHaveLength(1);
     const last = renderToStaticMarkup(<Paginas label="Páginas" current={3} count={3} />);
-    expect(last).toMatch(/disabled=""[^>]*>Siguiente/u);
+    expect(last).toMatch(/aria-disabled="true"[^>]*>Siguiente/u);
     expect(renderToStaticMarkup(<Paginas label="Páginas" current={15} count={30} />)).toContain(
       '…',
     );
@@ -77,11 +80,15 @@ describe('los números de las páginas (ADR-0032 §2 y §5)', () => {
 });
 
 describe('la ventana flotante (ADR-0032 §3)', () => {
-  it('un clic es de fuera solo si cae en la propia ventana, no en su panel', () => {
+  it('un clic es de fuera solo si empieza y termina en la propia ventana, no en su panel', () => {
     const dialog = {} as EventTarget;
-    expect(isBackdropClick(dialog, dialog)).toBe(true);
-    expect(isBackdropClick({} as EventTarget, dialog)).toBe(false);
-    expect(isBackdropClick(null, dialog)).toBe(false);
+    const panel = {} as EventTarget;
+    expect(isBackdropClick(dialog, dialog, dialog)).toBe(true);
+    expect(isBackdropClick(panel, panel, dialog)).toBe(false);
+    // Un arrastre que empieza dentro, como al seleccionar un identificador, y suelta fuera.
+    expect(isBackdropClick(panel, dialog, dialog)).toBe(false);
+    expect(isBackdropClick(dialog, panel, dialog)).toBe(false);
+    expect(isBackdropClick(null, dialog, dialog)).toBe(false);
   });
 
   it('cerrada no existe; abierta es una dialog con su título, su ✕ con texto y el contenido', () => {
@@ -138,9 +145,44 @@ describe('las repeticiones y las finalistas de cada búsqueda (ADR-0032 §5)', (
     const open = render(SEARCH_ID);
     expect(open).toContain('aria-expanded="true"');
     expect(open).toContain('Las 5 finalistas con menor caída</h4>');
+    expect(open).toContain('<h4>Sus repeticiones</h4>');
     expect(open).toContain('Cargando las finalistas…');
     expect(open).toContain('Cargando la página 1 de las repeticiones…');
     expect(open).not.toMatch(/<input|<form|Aprobar|Rechazar/u);
+  });
+
+  it('una página después de la última pide la última; las demás, una vez', async () => {
+    const asked: number[] = [];
+    const load = (searchId: string, page: number) => {
+      asked.push(page);
+      return Promise.resolve({
+        search_id: searchId,
+        page,
+        page_count: 3,
+        backtest_count: 25,
+        backtests: [],
+      } as unknown as LaboratorySearchBacktests);
+    };
+    expect(await loadPageOrLast(load, SEARCH_ID, 5)).toMatchObject({ page: 3 });
+    expect(asked).toEqual([5, 3]);
+    asked.length = 0;
+    expect(await loadPageOrLast(load, SEARCH_ID, 2)).toMatchObject({ page: 2 });
+    expect(asked).toEqual([2]);
+  });
+
+  it('con la lista de búsquedas cortada, dice que las más viejas no tienen fila', () => {
+    const html = renderToStaticMarkup(
+      <RepeticionesView
+        searches={{ kind: 'ready', data: { ...SEARCHES, truncated: true }, readAtUtc: READ_AT }}
+        openId={null}
+        finalists={{ kind: 'none' }}
+        backtests={{ kind: 'none' }}
+      />,
+    );
+    expect(html).toContain(
+      'Son las de las 100 búsquedas más recientes: las más viejas no tienen fila.',
+    );
+    expect(render(null)).not.toContain('las más viejas no tienen fila');
   });
 
   it('cargando, error y sin búsquedas con resumen', () => {

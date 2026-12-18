@@ -8,6 +8,7 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { Paginas } from '../Paginas';
+import { focusOpener } from '../Ventana';
 import {
   apartText,
   backtestContext,
@@ -34,7 +35,12 @@ import { shortHex, shortId } from './textos-motor';
 /** Lo que se sabe de la página de repeticiones de la búsqueda abierta. */
 export type BacktestsPageState =
   | { readonly kind: 'none' }
-  | { readonly kind: 'loading'; readonly page: number }
+  | {
+      readonly kind: 'loading';
+      readonly page: number;
+      /** La página que se veía, de la misma búsqueda, que sigue a la vista mientras llega la otra. */
+      readonly previous?: LaboratorySearchBacktests;
+    }
   | {
       readonly kind: 'error';
       readonly page: number;
@@ -105,8 +111,9 @@ function ParityBadge({ parity }: { readonly parity: Entry['parity'] }) {
  * interfaz §17): una fila por repetición, de la más nueva a la más vieja, con su ventana y su
  * variante, su estado, su paridad y su versión de estrategia, sin su identificador ni su búsqueda, que
  * están en su detalle, y sin cifras de desempeño, que van con su contexto en la ventana flotante.
- * Debajo, sus páginas de 10. El botón de cada fila solo abre su detalle; no cambia nada. Recibe el
- * estado y no pide nada.
+ * Debajo, sus páginas de 10. Mientras llega otra página sigue a la vista la anterior, para que el
+ * botón pulsado no pierda el foco, y solo la línea de estado se anuncia (`aria-live`). El botón de
+ * cada fila solo abre su detalle; no cambia nada. Recibe el estado y no pide nada.
  */
 export function BacktestsView({
   state,
@@ -119,17 +126,21 @@ export function BacktestsView({
   readonly onSelect?: (backtestId: string) => void;
   readonly onPage?: (page: number) => void;
 }) {
+  const shown =
+    state.kind === 'ready' ? state.data : state.kind === 'loading' ? state.previous : undefined;
   return (
-    <div className="w-stack" aria-live="polite">
-      <h3>Sus repeticiones</h3>
-      {state.kind === 'none' ? null : state.kind === 'loading' ? (
-        <p className="b-secondary">{`Cargando la página ${String(state.page)} de las repeticiones…`}</p>
+    <div className="w-stack">
+      <h4>Sus repeticiones</h4>
+      {state.kind === 'none' ? null : state.kind === 'loading' && shown === undefined ? (
+        <p className="b-secondary" aria-live="polite">
+          {`Cargando la página ${String(state.page)} de las repeticiones…`}
+        </p>
       ) : state.kind === 'error' ? (
         <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar las repeticiones">
           {state.message}
           <SessionLink show={state.unauthenticated} />
         </Callout>
-      ) : state.data.backtest_count === 0 ? (
+      ) : shown === undefined ? null : shown.backtest_count === 0 ? (
         <p className="b-secondary">
           Todavía no tiene repeticiones: el motor repite cada finalista con el evaluador de buoh, en
           el entrenamiento, en la validación y en sus variantes, y registra aquí cada repetición.
@@ -137,8 +148,10 @@ export function BacktestsView({
         </p>
       ) : (
         <>
-          <p className="b-secondary w-small">
-            {`${String(state.data.backtest_count)} ${state.data.backtest_count === 1 ? 'repetición' : 'repeticiones'}; página ${String(state.data.page)} de ${String(state.data.page_count)}.`}
+          <p className="b-secondary w-small" aria-live="polite">
+            {state.kind === 'loading'
+              ? `Cargando la página ${String(state.page)} de las repeticiones…`
+              : `${String(shown.backtest_count)} ${shown.backtest_count === 1 ? 'repetición' : 'repeticiones'}; página ${String(shown.page)} de ${String(shown.page_count)}.`}
           </p>
           <div className="w-table-wrap">
             <table className="b-table">
@@ -153,7 +166,7 @@ export function BacktestsView({
                 </tr>
               </thead>
               <tbody>
-                {state.data.backtests.map((entry) => (
+                {shown.backtests.map((entry) => (
                   <tr key={entry.backtest_id}>
                     <td className="b-num w-small">{formatUtc(entry.registered_at_utc)}</td>
                     <td className="w-small">{windowCell(entry)}</td>
@@ -167,8 +180,11 @@ export function BacktestsView({
                         type="button"
                         className="b-button b-button--secondary"
                         aria-haspopup="dialog"
-                        aria-pressed={selectedId === entry.backtest_id}
-                        onClick={() => onSelect?.(entry.backtest_id)}
+                        aria-current={selectedId === entry.backtest_id ? 'true' : undefined}
+                        onClick={(event) => {
+                          focusOpener(event);
+                          onSelect?.(entry.backtest_id);
+                        }}
                       >
                         Ver resultado y contexto
                       </button>
@@ -180,8 +196,8 @@ export function BacktestsView({
           </div>
           <Paginas
             label="Páginas de las repeticiones"
-            current={state.data.page}
-            count={state.data.page_count}
+            current={shown.page}
+            count={shown.page_count}
             {...(onPage === undefined ? {} : { onPage })}
           />
         </>

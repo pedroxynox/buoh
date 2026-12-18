@@ -3,6 +3,7 @@ import { Callout, Card } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { focusOpener } from '../Ventana';
 import { HelpLink } from './Ayuda';
 import { searchResultText, summarySentences } from './palabras-motor';
 import { SYMBOL_NAMES } from './reglas';
@@ -114,8 +115,11 @@ export function BusquedasView({
                       type="button"
                       className="b-button b-button--secondary"
                       aria-haspopup="dialog"
-                      aria-pressed={selectedId === search.search_id}
-                      onClick={() => onSelect?.(search.search_id)}
+                      aria-current={selectedId === search.search_id ? 'true' : undefined}
+                      onClick={(event) => {
+                        focusOpener(event);
+                        onSelect?.(search.search_id);
+                      }}
                     >
                       Ver especificación y resumen
                     </button>

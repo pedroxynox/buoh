@@ -1100,8 +1100,8 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).not.toContain('Identificador');
     expect(html).not.toContain(`${SEARCH_ID.slice(0, 19)}…`);
     expect(html).toContain('aria-haspopup="dialog"');
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('aria-pressed="false"');
+    expect(html.match(/aria-current="true"/gu)).toHaveLength(1);
+    expect(html).not.toContain('aria-pressed');
     expect(html).not.toContain('hay otras más viejas');
     expect(html).not.toMatch(NO_CONTROLS);
     expect(
