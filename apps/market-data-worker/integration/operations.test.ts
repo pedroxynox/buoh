@@ -467,7 +467,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(await asOwner(statement), statement).toBe('23001');
     }
     const rows = await ready(admin).query(`SELECT profile_id FROM ${table}`);
-    expect(rows.rows).toEqual([{ profile_id: 'deriv_options-publication-v1-R_100' }]);
+    expect(rows.rows).toEqual([{ profile_id: 'deriv_options-publication-v2-R_100' }]);
   });
 
   it('operations_reports es append-only: UPDATE, DELETE y TRUNCATE fallan con 23001, también como buoh_dueno, su dueño', async () => {
