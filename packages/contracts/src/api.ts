@@ -1909,12 +1909,15 @@ export const laboratoryReportParamsSchema = z.strictObject({ id: sha256HexSchema
 
 // --- F2.7: los backtests del Laboratorio (ADR-0024 §10; PR 6a de su §12) ---
 
+/** Cuántas repeticiones trae cada página de `GET /api/v1/laboratorio/busquedas/{id}/repeticiones` (ADR-0032 §5). */
+export const LABORATORY_BACKTESTS_PAGE_SIZE = 10;
+
 /**
- * El tope de repeticiones de `GET /api/v1/laboratorio/backtests`: las que la API admite en un día
- * UTC (`RESEARCH_BACKTESTS_PER_DAY` de la API, ADR-0024 §10), así que la lista tiene siempre las
- * del último día.
+ * La página más alta que admite la consulta: 99 999, con cinco cifras. Una búsqueda registra unas 300
+ * repeticiones (ADR-0027 §6, «Las 5 finalistas»), unas 30 páginas, así que el tope solo acota el
+ * salto que hace PostgreSQL con `OFFSET`.
  */
-export const LABORATORY_BACKTESTS_MAX = 500;
+export const LABORATORY_BACKTESTS_PAGE_MAX = 99_999;
 
 /**
  * Una repetición registrada, como la guarda `research_backtests` (migración `0008_repeticiones.sql`):
@@ -1965,41 +1968,76 @@ const laboratoryBacktestEntrySchema = z
   });
 
 /**
- * La respuesta de `GET /api/v1/laboratorio/backtests`: las repeticiones de las finalistas que
- * registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja por su
- * hora de registro, 500 como mucho, sin leer `permanente/`, y `truncated` si quedaron fuera otras más
- * viejas.
+ * La consulta de `GET /api/v1/laboratorio/busquedas/{id}/repeticiones`: el número de la página,
+ * desde 1 (ADR-0032 §5).
  */
-export const laboratoryBacktestsSchema = z
+export const laboratorySearchBacktestsQuerySchema = z.strictObject({
+  page: z.string().regex(/^[1-9][0-9]{0,4}$/u),
+});
+
+/** Los parámetros de ruta de `GET /api/v1/laboratorio/busquedas/{id}/repeticiones`: la búsqueda. */
+export const laboratorySearchBacktestsParamsSchema = z.strictObject({ id: researchIdSchema });
+
+/**
+ * Cuántas páginas de `LABORATORY_BACKTESTS_PAGE_SIZE` tiene una lista de `count` repeticiones: una
+ * como mínimo, vacía si no hay ninguna.
+ */
+export function laboratoryBacktestsPageCount(count: number): number {
+  return Math.max(1, Math.ceil(count / LABORATORY_BACKTESTS_PAGE_SIZE));
+}
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}/repeticiones` (ADR-0032 §5): una página de
+ * las repeticiones de una búsqueda de la cuenta de la sesión, de la más nueva a la más vieja por su
+ * hora de registro y, a igual hora, por su identidad, de mayor a menor, sin leer `permanente/`. Lleva
+ * su número (`page`), cuántas páginas hay (`page_count`, una como mínimo) y cuántas repeticiones tiene
+ * la búsqueda (`backtest_count`). Cada página tiene `LABORATORY_BACKTESTS_PAGE_SIZE`, salvo la última,
+ * que tiene las que quedan, y una página después de la última va vacía, con los mismos totales.
+ */
+export const laboratorySearchBacktestsSchema = z
   .strictObject({
-    backtests: z.array(laboratoryBacktestEntrySchema).max(LABORATORY_BACKTESTS_MAX),
-    truncated: z.boolean(),
+    search_id: researchIdSchema,
+    page: z.number().int().min(1).max(LABORATORY_BACKTESTS_PAGE_MAX),
+    page_count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    backtest_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    backtests: z.array(laboratoryBacktestEntrySchema).max(LABORATORY_BACKTESTS_PAGE_SIZE),
   })
   .superRefine((value, context) => {
-    if (new Set(value.backtests.map((item) => item.backtest_id)).size !== value.backtests.length) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Cada backtest sale una vez.',
-        path: ['backtests'],
-      });
+    const issue = (message: string, path: (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path });
+    };
+    if (value.page_count !== laboratoryBacktestsPageCount(value.backtest_count)) {
+      issue('page_count son las páginas de backtest_count.', ['page_count']);
     }
-    for (let index = 1; index < value.backtests.length; index += 1) {
-      const newer = value.backtests[index - 1];
-      const older = value.backtests[index];
+    const expected =
+      value.page > value.page_count
+        ? 0
+        : Math.min(
+            LABORATORY_BACKTESTS_PAGE_SIZE,
+            value.backtest_count - (value.page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
+          );
+    if (value.backtests.length !== expected) {
+      issue('La página tiene las repeticiones que le tocan.', ['backtests']);
+    }
+    if (new Set(value.backtests.map((item) => item.backtest_id)).size !== value.backtests.length) {
+      issue('Cada backtest sale una vez.', ['backtests']);
+    }
+    value.backtests.forEach((item, index) => {
+      if (item.search_id !== value.search_id) {
+        issue('Cada backtest es de la búsqueda.', ['backtests', index, 'search_id']);
+      }
+      const newer = index === 0 ? undefined : value.backtests[index - 1];
       if (
         newer !== undefined &&
-        older !== undefined &&
-        newer.registered_at_utc < older.registered_at_utc
+        (newer.registered_at_utc < item.registered_at_utc ||
+          (newer.registered_at_utc === item.registered_at_utc &&
+            newer.backtest_id <= item.backtest_id))
       ) {
-        context.addIssue({
-          code: 'custom',
-          message: 'Los backtests van del más nuevo al más viejo.',
-          path: ['backtests', index],
-        });
+        issue('Los backtests van del más nuevo al más viejo.', ['backtests', index]);
       }
-    }
+    });
   })
-  .meta({ id: 'LaboratoryBacktests', title: 'LaboratoryBacktests' });
+  .meta({ id: 'LaboratorySearchBacktests', title: 'LaboratorySearchBacktests' });
 
 /**
  * La respuesta de `GET /api/v1/laboratorio/backtests/{id}`: una repetición de la cuenta de la sesión,
@@ -2282,8 +2320,10 @@ export type LaboratorySearchParams = z.infer<typeof laboratorySearchParamsSchema
 export type LaboratoryReports = z.infer<typeof laboratoryReportsSchema>;
 export type LaboratoryReport = z.infer<typeof laboratoryReportSchema>;
 export type LaboratoryReportParams = z.infer<typeof laboratoryReportParamsSchema>;
-export type LaboratoryBacktests = z.infer<typeof laboratoryBacktestsSchema>;
-export type LaboratoryBacktestEntry = LaboratoryBacktests['backtests'][number];
+export type LaboratorySearchBacktestsQuery = z.infer<typeof laboratorySearchBacktestsQuerySchema>;
+export type LaboratorySearchBacktestsParams = z.infer<typeof laboratorySearchBacktestsParamsSchema>;
+export type LaboratorySearchBacktests = z.infer<typeof laboratorySearchBacktestsSchema>;
+export type LaboratoryBacktestEntry = LaboratorySearchBacktests['backtests'][number];
 export type LaboratoryBacktest = z.infer<typeof laboratoryBacktestSchema>;
 export type LaboratoryBacktestParams = z.infer<typeof laboratoryBacktestParamsSchema>;
 export type LaboratorySearchFinalists = z.infer<typeof laboratorySearchFinalistsSchema>;

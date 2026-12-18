@@ -382,25 +382,54 @@ export async function findResearchBacktest(
   return row === undefined ? null : researchBacktestOf(row);
 }
 
+/** Una página de las repeticiones de una búsqueda: si la búsqueda es de la cuenta, cuántas tiene y sus filas. */
+export interface ResearchSearchBacktestsPage {
+  readonly found: boolean;
+  readonly count: number;
+  readonly rows: readonly ResearchBacktestRow[];
+}
+
 /**
- * Las repeticiones de la cuenta para la sección Laboratorio (PR 6a de ADR-0024 §12), de la más nueva
- * a la más vieja por su hora de registro y, con la misma hora, por su identidad, `limit` como mucho.
- * Recorre hacia atrás el índice `research_backtests_by_day`, que empieza por la cuenta y la hora.
+ * Una página de las repeticiones de una búsqueda de la cuenta para la sección Laboratorio (ADR-0032
+ * §5): `limit` como mucho, después de saltar `offset`, de la más nueva a la más vieja por su hora de
+ * registro y, con la misma hora, por su identidad. En la misma consulta, para que cuadren, si la
+ * búsqueda es de la cuenta y cuántas repeticiones tiene. Sin un índice por búsqueda (ADR-0028 §12 no
+ * admite migraciones antes del día 8): recorre las repeticiones de la cuenta, unas 300 por búsqueda.
  */
-export async function listResearchBacktests(
+export async function pageResearchSearchBacktests(
   client: Queryable,
   accountId: string,
+  searchId: string,
   limit: number,
-): Promise<readonly ResearchBacktestRow[]> {
-  const { rows } = await client.query<ResearchBacktestColumns>(
-    `SELECT ${RESEARCH_BACKTEST_COLUMNS}
-       FROM buoh_api.research_backtests
-      WHERE account_id = $1
-      ORDER BY registered_at_utc DESC, backtest_id DESC
-      LIMIT $2`,
-    [accountId, limit],
+  offset: number,
+): Promise<ResearchSearchBacktestsPage> {
+  const { rows } = await client.query<
+    { found: boolean; count: number } & {
+      [Key in keyof ResearchBacktestColumns]: ResearchBacktestColumns[Key] | null;
+    }
+  >(
+    `SELECT c.found, c.count, p.*
+       FROM (SELECT EXISTS (SELECT 1 FROM buoh_api.research_searches
+                             WHERE account_id = $1 AND search_id = $2) AS found,
+                    (SELECT count(*)::int FROM buoh_api.research_backtests
+                      WHERE account_id = $1 AND search_id = $2) AS count) c
+       LEFT JOIN LATERAL (
+         SELECT ${RESEARCH_BACKTEST_COLUMNS}
+           FROM buoh_api.research_backtests
+          WHERE account_id = $1 AND search_id = $2
+          ORDER BY registered_at_utc DESC, backtest_id DESC
+          LIMIT $3 OFFSET $4) p ON true
+      ORDER BY p.registered_at_utc DESC, p.backtest_id DESC`,
+    [accountId, searchId, limit, offset],
   );
-  return rows.map(researchBacktestOf);
+  const first = rows[0];
+  return {
+    found: first?.found ?? false,
+    count: first?.count ?? 0,
+    rows: rows
+      .filter((row): row is typeof row & ResearchBacktestColumns => row.backtest_id !== null)
+      .map(researchBacktestOf),
+  };
 }
 
 /**

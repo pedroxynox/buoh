@@ -557,7 +557,7 @@ describe('la tarjeta de las finalistas, en cada estado', () => {
     expect(html).toContain('Origen: backtest sobre datos pasados');
     expect(html).toContain('es investigación, no evidencia');
     expect(html.match(/Ver su repetición/gu)).toHaveLength(5);
-    expect(html).toContain('aria-controls="laboratorio-backtest"');
+    expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain(
       'Leído el 11 dic 2026, 13:00:00 UTC; esta tarjeta no se actualiza sola.',
     );

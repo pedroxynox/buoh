@@ -6,11 +6,11 @@ import {
   backtestResultSchema,
   canonicalJson,
   deriveBacktestId,
-  LABORATORY_BACKTESTS_MAX,
+  LABORATORY_BACKTESTS_PAGE_SIZE,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
@@ -249,6 +249,31 @@ function fakePool(data: {
         return Promise.resolve({ rows: [{ found: own && data.credential !== false }] });
       }
       const searches = own ? (data.searches ?? []) : [];
+      if (text.includes('LEFT JOIN LATERAL')) {
+        queries.push(
+          `repeticiones ${String(account)} ${String(values[1])} ${String(values[2])} ${String(values[3])}`,
+        );
+        const rows = (own ? (data.backtests ?? []) : [])
+          .filter((row) => row.search_id === values[1])
+          .sort((a, b) =>
+            a.registered_at_utc !== b.registered_at_utc
+              ? a.registered_at_utc < b.registered_at_utc
+                ? 1
+                : -1
+              : a.backtest_id < b.backtest_id
+                ? 1
+                : -1,
+          );
+        const found = searches.some((row) => row.search_id === values[1]);
+        const page = rows.slice(Number(values[3]), Number(values[3]) + Number(values[2]));
+        // Como el LEFT JOIN: sin filas en la página, una con los totales y lo demás a null.
+        return Promise.resolve({
+          rows:
+            page.length === 0
+              ? [{ found, count: rows.length, backtest_id: null }]
+              : page.map((row) => ({ found, count: rows.length, ...row })),
+        });
+      }
       if (text.includes('LEFT JOIN buoh_api.research_search_summaries')) {
         queries.push(`list ${String(account)} ${String(values[1])}`);
         return Promise.resolve({ rows: searches.slice(0, Number(values[1])) });
@@ -411,6 +436,8 @@ const BUSQUEDAS = '/api/v1/laboratorio/busquedas';
 const INFORMES = '/api/v1/laboratorio/informes';
 const BACKTESTS = '/api/v1/laboratorio/backtests';
 const BACKTEST_URL = `${BACKTESTS}/${BACKTEST_ROW.backtest_id}`;
+const REPETICIONES = (page: number | string, searchId = FIXTURE.search_id) =>
+  `${BUSQUEDAS}/${searchId}/repeticiones?page=${String(page)}`;
 const FINALISTS_URL = `${BUSQUEDAS}/${FIXTURE.search_id}/finalistas`;
 
 describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)', () => {
@@ -421,7 +448,7 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
     FINALISTS_URL,
     INFORMES,
     `${INFORMES}/${REPORT_SHA256}`,
-    BACKTESTS,
+    REPETICIONES(1),
     BACKTEST_URL,
   ];
 
@@ -511,8 +538,8 @@ describe('las rutas del Laboratorio: sesión, CSRF y espera (ADR-0019 §2 y §4)
       `${INFORMES}/sha256:${REPORT_SHA256}`,
       `${INFORMES}/${REPORT_SHA256.toUpperCase()}`,
       `${INFORMES}/${REPORT_SHA256}0`,
-      `${BACKTESTS}?limit=5`,
       `${BACKTESTS}/${SPEC_SHA256}`,
+      `${BACKTEST_URL}?x=1`,
       `${BACKTESTS}/sha256:${SPEC_SHA256.toUpperCase()}`,
     ]) {
       const { app, bucket, pool } = appWith();
@@ -1465,11 +1492,41 @@ describe('GET /api/v1/laboratorio/busquedas y /busquedas/{id}: las búsquedas de
   });
 });
 
-describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones de la cuenta', () => {
-  it('la lista da cada repetición como la guarda su tabla, sin el hash lógico y sin leer R2', async () => {
-    const pool = fakePool({ credential: true, backtests: [BACKTEST_ROW, FAILED_ROW] });
+describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}: las repeticiones de la cuenta', () => {
+  /** `count` repeticiones de la búsqueda del ejemplo, con la misma hora las de cada par. */
+  const rowsOf = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...BACKTEST_ROW,
+      backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+      registered_at_utc: new Date(
+        Date.parse('2026-12-05T10:00:00.000Z') - Math.floor(index / 2) * 1000,
+      ).toISOString(),
+    }));
+  const pageOf = async (pool: ReturnType<typeof fakePool>, page: number | string) =>
+    (
+      await appWith({ pool }).app.inject({
+        method: 'GET',
+        url: REPETICIONES(page),
+        headers: COOKIE,
+      })
+    ).json<unknown>();
+
+  it('la página da cada repetición como la guarda su tabla, sin el hash lógico y sin leer R2', async () => {
+    const pool = fakePool({
+      credential: true,
+      searches: [SEARCH],
+      backtests: [
+        BACKTEST_ROW,
+        FAILED_ROW,
+        {
+          ...BACKTEST_ROW,
+          backtest_id: `sha256:${'7'.repeat(64)}`,
+          search_id: `sha256:${'6'.repeat(64)}`,
+        },
+      ],
+    });
     const { app, bucket } = appWith({ pool });
-    const response = await app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE });
+    const response = await app.inject({ method: 'GET', url: REPETICIONES(1), headers: COOKIE });
     const entry = {
       backtest_id: BACKTEST_ROW.backtest_id,
       search_id: FIXTURE.search_id,
@@ -1482,7 +1539,12 @@ describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones 
       result_sha256: RESULT_SHA256,
       registered_at_utc: '2026-12-05T10:00:00.000Z',
     };
-    expect(laboratoryBacktestsSchema.parse(response.json())).toEqual({
+    // Solo las de la búsqueda pedida.
+    expect(laboratorySearchBacktestsSchema.parse(response.json())).toEqual({
+      search_id: FIXTURE.search_id,
+      page: 1,
+      page_count: 1,
+      backtest_count: 2,
       backtests: [
         entry,
         {
@@ -1495,35 +1557,88 @@ describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones 
           registered_at_utc: '2026-12-05T09:00:00.000Z',
         },
       ],
-      truncated: false,
     });
-    expect(pool.queries).toEqual([`backtests ${ACCOUNT} ${String(LABORATORY_BACKTESTS_MAX + 1)}`]);
+    expect(pool.queries).toEqual([
+      `repeticiones ${ACCOUNT} ${FIXTURE.search_id} ${String(LABORATORY_BACKTESTS_PAGE_SIZE)} 0`,
+    ]);
     expect(bucket?.reads).toEqual([]);
   });
 
-  it('con más de su tope, la lista se corta y lo dice; sin repeticiones, está vacía', async () => {
-    const rows = Array.from({ length: LABORATORY_BACKTESTS_MAX + 1 }, (_, index) => ({
-      ...BACKTEST_ROW,
-      backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-    }));
-    const cut = appWith({ pool: fakePool({ backtests: rows }) });
-    const listed = laboratoryBacktestsSchema.parse(
-      (await cut.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
+  it('de 10 en 10: la primera, la última con las que quedan, una después de la última vacía con sus totales, y 20 justas en dos', async () => {
+    const pool = fakePool({ searches: [SEARCH], backtests: rowsOf(25) });
+    const first = laboratorySearchBacktestsSchema.parse(await pageOf(pool, 1));
+    expect(first).toMatchObject({ page: 1, page_count: 3, backtest_count: 25 });
+    expect(first.backtests).toHaveLength(10);
+    // A igual hora, de la identidad mayor a la menor.
+    expect(first.backtests.slice(0, 2).map((item) => item.backtest_id)).toEqual([
+      rowsOf(2)[1]?.backtest_id,
+      rowsOf(2)[0]?.backtest_id,
+    ]);
+    const last = laboratorySearchBacktestsSchema.parse(await pageOf(pool, 3));
+    expect(last).toMatchObject({ page: 3, page_count: 3, backtest_count: 25 });
+    expect(last.backtests).toHaveLength(5);
+    expect(pool.queries.at(-1)).toBe(
+      `repeticiones ${ACCOUNT} ${FIXTURE.search_id} ${String(LABORATORY_BACKTESTS_PAGE_SIZE)} 20`,
     );
-    expect(listed.backtests).toHaveLength(LABORATORY_BACKTESTS_MAX);
-    expect(listed.truncated).toBe(true);
-    const exact = appWith({
-      pool: fakePool({ backtests: rows.slice(0, LABORATORY_BACKTESTS_MAX) }),
+    expect(await pageOf(pool, 4)).toEqual({
+      search_id: FIXTURE.search_id,
+      page: 4,
+      page_count: 3,
+      backtest_count: 25,
+      backtests: [],
     });
-    const whole = laboratoryBacktestsSchema.parse(
-      (await exact.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
+    const exact = fakePool({ searches: [SEARCH], backtests: rowsOf(20) });
+    const second = laboratorySearchBacktestsSchema.parse(await pageOf(exact, 2));
+    expect(second).toMatchObject({ page: 2, page_count: 2, backtest_count: 20 });
+    expect(second.backtests).toHaveLength(10);
+    expect(laboratorySearchBacktestsSchema.parse(await pageOf(exact, 3)).backtests).toEqual([]);
+    // Una búsqueda sin repeticiones tiene una página, vacía.
+    expect(await pageOf(fakePool({ searches: [SEARCH] }), 1)).toEqual({
+      search_id: FIXTURE.search_id,
+      page: 1,
+      page_count: 1,
+      backtest_count: 0,
+      backtests: [],
+    });
+  });
+
+  it('una búsqueda de otra cuenta, o que no existe, es not_found; una página que no es un número de 1 a 99999, invalid_request', async () => {
+    for (const url of [REPETICIONES(1, `sha256:${'8'.repeat(64)}`), REPETICIONES(1)]) {
+      const pool = fakePool({
+        searches: url === REPETICIONES(1) ? [] : [SEARCH],
+        backtests: [BACKTEST_ROW],
+      });
+      expectError(
+        await appWith({ pool }).app.inject({ method: 'GET', url, headers: COOKIE }),
+        404,
+        'not_found',
+      );
+    }
+    for (const url of [
+      REPETICIONES(0),
+      REPETICIONES('01'),
+      REPETICIONES('x'),
+      REPETICIONES(100000),
+      `${BUSQUEDAS}/${FIXTURE.search_id}/repeticiones`,
+      `${REPETICIONES(1)}&size=20`,
+      REPETICIONES(1, 'sha256:x'),
+    ]) {
+      const pool = fakePool({ searches: [SEARCH] });
+      expectError(
+        await appWith({ pool }).app.inject({ method: 'GET', url, headers: COOKIE }),
+        400,
+        'invalid_request',
+      );
+      expect(pool.queries, url).toEqual([]);
+    }
+  });
+
+  it('la lista de todas las repeticiones ya no existe', async () => {
+    expectError(
+      await appWith().app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE }),
+      404,
+      'not_found',
     );
-    expect(whole.backtests).toHaveLength(LABORATORY_BACKTESTS_MAX);
-    expect(whole.truncated).toBe(false);
-    const empty = appWith({ pool: fakePool({}) });
-    expect(
-      (await empty.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE })).json(),
-    ).toEqual({ backtests: [], truncated: false });
   });
 
   it('una repetición da su fila, su BacktestSpec y su resultado de permanente/, cada uno con su techo', async () => {
@@ -1655,9 +1770,9 @@ describe('GET /api/v1/laboratorio/backtests y /backtests/{id}: las repeticiones 
     ] as BacktestRow[]) {
       const bucket = memoryBucket();
       putBacktests(bucket);
-      const list = appWith({ bucket, pool: fakePool({ backtests: [row] }) });
+      const list = appWith({ bucket, pool: fakePool({ searches: [SEARCH], backtests: [row] }) });
       expectError(
-        await list.app.inject({ method: 'GET', url: BACKTESTS, headers: COOKIE }),
+        await list.app.inject({ method: 'GET', url: REPETICIONES(1), headers: COOKIE }),
         500,
         'internal',
       );

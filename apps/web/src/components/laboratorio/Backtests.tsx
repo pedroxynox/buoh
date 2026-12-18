@@ -1,10 +1,13 @@
-import type { LaboratoryBacktest, LaboratoryBacktests } from '@buoh/contracts';
-import { Badge, Callout, Card, MetricWithContext } from '@buoh/design-system/react';
+import type {
+  LaboratoryBacktest,
+  LaboratoryBacktestEntry,
+  LaboratorySearchBacktests,
+} from '@buoh/contracts';
+import { Badge, Callout, MetricWithContext } from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
-import { HelpLink } from './Ayuda';
-import { LABORATORY_BACKTESTS_MAX } from './respuesta-backtests';
+import { Paginas } from '../Paginas';
 import {
   apartText,
   backtestContext,
@@ -28,11 +31,21 @@ import {
 } from './textos-backtests';
 import { shortHex, shortId } from './textos-motor';
 
-/** Lo que se sabe de la lista de repeticiones. */
-export type BacktestsState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
-  | { readonly kind: 'ready'; readonly data: LaboratoryBacktests; readonly readAtUtc: string };
+/** Lo que se sabe de la página de repeticiones de la búsqueda abierta. */
+export type BacktestsPageState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'loading'; readonly page: number }
+  | {
+      readonly kind: 'error';
+      readonly page: number;
+      readonly message: string;
+      readonly unauthenticated: boolean;
+    }
+  | {
+      readonly kind: 'ready';
+      readonly data: LaboratorySearchBacktests;
+      readonly readAtUtc: string;
+    };
 
 /** Lo que se sabe de la repetición elegida. */
 export type BacktestState =
@@ -46,10 +59,10 @@ export type BacktestState =
     }
   | { readonly kind: 'ready'; readonly data: LaboratoryBacktest; readonly readAtUtc: string };
 
-/** El `id` de la tarjeta de la repetición elegida, que controla el botón de cada fila. */
-export const BACKTEST_CARD_ID = 'laboratorio-backtest';
+/** El título de la ventana con el detalle de una repetición. */
+export const BACKTEST_DIALOG_TITLE = 'Resultado y contexto';
 
-type Entry = LaboratoryBacktests['backtests'][number];
+type Entry = LaboratoryBacktestEntry;
 type Spec = NonNullable<LaboratoryBacktest['spec']>;
 type Result = NonNullable<LaboratoryBacktest['result']>;
 type Metrics = NonNullable<Result['metrics']>;
@@ -88,94 +101,95 @@ function ParityBadge({ parity }: { readonly parity: Entry['parity'] }) {
 }
 
 /**
- * Las repeticiones de las finalistas (ADR-0024 §9 y §10; concepto de interfaz §17): una fila por
- * repetición, de la más nueva a la más vieja, con su ventana y su variante, su estado, su paridad, su
- * búsqueda y su versión de estrategia, sin cifras de desempeño, que van con su contexto en la tarjeta
- * de debajo. El botón de cada fila solo elige cuál se muestra; no cambia nada. Recibe el estado y no
- * pide nada.
+ * Una página de las repeticiones de una búsqueda (ADR-0024 §9 y §10; ADR-0032 §5; concepto de
+ * interfaz §17): una fila por repetición, de la más nueva a la más vieja, con su ventana y su
+ * variante, su estado, su paridad y su versión de estrategia, sin su identificador ni su búsqueda, que
+ * están en su detalle, y sin cifras de desempeño, que van con su contexto en la ventana flotante.
+ * Debajo, sus páginas de 10. El botón de cada fila solo abre su detalle; no cambia nada. Recibe el
+ * estado y no pide nada.
  */
 export function BacktestsView({
   state,
   selectedId = null,
   onSelect,
+  onPage,
 }: {
-  readonly state: BacktestsState;
+  readonly state: BacktestsPageState;
   readonly selectedId?: string | null;
   readonly onSelect?: (backtestId: string) => void;
+  readonly onPage?: (page: number) => void;
 }) {
   return (
-    <Card
-      title="Repeticiones de las finalistas"
-      subtitle="Backtests con el evaluador de buoh, en el VPS"
-      headingLevel={2}
-      actions={<HelpLink topic="filtros" />}
-    >
-      {state.kind === 'loading' ? (
-        <p className="b-secondary">Cargando las repeticiones…</p>
+    <div className="w-stack" aria-live="polite">
+      <h3>Sus repeticiones</h3>
+      {state.kind === 'none' ? null : state.kind === 'loading' ? (
+        <p className="b-secondary">{`Cargando la página ${String(state.page)} de las repeticiones…`}</p>
       ) : state.kind === 'error' ? (
         <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar las repeticiones">
           {state.message}
           <SessionLink show={state.unauthenticated} />
         </Callout>
-      ) : state.data.backtests.length === 0 ? (
+      ) : state.data.backtest_count === 0 ? (
         <p className="b-secondary">
-          Todavía no hay repeticiones: al terminar una búsqueda con finalistas, el motor repite cada
-          una con el evaluador de buoh, en el entrenamiento, en la validación y en sus variantes, y
-          registra aquí cada repetición. Vuelve a abrir la página más tarde.
+          Todavía no tiene repeticiones: el motor repite cada finalista con el evaluador de buoh, en
+          el entrenamiento, en la validación y en sus variantes, y registra aquí cada repetición.
+          Vuelve a abrir la página más tarde.
         </p>
       ) : (
-        <div className="w-table-wrap">
-          <table className="b-table">
-            <thead>
-              <tr>
-                <th scope="col">Registrada</th>
-                <th scope="col">Ventana</th>
-                <th scope="col">Estado</th>
-                <th scope="col">Paridad</th>
-                <th scope="col">Búsqueda</th>
-                <th scope="col">Versión de estrategia</th>
-                <th scope="col">Identificador</th>
-                <th scope="col">Detalle</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.data.backtests.map((entry) => (
-                <tr key={entry.backtest_id}>
-                  <td className="b-num w-small">{formatUtc(entry.registered_at_utc)}</td>
-                  <td className="w-small">{windowCell(entry)}</td>
-                  <td className="w-small">{statusText(entry)}</td>
-                  <td>
-                    <ParityBadge parity={entry.parity} />
-                  </td>
-                  <td className="b-num w-small">{shortId(entry.search_id)}</td>
-                  <td className="b-num w-small">{shortId(entry.strategy_version_id)}</td>
-                  <td className="b-num w-small">{shortId(entry.backtest_id)}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="b-button b-button--secondary"
-                      aria-controls={BACKTEST_CARD_ID}
-                      aria-pressed={selectedId === entry.backtest_id}
-                      onClick={() => onSelect?.(entry.backtest_id)}
-                    >
-                      Ver resultado y contexto
-                    </button>
-                  </td>
+        <>
+          <p className="b-secondary w-small">
+            {`${String(state.data.backtest_count)} ${state.data.backtest_count === 1 ? 'repetición' : 'repeticiones'}; página ${String(state.data.page)} de ${String(state.data.page_count)}.`}
+          </p>
+          <div className="w-table-wrap">
+            <table className="b-table">
+              <thead>
+                <tr>
+                  <th scope="col">Registrada</th>
+                  <th scope="col">Ventana</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Paridad</th>
+                  <th scope="col">Versión de estrategia</th>
+                  <th scope="col">Detalle</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {state.data.backtests.map((entry) => (
+                  <tr key={entry.backtest_id}>
+                    <td className="b-num w-small">{formatUtc(entry.registered_at_utc)}</td>
+                    <td className="w-small">{windowCell(entry)}</td>
+                    <td className="w-small">{statusText(entry)}</td>
+                    <td>
+                      <ParityBadge parity={entry.parity} />
+                    </td>
+                    <td className="b-num w-small">{shortId(entry.strategy_version_id)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="b-button b-button--secondary"
+                        aria-haspopup="dialog"
+                        aria-pressed={selectedId === entry.backtest_id}
+                        onClick={() => onSelect?.(entry.backtest_id)}
+                      >
+                        Ver resultado y contexto
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Paginas
+            label="Páginas de las repeticiones"
+            current={state.data.page}
+            count={state.data.page_count}
+            {...(onPage === undefined ? {} : { onPage })}
+          />
+        </>
       )}
-      {state.kind === 'ready' && state.data.truncated ? (
-        <p className="b-secondary w-small">
-          {`Se muestran las ${String(LABORATORY_BACKTESTS_MAX)} más recientes: hay otras más viejas.`}
-        </p>
-      ) : null}
       <p className="b-secondary w-small">
-        {`Las repeticiones que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Cada una es un backtest de una finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
+        {`Las repeticiones que registró la credencial del motor de tu cuenta para esta búsqueda, de la más nueva a la más vieja, de 10 en 10. Cada una es un backtest de una finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
       </p>
-    </Card>
+    </div>
   );
 }
 
@@ -349,35 +363,28 @@ function BacktestDetail({
 }
 
 /**
- * La tarjeta de la repetición elegida (ADR-0024 §10, «El Laboratorio»; concepto de interfaz §17): su
- * fila, lo que probó y su resultado con su bloque de contexto, sin controles para cambiar nada.
- * Recibe el estado y no pide nada.
+ * El detalle de la repetición elegida (ADR-0024 §10, «El Laboratorio»; concepto de interfaz §17), que
+ * va en la ventana flotante (ADR-0032 §3 y §5): su fila, lo que probó y su resultado con su bloque de
+ * contexto, sin controles para cambiar nada. Recibe el estado y no pide nada.
  */
 export function BacktestView({ state }: { readonly state: BacktestState }) {
   return (
-    <Card
-      title="Resultado y contexto"
-      subtitle="La cifra nunca va sola"
-      headingLevel={2}
-      actions={<HelpLink topic="filtros" />}
-    >
-      <div id={BACKTEST_CARD_ID} aria-live="polite">
-        {state.kind === 'none' ? (
-          <p className="b-secondary">
-            Elige una repetición de la lista, o una finalista de la búsqueda elegida, para ver su
-            resultado con su contexto.
-          </p>
-        ) : state.kind === 'loading' ? (
-          <p className="b-secondary">Cargando la repetición…</p>
-        ) : state.kind === 'error' ? (
-          <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la repetición">
-            {state.message}
-            <SessionLink show={state.unauthenticated} />
-          </Callout>
-        ) : (
-          <BacktestDetail backtest={state.data} readAtUtc={state.readAtUtc} />
-        )}
-      </div>
-    </Card>
+    <div aria-live="polite">
+      {state.kind === 'none' ? (
+        <p className="b-secondary">
+          Elige una repetición de una búsqueda, o una de sus finalistas, para ver su resultado con
+          su contexto.
+        </p>
+      ) : state.kind === 'loading' ? (
+        <p className="b-secondary">Cargando la repetición…</p>
+      ) : state.kind === 'error' ? (
+        <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la repetición">
+          {state.message}
+          <SessionLink show={state.unauthenticated} />
+        </Callout>
+      ) : (
+        <BacktestDetail backtest={state.data} readAtUtc={state.readAtUtc} />
+      )}
+    </div>
   );
 }

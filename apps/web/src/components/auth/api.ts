@@ -22,7 +22,7 @@ import type {
   DataEvents,
   DataHealth,
   LaboratoryBacktest,
-  LaboratoryBacktests,
+  LaboratorySearchBacktests,
   LaboratoryEngine,
   LaboratoryReport,
   LaboratoryReports,
@@ -44,7 +44,7 @@ import { readDataDatasets, readDatasetsPage } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
 import {
   readLaboratoryBacktest,
-  readLaboratoryBacktests,
+  readLaboratorySearchBacktests,
   readLaboratorySearchFinalists,
 } from '../laboratorio/respuesta-backtests';
 import {
@@ -339,10 +339,21 @@ export const api = {
     }
     return report;
   },
-  /** Las repeticiones de las finalistas de la cuenta (ADR-0024 §10), sin el token CSRF. */
-  laboratoryBacktests: async (): Promise<LaboratoryBacktests> => {
-    const backtests = readLaboratoryBacktests(
-      await request<unknown>('GET', '/api/v1/laboratorio/backtests'),
+  /**
+   * Una página de 10 repeticiones de una búsqueda (ADR-0032 §5), sin el token CSRF. La identidad va
+   * codificada en la ruta. Una respuesta de otra búsqueda o de otra página es `unexpected`.
+   */
+  laboratorySearchBacktests: async (
+    searchId: string,
+    page: number,
+  ): Promise<LaboratorySearchBacktests> => {
+    const backtests = readLaboratorySearchBacktests(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/repeticiones?page=${String(page)}`,
+      ),
+      searchId,
+      page,
     );
     if (backtests === null) {
       throw new ApiCallError({ code: 'unexpected' });

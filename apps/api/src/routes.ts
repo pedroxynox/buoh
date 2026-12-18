@@ -12,7 +12,9 @@ import {
   emptyRequestSchema,
   laboratoryBacktestParamsSchema,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsParamsSchema,
+  laboratorySearchBacktestsQuerySchema,
+  laboratorySearchBacktestsSchema,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -45,6 +47,8 @@ import {
   type DataChartQuery,
   type DataDatasetsQuery,
   type LaboratoryBacktestParams,
+  type LaboratorySearchBacktestsParams,
+  type LaboratorySearchBacktestsQuery,
   type LaboratoryReportParams,
   type LaboratorySearchFinalistsParams,
   type LaboratorySearchParams,
@@ -455,15 +459,21 @@ const LABORATORIO_INFORME = {
   },
 } as const satisfies ApiRouteSpec;
 
-const LABORATORIO_BACKTESTS = {
+const LABORATORIO_REPETICIONES = {
   method: 'GET',
-  url: '/api/v1/laboratorio/backtests',
-  operationId: 'getLaboratorioBacktests',
+  url: '/api/v1/laboratorio/busquedas/:id/repeticiones',
+  operationId: 'getLaboratorioBusquedaRepeticiones',
   summary:
-    'Las repeticiones de las finalistas que registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja, sin leer permanente/ (ADR-0024 §10).',
-  querystring: NO_QUERY,
-  responses: { 200: laboratoryBacktestsSchema },
-  errors: { 401: UNAUTHENTICATED, 503: NOT_READY },
+    'Una página de 10 repeticiones de una búsqueda de la cuenta de la sesión, de la más nueva a la más vieja, con su número, cuántas páginas hay y cuántas tiene, sin leer permanente/ (ADR-0032 §5).',
+  querystring: laboratorySearchBacktestsQuerySchema,
+  params: laboratorySearchBacktestsParamsSchema,
+  responses: { 200: laboratorySearchBacktestsSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o la página no es un número de 1 a 99999 (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa búsqueda (not_found).',
+    503: NOT_READY,
+  },
 } as const satisfies ApiRouteSpec;
 
 const LABORATORIO_BACKTEST = {
@@ -664,7 +674,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_FINALISTAS,
   LABORATORIO_INFORMES,
   LABORATORIO_INFORME,
-  LABORATORIO_BACKTESTS,
+  LABORATORIO_REPETICIONES,
   LABORATORIO_BACKTEST,
   INVESTIGACION_DATASETS,
   INVESTIGACION_BUSQUEDAS,
@@ -1169,12 +1179,18 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
       },
     },
     {
-      ...LABORATORIO_BACKTESTS,
+      ...LABORATORIO_REPETICIONES,
       handler: async (request) => {
         requireReady(deps.readiness);
         const session = await requireSession(request, deps);
         await renewIfOwnerRequest(request, session, deps);
-        return { status: 200, body: await laboratory().backtests(session) };
+        const { id } = request.params as LaboratorySearchBacktestsParams;
+        const { page } = request.query as LaboratorySearchBacktestsQuery;
+        const backtests = await laboratory().searchBacktests(session, id, Number(page));
+        if (backtests === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: backtests };
       },
     },
     {

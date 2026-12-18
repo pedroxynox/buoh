@@ -10,10 +10,9 @@ import {
   deriveBacktestResultLogicalSha256,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
-  LABORATORY_BACKTESTS_MAX,
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsSchema,
   laboratorySearchFinalistsSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
@@ -1476,14 +1475,16 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
     expect(rows).toEqual([{ status: 'failed', error_code: 'interrupted' }]);
   });
 
-  it('el Laboratorio lista las repeticiones de la cuenta y da cada una con lo suyo de permanente/ (PR 6a de ADR-0024 §12)', async () => {
+  it('el Laboratorio da las repeticiones de cada búsqueda de 10 en 10 y cada una con lo suyo de permanente/ (ADR-0032 §5)', async () => {
     const at = (iso: string) => services(testClock(Date.parse(iso))).research;
+    const paged = await searchOf(410);
+    const other = await searchOf(411);
     const stored = [
-      await storedBacktest(await searchOf(410)),
-      await storedBacktest(await searchOf(411)),
-      await storedBacktest(await searchOf(412), { failed: true }),
+      await storedBacktest(paged),
+      await storedBacktest(paged, { window: 'validation' }),
+      await storedBacktest(other, { failed: true }),
     ];
-    // Las dos primeras con la misma hora; la fallida, después.
+    // Las dos de la primera búsqueda con la misma hora; la fallida, de la otra, después.
     for (const [index, item] of stored.entries()) {
       await at(
         index < 2 ? '2026-12-05T11:00:00.000Z' : '2026-12-05T12:00:00.000Z',
@@ -1508,27 +1509,54 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       lastActivityMs: 0,
     });
     const own = session(principal.accountId);
-    const listed = laboratoryBacktestsSchema.parse(await laboratory.backtests(own));
-    const { rows } = await ready(admin).query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM buoh_api.research_backtests WHERE account_id = $1',
-      [principal.accountId],
+    const searchId = paged.registration.search_id;
+    const listed = laboratorySearchBacktestsSchema.parse(
+      await laboratory.searchBacktests(own, searchId, 1),
     );
-    expect(listed.backtests).toHaveLength(Math.min(rows[0]?.count ?? 0, LABORATORY_BACKTESTS_MAX));
-    // La más nueva primero y, con la misma hora, de la identidad mayor a la menor.
-    const [failed, ...twins] = [stored[2], stored[0], stored[1]].map((item) => item?.body);
-    expect(listed.backtests[0]).toMatchObject({
-      backtest_id: failed?.backtest_id,
-      status: 'failed',
-      error_code: 'interrupted',
-      parity: 'not_compared',
-      registered_at_utc: '2026-12-05T12:00:00.000Z',
+    expect(listed).toMatchObject({
+      search_id: searchId,
+      page: 1,
+      page_count: 1,
+      backtest_count: 2,
     });
-    expect(listed.backtests.slice(1, 3).map((item) => item.backtest_id)).toEqual(
-      twins
-        .map((body) => body?.backtest_id)
+    // Con la misma hora, de la identidad mayor a la menor, y solo las de la búsqueda.
+    expect(listed.backtests.map((item) => item.backtest_id)).toEqual(
+      [stored[0], stored[1]]
+        .map((item) => item?.body.backtest_id)
         .sort()
         .reverse(),
     );
+    // Una página después de la última va vacía, con sus totales.
+    expect(await laboratory.searchBacktests(own, searchId, 2)).toEqual({
+      search_id: searchId,
+      page: 2,
+      page_count: 1,
+      backtest_count: 2,
+      backtests: [],
+    });
+    const failed = stored[2]?.body;
+    expect(
+      laboratorySearchBacktestsSchema.parse(
+        await laboratory.searchBacktests(own, other.registration.search_id, 1),
+      ).backtests,
+    ).toMatchObject([
+      {
+        backtest_id: failed?.backtest_id,
+        status: 'failed',
+        error_code: 'interrupted',
+        parity: 'not_compared',
+        registered_at_utc: '2026-12-05T12:00:00.000Z',
+      },
+    ]);
+    // Una búsqueda de la cuenta sin repeticiones tiene una página vacía.
+    const empty = await searchOf(413);
+    expect(await laboratory.searchBacktests(own, empty.registration.search_id, 1)).toEqual({
+      search_id: empty.registration.search_id,
+      page: 1,
+      page_count: 1,
+      backtest_count: 0,
+      backtests: [],
+    });
     const first = stored[0];
     expect(
       laboratoryBacktestSchema.parse(await laboratory.backtest(own, first?.body.backtest_id ?? '')),
@@ -1548,9 +1576,9 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       spec: first?.spec,
       result: first?.result,
     });
-    // Otra cuenta no ve ninguna.
+    // Otra cuenta no ve la búsqueda ni sus repeticiones.
     const stranger = session(nextUuid());
-    expect(await laboratory.backtests(stranger)).toEqual({ backtests: [], truncated: false });
+    expect(await laboratory.searchBacktests(stranger, searchId, 1)).toBeNull();
     expect(await laboratory.backtest(stranger, first?.body.backtest_id ?? '')).toBeNull();
   });
 

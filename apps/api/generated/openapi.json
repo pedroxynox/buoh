@@ -1202,65 +1202,6 @@
         }
       }
     },
-    "/api/v1/laboratorio/backtests": {
-      "get": {
-        "operationId": "getLaboratorioBacktests",
-        "summary": "Las repeticiones de las finalistas que registró la credencial del motor de la cuenta de la sesión, de la más nueva a la más vieja, sin leer permanente/ (ADR-0024 §10).",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Respuesta correcta.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LaboratoryBacktests"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/laboratorio/backtests/{id}": {
       "get": {
         "operationId": "getLaboratorioBacktest",
@@ -1546,6 +1487,94 @@
           },
           "503": {
             "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/laboratorio/busquedas/{id}/repeticiones": {
+      "get": {
+        "operationId": "getLaboratorioBusquedaRepeticiones",
+        "summary": "Una página de 10 repeticiones de una búsqueda de la cuenta de la sesión, de la más nueva a la más vieja, con su número, cuántas páginas hay y cuántas tiene, sin leer permanente/ (ADR-0032 §5).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,4}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaboratorySearchBacktests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o la página no es un número de 1 a 99999 (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la sesión no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6864,127 +6893,6 @@
         "additionalProperties": false,
         "title": "LaboratoryBacktest"
       },
-      "LaboratoryBacktests": {
-        "type": "object",
-        "properties": {
-          "backtests": {
-            "maxItems": 500,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "backtest_id": {
-                  "type": "string",
-                  "pattern": "^sha256:[0-9a-f]{64}$"
-                },
-                "search_id": {
-                  "type": "string",
-                  "pattern": "^sha256:[0-9a-f]{64}$"
-                },
-                "strategy_version_id": {
-                  "type": "string",
-                  "pattern": "^sha256:[0-9a-f]{64}$"
-                },
-                "window": {
-                  "type": "string",
-                  "enum": [
-                    "train",
-                    "validation"
-                  ]
-                },
-                "variant": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "cost_scale_1.5",
-                        "cost_scale_2",
-                        "latency_0",
-                        "latency_2000"
-                      ]
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "completed",
-                    "failed"
-                  ]
-                },
-                "error_code": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "dataset_not_verified",
-                        "interrupted",
-                        "log_not_derivable",
-                        "out_of_memory",
-                        "part_integrity_failed",
-                        "part_too_large",
-                        "profile_not_supported",
-                        "result_too_large",
-                        "schedule_missing",
-                        "series_not_contiguous",
-                        "timeout",
-                        "version_unsupported",
-                        "warmup_too_short",
-                        "window_outside_series"
-                      ]
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "parity": {
-                  "type": "string",
-                  "enum": [
-                    "match",
-                    "mismatch",
-                    "not_compared"
-                  ]
-                },
-                "result_sha256": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "registered_at_utc": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
-                }
-              },
-              "required": [
-                "backtest_id",
-                "search_id",
-                "strategy_version_id",
-                "window",
-                "variant",
-                "status",
-                "error_code",
-                "parity",
-                "result_sha256",
-                "registered_at_utc"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "truncated": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "backtests",
-          "truncated"
-        ],
-        "additionalProperties": false,
-        "title": "LaboratoryBacktests"
-      },
       "LaboratoryEngine": {
         "type": "object",
         "properties": {
@@ -7353,6 +7261,146 @@
         ],
         "additionalProperties": false,
         "title": "LaboratorySearch"
+      },
+      "LaboratorySearchBacktests": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99999
+          },
+          "page_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "backtest_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "backtests": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "backtest_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "search_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "strategy_version_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "window": {
+                  "type": "string",
+                  "enum": [
+                    "train",
+                    "validation"
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "cost_scale_1.5",
+                        "cost_scale_2",
+                        "latency_0",
+                        "latency_2000"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "error_code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "dataset_not_verified",
+                        "interrupted",
+                        "log_not_derivable",
+                        "out_of_memory",
+                        "part_integrity_failed",
+                        "part_too_large",
+                        "profile_not_supported",
+                        "result_too_large",
+                        "schedule_missing",
+                        "series_not_contiguous",
+                        "timeout",
+                        "version_unsupported",
+                        "warmup_too_short",
+                        "window_outside_series"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "parity": {
+                  "type": "string",
+                  "enum": [
+                    "match",
+                    "mismatch",
+                    "not_compared"
+                  ]
+                },
+                "result_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "registered_at_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                }
+              },
+              "required": [
+                "backtest_id",
+                "search_id",
+                "strategy_version_id",
+                "window",
+                "variant",
+                "status",
+                "error_code",
+                "parity",
+                "result_sha256",
+                "registered_at_utc"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "search_id",
+          "page",
+          "page_count",
+          "backtest_count",
+          "backtests"
+        ],
+        "additionalProperties": false,
+        "title": "LaboratorySearchBacktests"
       },
       "LaboratorySearchFinalists": {
         "type": "object",

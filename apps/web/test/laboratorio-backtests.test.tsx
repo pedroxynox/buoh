@@ -1,6 +1,7 @@
 /**
  * Los backtests en el Laboratorio de la web servida por la API (ADR-0024 §10; PR 6b de su §12;
- * concepto de interfaz §17): la forma de las dos respuestas, contrastada con los esquemas de
+ * ADR-0032 §5; concepto de interfaz §17): la forma de las dos respuestas, la página de repeticiones
+ * de una búsqueda y una repetición, contrastada con los esquemas de
  * `@buoh/contracts`; los importes, los porcentajes y el bloque de contexto en palabras; la vista en
  * cada estado, sin controles para cambiar nada; y las lecturas de la API, sin el token CSRF. Los
  * documentos son los ejemplos de packages/contracts, con sus SHA-256 calculados allí con Python, y sus
@@ -10,14 +11,16 @@ import { readFileSync } from 'node:fs';
 
 import {
   deriveBacktestId,
-  LABORATORY_BACKTESTS_MAX as CONTRACT_BACKTESTS_MAX,
+  LABORATORY_BACKTESTS_PAGE_MAX as CONTRACT_PAGE_MAX,
+  LABORATORY_BACKTESTS_PAGE_SIZE as CONTRACT_PAGE_SIZE,
+  laboratoryBacktestsPageCount as contractPageCount,
   laboratoryBacktestSchema,
-  laboratoryBacktestsSchema,
+  laboratorySearchBacktestsSchema,
   researchDocumentSha256,
   type BacktestResult,
   type BacktestSpec,
   type LaboratoryBacktest,
-  type LaboratoryBacktests,
+  type LaboratorySearchBacktests,
 } from '@buoh/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,13 +30,15 @@ import { LaboratorioReal } from '../src/components/LaboratorioReal';
 import {
   BacktestsView,
   BacktestView,
-  type BacktestsState,
+  type BacktestsPageState,
   type BacktestState,
 } from '../src/components/laboratorio/Backtests';
 import {
-  LABORATORY_BACKTESTS_MAX,
+  LABORATORY_BACKTESTS_PAGE_MAX,
+  LABORATORY_BACKTESTS_PAGE_SIZE,
+  laboratoryBacktestsPageCount,
   readLaboratoryBacktest,
-  readLaboratoryBacktests,
+  readLaboratorySearchBacktests,
 } from '../src/components/laboratorio/respuesta-backtests';
 import {
   apartText,
@@ -84,10 +89,36 @@ const FAILED_ENTRY = {
   result_sha256: FAILED_SHA256,
   registered_at_utc: '2026-11-24T11:00:00.000Z',
 } as const;
-const BACKTESTS = {
-  backtests: [ENTRY, FAILED_ENTRY],
-  truncated: false,
-} as unknown as LaboratoryBacktests;
+/** Una página de repeticiones de la búsqueda `SEARCH_ID`, con sus totales por `count`. */
+function pageWith(
+  backtests: readonly unknown[],
+  { page = 1, count = backtests.length }: { page?: number; count?: number } = {},
+): LaboratorySearchBacktests {
+  return {
+    search_id: SEARCH_ID,
+    page,
+    page_count: Math.max(1, Math.ceil(count / 10)),
+    backtest_count: count,
+    backtests,
+  } as unknown as LaboratorySearchBacktests;
+}
+const BACKTESTS = pageWith([ENTRY, FAILED_ENTRY]);
+/** `count` repeticiones distintas, de la más nueva a la más vieja. */
+const distinct = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    ...ENTRY,
+    backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+    registered_at_utc: new Date(Date.parse(ENTRY.registered_at_utc) - index * 1000).toISOString(),
+  }));
+/** Lo que pide la web de una página: su búsqueda y su número, los de la respuesta. */
+const readPage = (value: unknown) => {
+  const record = (value ?? {}) as Json;
+  return readLaboratorySearchBacktests(
+    value,
+    typeof record.search_id === 'string' ? record.search_id : SEARCH_ID,
+    typeof record.page === 'number' ? record.page : 1,
+  );
+};
 
 const BACKTEST = {
   backtest: ENTRY,
@@ -109,8 +140,12 @@ function edit(value: unknown, change: (copy: Json) => void): unknown {
 }
 
 describe('las respuestas del Laboratorio sobre los backtests, como el contrato', () => {
-  it('el tope es el de los contratos', () => {
-    expect(LABORATORY_BACKTESTS_MAX).toBe(CONTRACT_BACKTESTS_MAX);
+  it('el tamaño de página, la página más alta y las páginas de cada cuenta son los de los contratos', () => {
+    expect(LABORATORY_BACKTESTS_PAGE_SIZE).toBe(CONTRACT_PAGE_SIZE);
+    expect(LABORATORY_BACKTESTS_PAGE_MAX).toBe(CONTRACT_PAGE_MAX);
+    for (let count = 0; count <= 41; count += 1) {
+      expect(laboratoryBacktestsPageCount(count), String(count)).toBe(contractPageCount(count));
+    }
   });
 
   it('los ejemplos cumplen el esquema, con sus identidades, y la web los acepta tal cual', () => {
@@ -118,9 +153,16 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
     expect(researchDocumentSha256(FIXTURE.result as never)).toBe(RESULT_SHA256);
     expect(researchDocumentSha256(FIXTURE.failed as never)).toBe(FAILED_SHA256);
 
-    for (const sample of [BACKTESTS, { backtests: [], truncated: true }]) {
-      expect(laboratoryBacktestsSchema.safeParse(sample).success).toBe(true);
-      expect(readLaboratoryBacktests(sample)).toEqual(sample);
+    for (const sample of [
+      BACKTESTS,
+      pageWith([]),
+      // Una después de la última, vacía con sus totales; la última, con las que quedan.
+      pageWith([], { page: 4, count: 30 }),
+      pageWith(distinct(1), { page: 3, count: 21 }),
+      pageWith(distinct(10), { page: 2, count: 20 }),
+    ]) {
+      expect(laboratorySearchBacktestsSchema.safeParse(sample).success).toBe(true);
+      expect(readPage(sample)).toEqual(sample);
     }
     for (const sample of [
       BACKTEST,
@@ -134,25 +176,53 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
   });
 
   it('rechaza lo que rechaza el esquema: claves de más, formatos, topes, las reglas de la fila, repetidas, orden y lo que no es de su fila', () => {
+    const [high, low] = distinct(2).map((item) => ({
+      ...item,
+      registered_at_utc: ENTRY.registered_at_utc,
+    }));
     const lists: unknown[] = [
       { ...BACKTESTS, extra: 1 },
       { ...BACKTESTS, backtests: [ENTRY, ENTRY] },
       { ...BACKTESTS, backtests: [FAILED_ENTRY, ENTRY] },
-      { backtests: Array.from({ length: 501 }, () => ENTRY), truncated: true },
+      // A igual hora, de la identidad mayor a la menor.
+      pageWith([high, low]),
+      pageWith(distinct(11)),
+      // Los totales, y las que le tocan a cada página.
+      { ...BACKTESTS, page_count: 2 },
+      { ...BACKTESTS, backtest_count: 3 },
+      pageWith(distinct(9), { count: 21 }),
+      pageWith(distinct(2), { page: 3, count: 21 }),
+      pageWith([], { page: 3, count: 30 }),
+      pageWith([], { page: 0 }),
+      pageWith([], { page: 100_000 }),
+      { ...BACKTESTS, page: '1' },
+      // Cada una, de su búsqueda.
+      pageWith([{ ...ENTRY, search_id: OTHER_ID }]),
       // Las tres reglas de la tabla.
-      { backtests: [{ ...ENTRY, error_code: 'timeout' }], truncated: false },
-      { backtests: [{ ...FAILED_ENTRY, error_code: null }], truncated: false },
-      { backtests: [{ ...FAILED_ENTRY, window: 'train' }], truncated: false },
-      { backtests: [{ ...FAILED_ENTRY, parity: 'match' }], truncated: false },
-      { backtests: [{ ...ENTRY, parity: 'not_compared' }], truncated: false },
-      { backtests: [{ ...ENTRY, error_code: 'job_invalid', status: 'failed' }], truncated: false },
-      { backtests: [{ ...ENTRY, variant: 'latency_1000' }], truncated: false },
-      { backtests: [{ ...ENTRY, registered_at_utc: '2026-11-24T12:00:00Z' }], truncated: false },
+      pageWith([{ ...ENTRY, error_code: 'timeout' }]),
+      pageWith([{ ...FAILED_ENTRY, error_code: null }]),
+      pageWith([{ ...FAILED_ENTRY, window: 'train' }]),
+      pageWith([{ ...FAILED_ENTRY, parity: 'match' }]),
+      pageWith([{ ...ENTRY, parity: 'not_compared' }]),
+      pageWith([{ ...ENTRY, error_code: 'job_invalid', status: 'failed' }]),
+      pageWith([{ ...ENTRY, variant: 'latency_1000' }]),
+      pageWith([{ ...ENTRY, registered_at_utc: '2026-11-24T12:00:00Z' }]),
     ];
     for (const sample of lists) {
-      expect(laboratoryBacktestsSchema.safeParse(sample).success).toBe(false);
-      expect(readLaboratoryBacktests(sample)).toBeNull();
+      expect(
+        laboratorySearchBacktestsSchema.safeParse(sample).success,
+        JSON.stringify(sample),
+      ).toBe(false);
+      expect(readPage(sample)).toBeNull();
     }
+    // Una página válida de otra búsqueda, o con otro número, no es la pedida.
+    expect(readLaboratorySearchBacktests(pageWith([low, high]), SEARCH_ID, 1)).not.toBeNull();
+    expect(readLaboratorySearchBacktests(BACKTESTS, OTHER_ID, 1)).toBeNull();
+    expect(readLaboratorySearchBacktests(BACKTESTS, SEARCH_ID, 2)).toBeNull();
+    // Una llena de 10, la 1 de 3, pedida como la 2: tiene las que le tocarían, pero no es la pedida.
+    expect(
+      readLaboratorySearchBacktests(pageWith(distinct(10), { count: 30 }), SEARCH_ID, 2),
+    ).toBeNull();
     const details: unknown[] = [
       { ...BACKTEST, extra: 1 },
       // El resultado de otra repetición, o con otro estado.
@@ -201,18 +271,13 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
     }
   });
 
-  it('los topes de cada campo: 500 repeticiones, la latencia, las partes, sus filas, los datasets y las fechas', () => {
-    const distinct = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({
-        ...ENTRY,
-        backtest_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-      }));
-    const full = { backtests: distinct(500), truncated: true };
-    expect(laboratoryBacktestsSchema.safeParse(full).success).toBe(true);
-    expect(readLaboratoryBacktests(full)).toEqual(full);
-    const over = { backtests: distinct(501), truncated: true };
-    expect(laboratoryBacktestsSchema.safeParse(over).success).toBe(false);
-    expect(readLaboratoryBacktests(over)).toBeNull();
+  it('los topes de cada campo: 10 repeticiones por página, la latencia, las partes, sus filas, los datasets y las fechas', () => {
+    const full = pageWith(distinct(10), { count: 31 });
+    expect(laboratorySearchBacktestsSchema.safeParse(full).success).toBe(true);
+    expect(readPage(full)).toEqual(full);
+    const over = pageWith(distinct(11), { count: 31 });
+    expect(laboratorySearchBacktestsSchema.safeParse(over).success).toBe(false);
+    expect(readPage(over)).toBeNull();
     const details: unknown[] = [
       edit(BACKTEST, (copy) => {
         ((copy.spec as Json).execution as Json).latency_ms = 5001;
@@ -423,8 +488,8 @@ describe('las respuestas del Laboratorio sobre los backtests, como el contrato',
       base: unknown;
     }[] = [
       {
-        read: (value) => readLaboratoryBacktests(value) !== null,
-        schema: laboratoryBacktestsSchema,
+        read: (value) => readPage(value) !== null,
+        schema: laboratorySearchBacktestsSchema,
         base: BACKTESTS,
       },
       {
@@ -560,29 +625,33 @@ describe('los backtests en palabras', () => {
 const NO_CONTROLS = /<input|<form|Aprobar|Rechazar|Editar|Arrancar|Detener/u;
 
 describe('la vista de las repeticiones, en cada estado', () => {
-  const renderList = (state: BacktestsState, selectedId: string | null = null) =>
+  const renderList = (state: BacktestsPageState, selectedId: string | null = null) =>
     renderToStaticMarkup(<BacktestsView state={state} selectedId={selectedId} />);
   const renderDetail = (state: BacktestState) =>
     renderToStaticMarkup(<BacktestView state={state} />);
 
-  it('la lista: cargando, vacía, error, la lista con la elegida, sin cifras, y cortada', () => {
-    expect(renderList({ kind: 'loading' })).toContain('Cargando las repeticiones…');
-    const empty = renderList({
-      kind: 'ready',
-      data: { backtests: [], truncated: false },
-      readAtUtc: READ_AT,
-    });
-    expect(empty).toContain('Todavía no hay repeticiones');
+  it('una página: cargando, vacía, error, la página con la elegida, sin identificador ni cifras, y sus páginas', () => {
+    expect(renderList({ kind: 'loading', page: 2 })).toContain(
+      'Cargando la página 2 de las repeticiones…',
+    );
+    const empty = renderList({ kind: 'ready', data: pageWith([]), readAtUtc: READ_AT });
+    expect(empty).toContain('Todavía no tiene repeticiones');
     expect(empty).not.toContain('<table');
     const failed = renderList({
       kind: 'error',
+      page: 1,
       message: 'El almacenamiento de los datos no responde ahora mismo.',
       unauthenticated: false,
     });
     expect(failed).toContain('No se pudieron cargar las repeticiones');
     expect(failed).not.toContain('href="/acceso"');
     expect(
-      renderList({ kind: 'error', message: 'Tu sesión no es válida.', unauthenticated: true }),
+      renderList({
+        kind: 'error',
+        page: 1,
+        message: 'Tu sesión no es válida.',
+        unauthenticated: true,
+      }),
     ).toContain('href="/acceso"');
     const html = renderList({ kind: 'ready', data: BACKTESTS, readAtUtc: READ_AT }, BACKTEST_ID);
     expect(html).toContain('24 nov 2026, 12:00:00 UTC');
@@ -594,28 +663,40 @@ describe('la vista de las repeticiones, en cada estado', () => {
     );
     expect(html).toContain('Coincide con el motor');
     expect(html).toContain('Sin comparar');
-    expect(html).toContain(`${BACKTEST_ID.slice(0, 19)}…`);
+    expect(html).toContain('2 repeticiones; página 1 de 1.');
+    // Sin el identificador ni la búsqueda, que están en el detalle.
+    expect(html).not.toContain('Identificador');
+    expect(html).not.toContain(`${BACKTEST_ID.slice(0, 19)}…`);
+    expect(html).not.toContain(`${SEARCH_ID.slice(0, 19)}…`);
+    expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('es investigación, no evidencia');
     expect(html).toContain('Leído el 24 nov 2026, 13:00:00 UTC; esta lista no se actualiza sola.');
     // La lista no lleva cifras de desempeño: van con su contexto en el detalle.
     expect(html).not.toContain('USD');
-    expect(html).not.toContain('hay otras más viejas');
     expect(html).not.toMatch(NO_CONTROLS);
-    expect(
-      renderList({ kind: 'ready', data: { ...BACKTESTS, truncated: true }, readAtUtc: READ_AT }),
-    ).toContain('Se muestran las 500 más recientes: hay otras más viejas.');
+    // Una sola página no lleva botones de páginas; con varias, la actual va marcada.
+    expect(html).not.toContain('Anterior');
+    const middle = renderList({
+      kind: 'ready',
+      data: pageWith(distinct(10), { page: 2, count: 25 }),
+      readAtUtc: READ_AT,
+    });
+    expect(middle).toContain('25 repeticiones; página 2 de 3.');
+    expect(middle).toContain('Anterior');
+    expect(middle).toContain('Siguiente');
+    expect(middle).toMatch(/aria-current="page"[^>]*>(?:<span[^>]*>Página <\/span>)?2</u);
     const mismatch = renderList({
       kind: 'ready',
-      data: { backtests: [{ ...ENTRY, parity: 'mismatch' }], truncated: false },
+      data: pageWith([{ ...ENTRY, parity: 'mismatch' }]),
       readAtUtc: READ_AT,
     });
     expect(mismatch).toContain('No coincide con el motor');
   });
 
   it('la elegida: su resultado neto con su bloque de contexto entero y lo demás que mide', () => {
-    expect(renderDetail({ kind: 'none' })).toContain('Elige una repetición de la lista');
+    expect(renderDetail({ kind: 'none' })).toContain('Elige una repetición de una búsqueda');
     expect(renderDetail({ kind: 'loading', backtestId: BACKTEST_ID })).toContain(
       'Cargando la repetición…',
     );
@@ -705,9 +786,11 @@ describe('la vista de las repeticiones, en cada estado', () => {
     expect(invalid).not.toContain('Resultado neto');
   });
 
-  it('la página pide las repeticiones al abrirse, sin la tarjeta del detalle mientras carga', () => {
+  it('la página no pide repeticiones al abrirse: sus filas esperan a las búsquedas, y sin ventanas abiertas', () => {
     const html = renderToStaticMarkup(<LaboratorioReal />);
-    expect(html).toContain('Cargando las repeticiones…');
+    expect(html).toContain('Repeticiones y finalistas');
+    expect(html).not.toContain('Cargando la página');
+    expect(html).not.toContain('<dialog');
     expect(html).not.toContain('Resultado y contexto');
     expect(html).not.toMatch(/<button|<input|<form/u);
   });
@@ -739,20 +822,28 @@ describe('las lecturas de los backtests, sin el token CSRF', () => {
     expect(init?.body).toBeUndefined();
   };
 
-  it('la lista: GET al mismo origen, sin cuerpo ni token; sin la forma del contrato, «unexpected»', async () => {
+  it('una página: GET al mismo origen por la búsqueda y el número, sin cuerpo ni token; otra búsqueda u otra página, o sin la forma del contrato, «unexpected»', async () => {
     const requests = stubFetch(200, BACKTESTS);
-    await expect(api.laboratoryBacktests()).resolves.toEqual(BACKTESTS);
-    expect(requests[0]?.path).toBe('/api/v1/laboratorio/backtests');
+    await expect(api.laboratorySearchBacktests(SEARCH_ID, 1)).resolves.toEqual(BACKTESTS);
+    expect(requests[0]?.path).toBe(
+      `/api/v1/laboratorio/busquedas/${encodeURIComponent(SEARCH_ID)}/repeticiones?page=1`,
+    );
     plainGet(requests[0]?.init);
-    stubFetch(200, { ...BACKTESTS, extra: true });
-    await expect(api.laboratoryBacktests()).rejects.toMatchObject({
-      failure: { code: 'unexpected' },
+    for (const [body, searchId, page] of [
+      [{ ...BACKTESTS, extra: true }, SEARCH_ID, 1],
+      [BACKTESTS, OTHER_ID, 1],
+      [BACKTESTS, SEARCH_ID, 2],
+    ] as const) {
+      stubFetch(200, body);
+      await expect(api.laboratorySearchBacktests(searchId, page)).rejects.toMatchObject({
+        failure: { code: 'unexpected' },
+      });
+    }
+    stubFetch(404, {
+      error: { code: 'not_found', request_id: '7c2a4f9e-1f5b-4c3d-9a8e-2b6d0f1e3a5c' },
     });
-    stubFetch(500, {
-      error: { code: 'internal', request_id: '7c2a4f9e-1f5b-4c3d-9a8e-2b6d0f1e3a5c' },
-    });
-    await expect(api.laboratoryBacktests()).rejects.toMatchObject({
-      failure: { code: 'internal' },
+    await expect(api.laboratorySearchBacktests(SEARCH_ID, 1)).rejects.toMatchObject({
+      failure: { code: 'not_found' },
     });
   });
 

@@ -4,7 +4,6 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { HelpLink } from './Ayuda';
-import { BACKTEST_CARD_ID } from './Backtests';
 import { strategyRules, versionTitle } from './reglas';
 import {
   backtestContext,
@@ -121,7 +120,7 @@ function FinalistDetail({
         <button
           type="button"
           className="b-button b-button--secondary"
-          aria-controls={BACKTEST_CARD_ID}
+          aria-haspopup="dialog"
           onClick={() => onOpen?.(backtest.backtest_id)}
         >
           Ver su repetición
@@ -172,15 +171,17 @@ function FinalistsDetail({
 export function FinalistasView({
   state,
   onOpen,
+  headingLevel = 2,
 }: {
   readonly state: FinalistsState;
   readonly onOpen?: (backtestId: string) => void;
+  readonly headingLevel?: 2 | 3 | 4;
 }) {
   return (
     <Card
       title="Las 5 finalistas con menor caída"
       subtitle="Solo para mirar: no es evidencia"
-      headingLevel={2}
+      headingLevel={headingLevel}
       actions={<HelpLink topic="busquedas" />}
     >
       <div className="w-stack" aria-live="polite">

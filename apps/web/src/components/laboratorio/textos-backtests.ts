@@ -7,7 +7,7 @@
  */
 import type {
   LaboratoryBacktest,
-  LaboratoryBacktests,
+  LaboratoryBacktestEntry,
   LaboratorySearchFinalists,
 } from '@buoh/contracts';
 import type { PerformanceContext } from '@buoh/design-system/react';
@@ -15,7 +15,7 @@ import { formatUtc } from '@buoh/prototype-data';
 import { incidentCountText } from '../datos/datasets';
 import { durationText, spanishList } from './reglas';
 
-type Entry = LaboratoryBacktests['backtests'][number];
+type Entry = LaboratoryBacktestEntry;
 type Spec = NonNullable<LaboratoryBacktest['spec']>;
 type Result = NonNullable<LaboratoryBacktest['result']>;
 type Metrics = NonNullable<Result['metrics']>;

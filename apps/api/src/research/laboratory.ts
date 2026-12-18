@@ -4,7 +4,8 @@ import {
   backtestSpecSchema,
   canonicalJson,
   isNoteHour,
-  LABORATORY_BACKTESTS_MAX,
+  LABORATORY_BACKTESTS_PAGE_SIZE,
+  laboratoryBacktestsPageCount,
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   RESEARCH_DOCUMENT_MAX_BYTES,
@@ -18,7 +19,7 @@ import {
   type DeploymentEnvironment,
   type LaboratoryBacktest,
   type LaboratoryBacktestEntry,
-  type LaboratoryBacktests,
+  type LaboratorySearchBacktests,
   type LaboratoryEngine,
   type LaboratoryReport,
   type LaboratoryReports,
@@ -51,7 +52,7 @@ import {
   findResearchSearchSummary,
   findResearchBacktest,
   hasResearchCredential,
-  listResearchBacktests,
+  pageResearchSearchBacktests,
   listResearchSearches,
   listResearchSearchValidations,
   type ResearchBacktestRow,
@@ -138,8 +139,15 @@ export interface ResearchLaboratory {
   reports(session: AuthenticatedSession): Promise<LaboratoryReports>;
   /** Un informe por su nombre, o `null` (`GET /api/v1/laboratorio/informes/{id}`). */
   report(session: AuthenticatedSession, sha256: string): Promise<LaboratoryReport | null>;
-  /** Las repeticiones de la cuenta (`GET /api/v1/laboratorio/backtests`). */
-  backtests(session: AuthenticatedSession): Promise<LaboratoryBacktests>;
+  /**
+   * Una página de las repeticiones de una búsqueda de la cuenta, o `null` si no la tiene
+   * (`GET /api/v1/laboratorio/busquedas/{id}/repeticiones`).
+   */
+  searchBacktests(
+    session: AuthenticatedSession,
+    searchId: string,
+    page: number,
+  ): Promise<LaboratorySearchBacktests | null>;
   /** Una repetición de la cuenta, o `null` (`GET /api/v1/laboratorio/backtests/{id}`). */
   backtest(session: AuthenticatedSession, backtestId: string): Promise<LaboratoryBacktest | null>;
   /**
@@ -555,15 +563,23 @@ export function createResearchLaboratory(deps: {
       return report === undefined ? null : { object_sha256: sha256, report };
     },
 
-    async backtests(session) {
-      const rows = await listResearchBacktests(
+    async searchBacktests(session, searchId, page) {
+      const { found, count, rows } = await pageResearchSearchBacktests(
         deps.pool,
         session.accountId,
-        LABORATORY_BACKTESTS_MAX + 1,
+        searchId,
+        LABORATORY_BACKTESTS_PAGE_SIZE,
+        (page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
       );
+      if (!found) {
+        return null;
+      }
       return {
-        backtests: rows.slice(0, LABORATORY_BACKTESTS_MAX).map(backtestEntryOf),
-        truncated: rows.length > LABORATORY_BACKTESTS_MAX,
+        search_id: searchId,
+        page,
+        page_count: laboratoryBacktestsPageCount(count),
+        backtest_count: count,
+        backtests: rows.map(backtestEntryOf),
       };
     },
 
