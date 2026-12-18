@@ -633,7 +633,7 @@ describe('la vista de los datasets publicados', () => {
   ) => renderToStaticMarkup(<DatasetsPublicadosView state={state} pages={pages} openId={openId} />);
   const READY: DatasetsState = { kind: 'ready', data: SUMMARIES, readAtUtc: READ_AT };
 
-  it('abre con una tarjeta cerrada por secuencia, con su nombre y su resumen, sin pedir sus datasets', () => {
+  it('abre con una tarjeta cerrada por secuencia, con su nombre, su resumen y su intervalo, sin pedir sus datasets', () => {
     const html = render(READY);
     expect(html.match(/class="w-fold"/gu)?.length).toBe(2);
     expect(html).toContain('R_100 en vivo');
