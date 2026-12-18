@@ -216,6 +216,23 @@ async function answerTick(socket: FakeDerivSocket, clock: ManualClock): Promise<
   return symbol;
 }
 
+/**
+ * Con el socket que dejó el corte (ADR-0031 §5): la conexión del log siguiente pide su catálogo por
+ * él, con el `req_id` siguiente y sin volver a suscribirse, y lo contesta con esas entradas.
+ */
+async function answerCatalogAfterCut(
+  socket: FakeDerivSocket,
+  entries: readonly unknown[],
+): Promise<void> {
+  const catalogRequests = () => socket.requests().filter((request) => 'active_symbols' in request);
+  await eventually(() => catalogRequests().length >= 2);
+  const request = catalogRequests().at(-1) as { req_id?: number } | undefined;
+  if (request?.req_id === undefined) {
+    throw new TypeError('Falta active_symbols.');
+  }
+  socket.text(derivMessages.catalog(request.req_id, entries));
+}
+
 /** Responde a la petición `forget_all` de la parada, cuando llega. */
 async function answerForgetAll(socket: FakeDerivSocket): Promise<void> {
   await eventually(() => socket.requests().some((request) => 'forget_all' in request));
@@ -395,7 +412,7 @@ describe('dos sesiones de ingest en un proceso (ADR-0021 §1 y §8)', () => {
     expect(run.alerts.every((alert) => typeof alert['symbol'] === 'string')).toBe(true);
   });
 
-  it('a la hora de corte, el oro, con su log siguiente preparado, corta y sigue en él con el mismo bloqueo; R_100, sin el suyo, sigue en su log', async () => {
+  it('a la hora de corte, el oro, con su log siguiente preparado, corta sin cerrar la conexión y sigue en él con el mismo socket y el mismo bloqueo; R_100, sin el suyo, sigue en su log', async () => {
     const r100 = logLocation(401, R_100_SEQUENCE);
     const gold = logLocation(401, GOLD_SEQUENCE);
     const goldNext = logLocation(402, GOLD_SEQUENCE);
@@ -443,17 +460,18 @@ describe('dos sesiones de ingest en un proceso (ADR-0021 §1 y §8)', () => {
     );
     expect(run.alerts.filter((alert) => alert['event'] === 'log_cut')).toHaveLength(1);
 
-    // La sesión del oro para y la nueva captura en el 402; R_100 sigue con su conexión.
-    await answerForgetAll(goldSocket);
-    const third = await socketNumber(run.sockets, 3);
-    await answerCatalog(third, [ENTRIES[R_100], ENTRIES[GOLD]]);
-    expect(await answerTick(third, clock)).toBe(GOLD);
+    // La sesión del oro cierra su log sin cerrar la conexión, y la nueva captura en el 402 por el
+    // mismo socket (ADR-0031 §5); R_100 sigue con su conexión.
+    await answerCatalogAfterCut(goldSocket, [ENTRIES[R_100], ENTRIES[GOLD]]);
+    expect(await answerTick(goldSocket, clock)).toBe(GOLD);
     await eventually(async () => (await indexRows(goldNext)) >= 3);
+    expect(run.sockets).toHaveLength(2);
+    expect(goldSocket.requests().some((request) => 'forget_all' in request)).toBe(false);
     expect(r100Socket.requests().some((request) => 'forget_all' in request)).toBe(false);
 
     run.stop();
     await answerForgetAll(r100Socket);
-    await answerForgetAll(third);
+    await answerForgetAll(goldSocket);
     const { exitCode, line } = await run.command;
     stopCommand = null;
     expect(exitCode).toBe(0);

@@ -183,6 +183,25 @@ async function subscribe(socket: FakeDerivSocket, log: ReturnType<typeof logLoca
   await eventually(async () => (await indexOf(log)).length >= 3);
 }
 
+/**
+ * Con el socket que dejó el corte (ADR-0031 §5): la conexión del log siguiente pide su catálogo por
+ * él, con el `req_id` siguiente y sin volver a suscribirse. Lo contesta, manda un tick de la
+ * suscripción que sigue y espera la apertura durable del log siguiente.
+ */
+async function continueAfterCut(socket: FakeDerivSocket, log: ReturnType<typeof logLocation>) {
+  const catalogRequests = () => socket.requests().filter((request) => 'active_symbols' in request);
+  await eventually(() => catalogRequests().length >= 2);
+  const request = catalogRequests().at(-1) as { req_id?: number } | undefined;
+  if (request?.req_id === undefined) {
+    throw new TypeError('Falta active_symbols.');
+  }
+  socket.text(
+    derivMessages.catalog(request.req_id, [catalogEntry(SYMBOL, 'Volatility 100 Index')]),
+  );
+  socket.text(derivMessages.tick(2, Math.floor(Date.parse(clock.now()) / 1000), '100.25', SYMBOL));
+  await eventually(async () => (await indexOf(log)).length >= 3);
+}
+
 /** Responde a la petición `forget_all` de la parada, cuando llega. */
 async function answerForgetAll(socket: FakeDerivSocket): Promise<void> {
   await eventually(() => socket.requests().some((request) => 'forget_all' in request));
@@ -231,7 +250,7 @@ afterAll(async () => {
 });
 
 describe('el corte de un log al siguiente (ADR-0018 §6)', () => {
-  it('a la hora de corte que fija la primera escritura, con el log limpio y el siguiente preparado, para la sesión del log y sigue en el siguiente con el mismo bloqueo', async () => {
+  it('a la hora de corte que fija la primera escritura, con el log limpio y el siguiente preparado, cierra el log sin cerrar la conexión y sigue en el siguiente con el mismo socket y el mismo bloqueo (ADR-0031 §5)', async () => {
     const alerts: Parameters<OperationalAlert>[0][] = [];
     const sockets: FakeDerivSocket[] = [];
     let signal: (() => void) | null = null;
@@ -295,7 +314,7 @@ describe('el corte de un log al siguiente (ADR-0018 §6)', () => {
     await eventually(() => alerts.some((alert) => alert['event'] === 'log_cut'));
     expect(alerts).toEqual([{ event: 'log_cut', forced: 'false', log: '201', next: '202' }]);
 
-    // 2. La parada del log 201 y la sesión nueva en el 202. Mientras tanto, otro proceso, como la
+    // 2. El cierre del log 201 y la sesión nueva en el 202, sobre el mismo socket. Mientras tanto, otro proceso, como la
     // instancia nueva de un despliegue, pide el bloqueo de la fuente sin parar: nunca lo consigue.
     const attempts: boolean[] = [];
     const poll = { on: true };
@@ -312,26 +331,34 @@ describe('el corte de un log al siguiente (ADR-0018 §6)', () => {
         });
       }
     })();
-    await answerForgetAll(first);
-    const second = await socketNumber(sockets, 2);
-    await subscribe(second, NEXT);
+    await continueAfterCut(first, NEXT);
     poll.on = false;
     await poller;
     expect(attempts.length).toBeGreaterThan(0);
     expect(attempts.filter(Boolean)).toEqual([]);
+    // El corte no pidió forget_all ni abrió otro socket, y la suscripción no se volvió a pedir.
+    expect(sockets).toHaveLength(1);
+    expect(first.requests().filter((request) => 'forget_all' in request)).toEqual([]);
+    expect(first.requests().filter((request) => 'ticks' in request)).toHaveLength(1);
     (signal as (() => void) | null)?.();
-    await answerForgetAll(second);
+    // La parada del log 202 sí cierra la conexión, como hoy.
+    await answerForgetAll(first);
 
     const { exitCode, line } = await command;
     stopCommand = null;
     expect(exitCode).toBe(0);
     expect(JSON.parse(line)).toMatchObject({ status: 'completed' });
 
-    // El log 201 terminó con el cierre pedido; el 202 empieza con una conexión sin anterior.
+    // El log 201 terminó con el cierre pedido del corte, sin símbolos afectados; el 202 empieza con
+    // una conexión sin anterior.
     const firstIndex = await indexOf(FIRST);
     const lastOfFirst = firstIndex.at(-1);
     expect(lastOfFirst?.kind).toBe('connection_closed');
-    expect(await eventOf(FIRST, ready(lastOfFirst))).toMatchObject({ closure_type: 'requested' });
+    expect(await eventOf(FIRST, ready(lastOfFirst))).toMatchObject({
+      affected_symbols: [],
+      closure_type: 'requested',
+      reason: 'log_cut',
+    });
     const { rows: closed } = await ready(admin).query<{ close_reason: string }>(
       `SELECT close_reason FROM ${FIRST.schema}.closed_source_segments ORDER BY segment_index`,
     );
