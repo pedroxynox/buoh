@@ -30,7 +30,7 @@ import {
 } from './support.js';
 
 // Las lecturas de solo PostgreSQL (ADR-0019 §8): `GET /api/v1/datos/salud` y
-// `GET /api/v2/datos/eventos` y `GET /api/v2/datos/datasets`, con un lector y un servicio de sesiones falsos. Necesitan una sesión,
+// `GET /api/v2/datos/eventos` y `GET /api/v3/datos/datasets` con sus páginas, con un lector y un servicio de sesiones falsos. Necesitan una sesión,
 // renuevan su inactividad solo con el token CSRF, responden `not_ready` sin la credencial de lectura
 // y validan la salida con `DataHealth` y `DataEvents`. La lectura contra PostgreSQL está en
 // integration/data.test.ts y en integration/data-events.test.ts.
