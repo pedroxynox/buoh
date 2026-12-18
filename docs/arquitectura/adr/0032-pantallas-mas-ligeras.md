@@ -4,7 +4,7 @@
 - **Fecha:** 2026-12-17
 - **Ámbito:** Fase 2: las pantallas de `apps/web` con datos reales (`F2-UI-001`) y lo que la sección Laboratorio muestra del motor (`F2-RESEARCH-001`, [ADR-0027](0027-panel-del-motor.md)). Amplía `apps/web`, `apps/api` y `packages/contracts`, que ya están en el corte del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md) (§6), sin dependencias nuevas.
 - **Decisores:** Propietario de buoh (aligerar Mercados, Datos y Laboratorio, con la sección Motor aparte, las ventanas flotantes, las páginas de 20 datasets y de 10 repeticiones, y el glosario en su propia página, con lo que le recomendó el agente, decididos el 2026-12-17; fusionar los PR sin esperar al día 8 de la mudanza, decidido el mismo día), a propuesta de la dirección técnica (lo demás).
-- **Precisa:** la aceptación de `F2-UI-001` en Datos y en Mercados (plan de Fase 2, §7); [ADR-0019](0019-api-cuentas-y-auditoria.md) §8, con un resumen de cada secuencia en `GET /api/v3/datos/datasets` y su lista por páginas numeradas de 20 en `GET /api/v3/datos/datasets/{sequence}?page=<n>` (§2), en lugar de las páginas de 200 de su precisión del PR de las páginas de Datos; [ADR-0024](0024-semantica-del-backtest.md) §12, PR 6, «Las rutas», con las repeticiones de cada búsqueda por páginas de 10 en lugar de la lista de las 500 más nuevas (§5); y [ADR-0027](0027-panel-del-motor.md) §6, con el panel en su propia sección, Motor, en «La pantalla» (§4), y la ayuda en su propia página, en «El historial, el informe y la ayuda» (§6).
+- **Precisa:** la aceptación de `F2-UI-001` en Datos y en Mercados (plan de Fase 2, §7); [ADR-0019](0019-api-cuentas-y-auditoria.md) §8, con un resumen de cada secuencia en `GET /api/v3/datos/datasets` y su lista por páginas numeradas de 20 en `GET /api/v3/datos/datasets/{sequence}?page=<n>` (§2), en lugar de las páginas de 200 de su precisión del PR de las páginas de Datos; [ADR-0024](0024-semantica-del-backtest.md) §12, PR 6, «Las rutas», con las repeticiones de cada búsqueda por páginas de 10 en lugar de la lista de las 500 más nuevas, y §10, «El Laboratorio», con las 5 finalistas en la fila de su búsqueda (§5); y [ADR-0027](0027-panel-del-motor.md) §6, con el panel en su propia sección, Motor, en «La pantalla» (§4), la ayuda en su propia página, en «El historial, el informe y la ayuda» (§6), y la tarjeta de las 5 finalistas en la fila de su búsqueda, con su botón a la ventana flotante, en «Las 5 finalistas» (§5).
 
 ## Resumen para el propietario
 
@@ -39,7 +39,7 @@ El propietario pidió el 2026-12-17 aligerar tres pantallas ([decisiones vigente
 - **La tabla.** Las columnas «Publicado», «Período», «Origen», «Registros», «Final» y «Verificación», como hoy, y «Detalle», con un botón «Ver detalle» y, si el dataset tiene incidencias, una insignia con texto e icono, como «3 incidencias». Sin «Identificador» ni «Incidencias».
 - **El detalle**, en una ventana flotante (§3): el `dataset_id` entero, con un botón para copiarlo, las incidencias por tipo y gravedad, con los textos de hoy, y los demás datos de su fila.
 - **La API.** `GET /api/v3/datos/datasets` da el resumen de cada secuencia, sin datasets, y `GET /api/v3/datos/datasets/{sequence}?page=<n>` da una página de 20, con su número, cuántas páginas hay y cuántos datasets tiene la secuencia. Una página después de la última devuelve la lista vacía con esos totales, para que la web vaya a la última, y una secuencia sin datasets publicados es `not_found`. Las dos leen `buoh_datasets` con `buoh_api_lectura`, como hoy, con sesión y sin el token CSRF. Cambia el mensaje, así que es `/api/v3/`, y la ruta de `/api/v2/` desaparece en el mismo commit (ADR-0019 §6): solo la lee la web. Los nombres de los campos los fijan el PR 5 y los [contratos de dominio](../contratos-de-dominio.md).
-- (Precisión de `F2-UI-001`.) Datos muestra el identificador y las incidencias por tipo en el detalle de cada dataset, y en su fila, cuántas incidencias tiene.
+- (Precisión de `F2-UI-001`.) Datos muestra el identificador y las incidencias por tipo y gravedad en el detalle de cada dataset, y en su fila, cuántas incidencias tiene.
 
 ### 3. La ventana flotante
 
@@ -66,11 +66,11 @@ Una sola, en `apps/web`, para el detalle de un dataset, de una búsqueda y de un
 
 ### 6. El glosario
 
-«Qué significa cada término» pasa a `/laboratorio/glosario/`, con sus tablas de hoy, que explican los términos de Laboratorio y de Motor. Junto al título de cada tarjeta de las dos secciones, un enlace «?», con texto para el lector de pantalla, lleva a su tabla. La página no muestra datos, así que en la web servida por la API no lleva la marca «Datos ficticios», como el acceso y el enlace de alta (`API_SCREENS_WITHOUT_DATA` en `apps/web/src/navigation.ts`).
+«Qué significa cada término» pasa a `/laboratorio/glosario/`, con sus tablas de hoy, que explican los términos de Laboratorio y de Motor. Junto al título de cada tarjeta de las dos secciones, un enlace «?», con texto para el lector de pantalla, lleva a su tabla. La página no muestra datos, así que en la web servida por la API no lleva la marca «Datos ficticios», como el acceso y el enlace de alta (`API_SCREENS_WITHOUT_DATA` en `apps/web/src/navigation.ts`); en `apps/web/out`, el escritorio, tiene las mismas tablas, con la marca, como todo él.
 
 ### 7. Seguridad y costo
 
-- Las rutas nuevas tienen la sesión, la regla de cuenta y el rol de lectura de las que sustituyen. No hay credenciales, permisos ni datos nuevos.
+- Las rutas nuevas tienen la sesión, la regla de cuenta y el rol de lectura de las que sustituyen. No hay credenciales, permisos ni datos nuevos, ni ninguna migración de PostgreSQL, que ADR-0028 §12 no admite antes del día 8: leen tablas que ya existen.
 - Datos y las repeticiones leen solo PostgreSQL, como hoy, con consultas de 20 y de 10 filas y un conteo por secuencia o por búsqueda. El catálogo se pide menos, porque solo se pide abierto. El plan de Fase 2 (§11) no cambia.
 - Los PR de código despliegan la API y la web en el VPS de producción. El propietario decidió fusionarlos sin esperar al día 8 de la mudanza (ADR-0028 §13), aunque un fallo de la web de más de 30 minutos sin arreglo durante esos 7 días lleva a presentarle la vuelta atrás (runbook de producción en el VPS, «Volver atrás»).
 
