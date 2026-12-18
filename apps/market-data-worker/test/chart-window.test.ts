@@ -894,6 +894,20 @@ describe('readChartWindow', () => {
       ]);
     });
 
+    it('con una segunda parada antes del resultado de su historia: cuenta la que la abrió', async () => {
+      const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
+      ticksBetween(stimuli, A, T0, T0 + 100);
+      stimuli.push(close(stimuli.length + 1, A, at(T0 + 101), 'requested'));
+      stimuli.push(open(stimuli.length + 1, B, A, at(T0 + 150)));
+      ticksBetween(stimuli, B, T0 + 160, T0 + 200);
+      stimuli.push(close(stimuli.length + 1, B, at(T0 + 201), 'requested'));
+      stimuli.push(open(stimuli.length + 1, C, B, at(T0 + 450)));
+      ticksBetween(stimuli, C, T0 + 452, T0 + 500);
+      expect(await gapsOf(stimuli, ms(T0 + 300), ms(T0 + 600))).toEqual([
+        gap(ms(T0 + 100, 1), ms(T0 + 451, 999), { cause: 'capture_stopped', history: 'pending' }),
+      ]);
+    });
+
     it('sin conexión tras una parada y una conexión perdida antes del resultado de su historia', async () => {
       const stimuli: unknown[] = [open(1, A, null, at(T0 - 1))];
       ticksBetween(stimuli, A, T0, T0 + 100);

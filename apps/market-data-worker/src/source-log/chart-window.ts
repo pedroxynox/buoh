@@ -158,10 +158,11 @@ export interface ChartBoundary {
   /**
    * La continuidad pendiente del símbolo, o `null` sin ella: el inicio de su hueco (su high-watermark
    * + 1 ms) y la causa de su primer cierre, que cuenta con las reglas 5.0.0 (`assembleChartWindow`).
-   * Es una parada si el último segmento que cerró una parada de `ingest` (`lastStop`) terminó con el
-   * mismo high-watermark: entonces la continuidad pendiente llegó a esa parada sin ningún tick nuevo.
-   * Si no, es una conexión perdida. Si las dos llegaron sin ningún tick entre ellas, cuenta la
-   * parada, aunque la conexión perdida fuera antes: el estado vivo no guarda su orden.
+   * Es una parada si alguno de los segmentos que cerraron una parada de `ingest` desde el inicio del
+   * hueco (`stops`) terminó con su mismo high-watermark: entonces la continuidad pendiente llegó a
+   * esa parada sin ningún tick nuevo. Si no, es una conexión perdida. Si una conexión perdida y una
+   * parada de `ingest` llegaron sin ningún tick entre ellas, cuenta la parada, aunque la conexión
+   * perdida fuera antes: el estado vivo no guarda su orden.
    */
   readonly pending: { readonly from_ms: number; readonly cause: ChartGap['cause'] } | null;
 }
@@ -174,7 +175,8 @@ function watermarkOf(state: LiveDerivationState, symbol: string): string | undef
 /**
  * El principio de la ventana para el gráfico, del estado vivo del final del segmento anterior
  * (`state`) y del final del último segmento que cerró una parada de `ingest` antes de él (`lastStop`,
- * el último con `close_reason` `requested`, o `null` si no hay ninguno). Con algún tick antes, la
+ * el último con `close_reason` `requested`, o `null` si no hay ninguno) y, con las reglas 5.0.0, de
+ * los de las paradas anteriores a esa (`stops`, que empieza por ella). Con algún tick antes, la
  * captura está parada:
  * - sin conexión en el log, tras un cierre pedido o uno no pedido; del segundo sale además un hueco
  *   de conexión, que cubre el de la parada. Con reglas anteriores a las 5.0.0, la continuidad
@@ -188,6 +190,7 @@ export function chartBoundaryOf(
   state: LiveDerivationState,
   symbol: string,
   lastStop: LiveDerivationState | null,
+  stops: readonly LiveDerivationState[] = lastStop === null ? [] : [lastStop],
 ): ChartBoundary {
   const watermark = watermarkOf(state, symbol);
   if (watermark === undefined) {
@@ -199,10 +202,9 @@ export function chartBoundaryOf(
       pending === undefined
         ? null
         : {
-            cause:
-              lastStop !== null && watermarkOf(lastStop, symbol) === pending.watermark_utc
-                ? 'capture_stopped'
-                : 'connection_lost',
+            cause: stops.some((stop) => watermarkOf(stop, symbol) === pending.watermark_utc)
+              ? 'capture_stopped'
+              : 'connection_lost',
             from_ms: Date.parse(pending.watermark_utc) + 1,
           },
     stopped:
@@ -382,6 +384,13 @@ export const CHART_FOLD_LIMIT = 12;
  */
 export const CHART_SEGMENT_MARGIN_MS = 60_000;
 
+/**
+ * Lo más que retrocede el principio de la ventana por las paradas de `ingest` anteriores, con las
+ * reglas 5.0.0, buscando la que abrió la continuidad pendiente (`readChartWindow`). Más allá, el hueco
+ * cuenta como una conexión perdida. Una continuidad pendiente dura casi siempre segundos.
+ */
+export const CHART_STOP_LIMIT = 8;
+
 /** Los segmentos cerrados que se leen a la vez. */
 const READ_CONCURRENCY = 4;
 
@@ -551,11 +560,11 @@ export async function readChartWindow(input: ReadChartWindowInput): Promise<Char
   // Con conexión al principio, la parada sigue si desde la última no llegó ningún tick nuevo. Con
   // las reglas 5.0.0, la última parada dice además la causa de la continuidad pendiente.
   let lastStop: LiveDerivationState | null = null;
+  let stopRow: ClosedSourceSegment | null = null;
   if (
     (startState.connected_in_log || profile.rules.requested_close_pending) &&
     watermarkOf(startState, symbol) !== undefined
   ) {
-    let stopRow: ClosedSourceSegment | null;
     try {
       stopRow = await input.segments.lastRequestedSegmentBelow(log.source, first);
     } catch (error) {
@@ -564,6 +573,34 @@ export async function readChartWindow(input: ReadChartWindowInput): Promise<Char
     if (stopRow !== null) {
       lastStop =
         statesAfter.get(stopRow.segment_index) ?? (await stateAfter(stopRow.segment_index));
+    }
+  }
+  // Con las 5.0.0, las paradas anteriores, desde la última hacia atrás mientras su high-watermark
+  // pasa del inicio de la continuidad pendiente: una de ellas puede haberla abierto.
+  const stops: LiveDerivationState[] = lastStop === null ? [] : [lastStop];
+  const pendingStart = startState.pending_continuity.find(
+    (item) => item.symbol === symbol,
+  )?.watermark_utc;
+  let earlier = stopRow;
+  let reached = lastStop === null ? undefined : watermarkOf(lastStop, symbol);
+  while (
+    profile.rules.requested_close_pending &&
+    pendingStart !== undefined &&
+    earlier !== null &&
+    reached !== undefined &&
+    Date.parse(reached) > Date.parse(pendingStart) &&
+    stops.length < CHART_STOP_LIMIT
+  ) {
+    try {
+      earlier = await input.segments.lastRequestedSegmentBelow(log.source, earlier.segment_index);
+    } catch (error) {
+      throw new LogReadError(failureReason(error), { cause: error });
+    }
+    if (earlier !== null) {
+      const state =
+        statesAfter.get(earlier.segment_index) ?? (await stateAfter(earlier.segment_index));
+      stops.push(state);
+      reached = watermarkOf(state, symbol);
     }
   }
   let endState = endBase.state;
@@ -584,7 +621,7 @@ export async function readChartWindow(input: ReadChartWindowInput): Promise<Char
     items: [...items.flat(), ...derived(() => chartItemsOf(open.events, profile, symbol))],
     pending,
     requested_close_pending: profile.rules.requested_close_pending,
-    start: chartBoundaryOf(startState, symbol, lastStop),
+    start: chartBoundaryOf(startState, symbol, lastStop, stops),
     to_ms: to,
   });
 }
