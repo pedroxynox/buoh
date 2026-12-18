@@ -19,7 +19,8 @@ import {
   type SearchState,
 } from './laboratorio/Busquedas';
 import { type FinalistsState } from './laboratorio/Finalistas';
-import { loadPageOrLast, RepeticionesView } from './laboratorio/Repeticiones';
+import { RepeticionesView } from './laboratorio/Repeticiones';
+import { loadPageOrLast } from './Paginas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
 import {
   currentSearchId,

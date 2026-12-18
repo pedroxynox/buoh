@@ -182,13 +182,15 @@ export {
 // Los datasets publicados de `buoh_datasets`, para la sección Datos (ADR-0020 §10).
 export {
   DatasetIntegrityError,
-  readOlderPublishedDatasets,
-  readPublishedDatasets,
-  type ReadOlderPublishedDatasetsInput,
-  type ReadPublishedDatasetsInput,
+  readPublishedDatasetSummaries,
+  readPublishedDatasetsPage,
+  type ReadPublishedDatasetSummariesInput,
+  type ReadPublishedDatasetsPageInput,
   type StoredDatasetIncidentCount,
+  type StoredDatasetSequenceSummary,
   type StoredDatasetVerification,
   type StoredPublishedDataset,
+  type StoredPublishedDatasetsPage,
 } from './postgres/published-datasets.js';
 
 // El registro operativo.

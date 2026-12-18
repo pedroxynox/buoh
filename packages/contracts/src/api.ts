@@ -908,24 +908,33 @@ export const dataEventsSchema = z
 
 // --- F2.4, 6b: los datasets publicados (ADR-0020 §10) ---
 
-/**
- * Cuántos datasets devuelve como mucho `GET /api/v2/datos/datasets` de cada secuencia, los más
- * recientes (ADR-0021 §5). R_100 publica unos 4 al día (ADR-0020 §7), así que caben los de unos 50
- * días, y las cotizaciones de los lotes, 8 al día (ADR-0021 §9, precisión del PR 5d2), unos 25.
- */
-export const DATA_DATASETS_LIMIT = 200;
+/** Cuántos datasets trae cada página de `GET /api/v3/datos/datasets/{sequence}` (ADR-0032 §2). */
+export const DATA_DATASETS_PAGE_SIZE = 20;
 
 /**
- * La consulta de `GET /api/v2/datos/datasets`. Sin `before`, los `DATA_DATASETS_LIMIT` más
- * recientes de cada secuencia, la primera página de todas. Con `before`, la `publication_id` de un
- * dataset de la lista, la página siguiente de su secuencia: los `DATA_DATASETS_LIMIT` que van
- * detrás de él en el orden de la lista (por `published_at_utc` y, a igual hora, por
- * `publication_id`, de mayor a menor), sin él. La respuesta tiene entonces esa secuencia sola, o
- * ninguna si no hay otros más viejos. Un `before` que no es una publicación activa de la fuente en
- * el entorno de la API es `not_found`.
+ * La página más alta que admite la consulta: 99 999, con cinco cifras. La secuencia más larga, la de
+ * la historia del oro, tiene unos 2180 datasets (concepto de interfaz §14), unas 109 páginas, así
+ * que el tope solo acota el salto que hace PostgreSQL con `OFFSET`.
  */
-export const dataDatasetsQuerySchema = z.strictObject({
-  before: uuidV7Schema.optional(),
+export const DATA_DATASETS_PAGE_MAX = 99_999;
+
+/**
+ * Cuántas páginas de `DATA_DATASETS_PAGE_SIZE` tiene una secuencia de `count` datasets: una como
+ * mínimo.
+ */
+export function dataDatasetsPageCount(count: number): number {
+  return Math.max(1, Math.ceil(count / DATA_DATASETS_PAGE_SIZE));
+}
+
+/** Los parámetros de ruta de `GET /api/v3/datos/datasets/{sequence}`: la secuencia de logs. */
+export const dataDatasetsPageParamsSchema = z.strictObject({ sequence: logSequenceNameSchema });
+
+/**
+ * La consulta de `GET /api/v3/datos/datasets/{sequence}`: el número de la página, desde 1
+ * (ADR-0032 §2).
+ */
+export const dataDatasetsPageQuerySchema = z.strictObject({
+  page: z.string().regex(/^[1-9][0-9]{0,4}$/u),
 });
 
 /** El código saneado de un fallo de `data:replay` (`ReplayErrorCode`), como lo guarda la base. */
@@ -1005,52 +1014,103 @@ const publishedDatasetSchema = z.strictObject({
 });
 
 /**
- * Los datasets de una secuencia de logs (ADR-0021 §5), del más nuevo al más viejo por su
- * publicación. `truncated` dice si quedaron fuera otros más viejos, así que solo puede ser `true`
- * con la lista llena.
+ * El resumen de una secuencia de logs en la sección Datos (ADR-0032 §2): cuántos datasets publicados
+ * tiene, uno como mínimo, cuándo se publicó el último y, por la última verificación de cada modo de
+ * cada uno, cuántos pasaron los dos modos (`verified_count`), cuántos fallaron alguno
+ * (`failed_count`) y cuántos no tienen todavía un resultado de los dos sin que falle ninguno, porque
+ * esperan la verificación o terminó sin resultado (`pending_count`); los tres suman
+ * `dataset_count`. Y cuántos tienen alguna incidencia de calidad (`with_incidents_count`).
  */
-const dataDatasetsSequenceSchema = z.strictObject({
-  sequence: logSequenceNameSchema,
-  datasets: z.array(publishedDatasetSchema).min(1).max(DATA_DATASETS_LIMIT),
-  truncated: z.boolean(),
-});
+const dataDatasetSequenceSummarySchema = z
+  .strictObject({
+    sequence: logSequenceNameSchema,
+    dataset_count: positiveCountSchema,
+    latest_published_at_utc: utcTimestampMsSchema,
+    verified_count: nonNegativeIntegerSchema,
+    failed_count: nonNegativeIntegerSchema,
+    pending_count: nonNegativeIntegerSchema,
+    with_incidents_count: nonNegativeIntegerSchema,
+  })
+  .superRefine((value, context) => {
+    if (value.verified_count + value.failed_count + value.pending_count !== value.dataset_count) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Los verificados, los fallidos y los pendientes suman dataset_count.',
+        path: ['pending_count'],
+      });
+    }
+    if (value.with_incidents_count > value.dataset_count) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Los que tienen incidencias son datasets de la secuencia.',
+        path: ['with_incidents_count'],
+      });
+    }
+  });
 
 /**
- * La respuesta de `GET /api/v2/datos/datasets` (ADR-0020 §10; ADR-0021 §5): los datasets publicados
- * del entorno de la API, para la sección Datos, agrupados por la secuencia de su log, para que los
- * de los lotes no tapen los de la captura en vivo. No vencen (ADR-0020 §6). Las secuencias van por
- * su nombre, en el orden de las unidades UTF-16 y sin repetir, solo las que tienen algún dataset, y
- * cada dataset sale una vez. Desde el PR 5e de ADR-0021 sustituye a `GET /api/v1/datos/datasets`,
- * que no nombraba la secuencia ni conocía los datasets de los lotes (ADR-0019 §6). Con `before`
- * (`dataDatasetsQuerySchema`), la misma forma con una página de una secuencia.
+ * La respuesta de `GET /api/v3/datos/datasets` (ADR-0032 §2): el resumen de cada secuencia con algún
+ * dataset publicado de Deriv en el entorno de la API, sin los datasets, por su nombre, en el orden de
+ * las unidades UTF-16 y sin repetir. Sustituye a `GET /api/v2/datos/datasets`, que traía hasta 200
+ * datasets de cada secuencia (ADR-0019 §6).
  */
-export const dataDatasetsSchema = z
-  .strictObject({ sequences: z.array(dataDatasetsSequenceSchema) })
+export const dataDatasetSummariesSchema = z
+  .strictObject({ sequences: z.array(dataDatasetSequenceSummarySchema) })
+  .superRefine((value, context) => {
+    if (!isSortedUnique(value.sequences.map((item) => item.sequence))) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Las secuencias van por su nombre, sin repetir.',
+        path: ['sequences'],
+      });
+    }
+  })
+  .meta({ id: 'DataDatasetSummaries', title: 'DataDatasetSummaries' });
+
+/**
+ * La respuesta de `GET /api/v3/datos/datasets/{sequence}?page=<n>` (ADR-0032 §2): una página de los
+ * datasets publicados de una secuencia, del más nuevo al más viejo por `published_at_utc` y, a igual
+ * hora, por `publication_id`, de mayor a menor, con su número (`page`), cuántas páginas hay
+ * (`page_count`) y cuántos datasets tiene la secuencia (`dataset_count`, uno como mínimo: una
+ * secuencia sin datasets es `not_found`). Cada página tiene `DATA_DATASETS_PAGE_SIZE`, salvo la
+ * última, que tiene los que quedan, y una página después de la última va vacía, con los mismos
+ * totales. Los datasets no vencen (ADR-0020 §6).
+ */
+export const dataDatasetsPageSchema = z
+  .strictObject({
+    sequence: logSequenceNameSchema,
+    page: z.number().int().min(1).max(DATA_DATASETS_PAGE_MAX),
+    page_count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    dataset_count: positiveCountSchema,
+    datasets: z.array(publishedDatasetSchema).max(DATA_DATASETS_PAGE_SIZE),
+  })
   .superRefine((value, context) => {
     const issue = (message: string, path: readonly (number | string)[]) => {
       context.addIssue({ code: 'custom', message, path: [...path] });
     };
-    if (!isSortedUnique(value.sequences.map((group) => group.sequence))) {
-      issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
+    if (value.page_count !== dataDatasetsPageCount(value.dataset_count)) {
+      issue('page_count son las páginas de dataset_count.', ['page_count']);
     }
-    const ids = new Set<string>();
-    for (const [at, group] of value.sequences.entries()) {
-      checkDatasetsGroup(group, ids, (message, path) => {
-        issue(message, ['sequences', at, ...path]);
-      });
+    const expected =
+      value.page > value.page_count
+        ? 0
+        : Math.min(
+            DATA_DATASETS_PAGE_SIZE,
+            value.dataset_count - (value.page - 1) * DATA_DATASETS_PAGE_SIZE,
+          );
+    if (value.datasets.length !== expected) {
+      issue('La página tiene los datasets que le tocan.', ['datasets']);
     }
+    checkDatasetsGroup(value, issue);
   })
-  .meta({ id: 'DataDatasets', title: 'DataDatasets' });
+  .meta({ id: 'DataDatasetsPage', title: 'DataDatasetsPage' });
 
-/** Las reglas de los datasets de una secuencia; `ids` lleva los de las anteriores. */
+/** Las reglas de los datasets de una página. */
 function checkDatasetsGroup(
-  value: z.infer<typeof dataDatasetsSequenceSchema>,
-  ids: Set<string>,
+  value: { readonly datasets: readonly z.infer<typeof publishedDatasetSchema>[] },
   issue: (message: string, path: readonly (number | string)[]) => void,
 ): void {
-  if (value.truncated && value.datasets.length < DATA_DATASETS_LIMIT) {
-    issue('Solo se corta una lista llena.', ['truncated']);
-  }
+  const ids = new Set<string>();
   for (const [index, dataset] of value.datasets.entries()) {
     const at = (field: string) => ['datasets', index, field];
     const { batch } = dataset;
@@ -1072,8 +1132,14 @@ function checkDatasetsGroup(
       issue('Cada dataset sale una vez.', at('dataset_id'));
     }
     ids.add(dataset.dataset_id);
+    // Las publication_id son UUIDv7 en minúsculas: su orden de texto es el de la base.
     const previous = value.datasets[index - 1];
-    if (previous !== undefined && previous.published_at_utc < dataset.published_at_utc) {
+    if (
+      previous !== undefined &&
+      (previous.published_at_utc < dataset.published_at_utc ||
+        (previous.published_at_utc === dataset.published_at_utc &&
+          previous.publication_id <= dataset.publication_id))
+    ) {
       issue('Los datasets van del más nuevo al más viejo.', at('published_at_utc'));
     }
     if (dataset.last_segment < dataset.first_segment) {
@@ -2283,10 +2349,12 @@ export type DataCatalog = z.infer<typeof dataCatalogSchema>;
 export type DataEvents = z.infer<typeof dataEventsSchema>;
 export type DataEventsSequence = DataEvents['sequences'][number];
 export type DataEvent = DataEventsSequence['events'][number];
-export type DataDatasetsQuery = z.infer<typeof dataDatasetsQuerySchema>;
-export type DataDatasets = z.infer<typeof dataDatasetsSchema>;
-export type DataDatasetsSequence = DataDatasets['sequences'][number];
-export type DataDataset = DataDatasetsSequence['datasets'][number];
+export type DataDatasetsPageParams = z.infer<typeof dataDatasetsPageParamsSchema>;
+export type DataDatasetsPageQuery = z.infer<typeof dataDatasetsPageQuerySchema>;
+export type DataDatasetSummaries = z.infer<typeof dataDatasetSummariesSchema>;
+export type DataDatasetSequenceSummary = DataDatasetSummaries['sequences'][number];
+export type DataDatasetsPage = z.infer<typeof dataDatasetsPageSchema>;
+export type DataDataset = DataDatasetsPage['datasets'][number];
 export type Theme = z.infer<typeof themeSchema>;
 export type AccountPreferences = z.infer<typeof accountPreferencesSchema>;
 export type PreferencesRequest = z.infer<typeof preferencesRequestSchema>;

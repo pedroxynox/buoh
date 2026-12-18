@@ -1,9 +1,9 @@
 /**
- * Los textos de los datasets publicados en la sección Datos (concepto de interfaz §14): el nombre y
- * el intervalo de cada secuencia, el período, los registros, cómo terminó, sus incidencias y el
- * resultado de cada verificación, con los valores de la base.
+ * Los textos de los datasets publicados en la sección Datos (concepto de interfaz §14): el nombre, el
+ * intervalo y el resumen de cada secuencia, el período, los registros, cómo terminó, sus incidencias
+ * y el resultado de cada verificación, con los valores de la base.
  */
-import type { DataDataset } from '@buoh/contracts';
+import type { DataDataset, DataDatasetSequenceSummary } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
 
 type IncidentType = DataDataset['incidents'][number]['incident_type'];
@@ -199,4 +199,31 @@ export function verificationText(verification: Verification): string {
         ? 'Sin resultado'
         : `Sin resultado: ${verification.error_code}`;
   }
+}
+
+/** La insignia de la fila de un dataset con incidencias, como «3 incidencias», o `null` sin ellas. */
+export function incidentBadgeText(dataset: DataDataset): string | null {
+  return dataset.incident_count === 0
+    ? null
+    : counted(dataset.incident_count, ['incidencia', 'incidencias']);
+}
+
+/**
+ * El resumen de una secuencia en una línea (ADR-0032 §2): cuántos datasets tiene, cuándo se publicó
+ * el último, cuántos pasaron la verificación en los dos modos, cuántos fallaron alguno, cuántos la
+ * esperan o no tienen resultado, y cuántos tienen incidencias.
+ */
+export function summaryText(summary: DataDatasetSequenceSummary): string {
+  const total = counted(summary.dataset_count, ['dataset', 'datasets']);
+  const latest = `el último, publicado el ${formatUtc(summary.latest_published_at_utc)}`;
+  const verified = `${String(summary.verified_count)} ${summary.verified_count === 1 ? 'pasó' : 'pasaron'} la verificación en los dos modos`;
+  const failed = `${String(summary.failed_count)} ${summary.failed_count === 1 ? 'falló' : 'fallaron'} alguno`;
+  const pending = `${String(summary.pending_count)} la ${summary.pending_count === 1 ? 'espera' : 'esperan'} o no ${summary.pending_count === 1 ? 'tiene' : 'tienen'} resultado`;
+  const incidents = `${String(summary.with_incidents_count)} con incidencias`;
+  return `${total}, ${latest}. ${verified}, ${failed} y ${pending}; ${incidents}.`;
+}
+
+/** De dónde sale: su log y sus segmentos. */
+export function datasetOrigin(dataset: DataDataset): string {
+  return `Log ${String(dataset.log)} · segmentos ${String(dataset.first_segment)}–${String(dataset.last_segment)}`;
 }

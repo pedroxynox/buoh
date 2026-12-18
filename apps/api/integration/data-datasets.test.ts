@@ -2,8 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import {
   canonicalJson,
-  DATA_DATASETS_LIMIT,
-  dataDatasetsSchema,
+  DATA_DATASETS_PAGE_SIZE,
+  dataDatasetsPageSchema,
+  dataDatasetSummariesSchema,
   EMPTY_SEQUENCE_SHA256,
   type JsonValue,
 } from '@buoh/contracts';
@@ -23,8 +24,9 @@ import { apiRoutes } from '../src/routes.js';
 
 /**
  * Los datasets publicados de la sección Datos (ADR-0020 §10) contra el PostgreSQL local, sin TLS:
- * `GET /api/v2/datos/datasets` con el pool de lectura de la API y el código del worker por la ruta
- * `lectura`, agrupados por secuencia (ADR-0021 §5). El superusuario hace de `buoh-operaciones` y de la publicación: crea `buoh_datasets` con
+ * `GET /api/v3/datos/datasets`, el resumen de cada secuencia, y `GET /api/v3/datos/datasets/{sequence}`,
+ * sus páginas de 20 (ADR-0032 §2), con el pool de lectura de la API y el código del worker por la
+ * ruta `lectura`. El superusuario hace de `buoh-operaciones` y de la publicación: crea `buoh_datasets` con
  * sus migraciones, le da a un rol de prueba lo que tiene `buoh_lectura` y guarda los datasets, sus
  * incidencias, sus rangos y sus verificaciones con sus filas. Las sesiones son falsas.
  *
@@ -77,8 +79,11 @@ const sessions: SessionService = {
   flushPendingFailures: () => Promise.resolve(),
 };
 
-/** `GET /api/v2/datos/datasets` con sesión y el pool de lectura `pool`. */
-async function getDatasets(pool: Pool = ready(reader), query = '') {
+/**
+ * `GET /api/v3/datos/datasets`, o con `path` una página de una secuencia, como `/R_100?page=1`, con
+ * sesión y el pool de lectura `pool`.
+ */
+async function getDatasets(pool: Pool = ready(reader), path = '') {
   const lines: ApiLogLine[] = [];
   let n = 0;
   const app = buildApp({
@@ -107,13 +112,37 @@ async function getDatasets(pool: Pool = ready(reader), query = '') {
   try {
     const response = await app.inject({
       method: 'GET',
-      url: `/api/v2/datos/datasets${query}`,
+      url: `/api/v3/datos/datasets${path}`,
       headers: { cookie: `${SESSION_COOKIE_NAME}=${SID}` },
     });
     return { body: response.json<unknown>(), lines, status: response.statusCode };
   } finally {
     await app.close();
   }
+}
+
+/** El resumen, comprobado con su contrato. */
+async function summaries(pool: Pool = ready(reader)) {
+  const response = await getDatasets(pool);
+  expect(response.status).toBe(200);
+  return dataDatasetSummariesSchema.parse(response.body).sequences;
+}
+
+/** La página `page` de `sequence`, comprobada con su contrato. */
+async function datasetsPage(sequence: string, page = 1) {
+  const response = await getDatasets(ready(reader), `/${sequence}?page=${String(page)}`);
+  expect(response.status).toBe(200);
+  return dataDatasetsPageSchema.parse(response.body);
+}
+
+/** Una respuesta 500 con `DatasetIntegrityError` en el registro. */
+function expectIntegrity(response: Awaited<ReturnType<typeof getDatasets>>): void {
+  expect(response.status).toBe(500);
+  expect(response.lines).toContainEqual({
+    event: 'api_error',
+    request_id: '00000000-0000-4000-8000-000000000000',
+    error: 'DatasetIntegrityError',
+  });
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -402,18 +431,16 @@ afterAll(async () => {
   }
 });
 
-describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 §5)', () => {
-  it('sin el esquema buoh_datasets, como antes de la primera publicación, ningún dataset', async () => {
-    await resetDatasets({ migrated: false });
-    expect(await getDatasets()).toMatchObject({
-      body: { sequences: [] },
-      status: 200,
-    });
-    await resetDatasets();
-    expect(await getDatasets()).toMatchObject({
-      body: { sequences: [] },
-      status: 200,
-    });
+describe('GET /api/v3/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 §5; ADR-0032 §2)', () => {
+  it('sin el esquema buoh_datasets, como antes de la primera publicación, o sin datasets, ninguna secuencia, y una página es not_found', async () => {
+    for (const migrated of [false, true]) {
+      await resetDatasets({ migrated });
+      expect(await getDatasets()).toMatchObject({ body: { sequences: [] }, status: 200 });
+      expect(await getDatasets(ready(reader), '/R_100?page=1')).toMatchObject({
+        body: { error: { code: 'not_found' } },
+        status: 404,
+      });
+    }
   });
 
   it('los datasets de este entorno, del más nuevo al más viejo, con su período, sus conteos, cómo terminaron, sus incidencias por tipo y la última verificación de cada modo', async () => {
@@ -470,17 +497,26 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       [nextUuid(), first.datasetId, superseded, nextUuid()],
     );
 
-    const response = await getDatasets();
-    expect(response.status).toBe(200);
-    const body = dataDatasetsSchema.parse(response.body);
-    expect(body.sequences.map((group) => group.sequence)).toEqual(['R_100']);
-    const live = body.sequences[0];
-    expect(live?.truncated).toBe(false);
-    expect(live?.datasets.map((dataset) => dataset.dataset_id)).toEqual([
+    // El resumen: el primero pasó los dos modos, por su última verificación de cada uno; el segundo
+    // espera los dos; solo el primero tiene incidencias.
+    expect(await summaries()).toEqual([
+      {
+        sequence: 'R_100',
+        dataset_count: 2,
+        latest_published_at_utc: '2026-11-14T12:26:14.668Z',
+        verified_count: 1,
+        failed_count: 0,
+        pending_count: 1,
+        with_incidents_count: 1,
+      },
+    ]);
+    const live = await datasetsPage('R_100');
+    expect([live.page, live.page_count, live.dataset_count]).toEqual([1, 1, 2]);
+    expect(live.datasets.map((dataset) => dataset.dataset_id)).toEqual([
       second.datasetId,
       first.datasetId,
     ]);
-    expect(live?.datasets[1]).toEqual({
+    expect(live.datasets[1]).toEqual({
       dataset_id: first.datasetId,
       publication_id: first.publicationId,
       published_at_utc: '2026-11-14T12:21:23.290Z',
@@ -520,7 +556,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       },
       batch: null,
     });
-    expect(live?.datasets[0]).toMatchObject({
+    expect(live.datasets[0]).toMatchObject({
       first_segment: 72,
       last_segment: 142,
       event_time_from_utc: null,
@@ -535,65 +571,23 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
     await resetDatasets();
   });
 
-  it(`con ${String(DATA_DATASETS_LIMIT)} datasets en una secuencia, su lista entera; con más, los más recientes y cortada, sin tapar los de otra secuencia (ADR-0021 §5)`, async () => {
-    const published = (index: number) =>
-      new Date(Date.parse('2026-11-20T00:00:00.000Z') + index * 1000).toISOString();
-    const quotes = { candles: 0, offers: 0, quotes: 763, sessions: 0 };
-    // Uno de R_100, más viejo que todos los de las cotizaciones.
-    const live = await publishDataset({ log: 3, published: published(-1), segments: 72 });
-    for (let index = 0; index < DATA_DATASETS_LIMIT; index += 1) {
-      await publishDataset({
-        batch: quotes,
-        log: 1,
-        published: published(index),
-        segments: 1,
-        sequence: 'lotes_cotizaciones',
-      });
-    }
-    const exact = dataDatasetsSchema.parse((await getDatasets()).body);
-    expect(exact.sequences.map((group) => [group.sequence, group.datasets.length])).toEqual([
-      ['R_100', 1],
-      ['lotes_cotizaciones', DATA_DATASETS_LIMIT],
-    ]);
-    expect(exact.sequences.map((group) => group.truncated)).toEqual([false, false]);
-    // Dos más que el límite: se ven los más nuevos, del último al tercero, y el de R_100 sigue.
-    for (const index of [DATA_DATASETS_LIMIT, DATA_DATASETS_LIMIT + 1]) {
-      await publishDataset({
-        batch: quotes,
-        log: 1,
-        published: published(index),
-        segments: 1,
-        sequence: 'lotes_cotizaciones',
-      });
-    }
-    const cut = dataDatasetsSchema.parse((await getDatasets()).body);
-    const [r100, batch] = cut.sequences;
-    expect(r100?.datasets.map((dataset) => dataset.dataset_id)).toEqual([live.datasetId]);
-    expect(r100?.truncated).toBe(false);
-    expect(batch?.sequence).toBe('lotes_cotizaciones');
-    expect(batch?.truncated).toBe(true);
-    expect(batch?.datasets).toHaveLength(DATA_DATASETS_LIMIT);
-    expect(batch?.datasets[0]?.published_at_utc).toBe(published(DATA_DATASETS_LIMIT + 1));
-    expect(batch?.datasets.at(-1)?.published_at_utc).toBe(published(2));
-    await resetDatasets();
-  });
-
-  it('con before, las páginas siguientes de su secuencia, sin repetir ni saltar ninguno, también con dos a la misma hora en el corte (ADR-0019 §8)', async () => {
-    // Dos a la misma hora, los índices 200 y 201: el 201, con la publication_id mayor, cierra la
-    // primera página, y el 200 abre la segunda.
+  it('las páginas de 20 de una secuencia, sin repetir ni saltar ninguno, también con dos a la misma hora en el corte; con 20 justos, una; después de la última, vacía con los totales', async () => {
+    // Dos a la misma hora, los índices 21 y 20: el 21, con la publication_id mayor, cierra la
+    // primera página, la de los índices 40 a 21, y el 20 abre la segunda.
+    const size = DATA_DATASETS_PAGE_SIZE;
     const published = (index: number) =>
       new Date(
-        Date.parse('2026-11-20T00:00:00.000Z') + (index === 201 ? 200 : index) * 1000,
+        Date.parse('2026-11-20T00:00:00.000Z') + (index === size + 1 ? size : index) * 1000,
       ).toISOString();
     const quotes = { candles: 0, offers: 0, quotes: 763, sessions: 0 };
     // R_100, uno más viejo y otro más nuevo que todos los de las cotizaciones: no salen en sus páginas.
     await publishDataset({ log: 3, published: published(-1), segments: 72 });
-    const total = 2 * DATA_DATASETS_LIMIT + 1;
+    const total = 2 * size + 1;
     const ids: string[] = [];
     // El índice 5 se publica el último, con la publication_id mayor de todas: el orden es por la
     // hora, no por la publication_id.
     const order = [...Array.from({ length: total }, (_, index) => index).filter((i) => i !== 5), 5];
-    for (const index of order) {
+    const publish = async (index: number) => {
       const { datasetId } = await publishDataset({
         batch: quotes,
         log: 1,
@@ -602,6 +596,21 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
         sequence: 'lotes_cotizaciones',
       });
       ids[index] = datasetId;
+    };
+    for (const index of order.slice(0, size)) {
+      await publish(index);
+    }
+    // Con 20 justos, una página entera, y la segunda vacía, con los mismos totales.
+    const exact = await datasetsPage('lotes_cotizaciones');
+    expect([exact.page_count, exact.dataset_count, exact.datasets.length]).toEqual([1, size, size]);
+    const afterExact = await datasetsPage('lotes_cotizaciones', 2);
+    expect([afterExact.page_count, afterExact.dataset_count, afterExact.datasets]).toEqual([
+      1,
+      size,
+      [],
+    ]);
+    for (const index of order.slice(size)) {
+      await publish(index);
     }
     await publishDataset({ log: 3, published: published(total), segments: 72 });
     // Uno de otro entorno, más viejo que todos: tampoco sale.
@@ -614,119 +623,92 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       sequence: 'lotes_cotizaciones',
     });
 
-    const first = dataDatasetsSchema.parse((await getDatasets()).body);
-    const pages = [first.sequences.find((group) => group.sequence === 'lotes_cotizaciones')];
-    for (;;) {
-      const last = pages.at(-1);
-      if (!last?.truncated) {
-        break;
-      }
-      const before = last.datasets.at(-1)?.publication_id ?? '';
-      const response = await getDatasets(ready(reader), `?before=${before}`);
-      expect(response.status).toBe(200);
-      const page = dataDatasetsSchema.parse(response.body);
-      expect(page.sequences.map((group) => group.sequence)).toEqual(['lotes_cotizaciones']);
-      pages.push(page.sequences[0]);
+    const pages = [];
+    for (const number of [1, 2, 3]) {
+      pages.push(await datasetsPage('lotes_cotizaciones', number));
     }
-    expect(pages.map((page) => [page?.datasets.length, page?.truncated])).toEqual([
-      [DATA_DATASETS_LIMIT, true],
-      [DATA_DATASETS_LIMIT, true],
-      [1, false],
+    expect(pages.map((page) => [page.page, page.page_count, page.dataset_count])).toEqual([
+      [1, 3, total],
+      [2, 3, total],
+      [3, 3, total],
     ]);
-    const seen = pages.flatMap((page) => page?.datasets.map((dataset) => dataset.dataset_id));
+    expect(pages.map((page) => page.datasets.length)).toEqual([size, size, 1]);
+    const seen = pages.flatMap((page) => page.datasets.map((dataset) => dataset.dataset_id));
     // Todos, del más nuevo al más viejo, una vez cada uno.
     expect(seen).toEqual([...ids].reverse());
     expect(seen).not.toContain(other.datasetId);
     expect(pages[1]?.datasets[0]?.published_at_utc).toBe(
       pages[0]?.datasets.at(-1)?.published_at_utc,
     );
-
-    // Desde el más viejo, ninguna secuencia.
-    const oldest = pages[2]?.datasets[0]?.publication_id ?? '';
-    const empty = await getDatasets(ready(reader), `?before=${oldest}`);
-    expect(empty.status).toBe(200);
-    expect(empty.body).toEqual({ sequences: [] });
+    // Después de la última, vacía, con los totales, para que la web vaya a la última.
+    const after = await datasetsPage('lotes_cotizaciones', 4);
+    expect([after.page, after.page_count, after.dataset_count, after.datasets]).toEqual([
+      4,
+      3,
+      total,
+      [],
+    ]);
+    // El resumen de cada secuencia, contra sus datasets: los de este entorno.
+    expect(
+      (await summaries()).map((summary) => [
+        summary.sequence,
+        summary.dataset_count,
+        summary.latest_published_at_utc,
+        summary.pending_count,
+      ]),
+    ).toEqual([
+      ['R_100', 2, published(total), 2],
+      ['lotes_cotizaciones', total, published(total - 1), total],
+    ]);
     await resetDatasets();
   });
 
-  it('con before, una publicación que no existe, de otro entorno, de otra fuente, sustituida o sin el esquema es not_found; un dataset sin su rango, detrás de él o el suyo, es internal', async () => {
-    const expectNotFound = async (before: string) => {
-      const response = await getDatasets(ready(reader), `?before=${before}`);
+  it('una secuencia sin datasets en este entorno, solo de otro entorno o de otra fuente, es not_found; un dataset sin su rango, de cualquier secuencia, es internal', async () => {
+    const expectNotFound = async (sequence: string) => {
+      const response = await getDatasets(ready(reader), `/${sequence}?page=1`);
       expect(response.status).toBe(404);
       expect((response.body as { error: { code: string } }).error.code).toBe('not_found');
     };
-    await expectNotFound('01900000-0000-7000-8000-ffffffffffff');
-    const other = await publishDataset({
+    await publishDataset({ log: 5, published: '2026-11-14T06:00:00.000Z' });
+    await expectNotFound('lotes_velas');
+    await publishDataset({
+      batch: { candles: 1, offers: 0, quotes: 0, sessions: 1 },
       environment: 'development',
       log: 5,
       published: '2026-11-14T12:00:00.000Z',
+      sequence: 'lotes_velas',
     });
-    await expectNotFound(other.publicationId);
+    await expectNotFound('lotes_velas');
     // De otra fuente, en este entorno.
-    const foreign = await publishDataset({
+    await publishDataset({
+      batch: { candles: 1, offers: 0, quotes: 0, sessions: 1 },
       log: 7,
       published: '2026-11-14T12:00:00.000Z',
+      sequence: 'lotes_velas',
       source: 'otra_fuente',
     });
-    await expectNotFound(foreign.publicationId);
-    const older = await publishDataset({ log: 5, published: '2026-11-14T06:00:00.000Z' });
-    const newer = await publishDataset({ log: 5, published: '2026-11-14T12:00:00.000Z' });
-    // Una publicación sustituida del más nuevo, que la lista no muestra.
-    const superseded = nextUuid();
-    await ready(admin).query(
-      `INSERT INTO ${DATASETS_SCHEMA}.published_manifest_records
-         (publication_id, deployment_environment, dataset_id, schema_version,
-          manifest_document_sha256, manifest_object_uri, manifest_object_bytes_sha256,
-          published_at_utc, state)
-       VALUES ($1, 'test', $2, '1.0.0', $3, 's3://buoh-captura/datasets/manifests/y.json', $3,
-               '2026-11-14T12:40:00.000Z', 'superseded')`,
-      [superseded, newer.datasetId, sha256('sustituida')],
-    );
-    await expectNotFound(superseded);
-    const page = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
-    expect(
-      dataDatasetsSchema
-        .parse(page.body)
-        .sequences.map((group) => [group.sequence, group.datasets.map((d) => d.dataset_id)]),
-    ).toEqual([['R_100', [older.datasetId]]]);
-    // Sin el rango del más viejo: no se omite.
+    await expectNotFound('lotes_velas');
+    expect((await summaries()).map((summary) => summary.sequence)).toEqual(['R_100']);
+    // Un dataset de las velas sin su rango: no se omite, ni en el resumen ni en otra secuencia.
+    const orphan = await publishDataset({
+      batch: { candles: 1, offers: 0, quotes: 0, sessions: 1 },
+      log: 8,
+      published: '2026-11-14T12:00:00.000Z',
+      sequence: 'lotes_velas',
+    });
     await ready(admin).query(
       `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges DISABLE TRIGGER USER`,
     );
     await ready(admin).query(
       `DELETE FROM ${DATASETS_SCHEMA}.dataset_log_ranges WHERE dataset_id = $1`,
-      [older.datasetId],
+      [orphan.datasetId],
     );
     await ready(admin).query(
       `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges ENABLE TRIGGER USER`,
     );
-    const broken = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
-    expect(broken.status).toBe(500);
-    expect(broken.lines).toContainEqual({
-      event: 'api_error',
-      request_id: '00000000-0000-4000-8000-000000000000',
-      error: 'DatasetIntegrityError',
-    });
-    // Sin el rango del propio before, tampoco.
-    await ready(admin).query(
-      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges DISABLE TRIGGER USER`,
-    );
-    await ready(admin).query(
-      `DELETE FROM ${DATASETS_SCHEMA}.dataset_log_ranges WHERE dataset_id = $1`,
-      [newer.datasetId],
-    );
-    await ready(admin).query(
-      `ALTER TABLE ${DATASETS_SCHEMA}.dataset_log_ranges ENABLE TRIGGER USER`,
-    );
-    const anchorless = await getDatasets(ready(reader), `?before=${newer.publicationId}`);
-    expect(anchorless.status).toBe(500);
-    expect(anchorless.lines).toContainEqual({
-      event: 'api_error',
-      request_id: '00000000-0000-4000-8000-000000000000',
-      error: 'DatasetIntegrityError',
-    });
-    await resetDatasets({ migrated: false });
-    await expectNotFound(newer.publicationId);
+    expectIntegrity(await getDatasets());
+    expectIntegrity(await getDatasets(ready(reader), '/R_100?page=1'));
+    expectIntegrity(await getDatasets(ready(reader), '/lotes_velas?page=1'));
     await resetDatasets();
   });
 
@@ -742,6 +724,8 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       published: '2026-11-27T00:05:00.000Z',
       segments: 5,
       sequence: 'lotes_velas',
+      // Solo un modo: espera el otro.
+      verifications: [['verify-only', 'passed', null]],
     });
     const schedules = await publishDataset({
       batch: { candles: 0, offers: 8, quotes: 0, sessions: 16 },
@@ -749,6 +733,11 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       published: '2026-11-27T00:10:00.000Z',
       segments: 3,
       sequence: 'lotes_horarios',
+      // Uno falló y el otro terminó sin resultado: cuenta como fallido.
+      verifications: [
+        ['verify-only', 'failed', 'STORAGE_OBJECT_MISMATCH'],
+        ['recompute', 'incomplete', null],
+      ],
     });
     const quotes = await publishDataset({
       batch: { candles: 0, offers: 0, quotes: 760, sessions: 0 },
@@ -762,16 +751,24 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
         ['recompute', 'passed', null],
       ],
     });
-    const response = await getDatasets();
-    expect(response.status).toBe(200);
-    const body = dataDatasetsSchema.parse(response.body);
-    expect(body.sequences.map((group) => group.sequence)).toEqual([
-      'lotes_cotizaciones',
-      'lotes_horarios',
-      'lotes_velas',
+    const summary = (sequence: string, counts: readonly number[], latest: string) => ({
+      sequence,
+      dataset_count: 1,
+      latest_published_at_utc: latest,
+      verified_count: counts[0],
+      failed_count: counts[1],
+      pending_count: counts[2],
+      with_incidents_count: counts[3],
+    });
+    expect(await summaries()).toEqual([
+      summary('lotes_cotizaciones', [1, 0, 0, 1], '2026-11-27T03:05:00.000Z'),
+      summary('lotes_horarios', [0, 1, 0, 0], '2026-11-27T00:10:00.000Z'),
+      summary('lotes_velas', [0, 0, 1, 1], '2026-11-27T00:05:00.000Z'),
     ]);
-    const [quotesGroup, schedulesGroup, candlesGroup] = body.sequences;
-    expect(candlesGroup?.datasets).toEqual([
+    const quotesGroup = await datasetsPage('lotes_cotizaciones');
+    const schedulesGroup = await datasetsPage('lotes_horarios');
+    const candlesGroup = await datasetsPage('lotes_velas');
+    expect(candlesGroup.datasets).toEqual([
       expect.objectContaining({
         dataset_id: candles.datasetId,
         log: 1,
@@ -798,7 +795,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
         },
       }),
     ]);
-    expect(schedulesGroup?.datasets[0]).toMatchObject({
+    expect(schedulesGroup.datasets[0]).toMatchObject({
       dataset_id: schedules.datasetId,
       batch: {
         candle_time_from_utc: null,
@@ -809,7 +806,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
         contract_quote_count: 0,
       },
     });
-    expect(quotesGroup?.datasets[0]).toMatchObject({
+    expect(quotesGroup.datasets[0]).toMatchObject({
       dataset_id: quotes.datasetId,
       incidents: [{ incident_type: 'contract_rejected', severity: 'warning', count: 1 }],
       batch: { contract_quote_count: 760, market_candle_count: 0 },
@@ -829,13 +826,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       published: '2026-11-14T12:00:00.000Z',
       sequence: 'lotes-velas',
     });
-    const response = await getDatasets();
-    expect(response.status).toBe(500);
-    expect(response.lines).toContainEqual({
-      event: 'api_error',
-      request_id: '00000000-0000-4000-8000-000000000000',
-      error: 'DatasetIntegrityError',
-    });
+    expectIntegrity(await getDatasets());
     await resetDatasets();
   });
 
@@ -845,26 +836,17 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       log: 4,
       published: '2026-11-14T12:00:00.000Z',
     });
-    const response = await getDatasets();
-    expect(response.status).toBe(500);
-    expect(response.lines).toContainEqual({
-      event: 'api_error',
-      request_id: '00000000-0000-4000-8000-000000000000',
-      error: 'DatasetIntegrityError',
-    });
+    // El resumen no lee los núcleos; la página, sí.
+    expect((await summaries()).map((summary) => summary.dataset_count)).toEqual([1]);
+    const response = await getDatasets(ready(reader), '/R_100?page=1');
+    expectIntegrity(response);
     expect(JSON.stringify(response)).not.toContain('deriv_options-publication-v1');
     await resetDatasets();
   });
 
   it('un dataset activo sin su fila de rango, con incidencias que no suman las de su núcleo o con listas sin orden o repetidas es internal con DatasetIntegrityError: no se calla', async () => {
-    const expectIntegrity = async () => {
-      const response = await getDatasets();
-      expect(response.status).toBe(500);
-      expect(response.lines).toContainEqual({
-        event: 'api_error',
-        request_id: '00000000-0000-4000-8000-000000000000',
-        error: 'DatasetIntegrityError',
-      });
+    const expectPageIntegrity = async () => {
+      expectIntegrity(await getDatasets(ready(reader), '/R_100?page=1'));
     };
     // Quita las filas de un dataset de una tabla append-only, como un error de programación
     // (ADR-0020 §9).
@@ -878,7 +860,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
     const published = '2026-11-14T12:00:00.000Z';
     // Sin rango: no se omite.
     await remove('dataset_log_ranges', (await publishDataset({ log: 5, published })).datasetId);
-    await expectIntegrity();
+    await expectPageIntegrity();
     await resetDatasets();
     // Una incidencia de más: su núcleo dice que no tiene ninguna.
     const extra = await publishDataset({ log: 5, published });
@@ -888,7 +870,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
        VALUES ($1, $2, 'connection_lost', 'warning', 'R_100', '2026-11-01T01:00:00.000Z', '{}')`,
       [extra.datasetId, `sha256:${sha256('de más')}`],
     );
-    await expectIntegrity();
+    await expectPageIntegrity();
     await resetDatasets();
     // Una de menos: su núcleo cuenta una.
     const missing = await publishDataset({
@@ -897,7 +879,7 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       published,
     });
     await remove('dataset_quality_incidents', missing.datasetId);
-    await expectIntegrity();
+    await expectPageIntegrity();
     await resetDatasets();
     // Los tipos de condición abiertos sin orden o desconocidos, y los símbolos pendientes repetidos o
     // vacíos: la base no los comprueba.
@@ -908,19 +890,22 @@ describe('GET /api/v2/datos/datasets contra PostgreSQL (ADR-0020 §10; ADR-0021 
       { pending: [''] },
     ]) {
       await publishDataset({ ...lists, log: 5, published });
-      await expectIntegrity();
+      await expectPageIntegrity();
       await resetDatasets();
     }
   });
 
   it('con el esquema y sin una de sus tablas, o con un rol sin privilegios, internal: no se calla', async () => {
+    await publishDataset({ log: 5, published: '2026-11-14T12:00:00.000Z' });
     await ready(admin).query(`DROP TABLE ${DATASETS_SCHEMA}.dataset_verifications`);
     expect((await getDatasets()).status).toBe(500);
+    expect((await getDatasets(ready(reader), '/R_100?page=1')).status).toBe(500);
     await resetDatasets();
     const unprivileged = createReaderPool(readerConfig(UNPRIVILEGED_USER));
     unprivileged.on('error', () => undefined);
     try {
       expect((await getDatasets(unprivileged)).status).toBe(500);
+      expect((await getDatasets(unprivileged, '/R_100?page=1')).status).toBe(500);
     } finally {
       await unprivileged.end();
     }

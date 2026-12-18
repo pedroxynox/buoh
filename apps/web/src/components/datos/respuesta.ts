@@ -1,20 +1,29 @@
 /**
- * La forma de la respuesta de `GET /api/v2/datos/datasets` (`DataDatasets`), comprobada en el
- * navegador antes de dibujarla (ADR-0020 §10; ADR-0021 §5; CONTRIBUTING, «Reglas de
- * implementación»). Como las de la salud, de Mercados y de la Auditoría, no usa los esquemas de
- * `@buoh/contracts`, cuya entrada principal carga módulos de Node, y repite sus reglas: objetos
- * estrictos, los valores y formatos de cada campo, y las reglas entre campos (las secuencias por su
- * nombre y sin repetir, cada una con algún dataset, cada dataset una vez, los de cada secuencia del
- * más nuevo al más viejo, la lista cortada solo si está llena, los segmentos y el período en orden,
- * el período `null` exactamente sin ticks y el de las velas exactamente sin velas, las listas en
- * orden y sin repetir, «limpio» como dice su regla, las incidencias que suman su conteo y el código
- * de cada verificación). Lo que no pasa es una respuesta inesperada, nunca un dataset inventado.
+ * La forma de las respuestas de `GET /api/v3/datos/datasets` (`DataDatasetSummaries`) y de
+ * `GET /api/v3/datos/datasets/{sequence}?page=<n>` (`DataDatasetsPage`), comprobada en el navegador
+ * antes de dibujarla (ADR-0020 §10; ADR-0032 §2; CONTRIBUTING, «Reglas de implementación»). Como
+ * las de la salud, de Mercados y de la Auditoría, no usa los esquemas de `@buoh/contracts`, cuya
+ * entrada principal carga módulos de Node, y repite sus reglas: objetos estrictos, los valores y
+ * formatos de cada campo, y las reglas entre campos (en el resumen, las secuencias por su nombre y
+ * sin repetir, y sus conteos que suman los que tiene; en la página, sus totales, los datasets que le
+ * tocan, cada uno una vez y del más nuevo al más viejo, los segmentos y el período en orden, el
+ * período `null` exactamente sin ticks y el de las velas exactamente sin velas, las listas en orden y
+ * sin repetir, «limpio» como dice su regla, las incidencias que suman su conteo y el código de cada
+ * verificación). Lo que no pasa es una respuesta inesperada, nunca un dataset inventado.
  * `test/datos.test.tsx` la contrasta con el esquema.
  */
-import type { DataDataset, DataDatasets, DataDatasetsSequence } from '@buoh/contracts';
+import type {
+  DataDataset,
+  DataDatasetSequenceSummary,
+  DataDatasetSummaries,
+  DataDatasetsPage,
+} from '@buoh/contracts';
 
-/** Cuántos datasets trae como mucho de cada secuencia (`DATA_DATASETS_LIMIT` de los contratos). */
-export const DATA_DATASETS_LIMIT = 200;
+/** Cuántos datasets trae cada página (`DATA_DATASETS_PAGE_SIZE` de los contratos). */
+export const DATA_DATASETS_PAGE_SIZE = 20;
+
+/** La página más alta que admite la API (`DATA_DATASETS_PAGE_MAX` de los contratos). */
+const DATA_DATASETS_PAGE_MAX = 99_999;
 
 /** El mayor número de un log de producción: seis cifras (ADR-0018 §6). */
 const MAX_LOG_NUMBER = 999_999;
@@ -70,12 +79,23 @@ const STATUSES = {
 } as const satisfies Record<Verification['status'], true>;
 
 /** Los campos de cada objeto del contrato, que son estrictos: ni uno de más ni uno de menos. */
-const RESPONSE_KEYS = ['sequences'] as const satisfies readonly (keyof DataDatasets)[];
-const SEQUENCE_KEYS = [
+const SUMMARIES_KEYS = ['sequences'] as const satisfies readonly (keyof DataDatasetSummaries)[];
+const SUMMARY_KEYS = [
   'sequence',
+  'dataset_count',
+  'latest_published_at_utc',
+  'verified_count',
+  'failed_count',
+  'pending_count',
+  'with_incidents_count',
+] as const satisfies readonly (keyof DataDatasetSequenceSummary)[];
+const PAGE_KEYS = [
+  'sequence',
+  'page',
+  'page_count',
+  'dataset_count',
   'datasets',
-  'truncated',
-] as const satisfies readonly (keyof DataDatasetsSequence)[];
+] as const satisfies readonly (keyof DataDatasetsPage)[];
 const DATASET_KEYS = [
   'dataset_id',
   'publication_id',
@@ -285,77 +305,94 @@ function isDataset(value: unknown): value is DataDataset {
   );
 }
 
-/** Los datasets de una secuencia, si cumplen el contrato. */
-function isSequence(value: unknown): value is DataDatasetsSequence {
-  if (!isRecord(value) || !hasExactly(value, SEQUENCE_KEYS)) {
+/** El resumen de una secuencia, si cumple el contrato: sus conteos suman los que tiene. */
+function isSummary(value: unknown): value is DataDatasetSequenceSummary {
+  if (!isRecord(value) || !hasExactly(value, SUMMARY_KEYS)) {
     return false;
   }
-  const { datasets, sequence, truncated } = value;
-  if (
-    !matches(SEQUENCE, sequence) ||
-    !Array.isArray(datasets) ||
-    datasets.length === 0 ||
-    datasets.length > DATA_DATASETS_LIMIT ||
-    !datasets.every(isDataset) ||
-    typeof truncated !== 'boolean'
-  ) {
-    return false;
-  }
-  // Solo se corta una lista llena, y va del más nuevo al más viejo.
+  const { dataset_count: total, failed_count: failed, pending_count: pending } = value;
+  const { verified_count: verified, with_incidents_count: withIncidents } = value;
   return (
-    (!truncated || datasets.length === DATA_DATASETS_LIMIT) &&
-    datasets.every(
-      (dataset, index) =>
-        index === 0 || (datasets[index - 1]?.published_at_utc ?? '') >= dataset.published_at_utc,
-    )
+    matches(SEQUENCE, value.sequence) &&
+    isInteger(total, 1, Number.MAX_SAFE_INTEGER) &&
+    isUtc(value.latest_published_at_utc) &&
+    isCount(verified) &&
+    isCount(failed) &&
+    isCount(pending) &&
+    isCount(withIncidents) &&
+    verified + failed + pending === total &&
+    withIncidents <= total
   );
 }
 
-/** La respuesta como `DataDatasets` si cumple el contrato, o `null`. */
-export function readDataDatasets(value: unknown): DataDatasets | null {
-  if (!isRecord(value) || !hasExactly(value, RESPONSE_KEYS)) {
+/** La respuesta del resumen como `DataDatasetSummaries` si cumple el contrato, o `null`. */
+export function readDatasetSummaries(value: unknown): DataDatasetSummaries | null {
+  if (!isRecord(value) || !hasExactly(value, SUMMARIES_KEYS)) {
     return null;
   }
   const { sequences } = value;
-  if (!Array.isArray(sequences) || !sequences.every(isSequence)) {
+  if (!Array.isArray(sequences) || !sequences.every(isSummary)) {
     return null;
   }
-  const ids = sequences.flatMap((group) => group.datasets.map((dataset) => dataset.dataset_id));
-  const valid =
-    // Las secuencias por su nombre, sin repetir, y cada dataset una vez.
-    isSortedUnique(sequences.map((group) => group.sequence)) && new Set(ids).size === ids.length;
-  return valid ? (value as unknown as DataDatasets) : null;
+  // Las secuencias por su nombre, sin repetir.
+  return isSortedUnique(sequences.map((item) => item.sequence))
+    ? (value as unknown as DataDatasetSummaries)
+    : null;
+}
+
+/** Cuántas páginas de `DATA_DATASETS_PAGE_SIZE` tiene una secuencia de `count` datasets. */
+function pageCountOf(count: number): number {
+  return Math.max(1, Math.ceil(count / DATA_DATASETS_PAGE_SIZE));
+}
+
+/** Una página, si cumple el contrato. */
+function isPage(value: unknown): value is DataDatasetsPage {
+  if (!isRecord(value) || !hasExactly(value, PAGE_KEYS)) {
+    return false;
+  }
+  const { datasets, page, page_count: pageCount, dataset_count: total } = value;
+  if (
+    !matches(SEQUENCE, value.sequence) ||
+    !isInteger(page, 1, DATA_DATASETS_PAGE_MAX) ||
+    !isInteger(pageCount, 1, Number.MAX_SAFE_INTEGER) ||
+    !isInteger(total, 1, Number.MAX_SAFE_INTEGER) ||
+    !Array.isArray(datasets) ||
+    datasets.length > DATA_DATASETS_PAGE_SIZE ||
+    !datasets.every(isDataset)
+  ) {
+    return false;
+  }
+  const expected =
+    page > pageCount
+      ? 0
+      : Math.min(DATA_DATASETS_PAGE_SIZE, total - (page - 1) * DATA_DATASETS_PAGE_SIZE);
+  const ids = datasets.map((dataset) => dataset.dataset_id);
+  return (
+    pageCount === pageCountOf(total) &&
+    datasets.length === expected &&
+    new Set(ids).size === ids.length &&
+    // Del más nuevo al más viejo y, a igual hora, por publication_id de mayor a menor: son UUIDv7 en
+    // minúsculas, así que su orden de texto es el de la base.
+    datasets.every((dataset, index) => {
+      const newer = datasets[index - 1];
+      return (
+        newer === undefined ||
+        newer.published_at_utc > dataset.published_at_utc ||
+        (newer.published_at_utc === dataset.published_at_utc &&
+          newer.publication_id > dataset.publication_id)
+      );
+    })
+  );
 }
 
 /**
- * La respuesta de `GET /api/v2/datos/datasets?before=` (ADR-0019 §8) como la página siguiente de la
- * secuencia de `before`, si cumple el contrato y es esa página: la secuencia de `before` sola, con
- * todos sus datasets detrás de él en el orden de la lista, publicados antes que él o, a su misma
- * hora, con una `publication_id` menor; o `null` en la página, si la API no tiene otros más viejos.
- * Lo que no pasa es `undefined`, una respuesta inesperada.
+ * La respuesta de una página como `DataDatasetsPage` si cumple el contrato y es la que se pidió, de
+ * `sequence` y con el número `page`; si no, `null`.
  */
 export function readDatasetsPage(
   value: unknown,
   sequence: string,
-  before: DataDataset,
-): { readonly page: DataDatasetsSequence | null } | undefined {
-  const data = readDataDatasets(value);
-  if (data === null || data.sequences.length > 1) {
-    return undefined;
-  }
-  const [group] = data.sequences;
-  if (group === undefined) {
-    return { page: null };
-  }
-  const follows =
-    group.sequence === sequence &&
-    group.datasets.every(
-      (dataset) =>
-        dataset.dataset_id !== before.dataset_id &&
-        // Las publication_id son UUIDv7 en minúsculas: su orden de texto es el de la base.
-        (dataset.published_at_utc < before.published_at_utc ||
-          (dataset.published_at_utc === before.published_at_utc &&
-            dataset.publication_id < before.publication_id)),
-    );
-  return follows ? { page: group } : undefined;
+  page: number,
+): DataDatasetsPage | null {
+  return isPage(value) && value.sequence === sequence && value.page === page ? value : null;
 }

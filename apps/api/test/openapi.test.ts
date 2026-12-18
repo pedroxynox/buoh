@@ -129,7 +129,8 @@ describe('buildOpenApiDocument', () => {
     ]);
     expect(statuses('/api/v1/datos/salud', 'get')).toEqual(['200', '400', '401', '500', '503']);
     expect(statuses('/api/v2/datos/eventos', 'get')).toEqual(['200', '400', '401', '500', '503']);
-    expect(statuses('/api/v2/datos/datasets', 'get')).toEqual([
+    expect(statuses('/api/v3/datos/datasets', 'get')).toEqual(['200', '400', '401', '500', '503']);
+    expect(statuses('/api/v3/datos/datasets/{sequence}', 'get')).toEqual([
       '200',
       '400',
       '401',
@@ -255,7 +256,8 @@ describe('buildOpenApiDocument', () => {
       'BacktestSpec',
       'DataCatalog',
       'DataChart',
-      'DataDatasets',
+      'DataDatasetSummaries',
+      'DataDatasetsPage',
       'DataEvents',
       'DataHealth',
       'EmptyRequest',
@@ -478,12 +480,17 @@ describe('buildOpenApiDocument', () => {
     // `/api/v2/`: agrupados por secuencia (ADR-0021 §5); la forma de `/api/v1/` no vale.
     expect(events({ logs: [3], events: [condition, incident], truncated: false })).toBe(false);
 
-    const datasets = validatorFor('DataDatasets');
-    expect(datasets({ sequences: [] })).toBe(true);
-    expect(datasets({ datasets: [], truncated: false })).toBe(false);
-    expect(datasets({ sequences: [{ sequence: 'R_100', datasets: [], truncated: false }] })).toBe(
+    // `/api/v3/` (ADR-0032 §2): el resumen sin los datasets, y una página de una secuencia.
+    const summaries = validatorFor('DataDatasetSummaries');
+    expect(summaries({ sequences: [] })).toBe(true);
+    expect(summaries({ sequences: [{ sequence: 'R_100', datasets: [], truncated: false }] })).toBe(
       false,
     );
+    const page = validatorFor('DataDatasetsPage');
+    const empty = { sequence: 'R_100', page: 2, page_count: 1, dataset_count: 1, datasets: [] };
+    expect(page(empty)).toBe(true);
+    expect(page({ ...empty, dataset_count: 0 })).toBe(false);
+    expect(page({ ...empty, truncated: false })).toBe(false);
   });
 
   it('el gráfico declara sus horas como un parámetro de consulta obligatorio, de 1 a la ventana máxima, y su símbolo, por defecto R_100', () => {

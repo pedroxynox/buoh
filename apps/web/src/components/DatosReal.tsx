@@ -1,57 +1,58 @@
 'use client';
 
+import type { DataDataset } from '@buoh/contracts';
 import { Card } from '@buoh/design-system/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
 import { DatasetsPublicadosView, type DatasetsState } from './datos/DatasetsPublicados';
+import { DatasetDetalle } from './datos/Detalle';
 import {
-  firstPage,
-  olderFailed,
-  olderReceived,
-  showNewer,
-  showOlder,
+  CLOSED,
+  goToPage,
+  pageFailed,
+  pageReceived,
+  toggleSequence,
+  type PagesStep,
   type SequencePages,
 } from './datos/paginas';
+import { loadPageOrLast } from './Paginas';
+import { Ventana } from './Ventana';
 
 type Pages = ReadonlyMap<string, SequencePages>;
 
+/** El dataset de la ventana flotante, con su secuencia. */
+interface OpenDataset {
+  readonly sequence: string;
+  readonly dataset: DataDataset;
+}
+
 /**
- * Datos de la web servida por la API (concepto de interfaz §14; ADR-0020 §10): pide al abrir la página
- * los datasets publicados, del más nuevo al más viejo, con su verificación, y guarda la hora de la
- * lectura, porque no se actualiza sola. De una secuencia con más de una página, pide las más viejas
- * al pulsar su botón, de una en una, y guarda las leídas (ADR-0019 §8). Las incidencias de cada
- * dataset se cuentan por tipo y gravedad: ninguna pantalla las muestra todavía una por una. Sin
- * sesión, invita a iniciarla.
+ * Datos de la web servida por la API (concepto de interfaz §14; ADR-0032 §2): pide al abrir la página
+ * el resumen de cada secuencia y guarda la hora de la lectura, porque no se actualiza sola. Al abrir
+ * una secuencia pide su página 1, y al pulsar un número, esa, de 20 en 20; si la pedida pasa de la
+ * última, porque la secuencia cambió, pide la última. Guarda las leídas mientras la página sigue
+ * abierta. El detalle de un dataset, con su identificador y sus incidencias por tipo y gravedad, se
+ * abre en la ventana flotante (ADR-0032 §3). Sin sesión, invita a iniciarla.
  */
 export function DatosReal() {
   const [state, setState] = useState<DatasetsState>({ kind: 'loading' });
   const [pages, setPages] = useState<Pages>(new Map());
-  // Las páginas de ahora, para pedir desde la última que se ve, y si la página sigue abierta.
+  const [detail, setDetail] = useState<OpenDataset | null>(null);
+  // Las páginas de ahora, para decidir qué pedir, y si la página sigue abierta.
   const latest = useRef<Pages>(pages);
   const mounted = useRef(true);
-  // Las secuencias con una página siguiente en camino: una sola a la vez.
-  const reading = useRef(new Set<string>());
 
   useEffect(() => {
-    latest.current = pages;
-  }, [pages]);
-
-  useEffect(() => {
-    let active = true;
     mounted.current = true;
     api
-      .dataDatasets()
+      .dataDatasetSummaries()
       .then((data) => {
-        if (!active) return;
-        const readAtUtc = new Date().toISOString();
-        setPages(
-          new Map(data.sequences.map((group) => [group.sequence, firstPage(group, readAtUtc)])),
-        );
-        setState({ kind: 'ready', data, readAtUtc });
+        if (!mounted.current) return;
+        setState({ kind: 'ready', data, readAtUtc: new Date().toISOString() });
       })
       .catch((caught: unknown) => {
-        if (active) {
+        if (mounted.current) {
           setState({
             kind: 'error',
             message:
@@ -64,54 +65,43 @@ export function DatosReal() {
         }
       });
     return () => {
-      active = false;
       mounted.current = false;
     };
   }, []);
 
   const update = useCallback(
     (sequence: string, next: (current: SequencePages) => SequencePages) => {
-      setPages((all) => {
-        const current = all.get(sequence);
-        return current === undefined ? all : new Map(all).set(sequence, next(current));
-      });
+      const all = new Map(latest.current).set(
+        sequence,
+        next(latest.current.get(sequence) ?? CLOSED),
+      );
+      latest.current = all;
+      setPages(all);
     },
     [],
   );
 
-  const onNewer = useCallback(
-    (sequence: string) => {
-      update(sequence, showNewer);
-    },
-    [update],
-  );
-
-  const onOlder = useCallback(
-    (sequence: string) => {
-      const current = latest.current.get(sequence);
-      if (current === undefined || reading.current.has(sequence)) return;
-      const { before } = showOlder(current);
-      update(sequence, (now) => showOlder(now).state);
-      if (before === null) return;
-      // Mientras se lee, los botones de la secuencia no responden: la respuesta es de esta página.
-      reading.current.add(sequence);
-      api
-        .dataDatasetsBefore(sequence, before)
-        .then((group) => {
-          reading.current.delete(sequence);
+  /** Da el paso y, si dice qué página pedir, la pide y guarda lo que llegue. */
+  const step = useCallback(
+    (sequence: string, take: (current: SequencePages) => PagesStep) => {
+      const { state: next, request } = take(latest.current.get(sequence) ?? CLOSED);
+      update(sequence, () => next);
+      if (request === null) return;
+      loadPageOrLast(api.dataDatasetsPage, sequence, request)
+        .then((page) => {
           if (!mounted.current) return;
           const readAtUtc = new Date().toISOString();
-          update(sequence, (now) => olderReceived(now, group, readAtUtc));
+          update(sequence, (now) => pageReceived(now, request, page, readAtUtc));
         })
         .catch((caught: unknown) => {
-          reading.current.delete(sequence);
           if (!mounted.current) return;
           update(sequence, (now) =>
-            olderFailed(
+            pageFailed(
               now,
+              request,
               caught instanceof ApiCallError
                 ? describeFailure(caught.failure)
-                : 'No se pudieron cargar los datasets más viejos.',
+                : 'No se pudo cargar la página de datasets.',
               caught instanceof ApiCallError && caught.failure.code === 'unauthenticated',
             ),
           );
@@ -119,6 +109,28 @@ export function DatosReal() {
     },
     [update],
   );
+
+  const onToggle = useCallback(
+    (sequence: string) => {
+      step(sequence, toggleSequence);
+    },
+    [step],
+  );
+
+  const onPage = useCallback(
+    (sequence: string, page: number) => {
+      step(sequence, (current) => goToPage(current, page));
+    },
+    [step],
+  );
+
+  const onOpen = useCallback((sequence: string, dataset: DataDataset) => {
+    setDetail({ sequence, dataset });
+  }, []);
+
+  const onClose = useCallback(() => {
+    setDetail(null);
+  }, []);
 
   return (
     <>
@@ -128,7 +140,20 @@ export function DatosReal() {
         summary="Cada dataset publicado tiene un identificador que permite reconstruirlo igual, y buoh lo comprueba en dos modos poco después de publicarlo. Los datasets no vencen."
       />
 
-      <DatasetsPublicadosView state={state} pages={pages} onNewer={onNewer} onOlder={onOlder} />
+      <DatasetsPublicadosView
+        state={state}
+        pages={pages}
+        openId={detail?.dataset.dataset_id ?? null}
+        onToggle={onToggle}
+        onPage={onPage}
+        onOpen={onOpen}
+      />
+
+      <Ventana open={detail !== null} title="Detalle del dataset" onClose={onClose}>
+        {detail === null ? null : (
+          <DatasetDetalle dataset={detail.dataset} sequence={detail.sequence} />
+        )}
+      </Ventana>
 
       <div className="w-grid w-grid--2">
         <Card title="Cómo se verifica" subtitle="Dos modos, sin contactar a la fuente">
@@ -149,7 +174,8 @@ export function DatosReal() {
             <li>Un hueco no se rellena ni se suaviza.</li>
             <li>
               La incidencia de un dataset no desaparece al resolverse: queda en el dataset, que no
-              vence. Aquí se cuentan por tipo; la lista de cada una todavía no está en la web.
+              vence. Su detalle las cuenta por tipo y gravedad; la lista de cada una todavía no está
+              en la web.
             </li>
           </ul>
         </Card>

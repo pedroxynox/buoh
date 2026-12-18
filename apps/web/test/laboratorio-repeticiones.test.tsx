@@ -11,9 +11,8 @@ import type { LaboratorySearchBacktests, LaboratorySearches } from '@buoh/contra
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { pageItems, Paginas } from '../src/components/Paginas';
+import { loadPageOrLast, pageItems, Paginas } from '../src/components/Paginas';
 import {
-  loadPageOrLast,
   RepeticionesView,
   searchFoldId,
   summarizedSearches,

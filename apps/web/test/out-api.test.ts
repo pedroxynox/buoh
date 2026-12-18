@@ -172,7 +172,7 @@ describe('variante servida por la API (out-api)', () => {
     // El título de la tabla ficticia del escritorio no aparece en la variante real.
     expect(text).not.toContain('Incidencias de calidad');
     const calling = files(OUT_API, '.js').filter((script) =>
-      readFileSync(script, 'utf8').includes('/api/v2/datos/datasets'),
+      readFileSync(script, 'utf8').includes('/api/v3/datos/datasets'),
     );
     expect(calling.length).toBeGreaterThan(0);
   });

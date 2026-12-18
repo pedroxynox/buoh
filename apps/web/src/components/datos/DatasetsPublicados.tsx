@@ -1,34 +1,35 @@
-import type { DataDataset, DataDatasets } from '@buoh/contracts';
+import type {
+  DataDataset,
+  DataDatasetSequenceSummary,
+  DataDatasetSummaries,
+} from '@buoh/contracts';
 import { Badge, Callout, Card } from '@buoh/design-system/react';
 import type { IconName, Tone } from '@buoh/design-system';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
+import { focusOpener } from '../Ventana';
+import { Paginas } from '../Paginas';
 import {
   datasetEnd,
-  datasetIncidents,
+  datasetOrigin,
   datasetPeriod,
   datasetRecords,
+  incidentBadgeText,
   sequenceInterval,
   sequenceTitle,
+  summaryText,
   verificationText,
 } from './datasets';
-import {
-  canShowNewer,
-  canShowOlder,
-  currentPage,
-  firstPage,
-  pageNote,
-  type SequencePages,
-} from './paginas';
+import { CLOSED, pageNote, shownPage, type SequencePages } from './paginas';
 
 /**
- * Lo que se sabe de los datasets: leyendo, un fallo con su texto fijo, o la respuesta, con la hora
- * UTC en que llegó.
+ * Lo que se sabe del resumen de las secuencias: leyendo, un fallo con su texto fijo, o la respuesta,
+ * con la hora UTC en que llegó.
  */
 export type DatasetsState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error'; readonly message: string; readonly unauthenticated: boolean }
-  | { readonly kind: 'ready'; readonly data: DataDatasets; readonly readAtUtc: string };
+  | { readonly kind: 'ready'; readonly data: DataDatasetSummaries; readonly readAtUtc: string };
 
 type Verification = DataDataset['verifications']['verify_only'];
 
@@ -68,132 +69,70 @@ function VerificationResult({
   );
 }
 
+/** El `id` del cuerpo de la tarjeta de una secuencia, que abre y cierra su botón. */
+export function sequenceFoldId(sequence: string): string {
+  return `datos-secuencia-${sequence}`;
+}
+
 /**
- * Los metadatos de la lista (concepto de interfaz §1): la fuente, los símbolos, las reglas, cuánto
- * se guardan y la frescura, la fecha y la hora de la lectura, sin refresco. El intervalo y el corte
- * van debajo de la tabla de cada secuencia.
+ * Los metadatos de la lista (concepto de interfaz §1): la fuente, cuánto se guardan, la hora de la
+ * lectura del resumen, sin refresco, y que las horas son UTC. Los símbolos y las reglas de cada
+ * dataset están en su detalle.
  */
-function metadataNote(data: DataDatasets, readAtUtc: string | null): string {
-  // Los de las páginas que se ven.
-  const datasets = data.sequences.flatMap((group) => group.datasets);
-  const symbols = [...new Set(datasets.flatMap((dataset) => dataset.symbols))].sort();
-  const rules = [...new Set(datasets.map((dataset) => dataset.quality_rule_version))].sort();
+function metadataNote(readAtUtc: string | null): string {
   const base =
     'Deriv: la captura en vivo y las peticiones por lotes, cada una en su secuencia. Las horas son UTC.';
-  const of =
-    datasets.length === 0 ? '' : ` Símbolos: ${symbols.join(', ')}; reglas ${rules.join(', ')}.`;
   const kept = ' Los datasets no vencen: siguen aunque su log ya no exista.';
   const read =
-    readAtUtc === null ? '' : ` Leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`;
-  return `${base}${of}${kept}${read}`;
+    readAtUtc === null
+      ? ''
+      : ` Resumen leído el ${formatUtc(readAtUtc)}; la página no se actualiza sola.`;
+  return `${base}${kept}${read}`;
 }
 
-/** Debajo de la tabla de una secuencia: cuánto cubre cada dataset y qué página se ve. */
-function sequenceNote(pages: SequencePages): string {
-  const interval = sequenceInterval(currentPage(pages).group.sequence) ?? '';
-  return `${interval} ${pageNote(pages, formatUtc)}`.trim();
+function SessionLink({ show }: { readonly show: boolean }) {
+  return show ? (
+    <p>
+      <Link className="w-link" href="/acceso">
+        Iniciar sesión
+      </Link>
+    </p>
+  ) : null;
 }
 
-/** Lo que pasa con la página siguiente, en texto a la vista y anunciado al cambiar. */
-function NextPageStatus({ pages }: { readonly pages: SequencePages }) {
-  const { next } = pages;
-  return (
-    <div aria-live="polite">
-      {next.kind === 'loading' ? (
-        <p className="b-secondary w-small">Cargando los datasets más viejos…</p>
-      ) : next.kind === 'error' ? (
-        <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar los más viejos">
-          {next.message}
-          {next.unauthenticated ? (
-            <p>
-              <Link className="w-link" href="/acceso">
-                Iniciar sesión
-              </Link>
-            </p>
-          ) : null}
-        </Callout>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Los botones de las páginas de una secuencia, si tiene más de una. Uno sin a dónde ir lleva
- * `aria-disabled` en lugar de `disabled`, para que el que se acaba de pulsar no pierda el foco del
- * teclado; pulsarlo no hace nada.
- */
-function PageButtons({
-  pages,
-  onNewer,
-  onOlder,
+/** La tabla de una página de una secuencia, del más nuevo al más viejo, con el botón del detalle. */
+function PageTable({
+  datasets,
+  openId,
+  onOpen,
 }: {
-  readonly pages: SequencePages;
-  readonly onNewer?: (() => void) | undefined;
-  readonly onOlder?: (() => void) | undefined;
+  readonly datasets: readonly DataDataset[];
+  readonly openId: string | null;
+  readonly onOpen?: ((dataset: DataDataset) => void) | undefined;
 }) {
-  const title = sequenceTitle(currentPage(pages).group.sequence);
   return (
-    <div className="w-row" role="group" aria-label={`Páginas de ${title}`}>
-      <button
-        type="button"
-        className="b-button b-button--secondary"
-        aria-disabled={!canShowNewer(pages)}
-        onClick={canShowNewer(pages) ? onNewer : undefined}
-      >
-        Más recientes
-      </button>
-      <button
-        type="button"
-        className="b-button b-button--secondary"
-        aria-disabled={!canShowOlder(pages)}
-        onClick={canShowOlder(pages) ? onOlder : undefined}
-      >
-        Más viejos
-      </button>
-    </div>
-  );
-}
-
-/** La tabla de los datasets de la página que se ve de una secuencia, del más nuevo al más viejo. */
-function SequenceTable({
-  pages,
-  onNewer,
-  onOlder,
-}: {
-  readonly pages: SequencePages;
-  readonly onNewer?: (() => void) | undefined;
-  readonly onOlder?: (() => void) | undefined;
-}) {
-  const { group } = currentPage(pages);
-  const note = sequenceNote(pages);
-  const paged = pages.pages.length > 1 || group.truncated;
-  return (
-    <section className="w-stack">
-      <h3>{sequenceTitle(group.sequence)}</h3>
-      <div className="w-table-wrap">
-        <table className="b-table">
-          <thead>
-            <tr>
-              <th scope="col">Publicado</th>
-              <th scope="col">Período</th>
-              <th scope="col">Origen</th>
-              <th scope="col">Registros</th>
-              <th scope="col">Incidencias</th>
-              <th scope="col">Final</th>
-              <th scope="col">Verificación</th>
-              <th scope="col">Identificador</th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.datasets.map((dataset) => (
+    <div className="w-table-wrap">
+      <table className="b-table">
+        <thead>
+          <tr>
+            <th scope="col">Publicado</th>
+            <th scope="col">Período</th>
+            <th scope="col">Origen</th>
+            <th scope="col">Registros</th>
+            <th scope="col">Final</th>
+            <th scope="col">Verificación</th>
+            <th scope="col">Detalle</th>
+          </tr>
+        </thead>
+        <tbody>
+          {datasets.map((dataset) => {
+            const badge = incidentBadgeText(dataset);
+            return (
               <tr key={dataset.dataset_id}>
                 <td className="b-num w-small">{formatUtc(dataset.published_at_utc)}</td>
                 <td className="b-num w-small">{datasetPeriod(dataset)}</td>
-                <td className="w-small">
-                  {`Log ${String(dataset.log)} · segmentos ${String(dataset.first_segment)}–${String(dataset.last_segment)}`}
-                </td>
+                <td className="w-small">{datasetOrigin(dataset)}</td>
                 <td className="b-num w-small">{datasetRecords(dataset)}</td>
-                <td className="w-small">{datasetIncidents(dataset)}</td>
                 <td>
                   <Badge
                     tone={dataset.clean ? 'aurora' : 'naranja'}
@@ -214,50 +153,111 @@ function SequenceTable({
                     />
                   </div>
                 </td>
-                <td className="b-num w-small">{`${dataset.dataset_id.slice(0, 19)}…`}</td>
+                <td>
+                  <div className="w-stack">
+                    <button
+                      type="button"
+                      className="b-button b-button--secondary"
+                      aria-haspopup="dialog"
+                      aria-current={dataset.dataset_id === openId ? 'true' : undefined}
+                      onClick={(event) => {
+                        focusOpener(event);
+                        onOpen?.(dataset);
+                      }}
+                    >
+                      Ver detalle
+                      <span className="b-visually-hidden">
+                        {` del dataset publicado el ${formatUtc(dataset.published_at_utc)}`}
+                      </span>
+                    </button>
+                    {badge === null ? null : (
+                      <Badge tone="naranja" icon="alertTriangle">
+                        {badge}
+                      </Badge>
+                    )}
+                  </div>
+                </td>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {note === '' ? null : (
-        // Con páginas, el cambio de página se anuncia al lector de pantalla.
-        <p className="b-secondary w-small" aria-live={paged ? 'polite' : undefined}>
-          {note}
-        </p>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Lo de dentro de la tarjeta abierta: la página que se ve, la que se pide y su fallo. */
+function SequenceBody({
+  summary,
+  pages,
+  openId,
+  onOpen,
+  onPage,
+}: {
+  readonly summary: DataDatasetSequenceSummary;
+  readonly pages: SequencePages;
+  readonly openId: string | null;
+  readonly onOpen?: ((dataset: DataDataset) => void) | undefined;
+  readonly onPage?: ((page: number) => void) | undefined;
+}) {
+  const shown = shownPage(pages);
+  const title = sequenceTitle(summary.sequence);
+  const interval = sequenceInterval(summary.sequence);
+  return (
+    <>
+      {shown === null ? null : (
+        <PageTable datasets={shown.page.datasets} openId={openId} onOpen={onOpen} />
       )}
-      {paged ? <PageButtons pages={pages} onNewer={onNewer} onOlder={onOlder} /> : null}
-      {paged ? <NextPageStatus pages={pages} /> : null}
-    </section>
+      {interval === null ? null : <p className="b-secondary w-small">{interval}</p>}
+      <div aria-live="polite">
+        {pages.loading !== null ? (
+          <p className="b-secondary w-small">{`Cargando la página ${String(pages.loading)}…`}</p>
+        ) : pages.error !== null ? (
+          <Callout tone="rojo" icon="alertTriangle" title="No se pudo cargar la página">
+            {pages.error.message}
+            <SessionLink show={pages.error.unauthenticated} />
+          </Callout>
+        ) : shown === null ? null : (
+          <p className="b-secondary w-small">{pageNote(shown, formatUtc)}</p>
+        )}
+      </div>
+      {shown === null ? null : (
+        <Paginas
+          label={`Páginas de ${title}`}
+          current={shown.page.page}
+          count={shown.page.page_count}
+          {...(onPage === undefined ? {} : { onPage })}
+        />
+      )}
+    </>
   );
 }
 
 /**
- * Los datasets publicados en la sección Datos (concepto de interfaz §14; ADR-0020 §10; ADR-0021 §5):
- * una tabla por secuencia, para que los de los lotes no tapen los de la captura en vivo, y en cada
- * una un dataset por fila, del más nuevo al más viejo, con su publicación, su período, su log y sus
- * segmentos, sus registros, sus incidencias, cómo terminó y la última verificación de cada modo, sin
- * controles para cambiar nada. Una secuencia con más de una página tiene sus botones para ir a los
- * más recientes y a los más viejos (ADR-0019 §8). Recibe el estado, las páginas de cada secuencia
- * (sin ellas, la primera) y qué hacer con cada botón, y no pide nada.
+ * Los datasets publicados en la sección Datos (concepto de interfaz §14; ADR-0020 §10; ADR-0032 §2):
+ * una tarjeta cerrada por secuencia, para que los de los lotes no tapen los de la captura en vivo,
+ * con su nombre y su resumen en una línea. La abierta muestra una página de 20 datasets, del más
+ * nuevo al más viejo, con su publicación, su período, su log y sus segmentos, sus registros, cómo
+ * terminó, la última verificación de cada modo y el botón de su detalle, con una insignia si tiene
+ * incidencias, y debajo sus páginas. Los botones solo eligen qué se ve; no cambian nada. Recibe el
+ * estado, las páginas de cada secuencia (sin ellas, cerrada) y qué hacer con cada botón, y no pide
+ * nada.
  */
 export function DatasetsPublicadosView({
   state,
   pages,
-  onNewer,
-  onOlder,
+  openId = null,
+  onToggle,
+  onPage,
+  onOpen,
 }: {
   readonly state: DatasetsState;
   readonly pages?: ReadonlyMap<string, SequencePages> | undefined;
-  readonly onNewer?: ((sequence: string) => void) | undefined;
-  readonly onOlder?: ((sequence: string) => void) | undefined;
+  readonly openId?: string | null;
+  readonly onToggle?: ((sequence: string) => void) | undefined;
+  readonly onPage?: ((sequence: string, page: number) => void) | undefined;
+  readonly onOpen?: ((sequence: string, dataset: DataDataset) => void) | undefined;
 }) {
-  const shown =
-    state.kind === 'ready'
-      ? state.data.sequences.map(
-          (group) => pages?.get(group.sequence) ?? firstPage(group, state.readAtUtc),
-        )
-      : [];
   return (
     <Card title="Datasets publicados" subtitle="Inmutables y reproducibles" headingLevel={2}>
       {state.kind === 'loading' ? (
@@ -265,13 +265,7 @@ export function DatasetsPublicadosView({
       ) : state.kind === 'error' ? (
         <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar">
           {state.message}
-          {state.unauthenticated ? (
-            <p>
-              <Link className="w-link" href="/acceso">
-                Iniciar sesión
-              </Link>
-            </p>
-          ) : null}
+          <SessionLink show={state.unauthenticated} />
         </Callout>
       ) : state.data.sequences.length === 0 ? (
         <p className="b-secondary">
@@ -279,37 +273,57 @@ export function DatasetsPublicadosView({
           abrir la página más tarde.
         </p>
       ) : (
-        shown.map((sequencePages) => {
-          const { sequence } = currentPage(sequencePages).group;
-          return (
-            <SequenceTable
-              key={sequence}
-              pages={sequencePages}
-              onNewer={
-                onNewer === undefined
-                  ? undefined
-                  : () => {
-                      onNewer(sequence);
-                    }
-              }
-              onOlder={
-                onOlder === undefined
-                  ? undefined
-                  : () => {
-                      onOlder(sequence);
-                    }
-              }
-            />
-          );
-        })
+        <div>
+          {state.data.sequences.map((summary) => {
+            const { sequence } = summary;
+            const own = pages?.get(sequence) ?? CLOSED;
+            const foldId = sequenceFoldId(sequence);
+            return (
+              <section key={sequence} className="w-fold">
+                <div className="w-fold__head">
+                  <h3 className="w-fold__title">{sequenceTitle(sequence)}</h3>
+                  <button
+                    type="button"
+                    className="b-button b-button--secondary"
+                    aria-expanded={own.open}
+                    aria-controls={foldId}
+                    onClick={() => onToggle?.(sequence)}
+                  >
+                    {own.open ? 'Cerrar' : 'Abrir'}
+                    <span className="b-visually-hidden"> sus datasets</span>
+                  </button>
+                </div>
+                <p className="w-small">{summaryText(summary)}</p>
+                <div id={foldId} hidden={!own.open} className="w-stack">
+                  {own.open ? (
+                    <SequenceBody
+                      summary={summary}
+                      pages={own}
+                      openId={openId}
+                      onOpen={
+                        onOpen === undefined
+                          ? undefined
+                          : (dataset) => {
+                              onOpen(sequence, dataset);
+                            }
+                      }
+                      onPage={
+                        onPage === undefined
+                          ? undefined
+                          : (page) => {
+                              onPage(sequence, page);
+                            }
+                      }
+                    />
+                  ) : null}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
       <p className="b-secondary w-small">
-        {state.kind === 'ready'
-          ? metadataNote(
-              { sequences: shown.map((sequencePages) => currentPage(sequencePages).group) },
-              state.readAtUtc,
-            )
-          : metadataNote({ sequences: [] }, null)}
+        {metadataNote(state.kind === 'ready' ? state.readAtUtc : null)}
       </p>
     </Card>
   );

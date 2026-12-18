@@ -1,12 +1,14 @@
 import {
   apiErrorSchema,
-  DATA_DATASETS_LIMIT,
+  DATA_DATASETS_PAGE_SIZE,
   DATA_EVENTS_LIMIT,
-  dataDatasetsSchema,
+  dataDatasetsPageSchema,
+  dataDatasetSummariesSchema,
   dataEventsSchema,
   dataHealthSchema,
   type DataDataset,
-  type DataDatasets,
+  type DataDatasetsPage,
+  type DataDatasetSummaries,
   type DataEvent,
   type DataEvents,
   type DataEventsSequence,
@@ -105,14 +107,17 @@ function appWithReader(reader: Partial<DataReader> | null, ready = true) {
             calls.push('events');
             return reader.events?.() ?? Promise.reject(new Error('sin eventos en esta prueba'));
           },
-          datasets: () => {
-            calls.push('datasets');
-            return reader.datasets?.() ?? Promise.reject(new Error('sin datasets en esta prueba'));
-          },
-          olderDatasets: (before) => {
-            calls.push(`olderDatasets ${before}`);
+          datasetSummaries: () => {
+            calls.push('datasetSummaries');
             return (
-              reader.olderDatasets?.(before) ??
+              reader.datasetSummaries?.() ??
+              Promise.reject(new Error('sin resumen de datasets en esta prueba'))
+            );
+          },
+          datasetsPage: (sequence, page) => {
+            calls.push(`datasetsPage ${sequence} ${String(page)}`);
+            return (
+              reader.datasetsPage?.(sequence, page) ??
               Promise.reject(new Error('sin páginas de datasets en esta prueba'))
             );
           },
@@ -371,15 +376,19 @@ const EVENTS: DataEvents = {
 };
 
 describe('GET /api/v2/datos/eventos (ADR-0019 §5 y §8; ADR-0021 §5)', () => {
-  it('los eventos y los datasets ya no responden en /api/v1/: sus mensajes cambiaron y están en /api/v2/ (ADR-0019 §6)', async () => {
-    for (const url of ['/api/v1/datos/eventos', '/api/v1/datos/datasets']) {
+  it('los eventos ya no responden en /api/v1/, ni los datasets en /api/v1/ ni en /api/v2/: sus mensajes cambiaron (ADR-0019 §6; ADR-0032 §2)', async () => {
+    for (const url of [
+      '/api/v1/datos/eventos',
+      '/api/v1/datos/datasets',
+      '/api/v2/datos/datasets',
+    ]) {
       const { app, calls } = appWithReader({
-        datasets: () => Promise.resolve(DATASETS),
+        datasetSummaries: () => Promise.resolve(SUMMARIES),
         events: () => Promise.resolve(EVENTS),
       });
       expectError(await app.inject({ method: 'GET', url, headers: COOKIE }), 404, 'not_found');
       expect(calls, url).not.toContain('events');
-      expect(calls, url).not.toContain('datasets');
+      expect(calls, url).not.toContain('datasetSummaries');
     }
   });
 
@@ -527,7 +536,7 @@ describe('GET /api/v2/datos/eventos (ADR-0019 §5 y §8; ADR-0021 §5)', () => {
   });
 });
 
-const DATASETS_URL = '/api/v2/datos/datasets';
+const DATASETS_URL = '/api/v3/datos/datasets';
 /** La publicación de un dataset de la lista, desde la que sigue su página. */
 const PUBLICATION = '019b76da-a800-7000-8000-000000000042';
 const DATASET: DataDataset = {
@@ -587,23 +596,50 @@ const CANDLES: DataDataset = {
     contract_quote_count: 0,
   },
 };
-const DATASETS: DataDatasets = {
+const SUMMARIES: DataDatasetSummaries = {
   sequences: [
-    { sequence: 'R_100', datasets: [DATASET], truncated: false },
-    { sequence: 'lotes_velas', datasets: [CANDLES], truncated: false },
+    {
+      sequence: 'R_100',
+      dataset_count: 1,
+      latest_published_at_utc: DATASET.published_at_utc,
+      verified_count: 1,
+      failed_count: 0,
+      pending_count: 0,
+      with_incidents_count: 1,
+    },
+    {
+      sequence: 'lotes_velas',
+      dataset_count: 1,
+      latest_published_at_utc: CANDLES.published_at_utc,
+      verified_count: 0,
+      failed_count: 0,
+      pending_count: 1,
+      with_incidents_count: 0,
+    },
   ],
 };
+const PAGE: DataDatasetsPage = {
+  sequence: 'R_100',
+  page: 1,
+  page_count: 1,
+  dataset_count: 1,
+  datasets: [DATASET],
+};
+const PAGE_URL = `${DATASETS_URL}/R_100?page=1`;
+const PAGE_ROUTE = `${DATASETS_URL}/:sequence`;
 
-describe('GET /api/v2/datos/datasets (ADR-0020 §10; ADR-0021 §5)', () => {
-  it('con sesión devuelve los datasets publicados, con las cabeceras del JSON y la cuenta en el registro', async () => {
-    const { app, calls, lines } = appWithReader({ datasets: () => Promise.resolve(DATASETS) });
+describe('GET /api/v3/datos/datasets (ADR-0032 §2)', () => {
+  it('con sesión devuelve el resumen de cada secuencia, con las cabeceras del JSON y la cuenta en el registro', async () => {
+    const { app, calls, lines } = appWithReader({
+      datasetSummaries: () => Promise.resolve(SUMMARIES),
+    });
     const response = await app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE });
     expect(response.statusCode).toBe(200);
-    expect(dataDatasetsSchema.parse(response.json())).toEqual(DATASETS);
+    expect(dataDatasetSummariesSchema.parse(response.json())).toEqual(SUMMARIES);
     for (const [name, value] of Object.entries(EXPECTED_JSON_HEADERS)) {
       expect(response.headers[name], name).toBe(value);
     }
-    expect(calls).toEqual(['authenticate', 'datasets']);
+    expect(calls).toEqual(['authenticate', 'datasetSummaries']);
     expect(lines).toEqual([
       {
         event: 'api_request',
@@ -615,168 +651,168 @@ describe('GET /api/v2/datos/datasets (ADR-0020 §10; ADR-0021 §5)', () => {
         account_id: ACCOUNT,
       },
     ]);
-  });
-
-  it('también sin ningún dataset y con una lista cortada', async () => {
-    const full: DataDatasets = {
-      sequences: [
-        {
-          sequence: 'R_100',
-          datasets: Array.from({ length: DATA_DATASETS_LIMIT }, (_, index) => ({
-            ...DATASET,
-            dataset_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-          })),
-          truncated: true,
-        },
-      ],
-    };
-    for (const datasets of [{ sequences: [] }, full] satisfies DataDatasets[]) {
-      const { app } = appWithReader({ datasets: () => Promise.resolve(datasets) });
-      const response = await app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual(datasets);
-    }
+    const empty = appWithReader({ datasetSummaries: () => Promise.resolve({ sequences: [] }) });
+    const none = await empty.app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE });
+    expect(none.statusCode).toBe(200);
+    expect(none.json()).toEqual({ sequences: [] });
   });
 
   it('renueva la inactividad solo con el token CSRF: una lectura automática no', async () => {
-    const plain = appWithReader({ datasets: () => Promise.resolve(DATASETS) });
+    const plain = appWithReader({ datasetSummaries: () => Promise.resolve(SUMMARIES) });
     await plain.app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE });
-    expect(plain.calls).toEqual(['authenticate', 'datasets']);
-    const owner = appWithReader({ datasets: () => Promise.resolve(DATASETS) });
+    expect(plain.calls).toEqual(['authenticate', 'datasetSummaries']);
+    const owner = appWithReader({ datasetSummaries: () => Promise.resolve(SUMMARIES) });
     await owner.app.inject({
       method: 'GET',
       url: DATASETS_URL,
       headers: { ...COOKIE, 'x-csrf-token': CSRF },
     });
-    expect(owner.calls).toEqual(['authenticate', 'renewActivity', 'datasets']);
+    expect(owner.calls).toEqual(['authenticate', 'renewActivity', 'datasetSummaries']);
   });
 
   it('sin sesión responde unauthenticated sin leer nada; sin la credencial de lectura, not_ready', async () => {
-    for (const reader of [{ datasets: () => Promise.resolve(DATASETS) }, null]) {
-      const { app, calls } = appWithReader(reader);
-      expectError(await app.inject({ method: 'GET', url: DATASETS_URL }), 401, 'unauthenticated');
-      expect(calls).not.toContain('datasets');
+    for (const url of [DATASETS_URL, PAGE_URL]) {
+      for (const reader of [
+        {
+          datasetSummaries: () => Promise.resolve(SUMMARIES),
+          datasetsPage: () => Promise.resolve(PAGE),
+        },
+        null,
+      ]) {
+        const { app, calls } = appWithReader(reader);
+        expectError(await app.inject({ method: 'GET', url }), 401, 'unauthenticated');
+        expect(calls).toEqual(['authenticate']);
+      }
+      const missing = appWithReader(null);
+      expectError(
+        await missing.app.inject({ method: 'GET', url, headers: COOKIE }),
+        503,
+        'not_ready',
+      );
     }
-    const missing = appWithReader(null);
-    expectError(
-      await missing.app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE }),
-      503,
-      'not_ready',
-    );
   });
 
-  it('una fila que no pasa sus comprobaciones, o una salida que no cumple DataDatasets, es internal', async () => {
+  it('una fila que no pasa sus comprobaciones, o una salida que no cumple su contrato, es internal', async () => {
     class DatasetIntegrityError extends TypeError {
       override readonly name = 'DatasetIntegrityError';
     }
-    const stored = appWithReader({
-      datasets: () => Promise.reject(new DatasetIntegrityError('fila con datos')),
-    });
-    const response = await stored.app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE });
-    expectError(response, 500, 'internal');
-    expect(stored.lines).toContainEqual({
-      event: 'api_error',
-      request_id: testRequestId(1),
-      error: 'DatasetIntegrityError',
-    });
-    expect(response.body).not.toContain('fila con datos');
+    for (const url of [DATASETS_URL, PAGE_URL]) {
+      const stored = appWithReader({
+        datasetSummaries: () => Promise.reject(new DatasetIntegrityError('fila con datos')),
+        datasetsPage: () => Promise.reject(new DatasetIntegrityError('fila con datos')),
+      });
+      const response = await stored.app.inject({ method: 'GET', url, headers: COOKIE });
+      expectError(response, 500, 'internal');
+      expect(stored.lines).toContainEqual({
+        event: 'api_error',
+        request_id: testRequestId(1),
+        error: 'DatasetIntegrityError',
+      });
+      expect(response.body).not.toContain('fila con datos');
+    }
     for (const sequences of [
-      [{ sequence: 'R_100', datasets: [{ ...DATASET, incident_count: 2 }], truncated: false }],
-      [...DATASETS.sequences].reverse(),
-      [{ sequence: 'R_100', datasets: [], truncated: false }],
+      [...SUMMARIES.sequences].reverse(),
+      [{ ...SUMMARIES.sequences[0], pending_count: 1 }],
     ]) {
-      const invalid = appWithReader({ datasets: () => Promise.resolve({ sequences }) });
+      const invalid = appWithReader({
+        datasetSummaries: () => Promise.resolve({ sequences } as DataDatasetSummaries),
+      });
       expectError(
         await invalid.app.inject({ method: 'GET', url: DATASETS_URL, headers: COOKIE }),
         500,
         'internal',
       );
     }
+    for (const page of [
+      { ...PAGE, datasets: [{ ...DATASET, incident_count: 2 }] },
+      { ...PAGE, dataset_count: 2 },
+      { ...PAGE, datasets: [] },
+    ]) {
+      const invalid = appWithReader({ datasetsPage: () => Promise.resolve(page) });
+      expectError(
+        await invalid.app.inject({ method: 'GET', url: PAGE_URL, headers: COOKIE }),
+        500,
+        'internal',
+      );
+    }
   });
 
-  it('no admite otros parámetros de consulta, ni un before que no es una publication_id o va repetido', async () => {
-    for (const query of [
-      'limit=1',
-      `before=${PUBLICATION}&limit=1`,
-      'before=',
-      'before=sha256',
-      `before=${PUBLICATION.toUpperCase()}`,
-      // Un UUID que no es de la versión 7.
-      'before=0193a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b',
-      `before=${PUBLICATION}&before=${PUBLICATION}`,
-    ]) {
-      const { app, calls } = appWithReader({
-        datasets: () => Promise.resolve(DATASETS),
-        olderDatasets: () => Promise.resolve(DATASETS),
-      });
+  it('el resumen no admite parámetros de consulta', async () => {
+    const { app, calls } = appWithReader({ datasetSummaries: () => Promise.resolve(SUMMARIES) });
+    for (const query of ['page=1', `before=${PUBLICATION}`]) {
       expectError(
         await app.inject({ method: 'GET', url: `${DATASETS_URL}?${query}`, headers: COOKIE }),
         400,
         'invalid_request',
       );
-      // La consulta se valida antes de mirar la sesión.
-      expect(calls, query).toEqual([]);
     }
+    expect(calls).toEqual([]);
   });
+});
 
-  it('con before devuelve la página siguiente de su secuencia, sin leer la primera', async () => {
-    const page: DataDatasets = {
-      sequences: [{ sequence: 'lotes_velas', datasets: [CANDLES], truncated: false }],
-    };
-    for (const older of [page, { sequences: [] }] satisfies DataDatasets[]) {
+describe('GET /api/v3/datos/datasets/{sequence}?page=<n> (ADR-0032 §2)', () => {
+  it('devuelve la página de la secuencia, y la ruta en el registro, sin la secuencia ni la consulta', async () => {
+    const pages: DataDatasetsPage[] = [
+      PAGE,
+      // Una página después de la última, vacía, con los totales.
+      { ...PAGE, page: 2, datasets: [] },
+      {
+        sequence: 'lotes_velas',
+        page: 2,
+        page_count: 2,
+        dataset_count: DATA_DATASETS_PAGE_SIZE + 1,
+        datasets: [CANDLES],
+      },
+    ];
+    for (const page of pages) {
       const { app, calls, lines } = appWithReader({
-        datasets: () => Promise.resolve(DATASETS),
-        olderDatasets: () => Promise.resolve(older),
+        datasetsPage: () => Promise.resolve(page),
       });
       const response = await app.inject({
         method: 'GET',
-        url: `${DATASETS_URL}?before=${PUBLICATION}`,
+        url: `${DATASETS_URL}/${page.sequence}?page=${String(page.page)}`,
         headers: COOKIE,
       });
       expect(response.statusCode).toBe(200);
-      expect(dataDatasetsSchema.parse(response.json())).toEqual(older);
-      expect(calls).toEqual(['authenticate', `olderDatasets ${PUBLICATION}`]);
-      // El registro nombra la ruta, sin la consulta.
+      expect(dataDatasetsPageSchema.parse(response.json())).toEqual(page);
+      expect(calls).toEqual(['authenticate', `datasetsPage ${page.sequence} ${String(page.page)}`]);
       expect(lines).toContainEqual(
-        expect.objectContaining({ event: 'api_request', route: DATASETS_URL, status: 200 }),
+        expect.objectContaining({ event: 'api_request', route: PAGE_ROUTE, status: 200 }),
       );
     }
   });
 
-  it('con un before que no es una publicación de este entorno responde not_found', async () => {
-    const { app, calls } = appWithReader({ olderDatasets: () => Promise.resolve(null) });
+  it('una secuencia sin datasets publicados en este entorno responde not_found', async () => {
+    const { app, calls } = appWithReader({ datasetsPage: () => Promise.resolve(null) });
     expectError(
-      await app.inject({
-        method: 'GET',
-        url: `${DATASETS_URL}?before=${PUBLICATION}`,
-        headers: COOKIE,
-      }),
+      await app.inject({ method: 'GET', url: `${DATASETS_URL}/R_50?page=1`, headers: COOKIE }),
       404,
       'not_found',
     );
-    expect(calls).toEqual(['authenticate', `olderDatasets ${PUBLICATION}`]);
+    expect(calls).toEqual(['authenticate', 'datasetsPage R_50 1']);
   });
 
-  it('con before y sin sesión responde unauthenticated sin leer nada; una página inválida es internal', async () => {
-    const { app, calls } = appWithReader({ olderDatasets: () => Promise.resolve(DATASETS) });
-    expectError(
-      await app.inject({ method: 'GET', url: `${DATASETS_URL}?before=${PUBLICATION}` }),
-      401,
-      'unauthenticated',
-    );
-    expect(calls).toEqual(['authenticate']);
-    const invalid = appWithReader({
-      olderDatasets: () =>
-        Promise.resolve({ sequences: [{ sequence: 'R_100', datasets: [], truncated: false }] }),
-    });
-    expectError(
-      await invalid.app.inject({
-        method: 'GET',
-        url: `${DATASETS_URL}?before=${PUBLICATION}`,
-        headers: COOKIE,
-      }),
-      500,
-      'internal',
-    );
+  it('no admite una página que no es un número de 1 a 99999, otra consulta ni una secuencia mal formada', async () => {
+    for (const url of [
+      `${DATASETS_URL}/R_100`,
+      `${DATASETS_URL}/R_100?page=0`,
+      `${DATASETS_URL}/R_100?page=01`,
+      `${DATASETS_URL}/R_100?page=100000`,
+      `${DATASETS_URL}/R_100?page=-1`,
+      `${DATASETS_URL}/R_100?page=1.5`,
+      `${DATASETS_URL}/R_100?page=1&page=2`,
+      `${DATASETS_URL}/R_100?page=1&limit=20`,
+      `${DATASETS_URL}/lotes-velas?page=1`,
+      `${DATASETS_URL}/${'a'.repeat(65)}?page=1`,
+    ]) {
+      const { app, calls } = appWithReader({ datasetsPage: () => Promise.resolve(PAGE) });
+      expectError(
+        await app.inject({ method: 'GET', url, headers: COOKIE }),
+        400,
+        'invalid_request',
+      );
+      // La petición se valida antes de mirar la sesión.
+      expect(calls, url).toEqual([]);
+    }
   });
 });

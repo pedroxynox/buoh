@@ -12,12 +12,13 @@ import {
   DATA_CHART_MAX_HOURS,
   DATA_CHART_SYMBOL_MAX_HOURS,
   DATA_CHART_SYMBOLS,
-  DATA_DATASETS_LIMIT,
+  DATA_DATASETS_PAGE_SIZE,
   dataCatalogSchema,
   dataChartMaxHours,
   dataChartQuerySchema,
   dataChartSchema,
-  dataDatasetsSchema,
+  dataDatasetsPageSchema,
+  dataDatasetSummariesSchema,
   DATA_EVENTS_LIMIT,
   dataEventsSchema,
   dataHealthSchema,
@@ -1032,7 +1033,7 @@ describe('AccountPreferences y PreferencesRequest (ADR-0019 §7)', () => {
   });
 });
 
-describe('DataDatasets (ADR-0020 §10)', () => {
+describe('DataDatasetsPage y DataDatasetSummaries (ADR-0020 §10; ADR-0032 §2)', () => {
   const hex = (digit: string) => digit.repeat(64);
   const verification = {
     status: 'passed',
@@ -1095,10 +1096,18 @@ describe('DataDatasets (ADR-0020 §10)', () => {
       recompute: null,
     },
   };
-  const response = { datasets: [dataset, older], truncated: false };
-  // Las reglas de cada secuencia, con la de R_100 como única secuencia (ADR-0021 §5).
-  const accepts = (schema: typeof dataDatasetsSchema, value: Record<string, unknown>) =>
-    acceptsValue(schema, { sequences: [{ sequence: 'R_100', ...value }] });
+  const response = { datasets: [dataset, older] };
+  // Una página entera de R_100: la 1 de 1, con los datasets que se le dan, salvo lo que se cambia.
+  const accepts = (value: Record<string, unknown>) => {
+    const datasets = value['datasets'] as unknown[];
+    return acceptsValue(dataDatasetsPageSchema, {
+      sequence: 'R_100',
+      page: 1,
+      page_count: 1,
+      dataset_count: datasets.length,
+      ...value,
+    });
+  };
   // Un día de velas de los lotes, con su horario y una vela que falta (core 1.1.0).
   const candles = {
     ...dataset,
@@ -1132,31 +1141,96 @@ describe('DataDatasets (ADR-0020 §10)', () => {
     },
   };
 
-  it('agrupa por secuencia: sin repetir, por su nombre, sin grupos vacíos y cada dataset una vez (ADR-0021 §5)', () => {
-    const r100 = { sequence: 'R_100', ...response };
-    const batch = { sequence: 'lotes_velas', datasets: [candles], truncated: false };
-    expect(acceptsValue(dataDatasetsSchema, { sequences: [] })).toBe(true);
-    expect(acceptsValue(dataDatasetsSchema, { sequences: [r100, batch] })).toBe(true);
+  it('el resumen: las secuencias por su nombre y sin repetir, con sus conteos que cuadran (ADR-0032 §2)', () => {
+    const r100 = {
+      sequence: 'R_100',
+      dataset_count: 3,
+      latest_published_at_utc: dataset.published_at_utc,
+      verified_count: 1,
+      failed_count: 1,
+      pending_count: 1,
+      with_incidents_count: 3,
+    };
+    const batch = { ...r100, sequence: 'lotes_velas', failed_count: 0, pending_count: 2 };
+    expect(acceptsValue(dataDatasetSummariesSchema, { sequences: [] })).toBe(true);
+    expect(acceptsValue(dataDatasetSummariesSchema, { sequences: [r100, batch] })).toBe(true);
     for (const value of [
       { sequences: [batch, r100] },
       { sequences: [batch, batch] },
-      { sequences: [{ ...batch, datasets: [] }] },
+      // Una secuencia del resumen tiene algún dataset, y sus conteos suman los que tiene.
       {
-        sequences: [r100, { ...batch, datasets: [{ ...candles, dataset_id: dataset.dataset_id }] }],
+        sequences: [
+          { ...r100, dataset_count: 0, verified_count: 0, failed_count: 0, pending_count: 0 },
+        ],
       },
-      { sequences: [{ ...batch, sequence: 'lotes velas' }] },
-      { sequences: [{ ...batch, extra: 1 }] },
-      { ...response },
+      { sequences: [{ ...r100, pending_count: 2 }] },
+      { sequences: [{ ...r100, with_incidents_count: 4 }] },
+      { sequences: [{ ...r100, failed_count: -1, pending_count: 3 }] },
+      { sequences: [{ ...r100, latest_published_at_utc: '2026-11-14' }] },
+      { sequences: [{ ...r100, sequence: 'lotes velas' }] },
+      { sequences: [{ ...r100, extra: 1 }] },
+      { sequences: [{ ...r100, datasets: [] }] },
     ]) {
-      expect(acceptsValue(dataDatasetsSchema, value), JSON.stringify(value).slice(0, 300)).toBe(
+      expect(
+        acceptsValue(dataDatasetSummariesSchema, value),
+        JSON.stringify(value).slice(0, 300),
+      ).toBe(false);
+    }
+  });
+
+  it('las páginas de 20: la primera, la última, una después de la última y una secuencia de 20 justas (ADR-0032 §2)', () => {
+    const ranked = (index: number) => ({
+      ...dataset,
+      dataset_id: `sha256:${index.toString(16).padStart(64, '0')}`,
+      // Del más nuevo al más viejo: la misma hora, con la publication_id de mayor a menor.
+      publication_id: `019b76da-a800-7000-8000-${(999 - index).toString().padStart(12, '0')}`,
+    });
+    const page = (number: number, count: number) => {
+      const from = (number - 1) * DATA_DATASETS_PAGE_SIZE;
+      const to = Math.min(count, from + DATA_DATASETS_PAGE_SIZE);
+      return {
+        sequence: 'R_100',
+        page: number,
+        page_count: Math.max(1, Math.ceil(count / DATA_DATASETS_PAGE_SIZE)),
+        dataset_count: count,
+        datasets: Array.from({ length: Math.max(0, to - from) }, (_, at) => ranked(from + at)),
+      };
+    };
+    for (const value of [
+      page(1, DATA_DATASETS_PAGE_SIZE),
+      page(1, DATA_DATASETS_PAGE_SIZE + 1),
+      page(2, DATA_DATASETS_PAGE_SIZE + 1),
+      page(3, DATA_DATASETS_PAGE_SIZE + 1),
+      page(2, DATA_DATASETS_PAGE_SIZE),
+    ]) {
+      expect(acceptsValue(dataDatasetsPageSchema, value), String(value.page)).toBe(true);
+    }
+    const full = page(1, DATA_DATASETS_PAGE_SIZE + 1);
+    for (const value of [
+      // Una página que no tiene los que le tocan, o con más de 20.
+      { ...full, datasets: full.datasets.slice(1) },
+      { ...page(2, DATA_DATASETS_PAGE_SIZE + 1), datasets: [] },
+      { ...page(2, DATA_DATASETS_PAGE_SIZE), datasets: [ranked(0)] },
+      { ...full, dataset_count: 41, page_count: 3, datasets: [...full.datasets, ranked(20)] },
+      // Las páginas son las de dataset_count, que tiene uno como mínimo.
+      { ...full, page_count: 1 },
+      { ...page(2, 1), dataset_count: 0 },
+      { ...full, page: 0 },
+      { ...full, page: 100_000 },
+      // A igual hora, por publication_id de mayor a menor.
+      { ...full, datasets: [full.datasets[1], full.datasets[0], ...full.datasets.slice(2)] },
+      { ...full, sequence: 'lotes velas' },
+      { ...full, truncated: false },
+    ]) {
+      expect(acceptsValue(dataDatasetsPageSchema, value), JSON.stringify(value).slice(0, 200)).toBe(
         false,
       );
     }
   });
 
   it('un dataset de los lotes: los tipos de incidencia de los lotes y el período de sus velas, null exactamente sin velas', () => {
-    const one = (value: Record<string, unknown>) => ({ datasets: [value], truncated: false });
-    expect(accepts(dataDatasetsSchema, one(candles))).toBe(true);
+    const one = (value: Record<string, unknown>) => ({ datasets: [value] });
+    expect(accepts(one(candles))).toBe(true);
     const quotes = {
       ...candles,
       incident_count: 0,
@@ -1170,7 +1244,7 @@ describe('DataDatasets (ADR-0020 §10)', () => {
         contract_quote_count: 763,
       },
     };
-    expect(accepts(dataDatasetsSchema, one(quotes))).toBe(true);
+    expect(accepts(one(quotes))).toBe(true);
     for (const value of [
       { ...quotes, batch: { ...quotes.batch, market_candle_count: 1 } },
       { ...candles, batch: { ...candles.batch, candle_time_to_utc: null } },
@@ -1186,21 +1260,16 @@ describe('DataDatasets (ADR-0020 §10)', () => {
       { ...candles, batch: { ...candles.batch, extra: 1 } },
       { ...candles, batch: undefined },
     ]) {
-      expect(accepts(dataDatasetsSchema, one(value)), JSON.stringify(value.batch)).toBe(false);
+      expect(accepts(one(value)), JSON.stringify(value.batch)).toBe(false);
     }
   });
 
-  it('acepta los datasets del más nuevo al más viejo y una lista llena cortada', () => {
-    expect(accepts(dataDatasetsSchema, response)).toBe(true);
-    const full = Array.from({ length: DATA_DATASETS_LIMIT }, (_, index) => ({
-      ...dataset,
-      dataset_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-    }));
-    expect(accepts(dataDatasetsSchema, { datasets: full, truncated: true })).toBe(true);
+  it('acepta los datasets del más nuevo al más viejo y las verificaciones incompletas', () => {
+    expect(accepts(response)).toBe(true);
     // Una verificación incompleta lleva el código de su última ejecución, si lo tiene.
     for (const error_code of ['CHILD_TIMEOUT', null]) {
       expect(
-        accepts(dataDatasetsSchema, {
+        accepts({
           datasets: [
             {
               ...dataset,
@@ -1214,18 +1283,16 @@ describe('DataDatasets (ADR-0020 §10)', () => {
               },
             },
           ],
-          truncated: false,
         }),
       ).toBe(true);
     }
   });
 
-  it('rechaza el orden, el corte, un dataset repetido y lo que no cuadra dentro de cada dataset', () => {
-    const one = (value: Record<string, unknown>) => ({ datasets: [value], truncated: false });
+  it('rechaza el orden, un dataset repetido y lo que no cuadra dentro de cada dataset', () => {
+    const one = (value: Record<string, unknown>) => ({ datasets: [value] });
     for (const [index, value] of [
       { ...response, datasets: [older, dataset] },
-      { ...response, truncated: true },
-      { datasets: [dataset, dataset], truncated: false },
+      { datasets: [dataset, dataset] },
       one({ ...dataset, last_segment: -1 }),
       one({ ...dataset, first_segment: 72, last_segment: 71 }),
       // El período es null exactamente cuando no hay ticks, y va en orden.
@@ -1289,13 +1356,8 @@ describe('DataDatasets (ADR-0020 §10)', () => {
       one({ ...dataset, publication_id: '00000000-0000-4000-8000-000000000001' }),
       one({ ...dataset, extra: 1 }),
     ].entries()) {
-      expect(accepts(dataDatasetsSchema, value), `caso ${String(index)}`).toBe(false);
+      expect(accepts(value), `caso ${String(index)}`).toBe(false);
     }
-    const tooMany = Array.from({ length: DATA_DATASETS_LIMIT + 1 }, (_, index) => ({
-      ...dataset,
-      dataset_id: `sha256:${index.toString(16).padStart(64, '0')}`,
-    }));
-    expect(accepts(dataDatasetsSchema, { datasets: tooMany, truncated: true })).toBe(false);
   });
 });
 
