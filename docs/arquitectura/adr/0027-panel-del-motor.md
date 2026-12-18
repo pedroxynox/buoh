@@ -1,6 +1,6 @@
 # ADR-0027: Panel del motor en la sección Laboratorio
 
-- **Estado:** Aceptada
+- **Estado:** Aceptada; §6, «La pantalla», precisado por [ADR-0032](0032-pantallas-mas-ligeras.md) (el panel en su propia sección, Motor, y el glosario en su propia página)
 - **Fecha:** 2026-12-06
 - **Ámbito:** Fase 2, después de los PR 7 de [ADR-0023](0023-motor-de-investigacion.md) y de [ADR-0024](0024-semantica-del-backtest.md): amplía la sección Laboratorio de F2.6b (`F2-RESEARCH-001`, en lo que la sección muestra del motor, `F2-UI-001` y `F2-CHART-001`) del [plan de Fase 2](../../plan/fase-2-laboratorio-y-bot-shadow.md), §8, punto 11. No crea directorios ni dependencias.
 - **Decisores:** Propietario de buoh (un panel solo para mirar, con monitoreo en vivo, la opción B; los 11 puntos de §1; y hacerlo después de los PR 7, decididos el 2026-12-06; plan §12; la vista de las 5 finalistas del punto 12 de §1, decidida el 2026-12-08, y su orden por la menor caída máxima, decidido el 2026-12-11), a propuesta de la dirección técnica (lo demás).
