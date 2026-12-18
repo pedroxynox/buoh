@@ -575,8 +575,10 @@ const chartHistories = ['recovered', 'partial', 'unavailable', 'pending', 'not_r
  *   con los ticks que faltan en `recovered_ticks`, que el gráfico no dibuja; `partial` o
  *   `unavailable`, sin resolver, con el motivo de su `event_gap_unresolved` en `reason`; o `pending`,
  *   todavía sin resultado.
- * - `capture_stopped`: tras un cierre pedido, como el de un despliegue; `history` es
- *   `not_requested`, porque no se recupera.
+ * - `capture_stopped`: tras un cierre pedido, como el de un despliegue. Con reglas anteriores a las
+ *   5.0.0, como las de los perfiles de medición y v1, `history` es `not_requested`, porque no se
+ *   recupera; con las 5.0.0, las del perfil v2, dice lo que trajo su historia, como el de
+ *   `connection_lost` (ADR-0031 §7).
  */
 const chartGapSchema = z
   .strictObject({
@@ -591,8 +593,8 @@ const chartGapSchema = z
     const issue = (message: string, path: string) => {
       context.addIssue({ code: 'custom', message, path: [path] });
     };
-    if ((value.cause === 'capture_stopped') !== (value.history === 'not_requested')) {
-      issue('Una parada pedida no se recupera, y solo ella.', 'history');
+    if (value.history === 'not_requested' && value.cause !== 'capture_stopped') {
+      issue('Solo una parada pedida puede no pedir la historia.', 'history');
     }
     const unresolved = value.history === 'partial' || value.history === 'unavailable';
     if ((value.reason !== null) !== unresolved) {

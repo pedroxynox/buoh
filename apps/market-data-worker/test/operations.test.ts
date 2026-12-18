@@ -1143,7 +1143,7 @@ describe('runOperations: el orden de los pasos (ADR-0018 §11)', () => {
     ]);
     expect(db.calls[7]).toBe('grant:2');
     expect([...db.profiles]).toEqual([
-      [2, { ...derivLogProfileRow('R_100'), assigned_at_utc: NOW, run_id: uuid(1) }],
+      [2, { ...derivLogProfileRow('R_100', 'v2'), assigned_at_utc: NOW, run_id: uuid(1) }],
     ]);
     expect(lines[0]).toMatchObject({
       report: {
@@ -4890,7 +4890,7 @@ describe('buoh-operaciones por secuencia (ADR-0021 §1, precisión del PR 2b)', 
       `grant:${GOLD_1}`,
     ]);
     expect([...db.profiles.keys()]).toEqual([1, GOLD_1]);
-    expect(db.profiles.get(GOLD_1)).toMatchObject(derivLogProfileRow('frxXAUUSD'));
+    expect(db.profiles.get(GOLD_1)).toMatchObject(derivLogProfileRow('frxXAUUSD', 'v2'));
     expect(
       children.runs.filter((item) => item.child === 'migrate').map((item) => item.env),
     ).toEqual([
@@ -5442,7 +5442,7 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
     ]);
     // Cada log con el perfil de su clase, y el escritor de su secuencia.
     expect(Object.fromEntries(db.profiles)).toEqual({
-      1: { ...derivLogProfileRow('R_100'), assigned_at_utc: NOW, run_id: uuid(1) },
+      1: { ...derivLogProfileRow('R_100', 'v2'), assigned_at_utc: NOW, run_id: uuid(1) },
       [SCHEDULES_1]: {
         ...derivBatchLogProfileRow('schedules'),
         assigned_at_utc: NOW,

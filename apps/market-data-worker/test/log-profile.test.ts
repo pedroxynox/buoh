@@ -15,6 +15,7 @@ import {
 import {
   createDerivLogProfile,
   derivLogProfileRow,
+  derivLogProfileVersion,
   LogIntegrityError,
   LOG_PROFILE_SYMBOL,
   LogProfileUnknownError,
@@ -123,6 +124,27 @@ describe('createDerivLogProfile (ADR-0020 §4)', () => {
     expect(profile.rules.quality_rule_version).toBe('3.0.0');
   });
 
+  it.each(['R_100', 'frxXAUUSD'])(
+    'con la fila de la v2 de %s, la v2, con las reglas 5.0.0 y el esquema de fuente guardado (ADR-0031 §3)',
+    (symbol) => {
+      const row = derivLogProfileRow(symbol, 'v2');
+      expect(row).toEqual({
+        profile_id: `deriv_options-publication-v2-${symbol}`,
+        quality_profile_sha256: sha256Hex(
+          canonicalJson(derivPublicationQualityProfile(symbol, 'v2')),
+        ),
+      });
+      expect(derivLogProfileVersion(row, symbol)).toBe('v2');
+      expect(derivLogProfileVersion(derivLogProfileRow(symbol), symbol)).toBe('v1');
+      const profile = createDerivLogProfile({ ...source, row, symbol });
+      expect(identity(profile)).toEqual(
+        identity(createDerivPublicationProfile({ schemas, symbol, version: 'v2' })),
+      );
+      expect(profile.rules.quality_rule_version).toBe('5.0.0');
+      expect(profile.rules.requested_close_pending).toBe(true);
+    },
+  );
+
   it('un log del oro: con su fila, su perfil de publicación; sin ella, el de medición, como los preparados antes del PR 7', () => {
     const gold = { ...source, symbol: 'frxXAUUSD' };
     expect(
@@ -139,6 +161,15 @@ describe('createDerivLogProfile (ADR-0020 §4)', () => {
       { ...derivLogProfileRow('R_100'), profile_id: 'deriv_options-publication-v2-R_100' },
       'R_100',
     ],
+    [
+      'el id de la v1 con el SHA-256 de la v2',
+      {
+        ...derivLogProfileRow('R_100'),
+        quality_profile_sha256: derivLogProfileRow('R_100', 'v2').quality_profile_sha256,
+      },
+      'R_100',
+    ],
+    ['la v2 del oro en un log de R_100', derivLogProfileRow('frxXAUUSD', 'v2'), 'R_100'],
     [
       'el perfil de medición, que nunca va en la fila',
       {

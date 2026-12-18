@@ -387,7 +387,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     );
     expect(profile.rows).toEqual([
       {
-        ...derivLogProfileRow('R_100'),
+        ...derivLogProfileRow('R_100', 'v2'),
         assigned_at_utc: START,
         profile_slot: 1,
         run_id: run.steps[0]?.['run_id'],
@@ -467,7 +467,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(await asOwner(statement), statement).toBe('23001');
     }
     const rows = await ready(admin).query(`SELECT profile_id FROM ${table}`);
-    expect(rows.rows).toEqual([{ profile_id: 'deriv_options-publication-v1-R_100' }]);
+    expect(rows.rows).toEqual([{ profile_id: 'deriv_options-publication-v2-R_100' }]);
   });
 
   it('operations_reports es append-only: UPDATE, DELETE y TRUNCATE fallan con 23001, también como buoh_dueno, su dueño', async () => {
@@ -1536,7 +1536,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     );
     expect(owners).toEqual([{ owner: POSTGRES_ROLES.owner, usage: true }]);
     expect(await readLogQualityProfile(ready(admin), gold.schema)).toMatchObject(
-      derivLogProfileRow('frxXAUUSD'),
+      derivLogProfileRow('frxXAUUSD', 'v2'),
     );
 
     // Una salud por secuencia: la del oro, con su símbolo, va a su log.

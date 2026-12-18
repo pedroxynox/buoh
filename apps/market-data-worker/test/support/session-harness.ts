@@ -1,6 +1,7 @@
 import type { IngestionCursor, SourceEvent } from '@buoh/contracts';
 import type { InvalidFrameReason, UnflaggedTick } from '@buoh/domain';
 
+import type { LogQualityProfileRow } from '../../src/deriv/log-profile.js';
 import { DERIV_SOURCE } from '../../src/deriv/profile.js';
 import {
   SourceLockUnavailableError,
@@ -13,6 +14,7 @@ import { lockedSourceLogStore } from '../../src/postgres/source-lock.js';
 import { SourceEventLog } from '../../src/source-log/source-event-log.js';
 import { PongingSocket, settle, START, uuid } from './connection-harness.js';
 import {
+  catalogEntry,
   derivMessages,
   FakeDerivSocket,
   ManualClock,
@@ -162,6 +164,10 @@ const SCHEMA_URL = 'https://schemas.invalid/schemas.zip';
 let archive: ReturnType<typeof syntheticSchemaArchive> | null = null;
 
 export interface SessionHarnessOptions {
+  /** El símbolo de la sesión; por defecto, `SYNTH_100`. */
+  readonly symbol?: string;
+  /** La fila de `log_quality_profile` del log (ADR-0020 §4); por defecto, ninguna. */
+  readonly logProfile?: LogQualityProfileRow | null;
   /** Dónde deja el corte su socket (ADR-0031 §5); por defecto, ninguno, y `cut` es `stop`. */
   readonly handover?: LogCutHandover;
   /** El servidor responde enseguida cada `ping`: para conexiones de más de 45 000 ms. */
@@ -389,7 +395,8 @@ export async function sessionHarness(options: SessionHarnessOptions = {}) {
         options.onTick?.(tick);
       },
     },
-    symbol: 'SYNTH_100',
+    symbol: options.symbol ?? 'SYNTH_100',
+    ...(options.logProfile === undefined ? {} : { logProfile: options.logProfile }),
     ...(options.writeLiveCheckpoints === true ? { writeLiveCheckpoints: true } : {}),
     ...(options.rawWriteRetry === true ? { rawWriteRetry: true } : {}),
   });
@@ -424,9 +431,16 @@ export async function sessionHarness(options: SessionHarnessOptions = {}) {
   const subscribe = async (target: FakeDerivSocket, epoch: number, quote = '100.25') => {
     target.open();
     await settle();
-    target.text(derivMessages.catalog(1));
+    target.text(
+      derivMessages.catalog(
+        1,
+        options.symbol === undefined
+          ? undefined
+          : [catalogEntry(options.symbol, `Sintético ${options.symbol}`)],
+      ),
+    );
     await settle();
-    target.text(derivMessages.tick(2, epoch, quote));
+    target.text(derivMessages.tick(2, epoch, quote, options.symbol));
     await settle();
   };
 
