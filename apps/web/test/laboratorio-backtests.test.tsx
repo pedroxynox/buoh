@@ -646,7 +646,7 @@ describe('la vista de las repeticiones, en cada estado', () => {
       message: 'El almacenamiento de los datos no responde ahora mismo.',
       unauthenticated: false,
     });
-    expect(failed).toContain('No se pudieron cargar las repeticiones');
+    expect(failed).toContain('No se pudo cargar la página 1 de las repeticiones');
     expect(failed).not.toContain('href="/acceso"');
     expect(
       renderList({
@@ -703,6 +703,18 @@ describe('la vista de las repeticiones, en cada estado', () => {
     );
     expect(next).toContain('Anterior');
     expect(next).not.toContain('25 repeticiones; página 2 de 3.');
+    // Si falla, también, con sus números para pedir otra.
+    const retry = renderList({
+      kind: 'error',
+      page: 3,
+      message: 'El almacenamiento de los datos no responde ahora mismo.',
+      unauthenticated: false,
+      previous: pageWith(distinct(10), { page: 2, count: 25 }),
+    });
+    expect(retry).toContain('No se pudo cargar la página 3 de las repeticiones');
+    expect(retry).toContain('<table');
+    expect(retry).toContain('Sigue a la vista la página de antes: 25 repeticiones; página 2 de 3.');
+    expect(retry).toContain('Siguiente');
     const mismatch = renderList({
       kind: 'ready',
       data: pageWith([{ ...ENTRY, parity: 'mismatch' }]),

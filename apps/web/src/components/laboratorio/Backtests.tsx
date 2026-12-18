@@ -46,6 +46,8 @@ export type BacktestsPageState =
       readonly page: number;
       readonly message: string;
       readonly unauthenticated: boolean;
+      /** La página que se veía, que sigue a la vista con sus números para volver a pedir otra. */
+      readonly previous?: LaboratorySearchBacktests;
     }
   | {
       readonly kind: 'ready';
@@ -111,8 +113,9 @@ function ParityBadge({ parity }: { readonly parity: Entry['parity'] }) {
  * interfaz §17): una fila por repetición, de la más nueva a la más vieja, con su ventana y su
  * variante, su estado, su paridad y su versión de estrategia, sin su identificador ni su búsqueda, que
  * están en su detalle, y sin cifras de desempeño, que van con su contexto en la ventana flotante.
- * Debajo, sus páginas de 10. Mientras llega otra página sigue a la vista la anterior, para que el
- * botón pulsado no pierda el foco, y solo la línea de estado se anuncia (`aria-live`). El botón de
+ * Debajo, sus páginas de 10. Mientras llega otra página, o si falla, sigue a la vista la anterior,
+ * con sus números para pedir otra, para que el botón pulsado no pierda el foco, y solo la línea de
+ * estado se anuncia (`aria-live`). El botón de
  * cada fila solo abre su detalle; no cambia nada. Recibe el estado y no pide nada.
  */
 export function BacktestsView({
@@ -127,7 +130,7 @@ export function BacktestsView({
   readonly onPage?: (page: number) => void;
 }) {
   const shown =
-    state.kind === 'ready' ? state.data : state.kind === 'loading' ? state.previous : undefined;
+    state.kind === 'ready' ? state.data : state.kind === 'none' ? undefined : state.previous;
   return (
     <div className="w-stack">
       <h4>Sus repeticiones</h4>
@@ -135,12 +138,18 @@ export function BacktestsView({
         <p className="b-secondary" aria-live="polite">
           {`Cargando la página ${String(state.page)} de las repeticiones…`}
         </p>
-      ) : state.kind === 'error' ? (
-        <Callout tone="rojo" icon="alertTriangle" title="No se pudieron cargar las repeticiones">
+      ) : null}
+      {state.kind === 'error' ? (
+        <Callout
+          tone="rojo"
+          icon="alertTriangle"
+          title={`No se pudo cargar la página ${String(state.page)} de las repeticiones`}
+        >
           {state.message}
           <SessionLink show={state.unauthenticated} />
         </Callout>
-      ) : shown === undefined ? null : shown.backtest_count === 0 ? (
+      ) : null}
+      {shown === undefined ? null : shown.backtest_count === 0 ? (
         <p className="b-secondary">
           Todavía no tiene repeticiones: el motor repite cada finalista con el evaluador de buoh, en
           el entrenamiento, en la validación y en sus variantes, y registra aquí cada repetición.
@@ -151,7 +160,7 @@ export function BacktestsView({
           <p className="b-secondary w-small" aria-live="polite">
             {state.kind === 'loading'
               ? `Cargando la página ${String(state.page)} de las repeticiones…`
-              : `${String(shown.backtest_count)} ${shown.backtest_count === 1 ? 'repetición' : 'repeticiones'}; página ${String(shown.page)} de ${String(shown.page_count)}.`}
+              : `${state.kind === 'error' ? 'Sigue a la vista la página de antes: ' : ''}${String(shown.backtest_count)} ${shown.backtest_count === 1 ? 'repetición' : 'repeticiones'}; página ${String(shown.page)} de ${String(shown.page_count)}.`}
           </p>
           <div className="w-table-wrap">
             <table className="b-table">

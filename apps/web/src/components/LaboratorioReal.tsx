@@ -204,6 +204,7 @@ export function LaboratorioReal() {
   }
   const toggleSearch = useCallback(
     (id: string) => {
+      setShownPage(null);
       if (openSearchId === id) {
         setOpenSearchId(null);
         clearFinalists();
@@ -243,17 +244,13 @@ export function LaboratorioReal() {
       ? { ...finalists, searchId: finalists.id }
       : finalists;
   const pageOf = (key: string) => Number(key.split(' ')[1] ?? '1');
+  const previousPage =
+    shownPage !== null && shownPage.search_id === openSearchId ? { previous: shownPage } : {};
   const backtestsPageState: BacktestsPageState =
     backtestsPage.kind === 'error'
-      ? { ...backtestsPage, page: pageOf(backtestsPage.id) }
+      ? { ...backtestsPage, page: pageOf(backtestsPage.id), ...previousPage }
       : backtestsPage.kind === 'loading'
-        ? {
-            kind: 'loading',
-            page: pageOf(backtestsPage.id),
-            ...(shownPage !== null && shownPage.search_id === openSearchId
-              ? { previous: shownPage }
-              : {}),
-          }
+        ? { kind: 'loading', page: pageOf(backtestsPage.id), ...previousPage }
         : backtestsPage;
   const reportState: ReportState =
     report.kind === 'loading' || report.kind === 'error'

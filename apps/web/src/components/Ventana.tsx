@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 /**
  * Si un clic en la ventana cayó fuera de su panel: el panel la llena entera, así que un clic con la
@@ -42,10 +42,15 @@ function OpenVentana({ title, onClose, actions, children }: VentanaProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const downTarget = useRef<EventTarget | null>(null);
   const titleId = useId();
+  // El botón que la abrió, que recupera el foco cuando la ventana desaparece. Se toma al dibujarla
+  // por primera vez, antes de que el foco pase a la ✕: en desarrollo, React repite el efecto.
+  const [opener] = useState(() =>
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
   useEffect(() => {
     const dialog = ref.current;
-    // El botón que la abrió, que recupera el foco cuando la ventana desaparece.
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (dialog !== null && !dialog.open) {
       dialog.showModal();
     }
@@ -54,7 +59,7 @@ function OpenVentana({ title, onClose, actions, children }: VentanaProps) {
     return () => {
       opener?.focus();
     };
-  }, []);
+  }, [opener]);
   return (
     <dialog
       ref={ref}
