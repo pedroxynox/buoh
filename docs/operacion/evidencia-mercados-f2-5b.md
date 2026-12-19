@@ -1,6 +1,6 @@
 # Evidencia de F2.5b: mercados reales
 
-Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones que dejó para después («Las comprobaciones del 2026-12-14» y «Pendiente»), como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
+Evidencia del PR 8 de [ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9 para `F2-MARKET-001` ([plan de Fase 2](../plan/fase-2-laboratorio-y-bot-shadow.md)): lo capturado, lo descargado, la memoria, el espacio y el costo, medidos en producción. Con ella, F2.5b está hecho, con las comprobaciones que dejó para después («Las comprobaciones del 2026-12-14» y «Las lecturas sin la verificación»), como eligió el propietario el 2026-12-03 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «F2.5b con comprobaciones pendientes» y «Lecturas de R2 por encima de lo estimado»).
 
 Este documento no trae secretos, IDs de cuenta ni precios.
 
@@ -8,6 +8,7 @@ Este documento no trae secretos, IDs de cuenta ni precios.
 
 - **El agente**, con su acceso de solo lectura ([runbook de ingesta](runbook-ingesta-de-datos.md), «Acceso del agente»): el rol `buoh_agente`, con verificación del certificado y del nombre del servidor, en transacciones de solo lectura, y el token `agente`. Leyó el 2026-12-03, de las 07:58 a las 11:00 UTC, `buoh_datasets`, los informes de `buoh-operaciones` (`operations_reports`), los segmentos cerrados, el índice de los source events y el registro operativo (`operational_incidents`) de los logs del oro, de R_100 y de los lotes y, con el token, los `HistoryRecoveryResult` del 2026-11-30 y los `trading_times` que guardó la secuencia `lotes_horarios`. Las cifras de los datasets son de su manifiesto. En cada lectura, la única sesión de `buoh_agente` era la suya.
 - **El propietario** mandó el 2026-12-03, entre las 10:10 y las 10:30 UTC, capturas de Cloudflare (el resumen de R2 de la cuenta y el de `buoh-captura`) y de Render (la facturación de noviembre y **Metrics** de `buoh-ingesta` de los últimos 7 días). El agente las leyó a ojo. Son imágenes de la conversación, no archivos del repositorio.
+- **El propietario** mandó el 2026-12-18, hacia las 19:55 UTC, capturas de **Métricas** de Cloudflare de los últimos 7 días, en hora GMT-3: las de `buoh-captura` y `buoh-investigacion`, con sus operaciones por hora, y la del ancho de banda de la cuenta, que no da operaciones. El agente también las leyó a ojo.
 
 ## Lo capturado: el oro en vivo
 
@@ -87,12 +88,24 @@ El agente las hizo en la base del VPS de producción, por SSH, como `postgres` y
 
   `buoh_datasets.dataset_verifications` no tiene ninguna verificación `failed` ni `incomplete`, de ninguna secuencia. Las demás secuencias también tienen cada dataset verificado en los dos modos: R_100, 172; el oro, 98; `lotes_cotizaciones`, 135; `lotes_velas`, 17; y `lotes_horarios`, 3.
 
-## Pendiente
+## Las lecturas sin la verificación
 
-Las lecturas de clase B de R2 sin la verificación de las historias, que no pasen de lo que aceptó el propietario ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). Se miden en el resumen de `buoh-captura` de las capturas de Cloudflare del propietario, con días laborables enteros posteriores al 2026-12-12 a las 10:31, y el 2026-12-14 todavía no había ninguno. Las mide el PR 4b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, la medición del costo del panel, desde el 2026-12-18, que pide también capturas de Cloudflare: con los días laborables enteros del 2026-12-14 al 2026-12-17.
+Medidas en las capturas del 2026-12-18 («Cómo se midió»), para comprobar que las lecturas de clase B de R2 sin la verificación de las historias no pasan de lo que aceptó el propietario ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Lecturas de R2 por encima de lo estimado»). Las registra el PR 4b de [ADR-0027](../arquitectura/adr/0027-panel-del-motor.md) §9, la medición del costo del panel.
+
+| Bucket | En los 7 días | Al mes (cálculo, × 31 / 7) |
+|---|---|---|
+| `buoh-captura`, clase A | 788 350 | unos 3,5 millones |
+| `buoh-captura`, clase B | 2,69 millones | unos 11,9 millones |
+| `buoh-investigacion`, clase A | 10 940 | unos 48 000 |
+| `buoh-investigacion`, clase B | 7530 | unos 33 000 |
+
+Los 7 días van, más o menos, del 2026-12-11 a las 19:55 UTC al 2026-12-18 a la misma hora: unos cinco días laborables, entre ellos los enteros del 2026-12-14 al 2026-12-17, y un fin de semana, como la mezcla de un mes. De las de clase B de `buoh-captura`, 14 426 son del agente, el 2026-12-17 hacia las 02:00 UTC: los manifiestos de 3680 datasets de los lotes, 3 de ellos dos veces, y los horarios de 3530, con su cabecera y su objeto. Sin ellas, siguen siendo unos 11,9 millones al mes.
+
+Con los dos buckets, la clase B queda en unos 11,9 millones al mes, por debajo de los 13,5 a 14,5 millones de «El costo»: la cuenta pagaría 2 millones por encima de los 10 gratuitos, unos 0,72 USD, y no de 1,44 a 1,80. No pasa de lo aceptado, así que no hay nada que volver a preguntar. La clase A, unos 3,5 millones, sigue en lo estimado.
 
 ## Límites
 
-- **Las capturas** se leyeron a ojo. No consta en qué hora cuentan los días los paneles de Cloudflare, ni si el resumen de la cuenta incluye algo más que `buoh-captura`, el único bucket. El tráfico de salida de noviembre de Render es de toda la cuenta.
+- **Las capturas** se leyeron a ojo. No consta en qué hora cuentan los días los paneles de Cloudflare del 2026-12-03, ni si el resumen de la cuenta incluía algo más que `buoh-captura`, entonces el único bucket. Las del 2026-12-18 no dan cuánto hizo cada día, solo el total de los 7 días, y su principio es una estimación por la hora de la captura: si empieza antes de las 10:31 UTC del 2026-12-12, cuenta también el final de la verificación, y lo medido queda por encima de lo que hay sin ella. Tampoco miden `buoh-copias`, el bucket de las copias de la base desde la mudanza ([ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md) §9), que ADR-0028 estima en unas decenas de miles de escrituras al mes.
+- **Los errores de R2** de esas capturas no se investigaron: en `buoh-captura`, 441 respuestas con error en los 7 días, 418 de ellas `409 Conflict` y 16 `503 Service Unavailable`; en `buoh-investigacion`, 7, todas `409 Conflict`. El tráfico de salida de noviembre de Render es de toda la cuenta.
 - **Las cifras al mes** son cálculos con los días laborables del 2026-11-30 al 2026-12-03. Diciembre tiene 8 días de fin de semana, en los que el oro no cotiza, y 23 laborables, uno de ellos el 25, que el horario guardado de `lotes_horarios` anuncia como fiesta («Christmas Day»): se supone cerrado, como el 2025-12-25, que no tuvo ticks del oro (ADR-0021 §9, precisión del PR 6b).
 - **La salud** se guarda cada 5 minutos, así que lo que dura menos puede no caer en ningún informe. Los informes `paused` y `disconnected` del oro fuera del cierre, como los 23 del 2026-11-26 de las 13:21 a las 16:16, no se investigaron uno por uno.
