@@ -1097,6 +1097,7 @@ describe('GET /api/v1/laboratorio/motor: los datos que puede usar el motor (PR 2
         { sequence: 'lotes_cotizaciones', data: 'records', ...EMPTY },
         { sequence: 'lotes_historia_frxxauusd', data: 'ticks', ...EMPTY },
         { sequence: 'lotes_historia_horarios', data: 'records', ...EMPTY },
+        { sequence: 'lotes_historia_horarios_b', data: 'records', ...EMPTY },
         {
           sequence: 'lotes_historia_r_100',
           data: 'ticks',

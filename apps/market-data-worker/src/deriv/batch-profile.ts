@@ -37,9 +37,11 @@ export type TickHistoryProfileKind = 'history_frxxauusd' | 'history_r_100';
 /**
  * Las clases de las historias: las dos de ticks, desde el PR 6d de ADR-0021 §9, la de las velas
  * del último año de los siete mercados reales (`history_candles`) y, desde el PR de los horarios que
- * faltan, la de esos horarios (`history_schedules`).
+ * faltan, la de esos horarios (`history_schedules`) y, desde el PR del horario del 2026-07-14, la de
+ * ese día (`history_schedules_b`).
  */
-export type HistoryProfileKind = TickHistoryProfileKind | 'history_candles' | 'history_schedules';
+export type HistoryProfileKind =
+  TickHistoryProfileKind | 'history_candles' | 'history_schedules' | 'history_schedules_b';
 
 /** La clase de la historia de cada símbolo. */
 export const HISTORY_PROFILE_KINDS: Readonly<Record<HistorySymbol, TickHistoryProfileKind>> = {
@@ -50,7 +52,10 @@ export const HISTORY_PROFILE_KINDS: Readonly<Record<HistorySymbol, TickHistoryPr
 /** Si la clase es la de una historia, de ticks o de velas. */
 export function isHistoryProfileKind(kind: BatchProfileKind): kind is HistoryProfileKind {
   return (
-    kind === 'history_candles' || kind === 'history_schedules' || isTickHistoryProfileKind(kind)
+    kind === 'history_candles' ||
+    kind === 'history_schedules' ||
+    kind === 'history_schedules_b' ||
+    isTickHistoryProfileKind(kind)
   );
 }
 
@@ -68,6 +73,9 @@ export function historyProfileOf(kind: HistoryProfileKind): AnyHistoryProfile {
   }
   if (kind === 'history_schedules') {
     return derivScheduleHistoryProfile();
+  }
+  if (kind === 'history_schedules_b') {
+    return derivScheduleDayHistoryProfile();
   }
   return derivHistoryProfile(kind === 'history_r_100' ? 'R_100' : 'frxXAUUSD');
 }
@@ -430,10 +438,37 @@ export function derivScheduleHistoryProfile(): ScheduleHistoryProfile {
   };
 }
 
+/**
+ * El epoch en segundos de las 00:00 UTC del 2026-07-14, el único día de la historia de las velas sin
+ * horario: su dataset de `lotes_historia_velas` (log 1, segmento 227) no tiene `trading_sessions` y
+ * tiene una incidencia `invalid_source_frame`, así que las repeticiones de la búsqueda del oro en
+ * velas del 2026-12-20 fallaron con `schedule_missing` (precisión del PR del horario del 2026-07-14
+ * de ADR-0021 §9).
+ */
+const MISSING_CANDLE_SCHEDULE_DAY_EPOCH = 1_783_987_200;
+
+/**
+ * La historia del horario del 2026-07-14 (precisión del PR del horario del 2026-07-14 de ADR-0021
+ * §9; decisiones vigentes, «Horario del 2026-07-14»): el `trading_times` de ese día, un bloque, con
+ * los símbolos de `lotes_horarios`, como la de los horarios que faltan. Es otra historia, y no un día
+ * más de esa, porque cambiar su perfil dejaría su log 1, publicado con sus 25 datasets, sin poder
+ * derivarse (`profile_mismatch`). Sigue con las reglas 4.0.0.
+ */
+export function derivScheduleDayHistoryProfile(): ScheduleHistoryProfile {
+  return {
+    ...header('historia-horarios-b'),
+    block_seconds: DAY_SECONDS,
+    end_epoch: MISSING_CANDLE_SCHEDULE_DAY_EPOCH + DAY_SECONDS - 1,
+    start_epoch: MISSING_CANDLE_SCHEDULE_DAY_EPOCH,
+    symbols: derivSchedulesProfile().symbols,
+  };
+}
+
 const PROFILES = {
   candles: derivCandlesProfile,
   history_candles: derivCandleHistoryProfile,
   history_schedules: derivScheduleHistoryProfile,
+  history_schedules_b: derivScheduleDayHistoryProfile,
   history_frxxauusd: () => derivHistoryProfile('frxXAUUSD'),
   history_r_100: () => derivHistoryProfile('R_100'),
   quotes: derivQuotesProfile,

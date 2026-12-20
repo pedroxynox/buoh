@@ -6,6 +6,7 @@ import {
   HISTORY_GOLD_SEQUENCE,
   HISTORY_R_100_SEQUENCE,
   HISTORY_SCHEDULES_SEQUENCE,
+  HISTORY_SCHEDULE_DAY_SEQUENCE,
   type LogSequence,
 } from '../successive-logs.js';
 import {
@@ -74,9 +75,8 @@ export interface BatchRound {
 
 /**
  * El perfil de los lotes de cada secuencia por lotes: las tres del PR 5 (ADR-0021 §3), las dos
- * historias de ticks del PR 6c, la de las velas del 6d y la de los horarios que faltan, que no van
- * por vueltas (`batchRound` las
- * rechaza).
+ * historias de ticks del PR 6c, la de las velas del 6d, la de los horarios que faltan y la del
+ * horario del 2026-07-14, que no van por vueltas (`batchRound` las rechaza).
  */
 export const BATCH_SEQUENCE_PROFILES: ReadonlyMap<LogSequence, BatchProfileKind> = new Map([
   [BATCH_SCHEDULES_SEQUENCE, 'schedules'],
@@ -86,6 +86,7 @@ export const BATCH_SEQUENCE_PROFILES: ReadonlyMap<LogSequence, BatchProfileKind>
   [HISTORY_GOLD_SEQUENCE, 'history_frxxauusd'],
   [HISTORY_CANDLES_SEQUENCE, 'history_candles'],
   [HISTORY_SCHEDULES_SEQUENCE, 'history_schedules'],
+  [HISTORY_SCHEDULE_DAY_SEQUENCE, 'history_schedules_b'],
 ]);
 
 /** El perfil de los lotes de la secuencia; lanza `TypeError` con una que no tiene ninguno. */
@@ -130,6 +131,7 @@ function roundAt(
     }
     case 'history_candles':
     case 'history_schedules':
+    case 'history_schedules_b':
     case 'history_frxxauusd':
     case 'history_r_100':
       // La historia la pide su comando, bloque a bloque (precisión del PR 6c de ADR-0021 §9).

@@ -30,6 +30,7 @@ export const SEQUENCE_NAMES: Readonly<Record<string, string>> = {
   lotes_cotizaciones: 'Cotizaciones de los lotes',
   lotes_horarios: 'Horarios de los lotes',
   lotes_historia_horarios: 'Horarios que faltaban, del 2026-11-02 al 2026-11-26',
+  lotes_historia_horarios_b: 'Horario que faltaba, del 2026-07-14',
 };
 
 /**

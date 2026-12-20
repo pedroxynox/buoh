@@ -9,6 +9,7 @@ import {
   firstWriteOf,
   GOLD_SEQUENCE,
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULE_DAY_SEQUENCE,
   HISTORY_SCHEDULES_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_R_100_SEQUENCE,
@@ -158,6 +159,11 @@ describe('las secuencias de logs (ADR-0021 §1)', () => {
         prefix: 'logs/lotes_historia_horarios/000001/',
         schema: 'buoh_lotes_historia_horarios_log_000001',
       },
+      {
+        number: 1,
+        prefix: 'logs/lotes_historia_horarios_b/000001/',
+        schema: 'buoh_lotes_historia_horarios_b_log_000001',
+      },
     ]);
     expect(BATCH_SEQUENCES).toEqual([
       BATCH_SCHEDULES_SEQUENCE,
@@ -167,13 +173,15 @@ describe('las secuencias de logs (ADR-0021 §1)', () => {
       HISTORY_GOLD_SEQUENCE,
       HISTORY_CANDLES_SEQUENCE,
       HISTORY_SCHEDULES_SEQUENCE,
+      HISTORY_SCHEDULE_DAY_SEQUENCE,
     ]);
-    // Las historias (precisiones de los PR 6c y 6d, y del PR de los horarios que faltan) no van por vueltas: las demás, sí.
+    // Las historias (precisiones de los PR 6c y 6d, del PR de los horarios que faltan y del PR del horario del 2026-07-14) no van por vueltas: las demás, sí.
     expect(HISTORY_SEQUENCES).toEqual([
       HISTORY_R_100_SEQUENCE,
       HISTORY_GOLD_SEQUENCE,
       HISTORY_CANDLES_SEQUENCE,
       HISTORY_SCHEDULES_SEQUENCE,
+      HISTORY_SCHEDULE_DAY_SEQUENCE,
     ]);
     expect(ROUND_BATCH_SEQUENCES).toEqual([
       BATCH_SCHEDULES_SEQUENCE,
