@@ -79,7 +79,7 @@
         }
       ],
       "methods": {
-        "random": { "candidates": 200000 },
+        "random": { "candidates": 486000 },
         "evolutionary": {
           "generations": 20,
           "population": 500,
@@ -175,7 +175,303 @@
         }
       ],
       "methods": {
-        "random": { "candidates": 386000 },
+        "random": { "candidates": 486000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 270, "validation": 90 },
+      "end_utc": "2026-12-14T00:00:00.000Z"
+    },
+    {
+      "name": "oro-velas-multiplicadores-ruptura-hasta-2026-12-14",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["5m", "15m", "60m"],
+        "indicators": [
+          { "indicator": "highest", "n": { "min": 10, "max": 200 }, "k": null },
+          { "indicator": "hour_utc", "n": null, "k": null },
+          { "indicator": "lowest", "n": { "min": 10, "max": 200 }, "k": null },
+          { "indicator": "price", "n": null, "k": null },
+          { "indicator": "sma", "n": { "min": 10, "max": 200 }, "k": null },
+          { "indicator": "weekday_utc", "n": null, "k": null }
+        ],
+        "max_indicators": 3,
+        "operators": ["crosses_above", "crosses_below", "gt", "lt"],
+        "max_groups": 2,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "hour_utc", "min": "0", "max": "23" },
+          { "indicator": "weekday_utc", "min": "0", "max": "6" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": true,
+        "multiplier": {
+          "multipliers": [50, 100, 150, 250, 500],
+          "stop_loss": { "min": "1", "max": "9" },
+          "take_profit": { "min": "1", "max": "30" },
+          "max_duration_ms": { "min": 900000, "max": 28800000 },
+          "exit_rules": true
+        },
+        "callput": null,
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 10000, "max": 60000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 20 },
+        "max_data_age_ms": { "min": 5000, "max": 60000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 486000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 270, "validation": 90 },
+      "end_utc": "2026-12-14T00:00:00.000Z"
+    },
+    {
+      "name": "oro-velas-sube-baja-reversion-hasta-2026-12-14",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["5m", "15m", "60m"],
+        "indicators": [
+          {
+            "indicator": "bollinger_pct",
+            "n": { "min": 10, "max": 200 },
+            "k": ["1.5", "2", "2.5"]
+          },
+          { "indicator": "hour_utc", "n": null, "k": null },
+          { "indicator": "rsi", "n": { "min": 5, "max": 50 }, "k": null },
+          { "indicator": "weekday_utc", "n": null, "k": null },
+          { "indicator": "zscore", "n": { "min": 10, "max": 200 }, "k": null }
+        ],
+        "max_indicators": 3,
+        "operators": ["gt", "lt"],
+        "max_groups": 2,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "bollinger_pct", "min": "-0.5", "max": "1.5" },
+          { "indicator": "hour_utc", "min": "0", "max": "23" },
+          { "indicator": "rsi", "min": "10", "max": "90" },
+          { "indicator": "weekday_utc", "min": "0", "max": "6" },
+          { "indicator": "zscore", "min": "-3", "max": "3" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": true,
+        "multiplier": null,
+        "callput": {
+          "durations": [
+            { "duration": 15, "duration_unit": "m" },
+            { "duration": 60, "duration_unit": "m" },
+            { "duration": 240, "duration_unit": "m" }
+          ]
+        },
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 10000, "max": 60000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 50 },
+        "max_data_age_ms": { "min": 5000, "max": 60000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 486000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 270, "validation": 90 },
+      "end_utc": "2026-12-14T00:00:00.000Z"
+    },
+    {
+      "name": "oro-velas-impulso-hasta-2026-12-14",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["1m", "15m"],
+        "indicators": [
+          { "indicator": "ema", "n": { "min": 5, "max": 200 }, "k": null },
+          { "indicator": "price", "n": null, "k": null },
+          { "indicator": "return", "n": { "min": 1, "max": 60 }, "k": null },
+          { "indicator": "sma", "n": { "min": 5, "max": 200 }, "k": null },
+          { "indicator": "volatility", "n": { "min": 10, "max": 200 }, "k": null }
+        ],
+        "max_indicators": 3,
+        "operators": ["crosses_above", "crosses_below", "gt", "lt"],
+        "max_groups": 2,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "return", "min": "-0.003", "max": "0.003" },
+          { "indicator": "volatility", "min": "0", "max": "0.003" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": false,
+        "multiplier": {
+          "multipliers": [50, 100, 250],
+          "stop_loss": { "min": "1", "max": "9" },
+          "take_profit": { "min": "1", "max": "20" },
+          "max_duration_ms": { "min": 300000, "max": 14400000 },
+          "exit_rules": true
+        },
+        "callput": {
+          "durations": [
+            { "duration": 5, "duration_unit": "m" },
+            { "duration": 15, "duration_unit": "m" },
+            { "duration": 60, "duration_unit": "m" }
+          ]
+        },
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 10000, "max": 60000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 50 },
+        "max_data_age_ms": { "min": 5000, "max": 60000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_horarios_b",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 486000 },
         "evolutionary": {
           "generations": 20,
           "population": 500,

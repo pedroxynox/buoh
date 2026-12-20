@@ -1131,8 +1131,12 @@ def test_las_notas_no_entran_en_la_busqueda_del_registro(harness: Harness) -> No
 
 
 def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
-    # ADR-0027 §4: el de la primera búsqueda son 214 000 por serie.
-    (entry, *_rest) = load_agenda(AGENDA_PATH).entries
+    # ADR-0027 §4: el de la primera búsqueda son 214 000 por serie, como el de las de R_100.
+    (entry,) = (
+        item
+        for item in load_agenda(AGENDA_PATH).entries
+        if item.name == "r100-ticks-multiplicadores"
+    )
     spec = {
         "methods": entry.document["methods"],
         "series": [{"role": "market"}, {"role": "shuffled"}],

@@ -3,6 +3,7 @@ especificaciones válidas, y cada entrada compone la suya con los datos que hay,
 el conjunto (contratos de dominio, «El conjunto»)."""
 
 import copy
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
@@ -73,10 +74,14 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     # La del oro en velas va primera: es la búsqueda siguiente a la del oro en ticks, que llega a su
     # tope sin terminar la serie del mercado (decisiones vigentes, «Búsqueda del oro en velas»). La
     # del oro en velas con sube/baja va después (decisiones vigentes, «Búsqueda del oro en velas
-    # con sube/baja»).
+    # con sube/baja»). Las tres nuevas del oro en velas van detrás, por delante de las de R_100
+    # (decisiones vigentes, «Cinco búsquedas del oro en velas»).
     assert [entry.name for entry in agenda.entries] == [
         "oro-velas-multiplicadores-hasta-2026-12-14-b",
         "oro-velas-sube-baja-hasta-2026-12-14-b",
+        "oro-velas-multiplicadores-ruptura-hasta-2026-12-14",
+        "oro-velas-sube-baja-reversion-hasta-2026-12-14",
+        "oro-velas-impulso-hasta-2026-12-14",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
@@ -130,11 +135,15 @@ def test_solo_las_busquedas_del_oro_tienen_final_fijo() -> None:
     para que la API la acepte en cuanto termine la de R_100 de ese día (precisión del PR de la
     búsqueda del oro), y la del oro en velas, el mismo día (precisión del PR de la búsqueda del oro
     en velas), y la del oro en velas con sube/baja, también (precisión del PR de la búsqueda del oro
-    en velas con sube/baja). Las demás siguen sin final fijo."""
+    en velas con sube/baja), y las tres nuevas del oro en velas, también (precisión del PR de las
+    cinco búsquedas del oro en velas). Las demás siguen sin final fijo."""
     fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
     assert fixed == {
         "oro-velas-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "oro-velas-sube-baja-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
+        "oro-velas-multiplicadores-ruptura-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "oro-velas-sube-baja-reversion-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "oro-velas-impulso-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "r100-ticks-multiplicadores": None,
         "r100-ticks-sube-baja": None,
@@ -145,7 +154,11 @@ def test_la_busqueda_del_oro_une_la_historia_y_la_captura_en_vivo_de_sus_series(
     """Con la forma de los datos de producción, la historia hasta el tick anterior al primero en
     vivo y la captura después, la entrada del oro busca del 2026-08-14 al 2026-12-14 con las dos
     secuencias de datos en cada serie, también con los datos de días posteriores."""
-    (_candles, _callput, entry, *_rest) = ag.load_agenda().entries
+    (entry,) = (
+        item
+        for item in ag.load_agenda().entries
+        if item.name == "oro-ticks-multiplicadores-hasta-2026-12-14-b"
+    )
 
     def at(text: str) -> int:
         return int(datetime.fromisoformat(text).timestamp() * 1000)
@@ -255,11 +268,11 @@ def test_la_busqueda_del_oro_en_velas_une_la_historia_y_los_lotes_de_velas() -> 
     assert ag.compose_spec(entry, late) is None
 
 
-def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por_serie() -> None:
+def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_sube_baja_en_el_mismo_periodo() -> None:
     """La segunda entrada busca sube/baja en el mismo año del oro en velas de 1 minuto de Deriv,
-    con las duraciones que el oro ofrece y cotizan los lotes, y 400 000 candidatas por serie:
-    386 000 al azar, 10 000 de la evolución y 4000 de Optuna (decisiones vigentes, «Búsqueda del
-    oro en velas con sube/baja»)."""
+    con las duraciones que el oro ofrece y cotizan los lotes (decisiones vigentes, «Búsqueda del
+    oro en velas con sube/baja»). Su presupuesto, el de las cinco búsquedas del oro en velas, lo
+    prueba `test_las_cinco_busquedas_del_oro_en_velas_prueban_500000_candidatas_por_serie`."""
     (candles, entry, *_rest) = ag.load_agenda().entries
     assert entry.name == "oro-velas-sube-baja-hasta-2026-12-14-b"
     document = entry.document
@@ -296,7 +309,6 @@ def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por
         "from_utc": "2025-12-17T00:00:00.000Z",
         "to_utc": "2026-12-14T00:00:00.000Z",
     }
-    assert cy.series_budgets(spec) == [("market", 400_000), ("shuffled", 400_000)]
     other = ag.compose_spec(candles, coverage)
     assert other is not None
     # Los nombres nuevos cambian las semillas, y con ellas la identidad de las dos búsquedas: las de
@@ -592,6 +604,63 @@ _SCHEDULE_DAYS: Final[dict[str, set[str]]] = {
 }
 
 
+def test_las_cinco_busquedas_del_oro_en_velas_prueban_500000_candidatas_por_serie() -> None:
+    """Las cinco primeras entradas buscan en el mismo año del oro en velas de 1 minuto de Deriv, con
+    500 000 candidatas por serie: 486 000 al azar, 10 000 de la evolución y 4000 de Optuna. Las dos
+    `-b` suben a ese presupuesto, y las tres nuevas cambian la gramática, las temporalidades, los
+    indicadores y el tipo de contrato (decisiones vigentes, «Cinco búsquedas del oro en velas»)."""
+
+    def at(text: str) -> int:
+        return int(datetime.fromisoformat(text).timestamp() * 1000)
+
+    coverage = _coverage(
+        (
+            "lotes_historia_velas",
+            "candles",
+            [_interval(at("2025-11-29T00:00:00Z"), at("2026-11-25T23:59:00Z"))],
+        ),
+        (
+            "lotes_velas",
+            "candles",
+            [_interval(at("2026-11-26T00:00:00Z"), at("2026-12-18T23:59:00Z"))],
+        ),
+    )
+    entries = ag.load_agenda().entries[:5]
+    first = entries[0].document
+    seeds = set()
+    grammars = []
+    for entry in entries:
+        document = entry.document
+        assert document["market"] == first["market"]
+        assert document["market"]["data"] == "deriv_candles"
+        assert document["series"] == first["series"]
+        assert document["days"] == first["days"]
+        assert document["methods"] == first["methods"]
+        assert document["end_utc"] == "2026-12-14T00:00:00.000Z"
+        assert all(item in ("1m", "5m", "15m", "60m") for item in document["grammar"]["timeframes"])
+        spec = ag.compose_spec(entry, coverage)
+        assert spec is not None
+        assert ag.spec_errors(spec) == []
+        assert spec["period"] == {
+            "from_utc": "2025-12-17T00:00:00.000Z",
+            "to_utc": "2026-12-14T00:00:00.000Z",
+        }
+        assert cy.series_budgets(spec) == [("market", 500_000), ("shuffled", 500_000)]
+        seeds.add(spec["seed"])
+        grammars.append(json.dumps(document["grammar"], sort_keys=True))
+    assert len(seeds) == 5
+    assert len(set(grammars)) == 5
+    kinds = [
+        (
+            entry.document["grammar"]["multiplier"] is not None,
+            entry.document["grammar"]["callput"] is not None,
+        )
+        for entry in entries
+    ]
+    # Multiplicadores, sube/baja o los dos.
+    assert set(kinds) == {(True, False), (False, True), (True, True)}
+
+
 def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> None:
     """Las repeticiones de `oro-velas-multiplicadores-hasta-2026-12-14` fallaron con
     `schedule_missing`, porque el 2026-07-14 no tenía horario en ninguna secuencia de su serie, y
@@ -624,6 +693,9 @@ def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> 
     assert [entry.name for entry in entries] == [
         "oro-velas-multiplicadores-hasta-2026-12-14-b",
         "oro-velas-sube-baja-hasta-2026-12-14-b",
+        "oro-velas-multiplicadores-ruptura-hasta-2026-12-14",
+        "oro-velas-sube-baja-reversion-hasta-2026-12-14",
+        "oro-velas-impulso-hasta-2026-12-14",
     ]
     for entry in entries:
         spec = ag.compose_spec(entry, coverage)
