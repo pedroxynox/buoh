@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   derivBatchLogProfileRow,
   derivCandleHistoryProfile,
+  derivScheduleDayHistoryProfile,
   derivScheduleHistoryProfile,
   derivHistoryProfile,
 } from '../src/deriv/batch-profile.js';
@@ -23,6 +24,7 @@ import {
 } from '../src/history/command.js';
 import {
   HISTORY_CANDLES_SEQUENCE,
+  HISTORY_SCHEDULE_DAY_SEQUENCE,
   HISTORY_SCHEDULES_SEQUENCE,
   HISTORY_GOLD_SEQUENCE,
   HISTORY_R_100_SEQUENCE,
@@ -52,7 +54,8 @@ import { MemoryObjectStore, MemorySourceLogStore } from './support/memory-stores
 // historia de las velas, un día por bloque; salvo en sus pruebas (`candles: 'fresh'`), su log ya
 // tiene la última página, así que no pide nada. Desde el PR de los horarios que faltan, con la
 // historia de los horarios, un `trading_times` por bloque; salvo en sus pruebas
-// (`schedules: 'fresh'`), su log ya tiene el último horario, así que tampoco pide nada.
+// (`schedules: 'fresh'`), su log ya tiene el último horario, así que tampoco pide nada. Desde el
+// PR del horario del 2026-07-14, con la historia de ese día, igual (`scheduleDay: 'fresh'`).
 
 const ENV = {
   BUOH_DEPLOYMENT_ENVIRONMENT: 'production',
@@ -95,6 +98,14 @@ const SCHEDULES_DONE = {
   sequence: 'lotes_historia_horarios',
 };
 
+const SCHEDULE_DAY = historyPlan(derivScheduleDayHistoryProfile());
+/** La historia del horario del 2026-07-14, ya pedida entera: así la ve `history_started`. */
+const SCHEDULE_DAY_DONE = {
+  next: SCHEDULE_DAY.requests.length,
+  requests: SCHEDULE_DAY.requests.length,
+  sequence: 'lotes_historia_horarios_b',
+};
+
 /**
  * 2027-10-31T16:00Z: el borde de los 365 días es el 2026-10-31T16:00Z, y el primer bloque de R_100
  * que empieza una hora después, el de las 18:00, el penúltimo.
@@ -116,6 +127,8 @@ function world(
     readonly candles?: 'done' | 'fresh';
     /** Con `fresh`, la historia de los horarios sin nada pedido; si no, ya pedida entera. */
     readonly schedules?: 'done' | 'fresh';
+    /** Con `fresh`, la historia del horario del 2026-07-14 sin nada pedido; si no, ya pedida. */
+    readonly scheduleDay?: 'done' | 'fresh';
     /** Cuántos intentos del bloqueo, por secuencia, fallan como un `28P01`: con `true`, todos. */
     readonly lockFails?: boolean | number;
     /** La única secuencia cuyos intentos fallan, si se da. */
@@ -315,7 +328,18 @@ function world(
   };
   let seeded = options.candles === 'fresh';
   let schedulesSeeded = options.schedules === 'fresh';
+  let scheduleDaySeeded = options.scheduleDay === 'fresh';
   const run = async (env: Record<string, string> = ENV) => {
+    if (!scheduleDaySeeded) {
+      scheduleDaySeeded = true;
+      // El horario de la historia del 2026-07-14, de un proceso anterior.
+      const last = SCHEDULE_DAY.requests.at(-1);
+      if (last?.operation !== 'trading_times') throw new TypeError('no es un horario');
+      await writeBatchLog({
+        ...storesOf(logLocation(1, HISTORY_SCHEDULE_DAY_SEQUENCE)),
+        runs: [{ atUtc: '2027-10-31T14:45:00.000Z', texts: [sessionText(last.date)] }],
+      });
+    }
     if (!schedulesSeeded) {
       schedulesSeeded = true;
       // El último horario de la historia de los horarios, de un proceso anterior.
@@ -422,6 +446,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
         },
         CANDLES_DONE,
         SCHEDULES_DONE,
+        SCHEDULE_DAY_DONE,
       ],
     });
     // Los dos bloques de R_100, más antiguos, y después lo que le falta al oro, sin su horario.
@@ -483,6 +508,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
         { next: GOLD.requests.length },
         { next: CANDLES.requests.length },
         SCHEDULES_DONE,
+        SCHEDULE_DAY_DONE,
       ],
     });
   });
@@ -505,7 +531,13 @@ describe('historyCommand: las historias, bloque a bloque', () => {
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{ next: old }, { next: GOLD_LAST + 3 }, CANDLES_DONE, SCHEDULES_DONE],
+      sequences: [
+        { next: old },
+        { next: GOLD_LAST + 3 },
+        CANDLES_DONE,
+        SCHEDULES_DONE,
+        SCHEDULE_DAY_DONE,
+      ],
     });
     expect(sequenceOf(env.sent[0]?.request ?? {})).toBe('trading_times:2026-10-31');
     expect(env.sent.filter(({ request }) => request['ticks_history'] === 'R_100')).toHaveLength(13);
@@ -539,6 +571,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
           { next: GOLD_LAST + 3 },
           CANDLES_DONE,
           SCHEDULES_DONE,
+          SCHEDULE_DAY_DONE,
         ],
       });
       expect(
@@ -675,11 +708,11 @@ describe('historyCommand: las historias, bloque a bloque', () => {
       ],
     });
     expect(await deploy.run()).toEqual({ exitCode: 0, stderr: null });
-    // Tres esperas en cada una de las cuatro secuencias.
-    expect(deploy.sleeps.slice(0, 12)).toEqual(
-      Array.from({ length: 12 }, () => HISTORY_LOCK_RETRY_MS),
+    // Tres esperas en cada una de las cinco secuencias.
+    expect(deploy.sleeps.slice(0, 15)).toEqual(
+      Array.from({ length: 15 }, () => HISTORY_LOCK_RETRY_MS),
     );
-    expect(deploy.sleeps[12]).not.toBe(HISTORY_LOCK_RETRY_MS);
+    expect(deploy.sleeps[15]).not.toBe(HISTORY_LOCK_RETRY_MS);
     // Una línea al empezar a esperar y otra cuando cambia el motivo, en cada secuencia.
     expect(deploy.lines.filter((line) => line['event'] === 'history_lock_waiting')).toEqual(
       [
@@ -687,6 +720,7 @@ describe('historyCommand: las historias, bloque a bloque', () => {
         'lotes_historia_frxxauusd',
         'lotes_historia_velas',
         'lotes_historia_horarios',
+        'lotes_historia_horarios_b',
       ].flatMap((sequence) => [
         { detail: '28P01', event: 'history_lock_waiting', reason: 'lock_unavailable', sequence },
         { event: 'history_lock_waiting', reason: 'lock_busy', sequence },
@@ -729,6 +763,7 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
           sequence: 'lotes_historia_velas',
         },
         SCHEDULES_DONE,
+        SCHEDULE_DAY_DONE,
       ],
     });
     const markets = [
@@ -791,7 +826,7 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.sent.length).toBe(before);
     expect(env.lines.findLast((line) => line['event'] === 'history_started')).toMatchObject({
-      sequences: [{}, {}, CANDLES_DONE, SCHEDULES_DONE],
+      sequences: [{}, {}, CANDLES_DONE, SCHEDULES_DONE, SCHEDULE_DAY_DONE],
     });
   });
 
@@ -814,7 +849,7 @@ describe('historyCommand: la historia de las velas (precisión del PR 6d de ADR-
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{}, {}, { next: first + 4 }, SCHEDULES_DONE],
+      sequences: [{}, {}, { next: first + 4 }, SCHEDULES_DONE, SCHEDULE_DAY_DONE],
     });
     const candles = env.sent.filter(
       ({ request }) => request['style'] === 'candles' || request['trading_times'] === '2026-11-25',
@@ -853,7 +888,7 @@ describe('historyCommand: lo que para, lo que se repite y el corte', () => {
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{}, { next: GOLD_LAST + 3 }, CANDLES_DONE, SCHEDULES_DONE],
+      sequences: [{}, { next: GOLD_LAST + 3 }, CANDLES_DONE, SCHEDULES_DONE, SCHEDULE_DAY_DONE],
     });
     expect(env.sent.filter(({ request }) => request['ticks_history'] === 'frxXAUUSD')).toHaveLength(
       GOLD.requests.length - GOLD_LAST - 3,
@@ -1069,7 +1104,7 @@ describe('historyCommand: la historia de los horarios (precisión del PR de los 
     expect(SCHEDULES.requests).toEqual(days.map((date) => ({ date, operation: 'trading_times' })));
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.lines[0]).toMatchObject({
-      sequences: [{}, {}, CANDLES_DONE, { next: 0, requests: 25 }],
+      sequences: [{}, {}, CANDLES_DONE, { next: 0, requests: 25 }, SCHEDULE_DAY_DONE],
     });
     const blocks = env.lines.filter(
       (line) => line['event'] === 'history_block' && line['sequence'] === 'lotes_historia_horarios',
@@ -1088,7 +1123,7 @@ describe('historyCommand: la historia de los horarios (precisión del PR de los 
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
     expect(env.sent.length).toBe(before);
     expect(env.lines.findLast((line) => line['event'] === 'history_started')).toMatchObject({
-      sequences: [{}, {}, {}, SCHEDULES_DONE],
+      sequences: [{}, {}, {}, SCHEDULES_DONE, SCHEDULE_DAY_DONE],
     });
   });
 
@@ -1103,7 +1138,7 @@ describe('historyCommand: la historia de los horarios (precisión del PR de los 
       ],
     });
     expect(await env.run()).toEqual({ exitCode: 0, stderr: null });
-    expect(env.lines[0]).toMatchObject({ sequences: [{}, {}, {}, { next: 2, requests: 25 }] });
+    expect(env.lines[0]).toMatchObject({ sequences: [{}, {}, {}, { next: 2, requests: 25 }, {}] });
     const asked = env.sent
       .map(({ request }) => request['trading_times'])
       .filter((date) => typeof date === 'string' && date >= '2026-11-02' && date <= '2026-11-26');

@@ -28,6 +28,7 @@ export const RESEARCH_SEQUENCES: Readonly<
   lotes_cotizaciones: { data: 'records', symbol: null },
   lotes_historia_frxxauusd: { data: 'ticks', symbol: 'frxXAUUSD' },
   lotes_historia_horarios: { data: 'records', symbol: null },
+  lotes_historia_horarios_b: { data: 'records', symbol: null },
   lotes_historia_r_100: { data: 'ticks', symbol: 'R_100' },
   lotes_historia_velas: { data: 'candles', symbol: null },
   lotes_horarios: { data: 'records', symbol: null },
@@ -309,12 +310,14 @@ const RECORD_SEQUENCES = ['lotes_cotizaciones', 'lotes_horarios'] as const;
 /**
  * Las secuencias de registros que son una historia, pedida una vez y terminada, con cuántos datasets
  * tiene entera: la de los horarios que faltan (precisión del PR de los horarios que faltan de
- * ADR-0021 §9), un dataset por día del 2026-11-02 al 2026-11-26, que una serie puede llevar además
- * de las de `RECORD_SEQUENCES`. Con menos, como la de un comando que paró a medias, el conjunto de
+ * ADR-0021 §9), un dataset por día del 2026-11-02 al 2026-11-26, y la del horario del 2026-07-14
+ * (precisión del PR del horario del 2026-07-14), un dataset, que una serie puede llevar además de
+ * las de `RECORD_SEQUENCES`. Con menos, como la de un comando que paró a medias, el conjunto de
  * una búsqueda quedaría fijado sin algunos horarios.
  */
 const CLOSED_RECORD_SEQUENCES: ReadonlyMap<string, number> = new Map([
   ['lotes_historia_horarios', 25],
+  ['lotes_historia_horarios_b', 1],
 ]);
 
 /**

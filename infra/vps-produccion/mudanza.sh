@@ -44,6 +44,7 @@ readonly SECUENCIAS=(
   lotes_historia_frxxauusd:buoh_lotes_historia_frxxauusd_log_:lotes
   lotes_historia_velas:buoh_lotes_historia_velas_log_:lotes
   lotes_historia_horarios:buoh_lotes_historia_horarios_log_:lotes
+  lotes_historia_horarios_b:buoh_lotes_historia_horarios_b_log_:lotes
 )
 # Lo que escribe en la base del VPS: copiar o quitar con algo de esto en marcha mezclaría escritores.
 readonly ESCRITORES_BUOH=(buoh-ingesta@1.service buoh-ingesta@2.service buoh-operaciones.service

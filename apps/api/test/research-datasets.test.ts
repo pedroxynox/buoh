@@ -507,6 +507,32 @@ describe('el conjunto de datasets de una búsqueda', () => {
     expect(rejection(() => selectResearchDatasets(spec, early))).toBe('datasets_not_covered');
   });
 
+  it('la historia del horario del 2026-07-14 va entera, con su único dataset; sin él o sin verificar, no lo cubre', () => {
+    const { all } = world();
+    const spec = specWith((value) => ({
+      ...SPEC,
+      series: value.series.map((item) => ({
+        ...item,
+        sequences: [...item.sequences, 'lotes_historia_horarios_b'].sort(),
+      })),
+    }));
+    const only = dataset('lotes_historia_horarios_b', 1, [0, 0], { published: day('01-01') });
+    const selection = selectResearchDatasets(spec, [...all, only]);
+    expect(selection.set.series).toContainEqual({
+      sequence: 'lotes_historia_horarios_b',
+      dataset_ids: [only.dataset_id],
+    });
+    expect(rejection(() => selectResearchDatasets(spec, all))).toBe('datasets_not_covered');
+    expect(
+      rejection(() => selectResearchDatasets(spec, [...all, { ...only, verified: false }])),
+    ).toBe('datasets_not_covered');
+    // Un segundo dataset no es de esta historia, que tiene uno.
+    const extra = dataset('lotes_historia_horarios_b', 1, [1, 1], { published: day('01-01') });
+    expect(rejection(() => selectResearchDatasets(spec, [...all, only, extra]))).toBe(
+      'datasets_not_covered',
+    );
+  });
+
   it('entre la historia y la captura en vivo no queda ningún hueco: la historia hasta su último dataset y el vivo desde su log 1', () => {
     const { all, items } = world();
     // La captura sin su log 1: empieza en el log 2.

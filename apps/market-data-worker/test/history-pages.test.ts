@@ -5,9 +5,11 @@ import { planHistoryDataset } from '../src/datasets/batch-plan.js';
 import {
   derivCandleHistoryProfile,
   derivHistoryProfile,
+  derivScheduleDayHistoryProfile,
   derivScheduleHistoryProfile,
+  derivSchedulesProfile,
 } from '../src/deriv/batch-profile.js';
-import type { BatchRequest } from '../src/deriv/batch-requests.js';
+import { historyRequestsFrom, type BatchRequest } from '../src/deriv/batch-requests.js';
 import {
   blockOfRequest,
   closesHistoryBlock,
@@ -439,5 +441,32 @@ describe('la historia de los horarios (precisión del PR de los horarios que fal
       readSegment: (index) => Promise.resolve(events[index] ?? []),
     });
     expect(result).toMatchObject({ from: 0, status: 'due', to: 0 });
+  });
+});
+
+describe('la historia del horario del 2026-07-14 (precisión del PR del horario del 2026-07-14 de ADR-0021 §9): un solo día', () => {
+  const DAY = historyPlan(derivScheduleDayHistoryProfile());
+
+  it('pide solo el trading_times del 2026-07-14, en un bloque, con los símbolos de lotes_horarios y otro perfil', () => {
+    expect(DAY.requests).toEqual([{ date: '2026-07-14', operation: 'trading_times' }]);
+    expect(DAY.blocks).toHaveLength(1);
+    expect(DAY.blocks[0]?.start).toBe(Date.UTC(2026, 6, 14) / 1000);
+    expect(DAY.profile).toMatchObject({
+      profile_id: 'deriv_options-lotes-v1-historia-horarios-b',
+      quality_rule_version: '4.0.0',
+    });
+    expect('symbols' in DAY.profile && DAY.profile.symbols).toEqual(
+      derivSchedulesProfile().symbols,
+    );
+    // El log 1 de la historia de los horarios que faltan, con sus 25 datasets, no cambia de perfil.
+    expect(historyPlan(derivScheduleHistoryProfile()).requests).toHaveLength(25);
+    expect(scheduleIndexOf(DAY, '2026-07-14')).toBe(0);
+    expect(closesHistoryBlockWith(DAY, { date: '2026-07-14', kind: 'schedule' })).toBe(true);
+    expect(closesHistoryBlockWith(DAY, { date: '2026-07-15', kind: 'schedule' })).toBe(false);
+  });
+
+  it('el día se pide si se corre antes de que salga de los 365 días que guarda Deriv, y después no', () => {
+    expect(historyRequestsFrom(DAY.blocks, Date.parse('2026-12-21T00:00:00.000Z'))).toBe(0);
+    expect(historyRequestsFrom(DAY.blocks, Date.parse('2027-07-14T00:00:00.000Z'))).toBe(1);
   });
 });

@@ -13,10 +13,10 @@ import { realScheduler } from './scheduler.js';
 /**
  * `pnpm --filter @buoh/market-data-worker run history` (precisión del PR 6c de ADR-0021 §9): el
  * proceso temporal que descarga y publica la historia de R_100, la del oro, desde el PR 6d, la de
- * las velas y, desde el PR de los horarios que faltan, la de los horarios, en `production`. Escribe
- * en stdout una línea JSON por bloque, por publicación y al empezar y al terminar; en stderr, el
- * error de uso o de configuración. Salida 0: las cuatro historias
- * pedidas y publicadas; 1: paró por sus fallos, sin los esquemas o sin el bloqueo; 2: uso o
+ * las velas, desde el PR de los horarios que faltan, la de los horarios y, desde el PR del horario
+ * del 2026-07-14, la de ese día, en `production`. Escribe en stdout una línea JSON por bloque, por
+ * publicación y al empezar y al terminar; en stderr, el error de uso o de configuración. Salida 0:
+ * las cinco historias pedidas y publicadas; 1: paró por sus fallos, sin los esquemas o sin el bloqueo; 2: uso o
  * configuración.
  */
 const now = (): string => new Date().toISOString();

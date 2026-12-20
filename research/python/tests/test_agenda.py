@@ -3,7 +3,7 @@ especificaciones válidas, y cada entrada compone la suya con los datos que hay,
 el conjunto (contratos de dominio, «El conjunto»)."""
 
 import copy
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 import pytest
@@ -48,7 +48,9 @@ def _interval(from_ms: int, to_ms: int, first_log: int = 1) -> dict[str, Any]:
 
 
 def _coverage(
-    *sequences: tuple[str, str, list[dict[str, Any]]], schedule_history: bool = True
+    *sequences: tuple[str, str, list[dict[str, Any]]],
+    schedule_history: bool = True,
+    schedule_day: bool = True,
 ) -> dict[str, Any]:
     records: list[tuple[str, str, list[dict[str, Any]]]] = [
         ("lotes_cotizaciones", "records", []),
@@ -56,6 +58,8 @@ def _coverage(
     ]
     if schedule_history:
         records.append(("lotes_historia_horarios", "records", []))
+    if schedule_day:
+        records.append(("lotes_historia_horarios_b", "records", []))
     return {
         "sequences": [
             {"data": data, "intervals": intervals, "sequence": name}
@@ -71,8 +75,8 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     # del oro en velas con sube/baja va después (decisiones vigentes, «Búsqueda del oro en velas
     # con sube/baja»).
     assert [entry.name for entry in agenda.entries] == [
-        "oro-velas-multiplicadores-hasta-2026-12-14",
-        "oro-velas-sube-baja-hasta-2026-12-14",
+        "oro-velas-multiplicadores-hasta-2026-12-14-b",
+        "oro-velas-sube-baja-hasta-2026-12-14-b",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
@@ -129,8 +133,8 @@ def test_solo_las_busquedas_del_oro_tienen_final_fijo() -> None:
     en velas con sube/baja). Las demás siguen sin final fijo."""
     fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
     assert fixed == {
-        "oro-velas-multiplicadores-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
-        "oro-velas-sube-baja-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "oro-velas-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
+        "oro-velas-sube-baja-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "r100-ticks-multiplicadores": None,
         "r100-ticks-sube-baja": None,
@@ -198,7 +202,7 @@ def test_la_busqueda_del_oro_en_velas_une_la_historia_y_los_lotes_de_velas() -> 
     2026-12-14, un año, con las velas de Deriv y sin la serie de R_100, también con los datos de
     días posteriores (precisión del PR de la búsqueda del oro en velas)."""
     (entry, *_rest) = ag.load_agenda().entries
-    assert entry.name == "oro-velas-multiplicadores-hasta-2026-12-14"
+    assert entry.name == "oro-velas-multiplicadores-hasta-2026-12-14-b"
 
     def at(text: str) -> int:
         return int(datetime.fromisoformat(text).timestamp() * 1000)
@@ -226,6 +230,7 @@ def test_la_busqueda_del_oro_en_velas_une_la_historia_y_los_lotes_de_velas() -> 
     candles = [
         "lotes_cotizaciones",
         "lotes_historia_horarios",
+        "lotes_historia_horarios_b",
         "lotes_historia_velas",
         "lotes_horarios",
         "lotes_velas",
@@ -256,7 +261,7 @@ def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por
     386 000 al azar, 10 000 de la evolución y 4000 de Optuna (decisiones vigentes, «Búsqueda del
     oro en velas con sube/baja»)."""
     (candles, entry, *_rest) = ag.load_agenda().entries
-    assert entry.name == "oro-velas-sube-baja-hasta-2026-12-14"
+    assert entry.name == "oro-velas-sube-baja-hasta-2026-12-14-b"
     document = entry.document
     assert document["market"] == candles.document["market"]
     assert document["series"] == candles.document["series"]
@@ -294,8 +299,10 @@ def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por
     assert cy.series_budgets(spec) == [("market", 400_000), ("shuffled", 400_000)]
     other = ag.compose_spec(candles, coverage)
     assert other is not None
-    # La búsqueda en curso, la de multiplicadores, conserva su semilla, y así su identidad.
-    assert other["seed"] == "14738189322675038698"
+    # Los nombres nuevos cambian las semillas, y con ellas la identidad de las dos búsquedas: las de
+    # antes, `sha256:7adf45ff…` y `sha256:963e0e23…`, no tenían el horario del 2026-07-14
+    # (precisión del PR del horario del 2026-07-14 de ADR-0021 §9).
+    assert other["seed"] != "14738189322675038698"
     assert spec["seed"] != other["seed"]
 
 
@@ -556,3 +563,88 @@ def test_una_secuencia_que_termina_justo_al_principio_del_periodo_lo_toca() -> N
     assert spec is not None
     assert spec["period"]["from_utc"] == ds.iso(ds.START + 12 * DAY)
     assert "lotes_historia_r_100" in spec["series"][0]["sequences"]
+
+
+#: Los días con horario de cada secuencia que lo da a una serie de velas, con la forma de los datos
+#: de producción que leyó el agente el 2026-12-20 en los datasets de las búsquedas del oro en velas:
+#: la historia de velas, del 2025-11-29 al 2026-11-25, menos el 2026-07-14, que no tiene
+#: `trading_sessions`; la historia de ese día; la de los horarios que faltan, del 2026-11-02 al
+#: 2026-11-26; las velas de cada día, desde el 2026-11-26, con el horario de su día; y los horarios
+#: de los lotes, desde el 2026-11-27 (precisión del PR del horario del 2026-07-14 de ADR-0021 §9).
+_MISSING_CANDLE_DAY: Final = "2026-07-14"
+
+
+def _days(first: str, last: str | None) -> set[str]:
+    start = datetime.fromisoformat(first).date()
+    end = datetime.fromisoformat(last or "2027-12-31").date()
+    return {
+        (start + timedelta(days=offset)).isoformat() for offset in range((end - start).days + 1)
+    }
+
+
+_SCHEDULE_DAYS: Final[dict[str, set[str]]] = {
+    "lotes_historia_velas": _days("2025-11-29", "2026-11-25") - {_MISSING_CANDLE_DAY},
+    "lotes_historia_horarios_b": {_MISSING_CANDLE_DAY},
+    "lotes_historia_horarios": _days("2026-11-02", "2026-11-26"),
+    "lotes_velas": _days("2026-11-26", None),
+    "lotes_horarios": _days("2026-11-27", None),
+    "lotes_cotizaciones": set(),
+}
+
+
+def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> None:
+    """Las repeticiones de `oro-velas-multiplicadores-hasta-2026-12-14` fallaron con
+    `schedule_missing`, porque el 2026-07-14 no tenía horario en ninguna secuencia de su serie, y
+    `replay.py` lee los indicadores desde el principio del período (ADR-0024 §4). Cada serie de
+    velas de la agenda lleva ahora la historia de ese día, y sus horarios cubren cada día de su
+    período, del calentamiento al final; sin esa historia, solo faltaría ese día. La tabla de días
+    copia lo leído en producción, no lee datos (precisión del PR del horario del 2026-07-14 de
+    ADR-0021 §9)."""
+
+    def at(text: str) -> int:
+        return int(datetime.fromisoformat(text).timestamp() * 1000)
+
+    coverage = _coverage(
+        (
+            "lotes_historia_velas",
+            "candles",
+            [_interval(at("2025-11-29T00:00:00Z"), at("2026-11-25T23:59:00Z"))],
+        ),
+        (
+            "lotes_velas",
+            "candles",
+            [_interval(at("2026-11-26T00:00:00Z"), at("2026-12-18T23:59:00Z"))],
+        ),
+    )
+    entries = [
+        entry
+        for entry in ag.load_agenda().entries
+        if entry.document["market"]["data"] == "deriv_candles"
+    ]
+    assert [entry.name for entry in entries] == [
+        "oro-velas-multiplicadores-hasta-2026-12-14-b",
+        "oro-velas-sube-baja-hasta-2026-12-14-b",
+    ]
+    for entry in entries:
+        spec = ag.compose_spec(entry, coverage)
+        assert spec is not None
+        start = datetime.fromisoformat(spec["period"]["from_utc"])
+        end = datetime.fromisoformat(spec["period"]["to_utc"])
+        assert start.tzinfo == UTC
+        # El período termina a las 00:00 de `to_utc`, así que ese día no entra.
+        period = _days(start.date().isoformat(), (end - timedelta(days=1)).date().isoformat())
+        assert len(period) == 362
+        for series in spec["series"]:
+            covered = set().union(*(_SCHEDULE_DAYS[name] for name in series["sequences"]))
+            assert period - covered == set(), (entry.name, series["role"])
+            without = set().union(
+                *(
+                    _SCHEDULE_DAYS[name]
+                    for name in series["sequences"]
+                    if name != "lotes_historia_horarios_b"
+                )
+            )
+            assert period - without == {_MISSING_CANDLE_DAY}
+            # La API la lista aunque no tenga datasets, así que la búsqueda se compone con ella, y
+            # la API la rechaza (`datasets_not_covered`) hasta que su dataset esté verificado.
+            assert "lotes_historia_horarios_b" in series["sequences"]

@@ -42,14 +42,15 @@ import { loadHistoryConfig, type HistoryConfig } from './config.js';
  * descarga y la publica (decisiones vigentes, «Proceso temporal de la historia»). Desde el PR 6d,
  * con tres historias: los ticks de R_100 y del oro y las velas de los siete mercados reales, un día
  * por bloque; desde el PR de los horarios que faltan, con cuatro: también los horarios del
- * 2026-11-02 al 2026-11-26, un `trading_times` por bloque. En `production`, con el bloqueo de las
- * cuatro durante todo el proceso:
+ * 2026-11-02 al 2026-11-26, un `trading_times` por bloque; desde el PR del horario del 2026-07-14,
+ * con cinco: también el de ese día, en un bloque. En `production`, con el bloqueo de las cinco
+ * durante todo el proceso:
  *
  * 1. sigue cada historia desde su log (`historyResumeIndex`): después de la última página
  *    respondida que guarda, y del horario que le siguió, sin volver a pedir ninguna página; sin
  *    ninguna, desde el primer bloque que Deriv todavía guarda (`historyRequestsFrom`). En la de los
  *    horarios, cada horario cuenta como una página (`resumedIndexOf`);
- * 2. pide un bloque cada vez, el más antiguo de las cuatro, porque Deriv borra primero lo más antiguo,
+ * 2. pide un bloque cada vez, el más antiguo de las cinco, porque Deriv borra primero lo más antiguo,
  *    al ritmo que permite Deriv, una petición cada `HISTORY_PACING_MS`, con lo mismo que el comando
  *    de los lotes (`runSequence`): su log, su corte, su esquema de fuente, raw primero, y el
  *    segmento cerrado al terminar. Un bloque que empieza lo pide desde el primer bloque que Deriv
@@ -59,7 +60,7 @@ import { loadHistoryConfig, type HistoryConfig } from './config.js';
  * 3. publica cada bloque terminado sin esperar turnos: lanza `datasets:publish --sequence` en un
  *    proceso aparte, con `buoh_publicacion` y el token `operaciones`, uno cada vez y mientras sigue
  *    pidiendo, hasta que no queda nada que publicar (`planHistoryDataset`: un bloque por dataset);
- * 4. termina cuando las cuatro historias están pedidas y publicadas.
+ * 4. termina cuando las cinco historias están pedidas y publicadas.
  *
  * Un `RateLimit` espera `HISTORY_RATE_LIMIT_WAIT_MS` y sigue. Un bloque que falla espera
  * `HISTORY_RETRY_WAIT_MS` y lo vuelve a intentar, y a los `HISTORY_MAX_FAILURES` fallos seguidos el
@@ -414,7 +415,7 @@ function outcomeLine(outcome: SequenceOutcome): Record<string, JsonValue> {
 }
 
 /**
- * `history`: el proceso temporal de la historia. Devuelve 0 cuando las cuatro historias están pedidas
+ * `history`: el proceso temporal de la historia. Devuelve 0 cuando las cinco historias están pedidas
  * y publicadas; 1 si para por sus fallos, sin los esquemas o sin el bloqueo, que intenta
  * `HISTORY_LOCK_ATTEMPTS` veces; 2 con un error de uso o de configuración, con su línea en stderr.
  */
