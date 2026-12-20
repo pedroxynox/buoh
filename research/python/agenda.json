@@ -98,6 +98,100 @@
       "end_utc": "2026-12-14T00:00:00.000Z"
     },
     {
+      "name": "oro-velas-sube-baja-hasta-2026-12-14",
+      "market": {
+        "source": "deriv_options",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "quality_profile_id": "deriv_options-lotes-v1-velas",
+        "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec"
+      },
+      "grammar": {
+        "strategy_schema_version": "1.0.0",
+        "indicator_library_version": "1.0.0",
+        "timeframes": ["1m", "5m"],
+        "indicators": [
+          { "indicator": "bollinger_pct", "n": { "min": 10, "max": 100 }, "k": ["2"] },
+          { "indicator": "hour_utc", "n": null, "k": null },
+          { "indicator": "return", "n": { "min": 1, "max": 30 }, "k": null },
+          { "indicator": "rsi", "n": { "min": 5, "max": 30 }, "k": null }
+        ],
+        "max_indicators": 2,
+        "operators": ["gt", "lt"],
+        "max_groups": 1,
+        "max_conditions_per_group": 2,
+        "constants": [
+          { "indicator": "bollinger_pct", "min": "-0.5", "max": "1.5" },
+          { "indicator": "hour_utc", "min": "0", "max": "23" },
+          { "indicator": "return", "min": "-0.002", "max": "0.002" },
+          { "indicator": "rsi", "min": "10", "max": "90" }
+        ],
+        "sides": ["down", "up"],
+        "entry_hours": true,
+        "entry_weekdays": false,
+        "multiplier": null,
+        "callput": {
+          "durations": [
+            { "duration": 5, "duration_unit": "m" },
+            { "duration": 15, "duration_unit": "m" },
+            { "duration": 60, "duration_unit": "m" },
+            { "duration": 240, "duration_unit": "m" }
+          ]
+        },
+        "max_drawdown_percent": "50",
+        "signal_expiry_ms": { "min": 10000, "max": 60000 },
+        "min_seconds_between_entries": { "min": 0, "max": 3600 },
+        "max_entries_per_day": { "min": 1, "max": 100 },
+        "max_data_age_ms": { "min": 5000, "max": 60000 }
+      },
+      "series": [
+        {
+          "role": "market",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        },
+        {
+          "role": "shuffled",
+          "symbol": "frxXAUUSD",
+          "sequences": [
+            "lotes_cotizaciones",
+            "lotes_historia_horarios",
+            "lotes_historia_velas",
+            "lotes_horarios",
+            "lotes_velas"
+          ],
+          "validation_finalists": 50
+        }
+      ],
+      "methods": {
+        "random": { "candidates": 386000 },
+        "evolutionary": {
+          "generations": 20,
+          "population": 500,
+          "tournament_size": 3,
+          "crossover_rate": "0.700000",
+          "mutation_rate": "0.300000"
+        },
+        "optuna": {
+          "sampler": "tpe",
+          "objectives": ["daily_sharpe"],
+          "structures": 20,
+          "trials_per_structure": 200,
+          "batch_size": 20
+        }
+      },
+      "latency_ms": 1000,
+      "days": { "warmup": 2, "train": 270, "validation": 90 },
+      "end_utc": "2026-12-14T00:00:00.000Z"
+    },
+    {
       "name": "oro-ticks-multiplicadores-hasta-2026-12-14-b",
       "market": {
         "source": "deriv_options",
