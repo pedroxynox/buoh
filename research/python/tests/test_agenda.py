@@ -9,6 +9,7 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import agenda as ag
+from buoh_research import cycle as cy
 from buoh_research import grammar as gr
 from scripts import datos_sinteticos as ds
 from scripts import medir_tiempos as mt
@@ -261,17 +262,12 @@ def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por
     assert document["series"] == candles.document["series"]
     assert document["days"] == candles.document["days"]
     assert document["grammar"]["multiplier"] is None
-    assert [
+    durations = [
         (item["duration"], item["duration_unit"])
         for item in document["grammar"]["callput"]["durations"]
-    ] == [(5, "m"), (15, "m"), (60, "m"), (240, "m")]
-    methods = document["methods"]
-    per_series = (
-        methods["random"]["candidates"]
-        + methods["evolutionary"]["generations"] * methods["evolutionary"]["population"]
-        + methods["optuna"]["structures"] * methods["optuna"]["trials_per_structure"]
-    )
-    assert per_series == 400_000
+    ]
+    assert durations == [(5, "m"), (15, "m"), (60, "m"), (240, "m")]
+    assert tuple(durations) == gr.MARKETS["frxXAUUSD"].durations
 
     def at(text: str) -> int:
         return int(datetime.fromisoformat(text).timestamp() * 1000)
@@ -295,8 +291,11 @@ def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por
         "from_utc": "2025-12-17T00:00:00.000Z",
         "to_utc": "2026-12-14T00:00:00.000Z",
     }
+    assert cy.series_budgets(spec) == [("market", 400_000), ("shuffled", 400_000)]
     other = ag.compose_spec(candles, coverage)
     assert other is not None
+    # La búsqueda en curso, la de multiplicadores, conserva su semilla, y así su identidad.
+    assert other["seed"] == "14738189322675038698"
     assert spec["seed"] != other["seed"]
 
 
