@@ -66,9 +66,12 @@ def _coverage(
 def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     agenda = ag.load_agenda()
     # La del oro en velas va primera: es la búsqueda siguiente a la del oro en ticks, que llega a su
-    # tope sin terminar la serie del mercado (decisiones vigentes, «Búsqueda del oro en velas»).
+    # tope sin terminar la serie del mercado (decisiones vigentes, «Búsqueda del oro en velas»). La
+    # del oro en velas con sube/baja va después (decisiones vigentes, «Búsqueda del oro en velas
+    # con sube/baja»).
     assert [entry.name for entry in agenda.entries] == [
         "oro-velas-multiplicadores-hasta-2026-12-14",
+        "oro-velas-sube-baja-hasta-2026-12-14",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b",
         "r100-ticks-multiplicadores",
         "r100-ticks-sube-baja",
@@ -121,10 +124,12 @@ def test_solo_las_busquedas_del_oro_tienen_final_fijo() -> None:
     fijo). La del oro termina el 2026-12-14, antes de la última publicación de `lotes_horarios`,
     para que la API la acepte en cuanto termine la de R_100 de ese día (precisión del PR de la
     búsqueda del oro), y la del oro en velas, el mismo día (precisión del PR de la búsqueda del oro
-    en velas). Las demás siguen sin final fijo."""
+    en velas), y la del oro en velas con sube/baja, también (precisión del PR de la búsqueda del oro
+    en velas con sube/baja). Las demás siguen sin final fijo."""
     fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
     assert fixed == {
         "oro-velas-multiplicadores-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
+        "oro-velas-sube-baja-hasta-2026-12-14": "2026-12-14T00:00:00.000Z",
         "oro-ticks-multiplicadores-hasta-2026-12-14-b": "2026-12-14T00:00:00.000Z",
         "r100-ticks-multiplicadores": None,
         "r100-ticks-sube-baja": None,
@@ -135,7 +140,7 @@ def test_la_busqueda_del_oro_une_la_historia_y_la_captura_en_vivo_de_sus_series(
     """Con la forma de los datos de producción, la historia hasta el tick anterior al primero en
     vivo y la captura después, la entrada del oro busca del 2026-08-14 al 2026-12-14 con las dos
     secuencias de datos en cada serie, también con los datos de días posteriores."""
-    (_candles, entry, *_rest) = ag.load_agenda().entries
+    (_candles, _callput, entry, *_rest) = ag.load_agenda().entries
 
     def at(text: str) -> int:
         return int(datetime.fromisoformat(text).timestamp() * 1000)
@@ -242,6 +247,57 @@ def test_la_busqueda_del_oro_en_velas_une_la_historia_y_los_lotes_de_velas() -> 
         ),
     )
     assert ag.compose_spec(entry, late) is None
+
+
+def test_la_busqueda_del_oro_en_velas_con_sube_baja_prueba_400000_candidatas_por_serie() -> None:
+    """La segunda entrada busca sube/baja en el mismo año del oro en velas de 1 minuto de Deriv,
+    con las duraciones que el oro ofrece y cotizan los lotes, y 400 000 candidatas por serie:
+    386 000 al azar, 10 000 de la evolución y 4000 de Optuna (decisiones vigentes, «Búsqueda del
+    oro en velas con sube/baja»)."""
+    (candles, entry, *_rest) = ag.load_agenda().entries
+    assert entry.name == "oro-velas-sube-baja-hasta-2026-12-14"
+    document = entry.document
+    assert document["market"] == candles.document["market"]
+    assert document["series"] == candles.document["series"]
+    assert document["days"] == candles.document["days"]
+    assert document["grammar"]["multiplier"] is None
+    assert [
+        (item["duration"], item["duration_unit"])
+        for item in document["grammar"]["callput"]["durations"]
+    ] == [(5, "m"), (15, "m"), (60, "m"), (240, "m")]
+    methods = document["methods"]
+    per_series = (
+        methods["random"]["candidates"]
+        + methods["evolutionary"]["generations"] * methods["evolutionary"]["population"]
+        + methods["optuna"]["structures"] * methods["optuna"]["trials_per_structure"]
+    )
+    assert per_series == 400_000
+
+    def at(text: str) -> int:
+        return int(datetime.fromisoformat(text).timestamp() * 1000)
+
+    coverage = _coverage(
+        (
+            "lotes_historia_velas",
+            "candles",
+            [_interval(at("2025-11-29T00:00:00Z"), at("2026-11-25T23:59:00Z"))],
+        ),
+        (
+            "lotes_velas",
+            "candles",
+            [_interval(at("2026-11-26T00:00:00Z"), at("2026-12-18T23:59:00Z"))],
+        ),
+    )
+    spec = ag.compose_spec(entry, coverage)
+    assert spec is not None
+    assert ag.spec_errors(spec) == []
+    assert spec["period"] == {
+        "from_utc": "2025-12-17T00:00:00.000Z",
+        "to_utc": "2026-12-14T00:00:00.000Z",
+    }
+    other = ag.compose_spec(candles, coverage)
+    assert other is not None
+    assert spec["seed"] != other["seed"]
 
 
 def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
