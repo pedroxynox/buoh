@@ -597,9 +597,9 @@ def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> 
     `schedule_missing`, porque el 2026-07-14 no tenía horario en ninguna secuencia de su serie, y
     `replay.py` lee los indicadores desde el principio del período (ADR-0024 §4). Cada serie de
     velas de la agenda lleva ahora la historia de ese día, y sus horarios cubren cada día de su
-    período, del calentamiento al final; sin esa historia, solo faltaría ese día, y sin ningún
-    dataset publicado de ella, la entrada no se registra (precisión del PR del horario del
-    2026-07-14 de ADR-0021 §9)."""
+    período, del calentamiento al final; sin esa historia, solo faltaría ese día. La tabla de días
+    copia lo leído en producción, no lee datos (precisión del PR del horario del 2026-07-14 de
+    ADR-0021 §9)."""
 
     def at(text: str) -> int:
         return int(datetime.fromisoformat(text).timestamp() * 1000)
@@ -631,8 +631,9 @@ def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> 
         start = datetime.fromisoformat(spec["period"]["from_utc"])
         end = datetime.fromisoformat(spec["period"]["to_utc"])
         assert start.tzinfo == UTC
-        period = _days(start.date().isoformat(), end.date().isoformat())
-        assert len(period) == 363
+        # El período termina a las 00:00 de `to_utc`, así que ese día no entra.
+        period = _days(start.date().isoformat(), (end - timedelta(days=1)).date().isoformat())
+        assert len(period) == 362
         for series in spec["series"]:
             covered = set().union(*(_SCHEDULE_DAYS[name] for name in series["sequences"]))
             assert period - covered == set(), (entry.name, series["role"])
@@ -644,17 +645,6 @@ def test_los_horarios_de_cada_serie_de_velas_cubren_cada_dia_de_su_periodo() -> 
                 )
             )
             assert period - without == {_MISSING_CANDLE_DAY}
-        assert (
-            ag.compose_spec(
-                entry,
-                {
-                    **coverage,
-                    "sequences": [
-                        item
-                        for item in coverage["sequences"]
-                        if item["sequence"] != "lotes_historia_horarios_b"
-                    ],
-                },
-            )
-            is None
-        )
+            # La API la lista aunque no tenga datasets, así que la búsqueda se compone con ella, y
+            # la API la rechaza (`datasets_not_covered`) hasta que su dataset esté verificado.
+            assert "lotes_historia_horarios_b" in series["sequences"]
