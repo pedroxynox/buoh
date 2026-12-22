@@ -19,6 +19,10 @@
       "types": "./dist/encargo.d.ts",
       "import": "./dist/encargo.js"
     },
+    "./estadistica": {
+      "types": "./dist/estadistica/index.d.ts",
+      "import": "./dist/estadistica/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
