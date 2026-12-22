@@ -17,7 +17,7 @@ import {
 // `AuditEvent` (ADR-0019 §5 y §6; contratos de dominio, «AuditEvent»): la entrada de la auditoría
 // de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición. La 1.1.0
 // suma las del motor de investigación (ADR-0023 §5), y la 1.2.0, el registro de las repeticiones de
-// sus finalistas (ADR-0024 §10).
+// sus finalistas (ADR-0024 §10), y la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12).
 
 const require = createRequire(import.meta.url);
 const addFormats = require('ajv-formats') as FormatsPlugin;
@@ -36,6 +36,14 @@ const SUMMARY = `sha256:${'c'.repeat(64)}`;
 const BACKTEST = `sha256:${'d'.repeat(64)}`;
 const RESULT = `sha256:${'e'.repeat(64)}`;
 const STRATEGY_VERSION = `sha256:${'f'.repeat(64)}`;
+const SHADOW_VERSION = `sha256:${'0'.repeat(64)}`;
+const FREEZE = `sha256:${'1'.repeat(64)}`;
+const PRE_REGISTRATION = `sha256:${'2'.repeat(64)}`;
+const STATISTICS = `sha256:${'3'.repeat(64)}`;
+const RULES = `sha256:${'4'.repeat(64)}`;
+const REPLICA = `sha256:${'5'.repeat(64)}`;
+const OOS_RESULT = `sha256:${'6'.repeat(64)}`;
+const REPORT = `sha256:${'7'.repeat(64)}`;
 const EVENT = '01900000-0000-7000-8000-0000000000aa';
 const REQUEST = '00000000-0000-4000-8000-000000000001';
 const AT = '2026-11-03T10:00:00.000Z';
@@ -129,6 +137,120 @@ const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
     request_id: null,
     schema_version: '1.0.0',
     window_started_at_utc: '2026-11-03T09:55:00.000Z',
+  },
+  oos_test_completed: {
+    account_id: ACCOUNT,
+    action: 'oos_test_completed',
+    actor: 'system',
+    audit_event_id: EVENT,
+    code: null,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: OOS_RESULT, kind: 'strategy_oos_result' },
+      { id: STRATEGY_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'passed',
+    request_id: null,
+    schema_version: '1.3.0',
+  },
+  research_candidate_frozen: {
+    account_id: ACCOUNT,
+    action: 'research_candidate_frozen',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: FREEZE, kind: 'research_candidate_freeze' },
+      { id: SEARCH, kind: 'research_search' },
+      { id: PRE_REGISTRATION, kind: 'strategy_pre_registration' },
+      { id: STRATEGY_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'frozen',
+    request_id: REQUEST,
+    schema_version: '1.3.0',
+  },
+  research_family_computed: {
+    account_id: ACCOUNT,
+    action: 'research_family_computed',
+    actor: 'system',
+    audit_event_id: EVENT,
+    code: null,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SEARCH, kind: 'research_search' },
+      { id: STATISTICS, kind: 'research_search_statistics' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'consistent',
+    request_id: null,
+    schema_version: '1.3.0',
+  },
+  research_freeze_rejected: {
+    account_id: ACCOUNT,
+    action: 'research_freeze_rejected',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SEARCH, kind: 'research_search' },
+      { id: RULES, kind: 'strategy_rules' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'already_frozen',
+    request_id: REQUEST,
+    schema_version: '1.3.0',
+  },
+  strategy_promoted: {
+    account_id: ACCOUNT,
+    action: 'strategy_promoted',
+    actor: 'account',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: REPORT, kind: 'evidence_report' },
+      { id: SHADOW_VERSION, kind: 'strategy_version' },
+      { id: STRATEGY_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'approved',
+    request_id: REQUEST,
+    schema_version: '1.3.0',
+    text: null,
+  },
+  strategy_rejected: {
+    account_id: ACCOUNT,
+    action: 'strategy_rejected',
+    actor: 'account',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: REPORT, kind: 'evidence_report' },
+      { id: STRATEGY_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'rejected',
+    request_id: REQUEST,
+    schema_version: '1.3.0',
+    text: 'Pierde demasiado en los días de mucha volatilidad.',
+  },
+  strategy_reviewed: {
+    account_id: ACCOUNT,
+    action: 'strategy_reviewed',
+    actor: 'system',
+    audit_event_id: EVENT,
+    code: null,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: PRE_REGISTRATION, kind: 'strategy_pre_registration' },
+      { id: REPLICA, kind: 'strategy_replica' },
+      { id: STRATEGY_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'passed',
+    request_id: null,
+    schema_version: '1.3.0',
   },
   research_backtest_registered: {
     account_id: ACCOUNT,
@@ -272,6 +394,16 @@ function rejectedPaths(value: unknown): string[] {
   return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
 }
 
+const F2_8_ACTIONS: readonly string[] = [
+  'oos_test_completed',
+  'research_candidate_frozen',
+  'research_family_computed',
+  'research_freeze_rejected',
+  'strategy_promoted',
+  'strategy_rejected',
+  'strategy_reviewed',
+];
+
 describe('AuditEvent', () => {
   it('cierra la lista de acciones, sus autores, las clases de objetos y las versiones', () => {
     expect(AUDIT_ACTIONS).toEqual([
@@ -282,15 +414,22 @@ describe('AuditEvent', () => {
       'link_used',
       'login_failed',
       'login_failures',
+      'oos_test_completed',
       'research_backtest_registered',
+      'research_candidate_frozen',
       'research_credential_created',
       'research_credential_revoked',
+      'research_family_computed',
+      'research_freeze_rejected',
       'research_requests_rejected',
       'research_search_registered',
       'research_search_summarized',
       'session_closed',
       'session_started',
       'sessions_closed',
+      'strategy_promoted',
+      'strategy_rejected',
+      'strategy_reviewed',
     ]);
     expect(auditActorSchema.options).toEqual([
       'account',
@@ -305,14 +444,21 @@ describe('AuditEvent', () => {
       'link',
       'research_credential',
       'session',
+      'evidence_report',
       'research_backtest',
       'research_backtest_result',
+      'research_candidate_freeze',
       'research_dataset_set',
       'research_search',
+      'research_search_statistics',
       'research_search_summary',
+      'strategy_oos_result',
+      'strategy_pre_registration',
+      'strategy_replica',
+      'strategy_rules',
       'strategy_version',
     ]);
-    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0', '1.2.0']);
+    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0', '1.2.0', '1.3.0']);
     expect(Object.keys(ENTRIES).sort()).toEqual([...AUDIT_ACTIONS]);
   });
 
@@ -326,12 +472,14 @@ describe('AuditEvent', () => {
       'action',
       'actor',
       'audit_event_id',
+      'code',
       'failure_count',
       'objects',
       'occurred_at_utc',
       'reason',
       'request_id',
       'schema_version',
+      'text',
       'window_started_at_utc',
     ]);
     for (const action of AUDIT_ACTIONS) {
@@ -360,7 +508,8 @@ describe('AuditEvent', () => {
     );
     expect(accepts(entry('session_started', { schema_version: '1.1.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.2.0' }))).toBe(true);
-    expect(accepts(entry('session_started', { schema_version: '1.3.0' }))).toBe(false);
+    expect(accepts(entry('session_started', { schema_version: '1.3.0' }))).toBe(true);
+    expect(accepts(entry('session_started', { schema_version: '1.4.0' }))).toBe(false);
     expect(accepts(entry('session_started', { audit_event_id: REQUEST }))).toBe(false);
     expect(accepts(entry('session_started', { occurred_at_utc: '2026-11-03T10:00:00Z' }))).toBe(
       false,
@@ -434,7 +583,14 @@ describe('AuditEvent', () => {
     const ids = {
       account: ACCOUNT,
       credential: CREDENTIAL,
+      evidence_report: REPORT,
       link: LINK,
+      research_candidate_freeze: FREEZE,
+      research_search_statistics: STATISTICS,
+      strategy_oos_result: OOS_RESULT,
+      strategy_pre_registration: PRE_REGISTRATION,
+      strategy_replica: REPLICA,
+      strategy_rules: RULES,
       research_backtest: BACKTEST,
       research_backtest_result: RESULT,
       research_credential: RESEARCH_CREDENTIAL,
@@ -453,7 +609,7 @@ describe('AuditEvent', () => {
                 entry('login_failures', {
                   objects: [{ id: ids[kind], kind }],
                   reason,
-                  schema_version: '1.2.0',
+                  schema_version: '1.3.0',
                 }),
               ),
             ),
@@ -522,9 +678,12 @@ describe('AuditEvent', () => {
   });
 
   it('lo del motor de investigación solo existe desde la 1.1.0, y lo de F2.7, en la 1.2.0', () => {
-    for (const action of AUDIT_ACTIONS.filter((name) => name.startsWith('research_'))) {
+    for (const action of AUDIT_ACTIONS.filter(
+      (name) => name.startsWith('research_') && !F2_8_ACTIONS.includes(name),
+    )) {
       const paths = rejectedPaths(entry(action, { schema_version: '1.0.0' }));
       expect([...new Set(paths)], action).toEqual(['schema_version']);
+      expect(accepts(entry(action, { schema_version: '1.3.0' })), action).toBe(true);
       if (action !== 'research_backtest_registered') {
         expect(accepts(entry(action, { schema_version: '1.2.0' })), action).toBe(true);
       }
@@ -667,6 +826,136 @@ describe('AuditEvent', () => {
     expect(accepts(rejected({ request_id: REQUEST }))).toBe(false);
     expect(accepts(rejected({ failure_count: 0 }))).toBe(false);
     expect(accepts(rejected({ reason: 'unknown_username' }))).toBe(false);
+  });
+
+  it('lo de la evaluación de F2.8 solo existe en la 1.3.0, también sus clases de objeto', () => {
+    for (const action of F2_8_ACTIONS as (typeof AUDIT_ACTIONS)[number][]) {
+      for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+        expect(
+          [...new Set(rejectedPaths(entry(action, { schema_version: version })))],
+          `${action} ${version}`,
+        ).toEqual(['schema_version']);
+      }
+    }
+    // Una clase de la 1.3.0 no cabe en una acción del motor de antes, ni en una 1.2.0.
+    const registered = ENTRIES.research_backtest_registered['objects'] as Entry[];
+    expect(
+      rejectedPaths(
+        entry('research_backtest_registered', {
+          objects: registered.toSpliced(4, 0, { id: RULES, kind: 'strategy_rules' }),
+        }),
+      ),
+    ).toEqual(['schema_version', 'objects']);
+  });
+
+  it('cada acción de la evaluación tiene su autor, su petición y exactamente sus objetos', () => {
+    for (const action of [
+      'research_family_computed',
+      'strategy_reviewed',
+      'oos_test_completed',
+    ] as const) {
+      expect(accepts(entry(action, { request_id: REQUEST })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'account' })), action).toBe(false);
+    }
+    for (const action of ['research_candidate_frozen', 'research_freeze_rejected'] as const) {
+      expect(accepts(entry(action, { request_id: null })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'system' })), action).toBe(false);
+    }
+    for (const action of ['strategy_promoted', 'strategy_rejected'] as const) {
+      expect(accepts(entry(action, { request_id: null })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'research_engine' })), action).toBe(false);
+    }
+    for (const action of F2_8_ACTIONS as (typeof AUDIT_ACTIONS)[number][]) {
+      const objects = ENTRIES[action]['objects'] as Entry[];
+      for (let index = 1; index < objects.length; index += 1) {
+        expect(
+          rejectedPaths(entry(action, { objects: objects.toSpliced(index, 1) })),
+          `${action} ${String(index)}`,
+        ).toEqual(['objects']);
+      }
+    }
+  });
+
+  it('los motivos de ADR-0025 §12, con su código solo en un fallo o una versión no validada', () => {
+    for (const reason of ['frozen', 'demonstration']) {
+      expect(accepts(entry('research_candidate_frozen', { reason })), reason).toBe(true);
+    }
+    for (const reason of [
+      'already_frozen',
+      'family_pending',
+      'too_many_open',
+      'demonstration_pending',
+    ]) {
+      expect(accepts(entry('research_freeze_rejected', { reason })), reason).toBe(true);
+    }
+    expect(accepts(entry('research_freeze_rejected', { reason: 'window_overlap' }))).toBe(false);
+    // Los estadísticos: inconsistentes, con los suyos; fallidos, con su código y sin estadísticos.
+    expect(accepts(entry('research_family_computed', { reason: 'inconsistent' }))).toBe(true);
+    const search = (ENTRIES.research_family_computed['objects'] as Entry[]).slice(0, 2);
+    const failed = { code: 'timeout', objects: search, reason: 'failed' };
+    expect(accepts(entry('research_family_computed', failed))).toBe(true);
+    expect(rejectedPaths(entry('research_family_computed', { ...failed, code: null }))).toEqual([
+      'code',
+    ]);
+    expect(rejectedPaths(entry('research_family_computed', { code: 'timeout' }))).toEqual(['code']);
+    expect(
+      rejectedPaths(
+        entry('research_family_computed', {
+          ...failed,
+          objects: ENTRIES.research_family_computed['objects'],
+        }),
+      ),
+    ).toEqual(['objects']);
+    expect(
+      accepts(entry('research_family_computed', { ...failed, code: 'schedule_missing' })),
+    ).toBe(false);
+    // La revisión técnica.
+    expect(accepts(entry('strategy_reviewed', { code: 'hash_mismatch', reason: 'failed' }))).toBe(
+      true,
+    );
+    expect(accepts(entry('strategy_reviewed', { code: 'out_of_memory', reason: 'failed' }))).toBe(
+      true,
+    );
+    expect(rejectedPaths(entry('strategy_reviewed', { reason: 'failed' }))).toEqual(['code']);
+    expect(rejectedPaths(entry('strategy_reviewed', { code: 'hash_mismatch' }))).toEqual(['code']);
+    // La prueba fuera de muestra: sin resultado, no lo nombra.
+    for (const reason of ['passed', 'failed', 'demonstration']) {
+      expect(accepts(entry('oos_test_completed', { reason })), reason).toBe(true);
+      expect(
+        rejectedPaths(entry('oos_test_completed', { code: 'insufficient_sample', reason })),
+      ).toEqual(['code']);
+    }
+    const version = (ENTRIES.oos_test_completed['objects'] as Entry[]).filter(
+      (object) => object['kind'] !== 'strategy_oos_result',
+    );
+    for (const code of ['data_unavailable', 'interrupted', 'review_failed']) {
+      const noResult = { code, objects: version, reason: 'not_validated' };
+      expect(accepts(entry('oos_test_completed', noResult)), code).toBe(true);
+      expect(
+        rejectedPaths(entry('oos_test_completed', { code, reason: 'not_validated' })),
+        code,
+      ).toEqual(['objects']);
+    }
+    for (const code of ['insufficient_sample', 'betting_invalid']) {
+      expect(accepts(entry('oos_test_completed', { code, reason: 'not_validated' })), code).toBe(
+        true,
+      );
+    }
+    expect(rejectedPaths(entry('oos_test_completed', { reason: 'not_validated' }))).toEqual([
+      'code',
+    ]);
+  });
+
+  it('la aprobación lleva el texto del propietario si lo escribe, y el rechazo siempre', () => {
+    expect(accepts(entry('strategy_promoted', { text: 'Bien explicada.' }))).toBe(true);
+    expect(accepts(entry('strategy_rejected', { text: null }))).toBe(false);
+    for (const text of ['', 'a'.repeat(1001), 'con \u0007 un control', 'con \u202E dirección']) {
+      expect(accepts(entry('strategy_rejected', { text })), JSON.stringify(text)).toBe(false);
+    }
+    expect(accepts(entry('strategy_rejected', { text: 'a'.repeat(1000) }))).toBe(true);
+    // La aprobación nombra la congelada y la de shadow; el rechazo, solo la suya.
+    const promoted = ENTRIES.strategy_promoted['objects'] as Entry[];
+    expect(rejectedPaths(entry('strategy_rejected', { objects: promoted }))).toEqual(['objects']);
   });
 
   it('su JSON Schema exportado acepta lo que acepta el runtime, y el esquema estructural no es público', () => {

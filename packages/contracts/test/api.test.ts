@@ -125,7 +125,7 @@ describe('ApiError', () => {
     }
   });
 
-  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b, el de R2 y los del motor, en ese orden', () => {
+  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b, el de R2, los del motor y los de la evaluación, en ese orden', () => {
     expect(API_ERROR_CODES).toEqual([
       'invalid_request',
       'not_found',
@@ -145,6 +145,8 @@ describe('ApiError', () => {
       'limit_reached',
       'summary_rejected',
       'backtest_rejected',
+      'freeze_rejected',
+      'decision_rejected',
     ]);
     expect(apiErrorCodeSchema.options).toEqual(API_ERROR_CODES);
     for (const code of ['forbidden', 'logged_out', 'INTERNAL', 'invalid-credentials', '']) {

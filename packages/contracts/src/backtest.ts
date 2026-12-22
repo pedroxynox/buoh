@@ -487,8 +487,8 @@ const outcomeSchema = z.strictObject({
   largest_cents: centsSchema.nullable(),
 });
 
-/** Las métricas que calcula el backtest (ADR-0024 §10). */
-const metricsSchema = z.strictObject({
+/** Las métricas que calcula el backtest (ADR-0024 §10), también en `EvidenceReport`. */
+export const backtestMetricsSchema = z.strictObject({
   sample: z.strictObject({
     event_count: nonNegativeIntegerSchema,
     used_ticks: nonNegativeIntegerSchema,
@@ -592,7 +592,7 @@ export const backtestResultStructuralSchema = z
     backtest_id: prefixedSha256Schema,
     status: z.enum(['completed', 'failed']),
     error_code: z.enum(BACKTEST_ERROR_CODES).nullable(),
-    metrics: metricsSchema.nullable(),
+    metrics: backtestMetricsSchema.nullable(),
     /** Los que usó la ventana, con las decisiones que se tomaron con cada uno. */
     assumptions: z
       .array(

@@ -191,6 +191,70 @@
                 "reason"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "freeze_rejected"
+                },
+                "request_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "already_frozen",
+                    "backtest_invalid",
+                    "demonstration_pending",
+                    "family_blocked",
+                    "family_pending",
+                    "not_a_finalist",
+                    "search_not_summarized",
+                    "summary_mismatch",
+                    "too_many_open",
+                    "window_overlap"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "request_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "decision_rejected"
+                },
+                "request_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "already_decided",
+                    "evidence_pending",
+                    "not_promotable",
+                    "shadow_limit"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "request_id",
+                "reason"
+              ],
+              "additionalProperties": false
             }
           ]
         }

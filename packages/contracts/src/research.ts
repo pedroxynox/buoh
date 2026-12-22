@@ -793,7 +793,8 @@ export function researchDocumentSha256(document: JsonValue): string {
 }
 
 /** Los estadísticos suficientes de la métrica en una ventana (ADR-0025 §3), en millonésimas. */
-const statisticsSchema = z.strictObject({
+/** Los estadísticos suficientes de una métrica (ADR-0025 §3), también en la familia. */
+export const researchStatisticsSchema = z.strictObject({
   count: countSchema,
   sum_micros: bigIntegerSchema,
   sum_squares_micros: nonNegativeBigIntegerSchema,
@@ -823,7 +824,10 @@ const summarySeriesSchema = z.strictObject({
     /** El prefijo de `buoh-investigacion` donde está (ADR-0023 §7). */
     location: z.enum(['permanente', 'temporal']),
   }),
-  statistics: z.strictObject({ train: statisticsSchema, validation: statisticsSchema }),
+  statistics: z.strictObject({
+    train: researchStatisticsSchema,
+    validation: researchStatisticsSchema,
+  }),
 });
 
 const packagesSchema = z
@@ -880,7 +884,7 @@ export type ResearchSearchSummary = z.infer<typeof researchSearchSummaryStructur
 const HOURS_48_MS = 48 * 3_600_000;
 
 function checkStatistics(
-  statistics: z.infer<typeof statisticsSchema>,
+  statistics: z.infer<typeof researchStatisticsSchema>,
   path: (number | string)[],
   issue: Issue,
 ): void {

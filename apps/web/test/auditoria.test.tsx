@@ -651,3 +651,79 @@ describe('las frases de las entradas del motor de investigación (ADR-0023 §5)'
     ]);
   });
 });
+
+describe('las frases de las entradas de la evaluación (ADR-0025 §12)', () => {
+  const base = {
+    account_id: '01900000-0000-7000-8000-000000000001',
+    audit_event_id: '01900000-0000-7000-8000-0000000000aa',
+    objects: [],
+    occurred_at_utc: '2026-12-23T10:00:00.000Z',
+    schema_version: '1.3.0' as const,
+  };
+  const request = '00000000-0000-4000-8000-000000000001';
+
+  it('dicen qué pasó, con el código de un fallo y el texto del propietario', () => {
+    const system = { ...base, actor: 'system' as const, request_id: null };
+    const engine = { ...base, actor: 'research_engine' as const, request_id: request };
+    const owner = { ...base, actor: 'account' as const, request_id: request };
+    expect([
+      eventLabel({
+        ...system,
+        action: 'research_family_computed',
+        reason: 'consistent',
+        code: null,
+      }),
+      eventLabel({
+        ...system,
+        action: 'research_family_computed',
+        reason: 'inconsistent',
+        code: null,
+      }),
+      eventLabel({
+        ...system,
+        action: 'research_family_computed',
+        reason: 'failed',
+        code: 'timeout',
+      }),
+      eventLabel({ ...engine, action: 'research_candidate_frozen', reason: 'frozen' }),
+      eventLabel({ ...engine, action: 'research_candidate_frozen', reason: 'demonstration' }),
+      eventLabel({ ...engine, action: 'research_freeze_rejected', reason: 'already_frozen' }),
+      eventLabel({ ...engine, action: 'research_freeze_rejected', reason: 'too_many_open' }),
+      eventLabel({ ...system, action: 'strategy_reviewed', reason: 'passed', code: null }),
+      eventLabel({
+        ...system,
+        action: 'strategy_reviewed',
+        reason: 'failed',
+        code: 'hash_mismatch',
+      }),
+      eventLabel({ ...system, action: 'oos_test_completed', reason: 'passed', code: null }),
+      eventLabel({
+        ...system,
+        action: 'oos_test_completed',
+        reason: 'not_validated',
+        code: 'insufficient_sample',
+      }),
+      eventLabel({ ...owner, action: 'strategy_promoted', reason: 'approved', text: null }),
+      eventLabel({
+        ...owner,
+        action: 'strategy_rejected',
+        reason: 'rejected',
+        text: 'Demasiado riesgo',
+      }),
+    ]).toEqual([
+      'Estadísticos de una búsqueda comprobados',
+      'Estadísticos de una búsqueda inconsistentes con su resumen',
+      'Falló el cálculo de los estadísticos de una búsqueda (timeout)',
+      'Candidata congelada; empieza su prueba fuera de muestra',
+      'Candidata de demostración congelada, sin ventaja demostrada',
+      'Congelación rechazada: esas reglas ya se congelaron',
+      'Congelación rechazada: el mercado ya tiene 10 versiones con su prueba abierta',
+      'Revisión técnica superada',
+      'Revisión técnica fallida; la versión queda retirada (hash_mismatch)',
+      'Prueba fuera de muestra superada',
+      'Prueba fuera de muestra terminada: no validada (insufficient_sample)',
+      'Versión aprobada para shadow',
+      'Versión rechazada: «Demasiado riesgo»',
+    ]);
+  });
+});
