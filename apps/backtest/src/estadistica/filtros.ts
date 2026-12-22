@@ -150,6 +150,19 @@ export class DailyAccumulator {
 }
 
 const bitLength = (value: bigint): number => value.toString(2).length;
+const bits = new DataView(new ArrayBuffer(8));
+
+/**
+ * `2^e` exacto, desde sus bits: la especificación de ECMAScript no fija bit a bit `**`. Fuera del
+ * rango de un binario64 normal es un error, porque el producto ya no sería exacto.
+ */
+function powerOfTwo(exponent: number): number {
+  if (!Number.isInteger(exponent) || exponent < -1022 || exponent > 1023) {
+    throw new RangeError('La fracción no cabe en un binario64 normal.');
+  }
+  bits.setBigUint64(0, BigInt(exponent + 1023) << 52n);
+  return bits.getFloat64(0);
+}
 
 /** El binario64 más cercano a `numerador / denominador`, con los empates al par. */
 function nearest(numerator: bigint, denominator: bigint): number {
@@ -170,8 +183,9 @@ function nearest(numerator: bigint, denominator: bigint): number {
   quotient >>= 1n;
   shift -= 1;
   if (half && (sticky || (quotient & 1n) === 1n)) quotient += 1n;
-  const value = Number(quotient) * 2 ** -shift;
-  if (!(value >= 2 ** -1022) || !Number.isFinite(value)) {
+  // `quotient` tiene 53 bits o es 2^53, así que es exacto, y el producto también si es normal.
+  const value = Number(quotient) * powerOfTwo(-shift);
+  if (!(value >= powerOfTwo(-1022)) || !Number.isFinite(value)) {
     throw new RangeError('La fracción no cabe en un binario64 normal.');
   }
   return value;

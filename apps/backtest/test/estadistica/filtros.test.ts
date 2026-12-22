@@ -1,6 +1,12 @@
+import { RESEARCH_FILTER_THRESHOLDS } from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
+  FILTER_DEFLATED_SHARPE_MICROS,
+  FILTER_MIN_DAYS,
+  FILTER_MIN_TRADES,
+  FILTER_SUBWINDOWS,
+  fixed6,
   candidateFilters,
   type CandidateFilterInput,
   DailyAccumulator,
@@ -274,6 +280,15 @@ describe('los filtros de una finalista (ADR-0025 §4)', () => {
     });
     expect(flat.moments).toBeNull();
     expect(flat.failed).toEqual(['deflated_sharpe']);
+  });
+
+  it('usa los umbrales del contrato del encargo', () => {
+    expect({
+      deflated_sharpe: fixed6(Number(FILTER_DEFLATED_SHARPE_MICROS) / 1_000_000),
+      min_days: FILTER_MIN_DAYS,
+      min_trades: FILTER_MIN_TRADES,
+      subwindows: FILTER_SUBWINDOWS,
+    }).toEqual(RESEARCH_FILTER_THRESHOLDS);
   });
 
   it('pasa con 0,950000 o más, redondeado a 6 decimales como se muestra', () => {

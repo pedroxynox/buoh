@@ -192,7 +192,9 @@ function checkFilters(
     n < statistics.count ||
     (statistics.count === 0
       ? sum !== 0n || squares !== 0n
-      : BigInt(statistics.count) * squares < sum * sum)
+      : statistics.count === 1
+        ? squares !== sum * sum
+        : BigInt(statistics.count) * squares < sum * sum)
   ) {
     issue('La familia no puede salir de esas mediciones.', ['filters', 'family']);
   }
@@ -528,10 +530,22 @@ export const researchBacktestJobResultSchema =
         }
         const deflated = candidate.deflated_sharpe;
         if (
-          (deflated.n === 1 && deflated.expected_max !== '0.000000') ||
+          (deflated.n === 1
+            ? deflated.expected_max !== '0.000000' || deflated.variance !== null
+            : (deflated.variance === null) !== (deflated.expected_max === null)) ||
           (deflated.expected_max === null && deflated.value !== null)
         ) {
-          issue('Con N_val = 1, SR₀ = 0; sin SR₀ no hay deflactado.', path('deflated_sharpe'));
+          issue(
+            'Con N_val = 1, SR₀ = 0 sin V_val; con más, SR₀ sale de V_val, y sin SR₀ no hay deflactado.',
+            path('deflated_sharpe'),
+          );
+        }
+        if (
+          candidate.sample !== null &&
+          candidate.daily_sharpe !== null &&
+          candidate.daily_sharpe.days < candidate.sample.schedule_days
+        ) {
+          issue('Los días del Sharpe incluyen los días con horario.', path('daily_sharpe'));
         }
         const windows = candidate.subwindows;
         if (windows !== null) {

@@ -511,6 +511,19 @@ describe('el encargo y el resultado 1.1.0, con filtros', () => {
         }),
       ),
     ).toEqual(['filters.family']);
+    // Con una medición, la suma de cuadrados es el cuadrado de la suma.
+    const single = (squares: string) =>
+      filtersJob((value) => {
+        if (value.filters !== null) {
+          value.filters.family.statistics = {
+            count: 1,
+            sum_micros: '-3',
+            sum_squares_micros: squares,
+          };
+        }
+      });
+    expect(researchBacktestJobSchema.safeParse(single('9')).success).toBe(true);
+    expect(rejected(researchBacktestJobSchema, single('10'))).toEqual(['filters.family']);
   });
 
   it('el resultado dice los filtros que no pasa, en orden, con sus umbrales', () => {
@@ -567,14 +580,37 @@ describe('el encargo y el resultado 1.1.0, con filtros', () => {
         }),
       ),
     ).toEqual(['filters.0.daily_sharpe']);
+    // Con N_val = 1, SR₀ = 0 y V_val no hace falta; con más, SR₀ y V_val van juntos.
+    const deflated = (edit: (value: ResearchCandidateFilters['deflated_sharpe']) => void) =>
+      filtersResult((value) => {
+        edit(value.deflated_sharpe);
+      });
+    expect(
+      researchBacktestJobResultSchema.safeParse(
+        deflated((value) => {
+          value.n = 1;
+          value.variance = null;
+          value.expected_max = '0.000000';
+        }),
+      ).success,
+    ).toBe(true);
+    for (const edit of [
+      (value: ResearchCandidateFilters['deflated_sharpe']) => (value.n = 1),
+      (value: ResearchCandidateFilters['deflated_sharpe']) => (value.variance = null),
+      (value: ResearchCandidateFilters['deflated_sharpe']) => (value.expected_max = null),
+    ]) {
+      expect(rejected(researchBacktestJobResultSchema, deflated(edit))).toEqual([
+        'filters.0.deflated_sharpe',
+      ]);
+    }
     expect(
       rejected(
         researchBacktestJobResultSchema,
         filtersResult((value) => {
-          value.deflated_sharpe.n = 1;
+          if (value.daily_sharpe !== null) value.daily_sharpe.days = 29;
         }),
       ),
-    ).toEqual(['filters.0.deflated_sharpe']);
+    ).toEqual(['filters.0.daily_sharpe']);
   });
 
   it('los tramos van seguidos, los dos primeros con los mismos días', () => {
