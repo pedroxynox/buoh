@@ -82,6 +82,9 @@ type WindowName = Literal["train", "validation"]
 RANDOM_BATCH: Final = 4096
 # Las estructuras distintas de la PBO (ADR-0025 §4).
 PBO_STRUCTURES: Final = 50
+# Las finalistas de una misma estructura (`Grammar.structure`) que mide como mucho cada serie en
+# validación (ADR-0023 §6, precisión del PR de las finalistas por idea).
+FINALISTS_PER_STRUCTURE: Final = 3
 # Las filas de cada parte de una lista (`RESEARCH_PART_ROWS`).
 PART_ROWS: Final = 50_000
 # Lo que dura una búsqueda como mucho (ADR-0023 §6), del principio de su resumen a su fin.
@@ -1167,6 +1170,23 @@ def _rank(measurement: Measurement, number: int) -> tuple[int, int]:
     return -measurement.metric_micros, number
 
 
+def _capped(ranked: Iterable[int], structure: Callable[[int], str], count: int) -> list[int]:
+    """Las primeras `count` de `ranked`, que va en el orden de la selección, con como mucho
+    `FINALISTS_PER_STRUCTURE` de cada estructura: una de una estructura que ya tiene las suyas se
+    salta, y la siguiente ocupa su lugar. Con pocas estructuras salen menos de `count`. Solo pide la
+    estructura de las que recorre."""
+    chosen: list[int] = []
+    taken: dict[str, int] = {}
+    for number in ranked:
+        if len(chosen) >= count:
+            break
+        key = structure(number)
+        if taken.get(key, 0) < FINALISTS_PER_STRUCTURE:
+            taken[key] = taken.get(key, 0) + 1
+            chosen.append(number)
+    return chosen
+
+
 class _SeriesSearch:
     def __init__(
         self,
@@ -1420,9 +1440,15 @@ class _SeriesSearch:
 
     # -- La validación
 
+    def _structure(self, number: int) -> str:
+        return self.grammar.structure(gr.from_genome(self.genomes[number]))
+
     def measure_finalists(self, count: int) -> list[int]:
+        """Mide en validación las `count` mejores en entrenamiento, con como mucho
+        `FINALISTS_PER_STRUCTURE` de cada estructura (`_capped`), y da sus números en orden."""
         self._start("validation")
-        finalists = sorted(self._best(self._evaluated(), count))
+        ranked = sorted(self._evaluated(), key=lambda number: _rank(self._measured(number), number))
+        finalists = sorted(_capped(ranked, self._structure, count))
         if self.recorded is not None and len(self.recorded.rows) > len(self.genomes):
             raise CheckpointMismatchError("El punto de control tiene más filas que la búsqueda.")
         if self.recorded is not None and self.recorded.validation is not None:
