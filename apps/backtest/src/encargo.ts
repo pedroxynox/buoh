@@ -33,6 +33,7 @@ import { join } from 'node:path';
 import {
   canonicalJson,
   RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES,
+  RESEARCH_BACKTEST_JOB_FILTERS_SCHEMA_VERSION,
   RESEARCH_BACKTEST_JOB_SCHEMA_VERSION,
   RESEARCH_VIEW_JOB_DOCUMENT_MAX_BYTES,
   RESEARCH_VIEW_JOB_ERRORS,
@@ -164,17 +165,25 @@ function viewFailed(jobSha256: string, code: ResearchViewJobError): ResearchView
   };
 }
 
+/** La versión de un encargo de la repetición, la de su resultado: la 1.1.0 si la dice, o la 1.0.0. */
+type BacktestJobVersion = ResearchBacktestJob['schema_version'];
+
+function backtestVersionOf(value: unknown): BacktestJobVersion {
+  return isRecord(value) && value['schema_version'] === RESEARCH_BACKTEST_JOB_FILTERS_SCHEMA_VERSION
+    ? RESEARCH_BACKTEST_JOB_FILTERS_SCHEMA_VERSION
+    : RESEARCH_BACKTEST_JOB_SCHEMA_VERSION;
+}
+
+/** Un encargo de la repetición fallido entero, en la versión del encargo, sin backtests ni filtros. */
 function backtestFailed(
   jobSha256: string,
   code: ResearchBacktestJobError,
+  version: BacktestJobVersion,
 ): ResearchBacktestJobResult {
-  return {
-    backtests: [],
-    error_code: code,
-    job_sha256: jobSha256,
-    schema_version: RESEARCH_BACKTEST_JOB_SCHEMA_VERSION,
-    status: 'failed',
-  };
+  const common = { backtests: [], error_code: code, job_sha256: jobSha256 };
+  return version === RESEARCH_BACKTEST_JOB_SCHEMA_VERSION
+    ? { ...common, schema_version: version, status: 'failed' }
+    : { ...common, filters: null, schema_version: version, status: 'failed' };
 }
 
 type JobResult = ResearchViewJobResult | ResearchBacktestJobResult;
@@ -468,6 +477,7 @@ async function backtestResultOf(
   options: JobOptions,
   results: string,
 ): Promise<ResearchBacktestJobResult> {
+  const version = backtestVersionOf(json?.value);
   try {
     const job: ResearchBacktestJob = parseJob(
       bytes,
@@ -480,12 +490,12 @@ async function backtestResultOf(
     return await runBacktestJob(job, jobSha256, new CacheReader(options.cache), results);
   } catch (error) {
     if (error instanceof JobInvalidError) {
-      return backtestFailed(jobSha256, 'job_invalid');
+      return backtestFailed(jobSha256, 'job_invalid', version);
     }
     if (error instanceof OtherVersionError) {
-      return backtestFailed(jobSha256, 'version_unsupported');
+      return backtestFailed(jobSha256, 'version_unsupported', version);
     }
-    return backtestFailed(jobSha256, 'internal');
+    return backtestFailed(jobSha256, 'internal', version);
   }
 }
 
@@ -499,7 +509,7 @@ async function resultOf(
 ): Promise<JobResult> {
   if (bytes === null) {
     return kind === 'backtest'
-      ? backtestFailed(jobSha256, 'job_invalid')
+      ? backtestFailed(jobSha256, 'job_invalid', RESEARCH_BACKTEST_JOB_SCHEMA_VERSION)
       : viewFailed(jobSha256, 'job_invalid');
   }
   const json = jsonOf(bytes);
@@ -615,12 +625,20 @@ async function failRunning(folder: string, code: SharedJobError): Promise<number
       if (!isMissing(error)) {
         throw error;
       }
-      // El resultado es de la clase del encargo, para que el motor lo lea con su contrato.
-      const kind = await kindOfFile(join(running, name));
-      await writeResult(
-        results,
-        kind === 'backtest' ? backtestFailed(match[1], code) : viewFailed(match[1], code),
-      );
+      // El resultado es de la clase y de la versión del encargo, para que el motor lo lea con su
+      // contrato.
+      const path = join(running, name);
+      const kind = await kindOfFile(path);
+      let result: JobResult = viewFailed(match[1], code);
+      if (kind === 'backtest') {
+        const bytes = await readJob(path);
+        result = backtestFailed(
+          match[1],
+          code,
+          backtestVersionOf(bytes === null ? undefined : jsonOf(bytes)?.value),
+        );
+      }
+      await writeResult(results, result);
       count += 1;
     }
     await rm(join(running, name), { force: true });

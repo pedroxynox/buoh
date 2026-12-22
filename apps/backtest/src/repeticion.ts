@@ -4,23 +4,29 @@
  * en un solo recorrido (`runBacktests`), con los objetos de la caché del motor, y deja en
  * `resultados/` las partes de cada uno (`<SHA-256 del gzip>.ndjson.gz`) y su manifiesto
  * (`<SHA-256>.resultado.json`, su JCS), cada archivo con otro nombre antes de ponerlo en el suyo.
- * Lo corre `encargo.ts`, que toma los encargos y escribe el resultado del encargo.
+ * Lo corre `encargo.ts`, que toma los encargos y escribe el resultado del encargo. Un encargo 1.1.0
+ * con filtros da también, de cada finalista, los de ADR-0025 §4 (precisión del PR 6a de ADR-0025 §15
+ * en ADR-0024 §12), calculados con `@buoh/backtest/estadistica` sobre lo que dio cada backtest.
  */
 import { open, rename, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
-  RESEARCH_BACKTEST_JOB_SCHEMA_VERSION,
   researchBacktestJobSpecs,
   sha256Hex,
   type ResearchBacktestJob,
+  type ResearchBacktestJobFilters,
   type ResearchBacktestJobResult,
+  type ResearchCandidateFilters,
 } from '@buoh/contracts';
 
 import { backtestEnvironment } from './ejecutar.js';
+import { candidateFilters } from './estadistica/filtros.js';
+import { fixed6 } from './estadistica/redondeo.js';
 import { runBacktests } from './execute.js';
 import type { ObjectReader } from './parts.js';
 import type { ResultPartWriter, ResultStore } from './result.js';
+import type { BacktestOutput } from './run.js';
 import type { SeriesDataset } from './series.js';
 
 /** Una parte abierta: su archivo, cuando se abre, sus escrituras en cadena y el primer error. */
@@ -151,6 +157,73 @@ async function writeAtomic(folder: string, name: string, bytes: Uint8Array): Pro
   }
 }
 
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** El resultado neto en validación de un backtest, o `null` si falló. */
+function netCents(output: BacktestOutput | undefined): number | null {
+  return output?.result.metrics?.net_result_cents ?? null;
+}
+
+/**
+ * Los filtros de cada finalista del encargo (ADR-0025 §4), en su orden, con lo que dio cada
+ * backtest: la validación, sus dos variantes y sus vecinas. Un backtest fallido no da su parte.
+ */
+function filtersOf(
+  job: ResearchBacktestJob,
+  filters: ResearchBacktestJobFilters,
+  outputs: readonly BacktestOutput[],
+): ResearchCandidateFilters[] {
+  return filters.candidates.map((candidate) => {
+    const validation = outputs[candidate.validation];
+    const daily = validation?.result.status === 'completed' ? validation.daily : null;
+    const computed = candidateFilters({
+      family: filters.family,
+      neighbors: candidate.neighbors.map((index) => netCents(outputs[index])),
+      validation: daily,
+      variants: {
+        cost_scale_1_5: netCents(outputs[candidate['cost_scale_1.5']]),
+        latency_2000: netCents(outputs[candidate.latency_2000]),
+      },
+    });
+    const { deflated, moments } = computed;
+    const optional = (value: number | null) => (value === null ? null : fixed6(value));
+    return {
+      backtest_id: validation?.result.backtest_id ?? '',
+      daily_sharpe:
+        daily === null
+          ? null
+          : {
+              days: daily.daily_cents.length,
+              kurtosis: optional(moments?.kurtosis ?? null),
+              sharpe: optional(moments?.sharpe ?? null),
+              skewness: optional(moments?.skewness ?? null),
+            },
+      deflated_sharpe: {
+        expected_max: optional(deflated.expected_max),
+        n: deflated.n,
+        value: optional(deflated.value),
+        variance: optional(deflated.variance),
+      },
+      failed: [...computed.failed],
+      neighbors: candidate.neighbors.map((index) => ({
+        strategy_version_id: job.backtests[index]?.spec.strategy_version_id ?? '',
+        validation_net_result_cents: netCents(outputs[index]),
+      })),
+      sample: daily === null ? null : { schedule_days: daily.schedule_days, trades: daily.trades },
+      subwindows:
+        daily?.subwindows?.map((item) => ({
+          from_utc: iso(item.from_ms),
+          net_result_cents: item.net_result_cents,
+          to_utc: iso(item.to_ms),
+        })) ?? null,
+      variants: {
+        'cost_scale_1.5': netCents(outputs[candidate['cost_scale_1.5']]),
+        latency_2000: netCents(outputs[candidate.latency_2000]),
+      },
+    };
+  });
+}
+
 /**
  * Corre un encargo ya validado y da su resultado. Un fallo de los datos o de un backtest queda en su
  * `BacktestResult`; otro error sale tal cual, y el encargo falla entero.
@@ -183,11 +256,14 @@ export async function runBacktestJob(
         result_sha256: resultSha256,
       });
     }
+    const common = { backtests, error_code: null, job_sha256: jobSha256, status: 'completed' };
+    if (job.schema_version === '1.0.0') {
+      return { ...common, schema_version: job.schema_version, status: 'completed' };
+    }
     return {
-      backtests,
-      error_code: null,
-      job_sha256: jobSha256,
-      schema_version: RESEARCH_BACKTEST_JOB_SCHEMA_VERSION,
+      ...common,
+      filters: job.filters === null ? null : filtersOf(job, job.filters, outputs),
+      schema_version: job.schema_version,
       status: 'completed',
     };
   } finally {

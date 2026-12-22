@@ -1,6 +1,7 @@
 /**
  * `@buoh/backtest/estadistica`: la biblioteca pura de la estadística de la evidencia (ADR-0025 §8),
- * que usan la API y `buoh-backtest` en el VPS. Sin red, sin reloj y sin azar sin semilla.
+ * que usan la API y `buoh-backtest` en el VPS, con los filtros de su §4. Sin red, sin reloj y sin
+ * azar sin semilla.
  */
 
 export {
@@ -30,3 +31,19 @@ export {
   expectedMaxSharpe,
   probabilisticSharpe,
 } from './sharpe.js';
+export {
+  candidateFilters,
+  type CandidateFilterInput,
+  type CandidateFilters,
+  DailyAccumulator,
+  type DailyResults,
+  familyVariance,
+  type FamilyStatistics,
+  FILTER_DEFLATED_SHARPE_MICROS,
+  FILTER_MIN_DAYS,
+  FILTER_MIN_TRADES,
+  FILTER_SUBWINDOWS,
+  passesDeflatedSharpe,
+  type Subwindow,
+  subwindowBounds,
+} from './filtros.js';
