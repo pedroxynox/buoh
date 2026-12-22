@@ -214,6 +214,8 @@ El código de F2.8 empieza cuando están fusionadas las cinco ADR del laboratori
 7. **El informe y la aprobación** en la sección Laboratorio, con su confirmación, que crea la versión de `shadow` (ADR-0022 §10).
 8. **La evidencia**: las primeras congelaciones, réplicas y pruebas fuera de muestra en producción, la duración y la memoria del proceso hijo en Render, el espacio de §10 y las comprobaciones de §14. Con ella, F2.8 está hecho.
 
+(Precisión del PR del reparto de F2.8.) Desde el 2026-12-22, los PR 4, 5 y 6 van en dos cada uno: el 4a, con la cola, la familia y su ruta, y el 4b, con la congelación y el registro previo; el 5a, con la réplica y la revisión técnica, y el 5b, con la prueba fuera de muestra y el informe; y el 6a, con los encargos de `buoh-backtest`, y el 6b, con los filtros en Python. Los PR van en siete grupos, y los de un mismo grupo pueden ir a la vez, en sesiones distintas: el 2 con el 3, el 6a con el 4a y el 6b con el 5a. Ninguno cambia lo que decide esta ADR. Los grupos, sus archivos y su orden están en `PROJECT_STATUS.md` («Siguiente tarea autorizada», paso 6), como decidió el propietario ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Sesión de reparto de F2.8»).
+
 ### Relación con ADR anteriores
 
 - **ADR-0019:** §5 suma las acciones de §12; §7, las tablas de §10; §12, la cola de §10, con el token `api-investigacion` solo para los estadísticos, y que un `interrupted` se repite, con su espera de 24 horas, y los demás fallos no.

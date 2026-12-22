@@ -115,6 +115,15 @@ Cada PR sale de `main` actualizado. Si el trabajo siguiente necesita un PR que e
 
 El propietario puede pedir cambios, cerrar un PR sin fusionarlo o revertir uno fusionado cuando quiera. Nadie sube cambios directamente a `main`.
 
+### Trabajo en paralelo
+
+Varias sesiones de Kiro pueden trabajar a la vez solo en los PR de un mismo grupo de un reparto que fija `PROJECT_STATUS.md` («Siguiente tarea autorizada»). Gasta más crédito y solo ahorra tiempo de calendario. Las reglas las dio el propietario el 2026-12-22 ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Sesión de reparto de F2.8»):
+
+- **Una sesión por PR, cada PR desde `main`.** Un grupo empieza cuando el anterior está fusionado entero, y cada sesión saca su rama de `main` actualizado.
+- **Archivos distintos en cada PR.** Dos PR de un grupo no cambian el mismo archivo, tampoco uno generado, como `apps/api/generated/openapi.json` o `pnpm-lock.yaml`, ni el documento que la guardia documental pide al cambiar su carpeta (`docs/impact-map.json`). Si una sesión descubre que necesita un archivo de otro PR de su grupo, no lo toca: detiene esa parte y se lo dice al propietario, y su PR pasa a esperar al otro.
+- **Solo el último PR de cada grupo actualiza `PROJECT_STATUS.md`.** Lo escribe como queda con todo el grupo fusionado. Si otro PR del grupo se cierra sin fusionar o cambia lo que entrega, ese estado se corrige en el último antes de su comentario de listo.
+- **El propietario fusiona en el orden del reparto.** Tras cada fusión, cada PR del grupo que sigue abierto se actualiza con `main` y vuelve a pasar CI, con un comentario de listo nuevo. Actualizar con `main` no reabre la revisión semántica, y si hubo que resolver un conflicto, el comentario dice cómo («Fusión»).
+
 ## Eficiencia
 
 El propietario decidió el 2026-10-30 que el agente mantenga todas las reglas de este archivo y deje los extras que añadía por su cuenta («si la b y dejalo documentado para que otras sesiones lo interpreten bien, ojo, sin perder eficacia en el proyecto»). Cada comprobación cuesta tiempo y crédito, así que se hace cuando puede encontrar un error que las demás no encuentran.
