@@ -5,8 +5,9 @@ import { createHash } from 'node:crypto';
  * una semilla que sale del SHA-256 de la versión de la estrategia y del nombre de la prueba, así que
  * el mismo informe se repite byte a byte.
  *
- * - La semilla es el SHA-256 del JSON `[versión, prueba]` en UTF-8: el JSON separa los dos textos
- *   sin ambigüedad. Sus 32 bytes son los cuatro enteros de 64 bits del estado, en orden y cada uno
+ * - La semilla es el SHA-256 del JSON `[versión, prueba]` en UTF-8, como lo escribe
+ *   `JSON.stringify`: sin espacios y con los caracteres fuera de ASCII sin escapar. El JSON separa
+ *   los dos textos sin ambigüedad. Sus 32 bytes son los cuatro enteros de 64 bits del estado, en orden y cada uno
  *   en little-endian.
  * - Un índice de `[0, n)` sale de un entero de 64 bits por rechazo: se descartan los enteros desde
  *   el mayor múltiplo de `n` que cabe en 2⁶⁴, y del resto vale su resto entre `n`. Así no tiene sesgo.

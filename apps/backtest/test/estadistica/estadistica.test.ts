@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
@@ -52,6 +53,12 @@ interface Vectors {
   }[];
   readonly random: {
     readonly xoshiro_1234: readonly string[];
+    readonly index_rejection: {
+      readonly n: number;
+      readonly draws: number;
+      readonly rejected: number;
+      readonly sha256: string;
+    };
     readonly seed: {
       readonly version: string;
       readonly test: string;
@@ -109,12 +116,12 @@ function relative(actual: number, expected: number): number {
 
 describe('las funciones propias (ADR-0025 §8)', () => {
   // La cota de cada una frente al valor correctamente redondeado de mpmath: fdlibm, menos de 1 ulp;
-  // Cody y AS 241, unas pocas ulps (en 1700 puntos al azar se midieron 4 como mucho).
+  // Cody y AS 241, unas pocas ulps (la revisión del PR midió 6 como mucho).
   const cases = [
     ['exp', exp, 1],
     ['log', log, 1],
-    ['normal_cdf', normalCdf, 4],
-    ['normal_quantile', normalQuantile, 4],
+    ['normal_cdf', normalCdf, 8],
+    ['normal_quantile', normalQuantile, 8],
   ] as const;
 
   it.each(cases)('%s, cerca del valor exacto, también en las colas', (name, fn, bound) => {
@@ -149,6 +156,43 @@ describe('las funciones propias (ADR-0025 §8)', () => {
       ['normal_quantile', 0.975, '3fff5c0331eeff82'],
       ['normal_quantile', 1e-20, 'c022865170b43a4b'],
     ]);
+  });
+
+  it('dan los mismos bits en 5000 puntos de cada tramo', () => {
+    // Las entradas salen de `xoshiro256**` y de operaciones exactas; el SHA-256 de los bits de las
+    // salidas está fijado con esta versión.
+    const generator = new Xoshiro256StarStar([1n, 2n, 3n, 4n]);
+    const uniform = (): number => Number(generator.next() >> 11n) / 2 ** 53;
+    const bitsBelow = (mask: bigint): number => {
+      view.setBigUint64(0, generator.next() & mask);
+      return view.getFloat64(0);
+    };
+    const digest = (fn: (x: number) => number, input: () => number): string => {
+      const hash = createHash('sha256');
+      const bytes = new DataView(new ArrayBuffer(8));
+      for (let i = 0; i < 5000; i += 1) {
+        bytes.setFloat64(0, fn(input()));
+        hash.update(new Uint8Array(bytes.buffer));
+      }
+      return hash.digest('hex').slice(0, 16);
+    };
+    expect({
+      exp: digest(exp, () => -745 + uniform() * 1454.7),
+      exp_small: digest(exp, () => -3 + uniform() * 6),
+      log: digest(log, () => bitsBelow(0x7fefffffffffffffn)),
+      log_near_1: digest(log, () => 0.5 + uniform() * 1.5),
+      normal_cdf: digest(normalCdf, () => -38 + uniform() * 47),
+      normal_quantile: digest(normalQuantile, () => bitsBelow(0x3fefffffffffffffn)),
+      normal_quantile_center: digest(normalQuantile, () => uniform()),
+    }).toEqual({
+      exp: '75efce57c2da94f0',
+      exp_small: '2d0cee6d37882d1a',
+      log: 'c001ee41ccbe334f',
+      log_near_1: '2dfa4b2e0bae0cb2',
+      normal_cdf: 'ef544ae3b00e0525',
+      normal_quantile: '5e055a3e49412241',
+      normal_quantile_center: 'f19318ce57282215',
+    });
   });
 
   it('en los bordes', () => {
@@ -263,6 +307,22 @@ describe('la prueba por apuestas (ADR-0025 §7)', () => {
     expect(bettingTest(trades(15))).toMatchObject({ passed: true, wealth: 1.5 ** 14 });
   });
 
+  it('pasa con la riqueza en 200 exactos', () => {
+    // λ = 0,5 desde la segunda: 7 operaciones con X = 2 multiplican por 2^7 y 2 con X = 0,5, por
+    // 1,25²: 128 · 1,5625 = 200, exacto. Con la última en X = 0,4, 192.
+    const trade = (i: number, cents: number): BettingTrade => ({
+      start_utc_ms: i * 10,
+      settled_utc_ms: i * 10 + 5,
+      result_cents: cents,
+      stake_cents: 1000,
+    });
+    const cents = [2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 500];
+    const exact = [...cents, 500].map((value, i) => trade(i, value));
+    const below = [...cents, 400].map((value, i) => trade(i, value));
+    expect(bettingTest(exact)).toEqual({ status: 'valid', trades: 10, wealth: 200, passed: true });
+    expect(bettingTest(below)).toEqual({ status: 'valid', trades: 10, wealth: 192, passed: false });
+  });
+
   it('una operación que empieza justo al liquidarse la anterior vale', () => {
     const result = bettingTest([
       { start_utc_ms: 0, settled_utc_ms: 10, result_cents: 100, stake_cents: 1000 },
@@ -308,6 +368,24 @@ describe('el azar con su semilla (ADR-0025 §8)', () => {
     expect(resampleComparison(input)).toEqual(result);
   });
 
+  it('un remuestreo que suma lo mismo cuenta', () => {
+    const result = resampleComparison({
+      pool_cents: [5],
+      observed_cents: [5, 5],
+      strategy_version: 'v',
+      test_name: 't',
+      resamples: 10,
+    });
+    expect(result).toEqual({ resamples: 10, at_or_below: 10, fraction: 1 });
+  });
+
+  it('un índice rechaza los enteros que darían sesgo', () => {
+    const { n, draws, sha256 } = vectors.random.index_rejection;
+    const generator = new Xoshiro256StarStar([1n, 2n, 3n, 4n]);
+    const indices = Array.from({ length: draws }, () => generator.index(n));
+    expect(createHash('sha256').update(indices.join(','), 'ascii').digest('hex')).toBe(sha256);
+  });
+
   it('un índice no tiene sesgo ni se sale del rango', () => {
     const generator = new Xoshiro256StarStar([1n, 2n, 3n, 4n]);
     const counts = new Map<number, number>();
@@ -344,6 +422,9 @@ describe('la prueba de Poisson y la binomial (ADR-0025 §4, §8 y §9)', () => {
     expect(poissonTest(72, 72).p_value).toBe(1);
     expect(poissonTest(0, 0)).toEqual({ lower_tail: 1, upper_tail: 1, p_value: 1 });
     expect(poissonTest(2, 0).p_value).toBe(0);
+    // Con `P(X = k)` desbordado por abajo, la cola de su lado es 0 y la otra 1.
+    expect(poissonTest(0, 1e6)).toEqual({ lower_tail: 0, upper_tail: 1, p_value: 0 });
+    expect(poissonTest(2_000_000, 1e6)).toEqual({ lower_tail: 1, upper_tail: 0, p_value: 0 });
     expect(() => poissonTest(-1, 3)).toThrow(RangeError);
     expect(() => poissonTest(1, Number.NaN)).toThrow(RangeError);
   });
@@ -355,6 +436,8 @@ describe('la prueba de Poisson y la binomial (ADR-0025 §4, §8 y §9)', () => {
 
   it('la de los controles: 4 de 20 con un 5 % pasa menos de un 2 % de las veces', () => {
     expect(binomialUpperTail(4, 20, 0.05)).toBeCloseTo(0.0159, 4);
+    // Con `(1 − p)^n` subnormal la recurrencia perdería sus cifras.
+    expect(() => binomialUpperTail(1100, 20_000, 0.05)).toThrow(RangeError);
   });
 });
 

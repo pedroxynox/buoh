@@ -2792,6 +2792,12 @@
       "16172922978634559625",
       "8476171486693032832"
     ],
+    "index_rejection": {
+      "n": 6755399441055744,
+      "draws": 20000,
+      "rejected": 4,
+      "sha256": "74e680d382470af124f3a405b1e095246ab447c0cccb13f5a60baf3f669839b3"
+    },
     "seed": {
       "version": "sha256:versión-de-prueba",
       "test": "comparación con la validación",

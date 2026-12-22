@@ -1,6 +1,6 @@
 """Los vectores de la biblioteca estadística (ADR-0025 §14), calculados sin `apps/backtest`.
 
-Escribe `vectores.json` junto a este archivo. Las referencias salen de mpmath con 330 a 800
+Escribe `vectores.json` junto a este archivo. Las referencias salen de mpmath con 60 a 800
 cifras, de fracciones exactas o de un cálculo en Python escrito aparte desde ADR-0025, no del
 TypeScript que prueban. Se ejecuta a mano, con mpmath instalado (no lo usa CI):
 
@@ -188,6 +188,23 @@ def resample(pool, observed, version, test, resamples):
     return below
 
 
+def index_rejection():
+    """Índices de `[0, 3·2⁵¹)` desde el estado 1, 2, 3, 4: con ese `n` se rechaza 1 de cada 4096."""
+    n = 3 * 2**51
+    limit = (1 << 64) - ((1 << 64) % n)
+    s = [1, 2, 3, 4]
+    indices, rejected = [], 0
+    while len(indices) < 20_000:
+        values, s = xoshiro(s, 1)
+        if values[0] < limit:
+            indices.append(values[0] % n)
+        else:
+            rejected += 1
+    text = ",".join(str(i) for i in indices)
+    return {"n": n, "draws": len(indices), "rejected": rejected,
+            "sha256": hashlib.sha256(text.encode("ascii")).hexdigest()}
+
+
 def random_cases():
     seeded = seed_of("sha256:versión-de-prueba", "comparación con la validación")
     random = lcg(3)
@@ -195,6 +212,7 @@ def random_cases():
     observed = [(next(random) % 3001) - 1600 for _ in range(31)]
     return {
         "xoshiro_1234": [str(v) for v in xoshiro([1, 2, 3, 4], 8)[0]],
+        "index_rejection": index_rejection(),
         "seed": {"version": "sha256:versión-de-prueba", "test": "comparación con la validación",
                  "state": [str(v) for v in seeded],
                  "first": [str(v) for v in xoshiro(seeded, 4)[0]]},
