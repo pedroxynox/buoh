@@ -28,7 +28,7 @@ En [ovhcloud.com](https://www.ovhcloud.com), con tu cuenta y su verificación en
 
 1. Elige el **VPS-2**, pagado **mes a mes** (sin compromiso), en el datacenter de **Beauharnois** (Canadá), no en una *Local Zone*. Si no hay existencias, en **Gravelines** (Francia). Si en una semana no hay en ninguno de los dos, díselo al agente (ADR-0023 §8).
 2. Sistema: **Ubuntu 26.04 LTS**. En la llave SSH, pega tu llave pública del paso 1. Si la compra no la pide, como el 2026-12-05, ponla después reinstalando el VPS desde su panel de OVHcloud, con Ubuntu 26.04 LTS y tu llave.
-3. Cuando OVHcloud lo entregue, anota de su panel la **IPv4** y la **IPv6** del VPS. No son secretas, pero no van a Git: las pegas en Render (paso 6).
+3. Cuando OVHcloud lo entregue, anota de su panel la **IPv4** y la **IPv6** del VPS. No son secretas, pero no van a Git: las das a la API en el paso 6.
 4. Entra una vez para comprobar la llave, desde PowerShell: `ssh ubuntu@<IPv4>`. Pide tu frase de paso. Sal con `exit`.
 
 ## 3. El bucket `buoh-investigacion` (unos 10 minutos)
@@ -68,27 +68,34 @@ Si en el punto 4 R2 lo rechaza y en el 6 responde, los dos tokens del VPS llevan
 
 ## 6. La API: su token y las direcciones del VPS (unos 10 minutos)
 
-1. En Cloudflare, crea el token `api-investigacion`, como en el paso 5: permiso **Object Read only**, solo para `buoh-investigacion` y **TTL** *Forever*. La API corre en Render, con direcciones que cambian.
-2. En Render, en `buoh-api`, **Environment**, añade tres variables y guarda con **Save and deploy**:
+1. En Cloudflare, crea el token `api-investigacion`, como en el paso 5: permiso **Object Read only**, solo para `buoh-investigacion` y **TTL** *Forever*. La API corría en Render, con direcciones que cambian.
+2. En el VPS de producción, por SSH con tu usuario, guarda cada valor como credencial cifrada, sin tocar las demás. Cada orden pide el valor sin mostrarlo en pantalla, como `preparar.sh`: pégalo y pulsa **Enter**.
 
-   | Variable | Valor |
-   |---|---|
-   | `BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID` | el **Access Key ID** de `api-investigacion` |
-   | `BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY` | su **Secret Access Key** |
-   | `BUOH_API_MOTOR_IPS` | la IPv4 y la IPv6 del VPS, separadas por una coma, sin espacios ni `/` |
+   ```sh
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-id.cred'
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-secreto.cred'
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/api-motor-ips.cred'
+   sudo systemctl restart buoh-api
+   ```
 
-   `render-datos.yaml` las nombra con `sync: false`, así que Render no las pide ni las cambia al sincronizar (ADR-0023 §5 y §7). El endpoint y la región son los del token `api`.
-3. Si el despliegue falla con `api_config_error` en los **Logs** de `buoh-api`, la línea nombra la variable que no vale, como una dirección mal copiada. Corrígela y guarda otra vez; mientras tanto, Render sigue sirviendo la versión anterior.
+   | Credencial | Variable | Valor |
+   |---|---|---|
+   | `r2-api-investigacion-id` | `BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID` | el **Access Key ID** de `api-investigacion` |
+   | `r2-api-investigacion-secreto` | `BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY` | su **Secret Access Key** |
+   | `api-motor-ips` | `BUOH_API_MOTOR_IPS` | la IPv4 y la IPv6 del VPS del motor, separadas por una coma, sin espacios ni `/` |
+
+   Es lo mismo que hace `preparar.sh` con cada una (`pedir` y `cifrar`), salvo que no comprueba la forma del valor; pero `preparar.sh --credenciales` volvería a pedir también los demás tokens de R2 y las Ping URL, y no reinicia `buoh-api`, que solo lee sus credenciales al arrancar. El endpoint y la región son los del token `api` (ADR-0023 §5 y §7). Hasta la mudanza, estas tres eran variables de `buoh-api` en Render, que `render-datos.yaml` nombraba con `sync: false`.
+3. Si `buoh-api` no arranca tras el reinicio, `journalctl -u buoh-api -n 20` muestra `api_config_error` con el nombre de la variable que no vale, como una dirección mal copiada. Repite su orden del paso 2 con el valor bueno y vuelve a reiniciar. Mientras tanto, la web no responde. Una clave de `api-investigacion` mal pegada no impide arrancar: compruébalo en la sección Laboratorio, que muestra el motor solo si la API lee `buoh-investigacion`.
 
 ## 7. La credencial del motor (unos 5 minutos)
 
-En la **Shell** de `buoh-api` (como en el [runbook de la API](runbook-api.md), «Dar de alta tu cuenta»):
+En el VPS de producción, por SSH con tu usuario (runbook de producción en el VPS, «La orden `cuenta`»):
 
 ```sh
-node apps/api/dist/cli/cuenta.js motor crear <tu-usuario>
+sudo /usr/local/lib/buoh-produccion/cuenta.sh motor crear <tu-usuario>
 ```
 
-Con tu usuario, sin los signos `<` y `>`. Escribe una línea con el **identificador** de tu cuenta, que no es secreto, y en la siguiente la **credencial del motor**, `buoh_motor_…`, que solo sale esa vez. Deja la Shell abierta hasta el paso 8, que pide las dos. Crear otra anula la anterior (ADR-0023 §5).
+Con tu usuario, sin los signos `<` y `>`. Escribe una línea con el **identificador** de tu cuenta, que no es secreto, y en la siguiente la **credencial del motor**, `buoh_motor_…`, que solo sale esa vez. Deja la terminal abierta hasta el paso 8, que pide las dos. Crear otra anula la anterior (ADR-0023 §5).
 
 ## 8. Preparar el VPS (unos 30 minutos)
 
@@ -216,7 +223,7 @@ El VPS no tiene estado propio: lo que importa está en `buoh-investigacion` y en
 
 1. Compra el nuevo (paso 2; la llave del paso 1 sirve).
 2. En el VPS anterior, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer`, que no vuelve a arrancar con el reinicio de las 04:00 UTC; si no responde, apágalo en el panel de OVHcloud. Si siguiera pidiendo, la Auditoría lo mostraría como una petición desde otra dirección, la señal de una credencial filtrada.
-3. En Render, cambia `BUOH_API_MOTOR_IPS` por las direcciones nuevas y guarda con **Save and deploy**.
+3. En el VPS de producción, cambia `api-motor-ips` por las direcciones nuevas y reinicia `buoh-api`, con la tercera orden y la última del paso 6.
 4. Crea otra credencial del motor (paso 7), que anula la anterior.
 5. Prepara el nuevo (paso 8), con dos tokens nuevos del VPS, sin el filtro por direcciones (paso 5), y con el commit que te diga el agente: el de la búsqueda en curso, para que siga desde su punto de control de `estado/`, salvo tras una sospecha sobre el propio VPS, cuando ya no lo hay («Tras una sospecha sobre el token `motor-investigacion`», punto 1). Una búsqueda de una versión que no está instalada no se sigue (precisión del PR 5c de ADR-0023 §14).
 6. Borra en Cloudflare los dos tokens anteriores del VPS, y el VPS anterior en OVHcloud.
@@ -226,11 +233,11 @@ El VPS no tiene estado propio: lo que importa está en `buoh-investigacion` y en
 Se rota si una pudo filtrarse o si el agente lo pide. Ninguna pasa por el chat.
 
 - **Las tres del VPS** (la credencial del motor y los tokens `motor-lectura` y `motor-investigacion`). `preparar.sh --credenciales` pide las tres juntas, así que se rotan juntas: crea dos tokens nuevos y otra credencial del motor (paso 7), y en el VPS, desde el commit instalado, que el agente te dice con el diagnóstico (`cd ~/buoh && git fetch && git checkout <commit>`: el actualizador no cambia ese clon, así que sin `git fetch` puede no tener el commit), `sudo infra/vps-investigacion/preparar.sh --credenciales`. Los dos tokens van sin el filtro por direcciones (paso 5). El script repite las pruebas, unos 15 minutos, y vuelve a arrancar el motor. Cuando el agente vea un estado nuevo, borra los dos tokens viejos en Cloudflare.
-- **`api-investigacion`**: como el token `api` en el [runbook de la API](runbook-api.md), «Rotar credenciales», con sus dos variables `BUOH_API_INVESTIGACION_S3_*`.
+- **`api-investigacion`**: crea otro token como en el paso 6, guarda sus dos claves con las dos primeras órdenes del paso 6 y reinicia `buoh-api`. Cuando la sección Laboratorio vuelva a mostrar el motor, borra el token viejo en Cloudflare.
 - **`agente-investigacion`**: como el token `agente` en el [runbook de ingesta](runbook-ingesta-de-datos.md), «Rotar credenciales», con sus dos secretos de Kiro y una sesión nueva.
-- **`BUOH_API_TOKEN_KEY`**, en `buoh-api`: cambiarla anula también la credencial del motor (ADR-0023 §5). Después, rota las tres del VPS.
+- **`BUOH_API_TOKEN_KEY`**, en `buoh-api`: cambiarla anula también la credencial del motor (ADR-0023 §5). En el VPS de producción es `api-token-key`, con la forma que pide `preparar.sh`: 32 bytes en base64 (44 caracteres, el último `=`). Créala en el VPS con `openssl rand -base64 32`, que la muestra solo en tu terminal; guárdala en lugar de la anterior donde guardas la copia de las tres claves (ADR-0028 §8), porque una reconstrucción con la copia vieja anularía la credencial del motor, y borra la pantalla con `clear`. Después, pégala con `sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/api-token-key.cred'` y reinicia con `sudo systemctl restart buoh-api`. Como en Render, cambiarla cierra también todas las sesiones y anula los enlaces sin usar ([runbook de la API](runbook-api.md), «Rotar credenciales»). Después, rota las tres del VPS.
 
-**Una petición del motor desde otra dirección** aparece en la **Auditoría** como peticiones rechazadas por su dirección: la credencial del motor se filtró (ADR-0023 §5). Anúlala enseguida en la Shell de `buoh-api`, con `node apps/api/dist/cli/cuenta.js motor revocar <tu-usuario>`, y después rota las tres del VPS.
+**Una petición del motor desde otra dirección** aparece en la **Auditoría** como peticiones rechazadas por su dirección: la credencial del motor se filtró (ADR-0023 §5). Anúlala enseguida en el VPS de producción, con `sudo /usr/local/lib/buoh-produccion/cuenta.sh motor revocar <tu-usuario>`, y después rota las tres del VPS.
 
 ## Tras una sospecha sobre el token `motor-investigacion`
 
@@ -245,9 +252,9 @@ Quien tenga ese token puede dejar en `estado/` un punto de control con medicione
 
 Borra el motor y su VPS, no la captura ni la API. No se puede deshacer, así que lo decide el propietario.
 
-1. En la Shell de `buoh-api`, `node apps/api/dist/cli/cuenta.js motor revocar <tu-usuario>`.
+1. En el VPS de producción, `sudo /usr/local/lib/buoh-produccion/cuenta.sh motor revocar <tu-usuario>` (runbook de producción en el VPS, «La orden `cuenta`»).
 2. En el VPS, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer buoh-backtest.path`. Después, en OVHcloud, da de baja el VPS.
-3. En Render, borra `BUOH_API_MOTOR_IPS` y las dos `BUOH_API_INVESTIGACION_S3_*` de `buoh-api`, y guarda con **Save and deploy**. Después, el agente quita sus tres entradas de `render-datos.yaml` con un PR, para que el archivo diga lo mismo que el panel.
+3. Avísale al agente, que prepara un PR que quita de `buoh-api.service` y de `preparar.sh` las tres credenciales del motor (`api-motor-ips` y las dos `r2-api-investigacion-*`). Cuando lo fusiones, instálalo con `sudo infra/vps-produccion/preparar.sh` desde ese commit: el actualizador no instala lo de `infra/vps-produccion/` (runbook de producción en el VPS, «El actualizador»). Después borra sus tres archivos `.cred` en `/etc/buoh-produccion/credenciales/`; antes, `buoh-api` todavía los carga y no arrancaría sin ellos.
 4. En Cloudflare, borra los cuatro tokens (`motor-lectura`, `motor-investigacion`, `api-investigacion` y `agente-investigacion`), y en Kiro, los dos secretos `BUOH_AGENTE_INVESTIGACION_*`.
 5. El bucket guarda en `permanente/` los informes semanales, en `permanente/informes/` desde el PR 6a de ADR-0023 §14, las listas de las búsquedas con finalistas, las repeticiones de sus finalistas y, desde el PR 5a de ADR-0027 §9, sus definiciones, en `permanente/estrategias/`, sin vencimiento. Para borrarlo, quita antes sus tres reglas de bloqueo: con alguna puesta, Cloudflare no deja vaciarlo. Después, **Empty Bucket** y bórralo.
 6. Avísale al agente, que registra el borrado en un PR.

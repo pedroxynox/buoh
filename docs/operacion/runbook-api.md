@@ -1,8 +1,10 @@
 # Runbook de la API de buoh
 
-Los pasos de operación de `buoh-api` (ADR-0019 §3, §10 y §14): desplegar, dar de alta la cuenta, entrar, recuperar, rotar, parar y borrar. El agente no tiene cuenta en producción ni recibe enlaces; estos pasos los hace el propietario desde Render, salvo las comprobaciones desde fuera, que hace el agente. **buoh nunca envía enlaces para entrar:** el propietario los crea él mismo en la consola de Render, y los abre en su navegador.
+Los pasos de operación de `buoh-api` (ADR-0019 §3, §10 y §14): desplegar, dar de alta la cuenta, entrar, recuperar, rotar, parar y borrar. El agente no tiene cuenta en producción ni recibe enlaces; estos pasos los hace el propietario, en el VPS desde la mudanza y antes desde Render, salvo las comprobaciones desde fuera, que hace el agente. **buoh nunca envía enlaces para entrar:** el propietario los crea él mismo con la orden `cuenta`, y los abre en su navegador.
 
-El Blueprint del sistema de datos es `render-datos.yaml`; qué define está en [despliegue en Render](despliegue-en-render.md). La API se despliega sobre un Blueprint que ya existe (runbook de ingesta, «Producción (F2.2)»).
+**Desde el día 8 de la mudanza, `buoh-api` ya no existe en Render.** Corre en el VPS de producción desde el 2026-12-14, y en el día 8 el propietario desconectó el Blueprint `buoh-datos` y borró sus servicios y su base, y el PR 6 de [ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md) §15 quitó `render-datos.yaml`. Desplegar es el actualizador, la orden `cuenta` se ejecuta en el VPS, y las credenciales las pide su `preparar.sh` ([runbook de producción en el VPS](runbook-produccion-en-vps.md), «El actualizador», «La orden `cuenta`» y paso 6). Los pasos de abajo que nombran Render, su consola o `render-datos.yaml` quedan como registro de cómo se hizo allí, del 2026-11-03 al 2026-12-14; los que no dependen de Render, como entrar, recuperar con `restablecer` o «Comprobar desde fuera», valen igual en el VPS, con la orden `cuenta` del VPS en lugar de la Shell de Render.
+
+El Blueprint del sistema de datos era `render-datos.yaml`; qué definía está en [despliegue en Render](despliegue-en-render.md).
 
 ## Antes de desplegar
 
