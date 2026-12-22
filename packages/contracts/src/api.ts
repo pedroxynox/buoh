@@ -8,6 +8,7 @@ import {
   deriveBacktestId,
 } from './backtest.js';
 import { dataQualityIncidentTypeSchema } from './data-quality.js';
+import { researchFreezeRejectionSchema, strategyDecisionRejectionSchema } from './evaluation.js';
 import {
   conditionTypeSchema,
   limitUnitSchema,
@@ -94,6 +95,12 @@ import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-de
  * - `backtest_rejected`: el backtest no es de una finalista de la búsqueda, con su serie y sus
  *   ventanas, ya está registrado de otra forma, o su `BacktestSpec` o su resultado no están en
  *   `permanente/` como dice, con su motivo (`RESEARCH_BACKTEST_REJECTIONS`).
+ *
+ * Los de la evaluación de F2.8 (ADR-0025 §5 y §11):
+ * - `freeze_rejected`: la API no registra la congelación, con su motivo
+ *   (`RESEARCH_FREEZE_REJECTIONS`);
+ * - `decision_rejected`: la API no aplica la aprobación o el rechazo del propietario, con su motivo
+ *   (`STRATEGY_DECISION_REJECTIONS`).
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -114,6 +121,8 @@ export const API_ERROR_CODES = [
   'limit_reached',
   'summary_rejected',
   'backtest_rejected',
+  'freeze_rejected',
+  'decision_rejected',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -279,10 +288,25 @@ const backtestRejectedErrorSchema = z.strictObject({
   reason: researchBacktestRejectionSchema,
 });
 
+/** La API no registra la congelación, con su motivo (ADR-0025 §5). */
+const freezeRejectedErrorSchema = z.strictObject({
+  code: z.literal('freeze_rejected'),
+  request_id: requestIdSchema,
+  reason: researchFreezeRejectionSchema,
+});
+
+/** La API no aplica la decisión del propietario, con su motivo (ADR-0025 §11). */
+const decisionRejectedErrorSchema = z.strictObject({
+  code: z.literal('decision_rejected'),
+  request_id: requestIdSchema,
+  reason: strategyDecisionRejectionSchema,
+});
+
 /**
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
  * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
- * `password_rejected`, `search_rejected`, `summary_rejected` y `backtest_rejected`, su motivo.
+ * `password_rejected`, `search_rejected`, `summary_rejected`, `backtest_rejected`,
+ * `freeze_rejected` y `decision_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -293,6 +317,8 @@ export const apiErrorSchema = z
       searchRejectedErrorSchema,
       summaryRejectedErrorSchema,
       backtestRejectedErrorSchema,
+      freezeRejectedErrorSchema,
+      decisionRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });

@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/StrategyPreRegistration",
+  "$defs": {
+    "StrategyPreRegistration": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "evaluation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "registered_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "strategy_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"
+            },
+            "semantic_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+            },
+            "version_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "rules_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "responsible": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "strategy_id",
+            "semantic_version",
+            "version_id",
+            "rules_id",
+            "responsible"
+          ],
+          "additionalProperties": false
+        },
+        "origin": {
+          "type": "object",
+          "properties": {
+            "search_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "candidate_number": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "freeze_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "search_id",
+            "candidate_number",
+            "freeze_id"
+          ],
+          "additionalProperties": false
+        },
+        "hypothesis": {
+          "type": "string",
+          "const": "positive_out_of_sample_result_per_trade"
+        },
+        "mechanism": {
+          "type": "string",
+          "enum": [
+            "autocorrelation",
+            "cross_market",
+            "day_of_week",
+            "hour_of_day",
+            "volatility_regime",
+            "not_identified"
+          ]
+        },
+        "universe": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "const": "deriv_options"
+            },
+            "symbol": {
+              "type": "string",
+              "enum": [
+                "R_100",
+                "frxXAUUSD"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "const": "ticks"
+            }
+          },
+          "required": [
+            "source",
+            "symbol",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        "dataset_set_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "windows": {
+          "type": "object",
+          "properties": {
+            "train": {
+              "type": "object",
+              "properties": {
+                "from_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                },
+                "to_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                }
+              },
+              "required": [
+                "from_utc",
+                "to_utc"
+              ],
+              "additionalProperties": false
+            },
+            "validation": {
+              "type": "object",
+              "properties": {
+                "from_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                },
+                "to_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                }
+              },
+              "required": [
+                "from_utc",
+                "to_utc"
+              ],
+              "additionalProperties": false
+            },
+            "out_of_sample": {
+              "type": "object",
+              "properties": {
+                "from_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                },
+                "to_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                },
+                "days": {
+                  "type": "integer",
+                  "minimum": 14,
+                  "maximum": 56
+                }
+              },
+              "required": [
+                "from_utc",
+                "to_utc",
+                "days"
+              ],
+              "additionalProperties": false
+            },
+            "out_of_sample_indicators_from_utc": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+            }
+          },
+          "required": [
+            "train",
+            "validation",
+            "out_of_sample",
+            "out_of_sample_indicators_from_utc"
+          ],
+          "additionalProperties": false
+        },
+        "validation_trades": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "latency_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5000
+            },
+            "cost_scale": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          "required": [
+            "latency_ms",
+            "cost_scale"
+          ],
+          "additionalProperties": false
+        },
+        "backtest_versions": {
+          "type": "object",
+          "properties": {
+            "backtest": {
+              "type": "string",
+              "const": "backtest-1.0.0"
+            },
+            "data_view": {
+              "type": "string",
+              "const": "data-view-1.0.0"
+            },
+            "strategy_evaluator": {
+              "type": "string",
+              "const": "strategy-evaluator-1.0.0"
+            },
+            "strategy_host": {
+              "type": "string",
+              "const": "strategy-host-1.0.0"
+            }
+          },
+          "required": [
+            "backtest",
+            "data_view",
+            "strategy_evaluator",
+            "strategy_host"
+          ],
+          "additionalProperties": false
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "primary": {
+              "type": "string",
+              "const": "daily_sharpe"
+            },
+            "auxiliary": {
+              "type": "string",
+              "const": "backtest_metrics"
+            }
+          },
+          "required": [
+            "primary",
+            "auxiliary"
+          ],
+          "additionalProperties": false
+        },
+        "baseline": {
+          "type": "string",
+          "const": "no_trading_and_no_edge"
+        },
+        "family": {
+          "type": "object",
+          "properties": {
+            "validation": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "statistics": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sum_micros": {
+                      "type": "string",
+                      "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                    },
+                    "sum_squares_micros": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "sum_micros",
+                    "sum_squares_micros"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "n",
+                "statistics"
+              ],
+              "additionalProperties": false
+            },
+            "train": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "statistics": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sum_micros": {
+                      "type": "string",
+                      "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                    },
+                    "sum_squares_micros": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "sum_micros",
+                    "sum_squares_micros"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "n",
+                "statistics"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "recomputed",
+                "asserted"
+              ]
+            }
+          },
+          "required": [
+            "validation",
+            "train",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        "promotion": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "min_trades": {
+                  "type": "number",
+                  "const": 30
+                },
+                "wealth_threshold": {
+                  "type": "string",
+                  "const": "200"
+                },
+                "net_result": {
+                  "type": "string",
+                  "const": "positive"
+                },
+                "max_drawdown_percent": {
+                  "type": "string",
+                  "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                }
+              },
+              "required": [
+                "min_trades",
+                "wealth_threshold",
+                "net_result",
+                "max_drawdown_percent"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pause": {
+          "type": "string",
+          "const": "drift_or_max_drawdown"
+        },
+        "retirement": {
+          "type": "string",
+          "const": "owner_decision"
+        },
+        "demonstration": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "evaluation_id",
+        "registered_at_utc",
+        "strategy",
+        "origin",
+        "hypothesis",
+        "mechanism",
+        "universe",
+        "dataset_set_id",
+        "windows",
+        "validation_trades",
+        "execution",
+        "backtest_versions",
+        "metrics",
+        "baseline",
+        "family",
+        "promotion",
+        "pause",
+        "retirement",
+        "demonstration"
+      ],
+      "additionalProperties": false,
+      "title": "StrategyPreRegistration"
+    }
+  }
+}

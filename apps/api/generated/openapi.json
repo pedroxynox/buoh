@@ -2735,6 +2735,70 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "freeze_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "already_frozen",
+                      "backtest_invalid",
+                      "demonstration_pending",
+                      "family_blocked",
+                      "family_pending",
+                      "not_a_finalist",
+                      "search_not_summarized",
+                      "summary_mismatch",
+                      "too_many_open",
+                      "window_overlap"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "decision_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "already_decided",
+                      "evidence_pending",
+                      "not_promotable",
+                      "shadow_limit"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -2769,7 +2833,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -2831,11 +2896,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -2880,7 +2952,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -2942,11 +3015,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -2991,7 +3071,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3053,11 +3134,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3102,7 +3190,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3167,11 +3256,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3214,7 +3310,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3279,11 +3376,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3328,7 +3432,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3390,11 +3495,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3439,7 +3551,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3512,11 +3625,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3571,7 +3691,166 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "system"
+              },
+              "action": {
+                "type": "string",
+                "const": "oos_test_completed"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed",
+                  "not_validated",
+                  "demonstration"
+                ]
+              },
+              "code": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "dataset_not_verified",
+                      "interrupted",
+                      "log_not_derivable",
+                      "out_of_memory",
+                      "part_integrity_failed",
+                      "part_too_large",
+                      "profile_not_supported",
+                      "result_too_large",
+                      "schedule_missing",
+                      "series_not_contiguous",
+                      "timeout",
+                      "version_unsupported",
+                      "warmup_too_short",
+                      "window_outside_series",
+                      "data_unavailable",
+                      "definition_mismatch",
+                      "filters_mismatch",
+                      "hash_mismatch",
+                      "parity_not_matched",
+                      "pre_registration_incomplete",
+                      "baseline_unavailable",
+                      "betting_invalid",
+                      "insufficient_sample"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "code",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3636,11 +3915,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3685,7 +3971,130 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "research_engine"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_candidate_frozen"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "frozen",
+                  "demonstration"
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3750,11 +4159,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3797,7 +4213,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3859,11 +4276,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -3906,7 +4330,270 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "system"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_family_computed"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "consistent",
+                  "inconsistent",
+                  "failed"
+                ]
+              },
+              "code": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "interrupted",
+                      "out_of_memory",
+                      "part_integrity_failed",
+                      "timeout"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "code",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "research_engine"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_freeze_rejected"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "already_frozen",
+                  "family_pending",
+                  "too_many_open",
+                  "demonstration_pending"
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -3981,11 +4668,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4040,7 +4734,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -4102,11 +4797,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4151,7 +4853,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -4216,11 +4919,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4265,7 +4975,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -4333,11 +5044,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4382,7 +5100,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -4444,11 +5163,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4493,7 +5219,8 @@
                 "enum": [
                   "1.0.0",
                   "1.1.0",
-                  "1.2.0"
+                  "1.2.0",
+                  "1.3.0"
                 ]
               },
               "audit_event_id": {
@@ -4563,11 +5290,18 @@
                         "kind": {
                           "type": "string",
                           "enum": [
+                            "evidence_report",
                             "research_backtest",
                             "research_backtest_result",
+                            "research_candidate_freeze",
                             "research_dataset_set",
                             "research_search",
+                            "research_search_statistics",
                             "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
                             "strategy_version"
                           ]
                         },
@@ -4606,6 +5340,418 @@
               "actor",
               "action",
               "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "account"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_promoted"
+              },
+              "reason": {
+                "type": "string",
+                "const": "approved"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "text",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "account"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_rejected"
+              },
+              "reason": {
+                "type": "string",
+                "const": "rejected"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "text",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "system"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_reviewed"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed"
+                ]
+              },
+              "code": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "dataset_not_verified",
+                      "interrupted",
+                      "log_not_derivable",
+                      "out_of_memory",
+                      "part_integrity_failed",
+                      "part_too_large",
+                      "profile_not_supported",
+                      "result_too_large",
+                      "schedule_missing",
+                      "series_not_contiguous",
+                      "timeout",
+                      "version_unsupported",
+                      "warmup_too_short",
+                      "window_outside_series",
+                      "data_unavailable",
+                      "definition_mismatch",
+                      "filters_mismatch",
+                      "hash_mismatch",
+                      "parity_not_matched",
+                      "pre_registration_incomplete"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "code",
               "objects",
               "request_id"
             ],

@@ -33,7 +33,38 @@ const RESEARCH_REJECTION: Readonly<
   unknown_credential: 'Peticiones con una credencial del motor que no existe',
 };
 
-/** Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10). */
+/** Por qué la API rechazó una congelación del motor, en lo que se audita (ADR-0025 §12). */
+const FREEZE_REJECTION: Readonly<
+  Record<Extract<AuditEvent, { action: 'research_freeze_rejected' }>['reason'], string>
+> = {
+  already_frozen: 'Congelación rechazada: esas reglas ya se congelaron',
+  demonstration_pending: 'Congelación rechazada: ya hay otra de demostración esperando su prueba',
+  family_pending: 'Congelación rechazada: la familia todavía calcula sus estadísticos',
+  too_many_open: 'Congelación rechazada: el mercado ya tiene 10 versiones con su prueba abierta',
+};
+
+/** Cómo terminó la prueba fuera de muestra de una versión (ADR-0025 §7 y §12). */
+const OOS_RESULT: Readonly<
+  Record<Extract<AuditEvent, { action: 'oos_test_completed' }>['reason'], string>
+> = {
+  demonstration: 'Prueba fuera de muestra de una candidata de demostración terminada',
+  failed: 'Prueba fuera de muestra terminada: no superó el criterio',
+  not_validated: 'Prueba fuera de muestra terminada: no validada',
+  passed: 'Prueba fuera de muestra superada',
+};
+
+/** El código de un fallo, tal cual, entre paréntesis, si lo hay. */
+const withCode = (label: string, code: string | null): string =>
+  code === null ? label : `${label} (${code})`;
+
+/** El texto del propietario, entre comillas, si lo escribió. */
+const withText = (label: string, text: string | null): string =>
+  text === null ? label : `${label}: «${text}»`;
+
+/**
+ * Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10;
+ * ADR-0025 §12).
+ */
 export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
     case 'account_enrolled':
@@ -59,6 +90,28 @@ export function eventLabel(event: AuditEvent): string {
             : 'Intentos rechazados por el límite';
       return `${base} (${String(event.failure_count)})`;
     }
+    case 'oos_test_completed':
+      return withCode(OOS_RESULT[event.reason], event.code);
+    case 'research_candidate_frozen':
+      return event.reason === 'demonstration'
+        ? 'Candidata de demostración congelada, sin ventaja demostrada'
+        : 'Candidata congelada; empieza su prueba fuera de muestra';
+    case 'research_family_computed':
+      return event.reason === 'failed'
+        ? withCode('Falló el cálculo de los estadísticos de una búsqueda', event.code)
+        : event.reason === 'inconsistent'
+          ? 'Estadísticos de una búsqueda inconsistentes con su resumen'
+          : 'Estadísticos de una búsqueda comprobados';
+    case 'research_freeze_rejected':
+      return FREEZE_REJECTION[event.reason];
+    case 'strategy_promoted':
+      return withText('Versión aprobada para shadow', event.text);
+    case 'strategy_rejected':
+      return withText('Versión rechazada', event.text);
+    case 'strategy_reviewed':
+      return event.reason === 'failed'
+        ? withCode('Revisión técnica fallida; la versión queda retirada', event.code)
+        : 'Revisión técnica superada';
     case 'research_backtest_registered':
       return event.reason === 'failed'
         ? 'Repetición fallida de una finalista registrada'

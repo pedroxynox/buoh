@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+import {
+  NO_RESULT_CODES,
+  NOT_VALIDATED_CODES,
+  ownerTextSchema,
+  RESEARCH_FAMILY_FAILURES,
+  REVIEW_FAILURE_CODES,
+} from './evaluation.js';
 import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from './scalars.js';
 
 /**
@@ -12,10 +19,11 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
 /**
  * Versiones de `AuditEvent` con lector. Cada incremento que suma acciones sube el minor (plan de
  * Fase 2, §9); la 1.0.0 trae las de F2.3; la 1.1.0, las del motor de investigación (ADR-0023 §5); y
- * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10), que solo
- * existen en ella. Lo del motor de la 1.1.0 vale en las dos últimas. Otra versión se rechaza.
+ * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10); y la
+ * 1.3.0, las siete de F2.8 (ADR-0025 §12). Lo de cada versión vale en las siguientes. Otra versión
+ * se rechaza.
  */
-export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'] as const;
+export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'] as const;
 
 /**
  * El autor de una entrada: la cuenta de la sesión (`account`), la orden `cuenta` desde la consola
@@ -42,14 +50,23 @@ const UUID_OBJECT_KINDS = [
  * Las de la investigación que se nombran por su hash (ADR-0023 §5), `sha256:` y el SHA-256 de su
  * JCS: el conjunto de datasets, la búsqueda, cuyo identificador es el de su especificación, y su
  * resumen; y, desde la 1.2.0 (ADR-0024 §10), el backtest, cuyo identificador es el de su
- * `BacktestSpec`, su resultado y la versión de la estrategia (`deriveStrategyVersionId`).
+ * `BacktestSpec`, su resultado y la versión de la estrategia (`deriveStrategyVersionId`); y, desde la
+ * 1.3.0 (ADR-0025 §12), el informe de evidencia, la congelación, los estadísticos de una búsqueda,
+ * el resultado fuera de muestra, el registro previo, la réplica y la huella de las reglas.
  */
 const HASH_OBJECT_KINDS = [
+  'evidence_report',
   'research_backtest',
   'research_backtest_result',
+  'research_candidate_freeze',
   'research_dataset_set',
   'research_search',
+  'research_search_statistics',
   'research_search_summary',
+  'strategy_oos_result',
+  'strategy_pre_registration',
+  'strategy_replica',
+  'strategy_rules',
   'strategy_version',
 ] as const;
 
@@ -58,6 +75,17 @@ const V1_2_OBJECT_KINDS: readonly string[] = [
   'research_backtest',
   'research_backtest_result',
   'strategy_version',
+];
+
+/** Las clases de objeto que solo existen desde la 1.3.0. */
+const V1_3_OBJECT_KINDS: readonly string[] = [
+  'evidence_report',
+  'research_candidate_freeze',
+  'research_search_statistics',
+  'strategy_oos_result',
+  'strategy_pre_registration',
+  'strategy_replica',
+  'strategy_rules',
 ];
 
 /** Las clases de los objetos que afecta una entrada. */
@@ -75,7 +103,10 @@ export const auditObjectSchema = z.union([
   }),
 ]);
 
-/** Las acciones de la versión 1.2.0: las de F2.3 (ADR-0019 §5) y las del motor, en orden. */
+/**
+ * Las acciones de la versión 1.3.0: las de F2.3 (ADR-0019 §5), las del motor y las de la evaluación
+ * de F2.8 (ADR-0025 §12), en orden.
+ */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
   'credential_disabled',
@@ -84,18 +115,25 @@ export const AUDIT_ACTIONS = [
   'link_used',
   'login_failed',
   'login_failures',
+  'oos_test_completed',
   'research_backtest_registered',
+  'research_candidate_frozen',
   'research_credential_created',
   'research_credential_revoked',
+  'research_family_computed',
+  'research_freeze_rejected',
   'research_requests_rejected',
   'research_search_registered',
   'research_search_summarized',
   'session_closed',
   'session_started',
   'sessions_closed',
+  'strategy_promoted',
+  'strategy_rejected',
+  'strategy_reviewed',
 ] as const;
 
-/** Las acciones del motor de investigación (ADR-0023 §5), que solo admiten la 1.1.0 y la 1.2.0. */
+/** Las acciones del motor de investigación (ADR-0023 §5), que se admiten desde la 1.1.0. */
 const RESEARCH_ACTIONS: readonly string[] = AUDIT_ACTIONS.filter((action) =>
   action.startsWith('research_'),
 );
@@ -103,19 +141,32 @@ const RESEARCH_ACTIONS: readonly string[] = AUDIT_ACTIONS.filter((action) =>
 /** Las acciones que solo existen desde la 1.2.0. */
 const V1_2_ACTIONS: readonly string[] = ['research_backtest_registered'];
 
+/** Las acciones de la evaluación de F2.8, que solo existen desde la 1.3.0 (ADR-0025 §12). */
+const V1_3_ACTIONS: readonly string[] = [
+  'oos_test_completed',
+  'research_candidate_frozen',
+  'research_family_computed',
+  'research_freeze_rejected',
+  'strategy_promoted',
+  'strategy_rejected',
+  'strategy_reviewed',
+];
+
+/** Las acciones cuyos objetos se comprueban uno por uno: las del motor y las de la evaluación. */
+const CHECKED_ACTIONS: readonly string[] = [...RESEARCH_ACTIONS, ...V1_3_ACTIONS];
+
 /**
- * Las clases que solo nombran las acciones del motor: las suyas y, mientras no la nombre otra
- * acción, la versión de la estrategia.
+ * Las clases que solo nombran esas acciones: las de la investigación y las de la evaluación, también
+ * la versión de la estrategia.
  */
 const researchKind = (kind: string): boolean =>
-  kind.startsWith('research_') || kind === 'strategy_version';
+  kind.startsWith('research_') || kind.startsWith('strategy_') || kind === 'evidence_report';
 
 const schemaVersion = z.enum(AUDIT_EVENT_SCHEMA_VERSIONS);
 /** El identificador de la petición que causó la entrada: el UUID de `ApiError` (ADR-0019 §6). */
 const requestId = z.uuid();
 const objects = z.array(auditObjectSchema);
 const failureCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-
 /** `cuenta alta` o `cuenta restablecer` crearon un enlace, y el anterior de la cuenta dejó de valer. */
 const linkCreatedSchema = z.strictObject({
   schema_version: schemaVersion,
@@ -353,6 +404,112 @@ const researchRequestsRejectedSchema = z.strictObject({
   window_started_at_utc: utcTimestampMsSchema,
 });
 
+/**
+ * La API calculó en su cola los estadísticos de una búsqueda desde sus listas (ADR-0025 §3):
+ * `consistent`, iguales a los del resumen; `inconsistent`, distintos; o `failed`, con su código.
+ */
+const researchFamilyComputedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('system'),
+  action: z.literal('research_family_computed'),
+  reason: z.enum(['consistent', 'inconsistent', 'failed']),
+  code: z.enum(RESEARCH_FAMILY_FAILURES).nullable(),
+  objects,
+  request_id: z.null(),
+});
+
+/** El motor congeló una candidata (ADR-0025 §5), o una de demostración (§4). */
+const researchCandidateFrozenSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_candidate_frozen'),
+  reason: z.enum(['frozen', 'demonstration']),
+  objects,
+  request_id: requestId,
+});
+
+/**
+ * La API rechazó una congelación (ADR-0025 §5): `already_frozen` es el segundo intento rechazado de
+ * `F2-EVAL-001`.
+ */
+const researchFreezeRejectedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_freeze_rejected'),
+  reason: z.enum(['already_frozen', 'family_pending', 'too_many_open', 'demonstration_pending']),
+  objects,
+  request_id: requestId,
+});
+
+/** La revisión técnica de la API, con su réplica (ADR-0025 §6): `passed`, o `failed` con su código. */
+const strategyReviewedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('system'),
+  action: z.literal('strategy_reviewed'),
+  reason: z.enum(['passed', 'failed']),
+  code: z.enum(REVIEW_FAILURE_CODES).nullable(),
+  objects,
+  request_id: z.null(),
+});
+
+/**
+ * Terminó la prueba fuera de muestra de una versión (ADR-0025 §7): `passed` o `failed`, con o sin su
+ * criterio de promoción; `demonstration`, la de una de demostración; o `not_validated`, con su
+ * código, que es el de error si no se completó.
+ */
+const oosTestCompletedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('system'),
+  action: z.literal('oos_test_completed'),
+  reason: z.enum(['passed', 'failed', 'not_validated', 'demonstration']),
+  code: z.enum(NOT_VALIDATED_CODES).nullable(),
+  objects,
+  request_id: z.null(),
+});
+
+/** El propietario aprobó una versión, que pasa a `shadow` (ADR-0025 §11), con su texto si lo escribe. */
+const strategyPromotedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('account'),
+  action: z.literal('strategy_promoted'),
+  reason: z.literal('approved'),
+  text: ownerTextSchema.nullable(),
+  objects,
+  request_id: requestId,
+});
+
+/** El propietario rechazó una versión, con su motivo (ADR-0025 §11). */
+const strategyRejectedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('account'),
+  action: z.literal('strategy_rejected'),
+  reason: z.literal('rejected'),
+  text: ownerTextSchema,
+  objects,
+  request_id: requestId,
+});
+
 export const auditEventStructuralSchema = z
   .discriminatedUnion('action', [
     accountEnrolledSchema,
@@ -362,15 +519,22 @@ export const auditEventStructuralSchema = z
     linkUsedSchema,
     loginFailedSchema,
     loginFailuresSchema,
+    oosTestCompletedSchema,
     researchBacktestRegisteredSchema,
+    researchCandidateFrozenSchema,
     researchCredentialCreatedSchema,
     researchCredentialRevokedSchema,
+    researchFamilyComputedSchema,
+    researchFreezeRejectedSchema,
     researchRequestsRejectedSchema,
     researchSearchRegisteredSchema,
     researchSearchSummarizedSchema,
     sessionClosedSchema,
     sessionStartedSchema,
     sessionsClosedSchema,
+    strategyPromotedSchema,
+    strategyRejectedSchema,
+    strategyReviewedSchema,
   ])
   .meta({ id: 'AuditEvent', title: 'AuditEvent' });
 
@@ -383,10 +547,28 @@ const SESSIONS_CLOSED_ACTOR = {
 } as const;
 
 /**
- * Los objetos de cada acción del motor, además de la cuenta: cuántos de cada clase (ADR-0023 §5).
- * `research_requests_rejected` los lleva solo con cuenta.
+ * Los objetos de cada acción del motor y de la evaluación, además de la cuenta: cuántos de cada
+ * clase (ADR-0023 §5; ADR-0025 §12). `research_requests_rejected` los lleva solo con cuenta; un
+ * cálculo fallido de los estadísticos no los nombra, y una prueba fuera de muestra sin resultado
+ * tampoco nombra el suyo. Una revisión técnica que falla antes de su réplica, porque la definición
+ * no es la de la congelación o el registro previo no está completo, no nombra la réplica.
  */
 const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  oos_test_completed: { strategy_oos_result: 1, strategy_version: 1 },
+  oos_test_completed_no_result: { strategy_version: 1 },
+  research_candidate_frozen: {
+    research_candidate_freeze: 1,
+    research_search: 1,
+    strategy_pre_registration: 1,
+    strategy_version: 1,
+  },
+  research_family_computed: { research_search: 1, research_search_statistics: 1 },
+  research_family_computed_failed: { research_search: 1 },
+  research_freeze_rejected: { research_search: 1, strategy_rules: 1 },
+  strategy_promoted: { evidence_report: 1, strategy_version: 2 },
+  strategy_rejected: { evidence_report: 1, strategy_version: 1 },
+  strategy_reviewed: { strategy_pre_registration: 1, strategy_replica: 1, strategy_version: 1 },
+  strategy_reviewed_no_replica: { strategy_pre_registration: 1, strategy_version: 1 },
   research_backtest_registered: {
     research_backtest: 1,
     research_backtest_result: 1,
@@ -410,11 +592,13 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  *   petición cuando lo pide la orden `cuenta`;
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
- * - las acciones, los autores y las clases de objeto del motor, solo en las versiones 1.1.0 y
- *   1.2.0, las de F2.7, solo en la 1.2.0, y esas clases, solo en sus acciones; cada acción del
- *   motor, con la cuenta y exactamente sus objetos (`RESEARCH_OBJECTS`), y en
- *   `research_requests_rejected`, sin cuenta ni objetos solo con `unknown_credential`, y la ventana
- *   como la de `login_failures`.
+ * - las acciones, los autores y las clases de objeto del motor, desde la versión 1.1.0, las de
+ *   F2.7, desde la 1.2.0, y las de F2.8, solo en la 1.3.0, y esas clases, solo en sus acciones; cada
+ *   acción del motor y de la evaluación, con la cuenta y exactamente sus objetos
+ *   (`RESEARCH_OBJECTS`), y en `research_requests_rejected`, sin cuenta ni objetos solo con
+ *   `unknown_credential`, y la ventana como la de `login_failures`;
+ * - en `research_family_computed` y `strategy_reviewed`, el código solo con `failed`, y en
+ *   `oos_test_completed`, solo con `not_validated`.
  */
 export const auditEventSchema = auditEventStructuralSchema.superRefine((event, context) => {
   const issue = (path: string, message: string): void => {
@@ -469,13 +653,31 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   const fromV1_2 =
     V1_2_ACTIONS.includes(event.action) ||
     event.objects.some((object) => V1_2_OBJECT_KINDS.includes(object.kind));
-  if (fromV1_2 && event.schema_version !== '1.2.0') {
+  if (fromV1_2 && (event.schema_version === '1.0.0' || event.schema_version === '1.1.0')) {
     issue('schema_version', 'Lo de F2.7 solo existe desde la versión 1.2.0.');
   }
-  if (RESEARCH_ACTIONS.includes(event.action)) {
+  const fromV1_3 =
+    V1_3_ACTIONS.includes(event.action) ||
+    event.objects.some((object) => V1_3_OBJECT_KINDS.includes(object.kind));
+  if (fromV1_3 && event.schema_version !== '1.3.0') {
+    issue('schema_version', 'Lo de F2.8 solo existe desde la versión 1.3.0.');
+  }
+  if (
+    (event.action === 'research_family_computed' || event.action === 'strategy_reviewed') &&
+    (event.reason === 'failed') !== (event.code !== null)
+  ) {
+    issue('code', 'Solo un fallo lleva su código.');
+  }
+  if (
+    event.action === 'oos_test_completed' &&
+    (event.reason === 'not_validated') !== (event.code !== null)
+  ) {
+    issue('code', 'Solo una versión no validada lleva su código.');
+  }
+  if (CHECKED_ACTIONS.includes(event.action)) {
     checkResearchObjects(event, issue);
   } else if (event.objects.some((object) => researchKind(object.kind))) {
-    issue('objects', 'Solo una acción del motor nombra sus objetos.');
+    issue('objects', 'Solo una acción del motor o de la evaluación nombra sus objetos.');
   }
 });
 
@@ -495,10 +697,7 @@ function checkResearchObjects(
       return;
     }
   }
-  const key =
-    event.action === 'research_credential_created' && event.reason === 'replaced'
-      ? 'research_credential_replaced'
-      : event.action;
+  const key = objectsKey(event);
   const expected: Record<string, number> = { account: 1, ...RESEARCH_OBJECTS[key] };
   const actual: Record<string, number> = {};
   for (const object of event.objects) {
@@ -508,6 +707,30 @@ function checkResearchObjects(
   if ([...kinds].some((kind) => expected[kind] !== actual[kind])) {
     issue('objects', 'Los objetos no son los de su acción.');
   }
+}
+
+/** La entrada de `RESEARCH_OBJECTS` de una acción, con sus variantes. */
+function objectsKey(event: z.infer<typeof auditEventStructuralSchema>): string {
+  if (event.action === 'research_credential_created' && event.reason === 'replaced') {
+    return 'research_credential_replaced';
+  }
+  if (event.action === 'research_family_computed' && event.reason === 'failed') {
+    return 'research_family_computed_failed';
+  }
+  if (
+    event.action === 'strategy_reviewed' &&
+    (event.code === 'definition_mismatch' || event.code === 'pre_registration_incomplete')
+  ) {
+    return 'strategy_reviewed_no_replica';
+  }
+  if (
+    event.action === 'oos_test_completed' &&
+    event.code !== null &&
+    NO_RESULT_CODES.includes(event.code)
+  ) {
+    return 'oos_test_completed_no_result';
+  }
+  return event.action;
 }
 
 export type AuditEvent = z.infer<typeof auditEventSchema>;

@@ -26,6 +26,13 @@ import { contractQuoteStructuralSchema } from '../src/contract-quote.js';
 import { dataQualityIncidentStructuralSchema } from '../src/data-quality.js';
 import { dataViewEventStructuralSchema } from '../src/data-view-event.js';
 import {
+  evidenceReportStructuralSchema,
+  researchCandidateFreezeRegistrationSchema,
+  researchCandidateFreezeStructuralSchema,
+  researchFamilyStatsStructuralSchema,
+  strategyPreRegistrationStructuralSchema,
+} from '../src/evaluation.js';
+import {
   datasetManifestStructuralSchema,
   publishedManifestRecordStructuralSchema,
 } from '../src/dataset.js';
@@ -74,6 +81,7 @@ const schemas = [
   ['contract-quote.schema.json', contractQuoteStructuralSchema],
   ['data-quality-incident.schema.json', dataQualityIncidentStructuralSchema],
   ['data-view-event.schema.json', dataViewEventStructuralSchema],
+  ['evidence-report.schema.json', evidenceReportStructuralSchema],
   ['dataset-manifest.schema.json', datasetManifestStructuralSchema],
   ['health-report.schema.json', healthReportStructuralSchema],
   ['ingestion-cursor.schema.json', ingestionCursorSchema],
@@ -86,6 +94,8 @@ const schemas = [
   ['research-backtest-job.schema.json', researchBacktestJobStructuralSchema],
   ['research-backtest-registration.schema.json', researchBacktestRegistrationSchema],
   ['research-backtest.schema.json', researchBacktestSchema],
+  ['research-candidate-freeze-registration.schema.json', researchCandidateFreezeRegistrationSchema],
+  ['research-candidate-freeze.schema.json', researchCandidateFreezeStructuralSchema],
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
   ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
   ['research-dataset-set.schema.json', researchDatasetSetStructuralSchema],
@@ -93,6 +103,7 @@ const schemas = [
   ['research-engine-diagnostic.schema.json', researchEngineDiagnosticStructuralSchema],
   ['research-engine-note.schema.json', researchEngineNoteStructuralSchema],
   ['research-engine-status.schema.json', researchEngineStatusStructuralSchema],
+  ['research-family-stats.schema.json', researchFamilyStatsStructuralSchema],
   ['research-search-registration.schema.json', researchSearchRegistrationStructuralSchema],
   ['research-search-spec.schema.json', researchSearchSpecStructuralSchema],
   ['research-search-summary-registration.schema.json', researchSearchSummaryRegistrationSchema],
@@ -104,6 +115,7 @@ const schemas = [
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],
   ['strategy-definition.schema.json', strategyDefinitionStructuralSchema],
+  ['strategy-pre-registration.schema.json', strategyPreRegistrationStructuralSchema],
   ['trading-session.schema.json', tradingSessionStructuralSchema],
 ] as const;
 
