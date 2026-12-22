@@ -670,7 +670,6 @@ const DATOS_CATALOGO = {
   errors: { 401: UNAUTHENTICATED, 503: R2_NOT_READY },
 } as const satisfies ApiRouteSpec;
 
-/** Las rutas de la API, en el orden en que se registran. De esta lista sale el OpenAPI. */
 type ResearchFamilyParams = z.infer<typeof researchFamilyParamsSchema>;
 
 const INVESTIGACION_FAMILIA = {
@@ -693,6 +692,7 @@ const INVESTIGACION_FAMILIA = {
   },
 } as const satisfies ApiRouteSpec;
 
+/** Las rutas de la API, en el orden en que se registran. De esta lista sale el OpenAPI. */
 export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   SALUD,
   ENLACE_SECRETO,

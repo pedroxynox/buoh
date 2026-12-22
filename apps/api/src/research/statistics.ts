@@ -84,9 +84,10 @@ export type StatisticsJob = z.infer<typeof statisticsJobSchema>;
 
 /**
  * Lo que devuelve el hijo, por IPC: `computed`, los estadísticos de cada serie, en el orden del
- * trabajo; `lists_missing`, un manifiesto o una parte que ya no está, porque sus listas vencieron
- * (ADR-0023 §6); `part_integrity_failed`, un manifiesto o una parte que no es la de su nombre o de su
- * manifiesto, o una fila que no cumple su contrato; y `storage_unavailable`, R2 no respondió.
+ * trabajo; `lists_missing`, un manifiesto o una parte de `temporal/` que ya no está, porque sus
+ * listas vencieron (ADR-0023 §6); `part_integrity_failed`, un manifiesto o una parte que no es la de
+ * su nombre o de su manifiesto, que falta en `permanente/`, o una fila que no cumple su contrato; y
+ * `storage_unavailable`, R2 no respondió.
  */
 export const statisticsOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -115,7 +116,10 @@ export const STATISTICS_CHILD_VARIABLES = {
   secretAccessKey: 'BUOH_HIJO_S3_SECRET_ACCESS_KEY',
 } as const;
 
-/** Una línea de una parte no pasa de 64 KiB: una fila con su genoma de 256 enteros ocupa unos 3 KiB. */
+/**
+ * Una línea de una parte no pasa de 64 KiB antes de `JSON.parse` (ADR-0023 §7): una fila con su
+ * genoma de 256 enteros ocupa unos 3 KiB.
+ */
 export const LIST_LINE_MAX_BYTES = 64 * 1024;
 
 /** Lo que hay que leer de un resumen: la lista de cada serie, en su orden. */
@@ -162,12 +166,23 @@ class PartIntegrityError extends Error {
 /** Sin quitar un BOM: los bytes tienen que ser el JCS, y un BOM delante no lo es. */
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-async function read(objects: ResearchObjects, key: string, maxBytes: number): Promise<Uint8Array> {
+/**
+ * Lee un objeto de una lista. Uno que falta en `temporal/` venció (ADR-0023 §6); en `permanente/`,
+ * que no se borra (ADR-0023 §7), no es la lista de su resumen.
+ */
+async function read(
+  objects: ResearchObjects,
+  location: StatisticsJob['series'][number]['location'],
+  sha256: string,
+  maxBytes: number,
+): Promise<Uint8Array> {
   try {
-    return await objects.get(key, maxBytes);
+    return await objects.get(researchListKey(location, sha256), maxBytes);
   } catch (error) {
     if (error instanceof ObjectReadError) {
-      throw error.reason === 'not_found' ? new ListMissingError() : new PartIntegrityError();
+      throw error.reason === 'not_found' && location === 'temporal'
+        ? new ListMissingError()
+        : new PartIntegrityError();
     }
     throw error;
   }
@@ -180,7 +195,8 @@ async function readManifest(
 ): Promise<ResearchCandidateList> {
   const bytes = await read(
     objects,
-    researchListKey(series.location, series.manifest_sha256),
+    series.location,
+    series.manifest_sha256,
     RESEARCH_DOCUMENT_MAX_BYTES,
   );
   if (sha256Hex(bytes) !== series.manifest_sha256) {
@@ -241,11 +257,7 @@ async function addPart(
   train: Sums,
   validation: Sums,
 ): Promise<void> {
-  const bytes = await read(
-    objects,
-    researchListKey(location, part.object_sha256),
-    part.object_bytes,
-  );
+  const bytes = await read(objects, location, part.object_sha256, part.object_bytes);
   if (bytes.byteLength !== part.object_bytes || sha256Hex(bytes) !== part.object_sha256) {
     throw new PartIntegrityError();
   }
@@ -254,6 +266,9 @@ async function addPart(
   let rows = 0;
   let pending: Buffer = Buffer.alloc(0);
   const addLine = (line: Buffer): void => {
+    if (line.byteLength > LIST_LINE_MAX_BYTES) {
+      throw new PartIntegrityError();
+    }
     let row: unknown;
     try {
       row = JSON.parse(UTF8.decode(line));

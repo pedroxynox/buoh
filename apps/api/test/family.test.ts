@@ -195,10 +195,12 @@ describe('composeFamily', () => {
     expect(r100Family.series.map((series) => series.searches.length)).toEqual([1, 1]);
   });
 
-  it('con más de FAMILY_SEARCHES_MAX búsquedas en una serie, no cabe', () => {
+  // Valida 1001 especificaciones: con verify:pr en paralelo pasó una vez de los 5 s de Vitest.
+  it('con más de FAMILY_SEARCHES_MAX búsquedas en una serie, no cabe', { timeout: 30_000 }, () => {
     const target = gold(1);
+    // Sin validar cada una en la prueba: solo cambia la semilla, que la deja válida.
     const rows = Array.from({ length: FAMILY_SEARCHES_MAX + 1 }, (_, index) =>
-      candidate(gold(index + 1), 'running'),
+      candidate({ ...target, seed: String(index + 1) }, 'running'),
     );
     expect(() => composeFamily(deriveResearchSearchId(target), target, rows)).toThrow(
       FamilyTooLargeError,

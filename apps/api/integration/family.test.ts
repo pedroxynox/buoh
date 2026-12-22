@@ -39,7 +39,9 @@ import {
 } from '../src/queue/child.js';
 import { createEvaluationQueue, QUEUE_ROUND_WAIT_MS } from '../src/queue/queue.js';
 import { readFamily } from '../src/research/family.js';
-import { createResearchCommandService } from '../src/research/service.js';
+import { createRateLimiter } from '../src/accounts/limits.js';
+import { createResearchRejectionBuffer } from '../src/research/rejections.js';
+import { createResearchCommandService, createResearchService } from '../src/research/service.js';
 import { STATISTICS_CHILD_VARIABLES, type StatisticsJob } from '../src/research/statistics.js';
 
 /**
@@ -180,7 +182,24 @@ function goldSpec(
 async function insertSearch(owner: Account, spec: ResearchSearchSpec | string): Promise<string> {
   const specJcs = typeof spec === 'string' ? spec : canonicalJson(spec);
   const searchId = `sha256:${sha256Hex(specJcs)}`;
-  const setJcs = canonicalJson({ schema_version: '1.0.0', series: [] });
+  // Un conjunto y un manifiesto válidos, como los de test/research-routes.test.ts: la familia no
+  // los lee, y el registro de un resumen solo comprueba su forma.
+  const setJcs = canonicalJson({
+    schema_version: '1.0.0',
+    series: [{ sequence: 'frxXAUUSD', dataset_ids: [`sha256:${'d'.repeat(64)}`] }],
+  });
+  const manifestsJcs = canonicalJson([
+    {
+      dataset_id: `sha256:${'d'.repeat(64)}`,
+      sequence: 'frxXAUUSD',
+      log_number: 1,
+      first_segment: 0,
+      last_segment: 0,
+      manifest_key: `manifests/sha256:${'d'.repeat(64)}/0190/${'a'.repeat(64)}.json`,
+      manifest_document_sha256: 'a'.repeat(64),
+      manifest_object_bytes_sha256: 'b'.repeat(64),
+    },
+  ]);
   const setId = `sha256:${sha256Hex(setJcs)}`;
   const db = ready(admin);
   await db.query(
@@ -192,8 +211,8 @@ async function insertSearch(owner: Account, spec: ResearchSearchSpec | string): 
     `INSERT INTO buoh_api.research_searches
        (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
         registered_at_utc)
-     VALUES ($1, $2, $3, $4, $5, '[]', '2026-12-01T10:00:00.000Z')`,
-    [owner.accountId, searchId, owner.credentialId, specJcs, setId],
+     VALUES ($1, $2, $3, $4, $5, $6, '2026-12-01T10:00:00.000Z')`,
+    [owner.accountId, searchId, owner.credentialId, specJcs, setId, manifestsJcs],
   );
   return searchId;
 }
@@ -278,6 +297,7 @@ async function summarize(
   kind: 'consistent' | 'inconsistent' | 'missing' | 'corrupt',
   summarizedAtUtc: string,
   location: 'permanente' | 'temporal' = 'temporal',
+  insert = true,
 ): Promise<ResearchSearchSummary> {
   const searchId = deriveResearchSearchId(spec);
   const series = [];
@@ -316,6 +336,9 @@ async function summarize(
     finalists: [],
     pbo: null,
   });
+  if (!insert) {
+    return summary;
+  }
   const summaryJcs = canonicalJson(summary);
   await ready(admin).query(
     `INSERT INTO buoh_api.research_search_summaries
@@ -701,6 +724,130 @@ describe('los cortes y los fallos de la cola (ADR-0025 §7, «Si falla»)', () =
     expect(await attempts(searchId)).toBe(1);
     expect(await statisticsRow(searchId)).toBeNull();
     await queueWith(realChild).queue.drain();
+  });
+});
+
+describe('la cola ante lo raro (ADR-0019 §12)', () => {
+  const fake = (outcome: ChildOutcome) => (): RunningChild => ({
+    result: Promise.resolve(outcome),
+    stop: () => undefined,
+  });
+
+  it('registrar un resumen avisa a la cola', async () => {
+    const spec = goldSpec(40);
+    await insertSearch(pedro, spec);
+    const summary = await summarize(pedro, spec, 'consistent', 'sin uso', 'temporal', false);
+    let notified = 0;
+    const research = createResearchService({
+      pool: ready(api),
+      reader: ready(api),
+      environment: 'test',
+      keys: KEYS,
+      addresses: null,
+      clock,
+      randomBytes,
+      newId,
+      limiter: createRateLimiter(),
+      rejections: createResearchRejectionBuffer(),
+      objects: bucket,
+      onSummarized: () => {
+        notified += 1;
+      },
+    });
+    const principal = { accountId: pedro.accountId, credentialId: pedro.credentialId };
+    const input = {
+      principal,
+      searchId: summary.search_id,
+      summary,
+      requestId: '00000000-0000-4000-8000-000000000401',
+    };
+    expect((await research.summarize(input))?.created).toBe(true);
+    expect(notified).toBe(1);
+    // El mismo resumen otra vez no es nuevo: no avisa.
+    expect((await research.summarize(input))?.created).toBe(false);
+    expect(notified).toBe(1);
+    await queueWith(realChild).queue.drain();
+    expect(await statisticsRow(summary.search_id)).toMatchObject({ outcome: 'consistent' });
+  });
+
+  it('un hijo sin un mensaje válido es crashed y se repite', async () => {
+    const spec = goldSpec(41);
+    const searchId = await insertSearch(pedro, spec);
+    await summarize(pedro, spec, 'consistent', '2026-12-01T12:10:00.000Z');
+    let calls = 0;
+    const { queue, lines } = queueWith((job) => {
+      calls += 1;
+      return calls === 1 ? fake({ kind: 'message', message: { kind: 'otro' } })() : realChild(job);
+    });
+    await queue.drain();
+    expect(lines[0]).toMatchObject({ event: 'api_queue_job', outcome: 'retry', code: 'crashed' });
+    expect(await attempts(searchId)).toBe(2);
+    expect(await statisticsRow(searchId)).toMatchObject({ outcome: 'consistent' });
+  });
+
+  it('pararla mientras guarda el intento no arranca el hijo', async () => {
+    const spec = goldSpec(42);
+    const searchId = await insertSearch(pedro, spec);
+    await summarize(pedro, spec, 'consistent', '2026-12-01T12:20:00.000Z');
+    let started = 0;
+    const { queue } = queueWith((job) => {
+      started += 1;
+      return realChild(job);
+    });
+    const draining = queue.drain();
+    await queue.stop();
+    await draining;
+    expect(started).toBe(0);
+    expect(await statisticsRow(searchId)).toBeNull();
+    await queueWith(realChild).queue.drain();
+  });
+
+  it('si otro proceso ya guardó el resultado, no guarda otro ni otra entrada de auditoría', async () => {
+    const spec = goldSpec(43);
+    const searchId = await insertSearch(pedro, spec);
+    await summarize(pedro, spec, 'consistent', '2026-12-01T12:30:00.000Z');
+    const { queue } = queueWith(() => ({
+      result: ready(admin)
+        .query(
+          `INSERT INTO buoh_api.research_search_statistics
+             (account_id, search_id, outcome, code, computed_at_utc)
+           VALUES ($1, $2, 'failed', 'out_of_memory', '2026-12-01T12:30:01.000Z')`,
+          [pedro.accountId, searchId],
+        )
+        .then(() => ({ kind: 'timeout' }) as const),
+      stop: () => undefined,
+    }));
+    await queue.drain();
+    expect(await statisticsRow(searchId)).toMatchObject({
+      outcome: 'failed',
+      code: 'out_of_memory',
+    });
+    expect(await familyAudit(searchId)).toEqual([]);
+  });
+
+  it('un trabajo que no se puede leer no detiene la cola: lo registra y sigue con el siguiente', async () => {
+    // Un resumen guardado que no cumple su contrato, con la identidad de su JCS, antes que otro.
+    const broken = goldSpec(44);
+    const brokenId = await insertSearch(pedro, broken);
+    const jcs = '{"no":"es un resumen"}';
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_search_summaries
+         (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+       VALUES ($1, $2, $3, $4, $5, '2026-12-01T12:40:00.000Z')`,
+      [pedro.accountId, brokenId, pedro.credentialId, `sha256:${sha256Hex(jcs)}`, jcs],
+    );
+    const spec = goldSpec(45);
+    const searchId = await insertSearch(pedro, spec);
+    await summarize(pedro, spec, 'consistent', '2026-12-01T12:40:01.000Z');
+    const { queue, lines } = queueWith(realChild);
+    await queue.drain();
+    expect(lines.map((line) => line.event)).toEqual(['api_queue_failed', 'api_queue_job']);
+    expect(await statisticsRow(searchId)).toMatchObject({ outcome: 'consistent' });
+    expect(await statisticsRow(brokenId)).toBeNull();
+    // En la vuelta siguiente lo vuelve a intentar, sin guardar nada.
+    const again = queueWith(realChild);
+    await again.queue.drain();
+    expect(again.lines.map((line) => line.event)).toEqual(['api_queue_failed']);
   });
 });
 

@@ -110,11 +110,13 @@ function writeList(
     readonly role: 'market' | 'shuffled' | 'r_100';
     readonly symbol: 'R_100' | 'frxXAUUSD';
     readonly rows: readonly ResearchCandidateRow[];
+    readonly location?: 'permanente' | 'temporal';
     readonly lines?: (rows: readonly ResearchCandidateRow[], index: number) => string;
     readonly part?: (part: WrittenPart, index: number) => WrittenPart;
     readonly manifest?: (list: ResearchCandidateList) => ResearchCandidateList;
   },
 ): StatisticsJob['series'][number] & { readonly partKeys: readonly string[] } {
+  const location = input.location ?? 'temporal';
   const parts: ResearchCandidateList['parts'] = [];
   const partKeys: string[] = [];
   for (let start = 0, index = 0; start < input.rows.length; start += 50_000, index += 1) {
@@ -123,7 +125,7 @@ function writeList(
       input.lines?.(rows, index) ?? rows.map((item) => `${canonicalJson(item)}\n`).join('');
     const logical = encode(text);
     const written = { logical, object: new Uint8Array(gzipSync(logical)) };
-    const key = `temporal/${sha256Hex(written.object)}`;
+    const key = `${location}/${sha256Hex(written.object)}`;
     store.set(key, (input.part?.(written, index) ?? written).object);
     partKeys.push(key);
     parts.push({
@@ -144,11 +146,11 @@ function writeList(
     parts,
   });
   const text = canonicalJson(input.manifest?.(list) ?? list);
-  store.set(`temporal/${sha256Hex(text)}`, encode(text));
+  store.set(`${location}/${sha256Hex(text)}`, encode(text));
   return {
     role: input.role,
     symbol: input.symbol,
-    location: 'temporal',
+    location,
     manifest_sha256: sha256Hex(text),
     row_count: input.rows.length,
     partKeys,
@@ -324,6 +326,36 @@ describe('computeSearchStatistics', () => {
         return undefined;
       }),
     ).toEqual({ kind: 'lists_missing' });
+  });
+
+  it('en permanente/, que no se borra, un manifiesto o una parte que falta da part_integrity_failed', async () => {
+    expect(
+      await outcomeWith({ location: 'permanente' }, (store, series) => {
+        store.delete(`permanente/${series[1]?.manifest_sha256 ?? ''}`);
+        return undefined;
+      }),
+    ).toEqual({ kind: 'part_integrity_failed' });
+    expect(
+      await outcomeWith({ location: 'permanente' }, (store, series) => {
+        for (const key of series[1]?.partKeys ?? []) {
+          store.delete(key);
+        }
+        return undefined;
+      }),
+    ).toEqual({ kind: 'part_integrity_failed' });
+  });
+
+  it('una línea de más de 64 KiB no llega a JSON.parse, aunque sea una fila válida (ADR-0023 §7)', async () => {
+    // La misma fila, con espacios dentro de su JSON: 64 KiB justos pasan y uno más no.
+    const padded = (bytes: number) => {
+      const text = canonicalJson(row(1, 3));
+      return `${text.slice(0, -1)}${' '.repeat(bytes - text.length)}}`;
+    };
+    const lines = (bytes: number) => () => `${canonicalJson(row(0, 2))}\n${padded(bytes)}\n`;
+    expect((await outcomeWith({ lines: lines(64 * 1024) })).kind).toBe('computed');
+    expect(await outcomeWith({ lines: lines(64 * 1024 + 1) })).toEqual({
+      kind: 'part_integrity_failed',
+    });
   });
 
   it('una parte o un manifiesto que no son los de su nombre o de su manifiesto dan part_integrity_failed', async () => {

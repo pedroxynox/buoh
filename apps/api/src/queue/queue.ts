@@ -135,6 +135,8 @@ function finishedOf(
 
 export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueue {
   let stopped = false;
+  /** Leída después de esperar: `stop()` puede llegar mientras tanto. */
+  const isStopped = (): boolean => stopped;
   let started = false;
   let cancelTimer = (): void => undefined;
   let current: RunningChild | null = null;
@@ -194,6 +196,10 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
       searchId: row.searchId,
       startedAtUtc: iso(startedAt),
     });
+    // Parada mientras se guardaba el intento: no arranca el hijo, y el intento cuenta como cortado.
+    if (isStopped()) {
+      return;
+    }
     const child = startStatistics(statisticsJobOf(summary));
     current = child;
     let outcome: ChildOutcome;
@@ -224,33 +230,44 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     });
   };
 
-  /** El siguiente trabajo que se puede correr ahora; `false` si no hay ninguno. */
-  const runNext = async (): Promise<boolean> => {
+  /**
+   * El siguiente trabajo que se puede correr ahora; `false` si no hay ninguno. Un trabajo que no se
+   * puede leer o guardar queda en `skipped` hasta la vuelta siguiente, para que no detenga la cola.
+   */
+  const runNext = async (skipped: Set<string>): Promise<boolean> => {
     const startStatistics = deps.startStatistics;
     if (startStatistics === null) {
       return false;
     }
     const now = deps.clock();
     for (const row of await listPendingStatistics(deps.pool)) {
-      if (row.attempts >= QUEUE_ATTEMPTS_PER_ROUND * QUEUE_ROUNDS) {
-        await store(row, { outcome: 'failed', code: 'interrupted' });
-        deps.log({
-          event: 'api_queue_job',
-          job: 'statistics',
-          outcome: 'failed',
-          code: 'interrupted',
-          duration_ms: 0,
-        });
-        return true;
-      }
+      const key = `${row.accountId} ${row.searchId}`;
       if (
-        row.attempts >= QUEUE_ATTEMPTS_PER_ROUND &&
-        row.thirdAttemptAtUtc !== null &&
-        now < Date.parse(row.thirdAttemptAtUtc) + QUEUE_ROUND_WAIT_MS
+        skipped.has(key) ||
+        (row.attempts >= QUEUE_ATTEMPTS_PER_ROUND &&
+          row.attempts < QUEUE_ATTEMPTS_PER_ROUND * QUEUE_ROUNDS &&
+          row.thirdAttemptAtUtc !== null &&
+          now < Date.parse(row.thirdAttemptAtUtc) + QUEUE_ROUND_WAIT_MS)
       ) {
         continue;
       }
-      await runStatistics(row, startStatistics);
+      try {
+        if (row.attempts >= QUEUE_ATTEMPTS_PER_ROUND * QUEUE_ROUNDS) {
+          await store(row, { outcome: 'failed', code: 'interrupted' });
+          deps.log({
+            event: 'api_queue_job',
+            job: 'statistics',
+            outcome: 'failed',
+            code: 'interrupted',
+            duration_ms: 0,
+          });
+        } else {
+          await runStatistics(row, startStatistics);
+        }
+      } catch (error) {
+        skipped.add(key);
+        deps.log({ event: 'api_queue_failed', error: errorName(error) });
+      }
       return true;
     }
     return false;
@@ -263,10 +280,11 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     }
     draining = (async () => {
       try {
+        const skipped = new Set<string>();
         let seen: number;
         do {
           seen = requests;
-          while (!stopped && deps.isReady() && (await runNext())) {
+          while (!stopped && deps.isReady() && (await runNext(skipped))) {
             // Sigue con el siguiente: de uno en uno.
           }
         } while (requests !== seen && !stopped);
