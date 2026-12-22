@@ -29,7 +29,7 @@ import { researchListKey, type ResearchObjects } from './summaries.js';
  *
  * La API comprueba los hashes, los recuentos y las sumas, no cada valor: la métrica de cada fila la
  * calculó Python en el VPS (ADR-0025 §3, «Lo que no puede comprobar la API»). Cada fila tiene que
- * cumplir `ResearchCandidateRow`, con sus reglas.
+ * cumplir `ResearchCandidateRow`, con sus reglas, y estar escrita en JCS.
  */
 
 type SeriesSymbol = ResearchSearchSummary['series'][number]['symbol'];
@@ -269,14 +269,17 @@ async function addPart(
     if (line.byteLength > LIST_LINE_MAX_BYTES) {
       throw new PartIntegrityError();
     }
+    let text: string;
     let row: unknown;
     try {
-      row = JSON.parse(UTF8.decode(line));
+      text = UTF8.decode(line);
+      row = JSON.parse(text);
     } catch {
       throw new PartIntegrityError();
     }
+    // Cada línea es la fila en JCS (`ResearchCandidateList`), como la escribe el motor.
     const parsed = researchCandidateRowSchema.safeParse(row);
-    if (!parsed.success) {
+    if (!parsed.success || canonicalJson(parsed.data) !== text) {
       throw new PartIntegrityError();
     }
     rows += 1;

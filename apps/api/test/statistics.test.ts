@@ -10,7 +10,7 @@ import {
   type ResearchCandidateRow,
 } from '@buoh/contracts';
 import { ObjectReadError } from '@buoh/market-data-worker/lectura';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   computeSearchStatistics,
@@ -345,17 +345,24 @@ describe('computeSearchStatistics', () => {
     ).toEqual({ kind: 'part_integrity_failed' });
   });
 
-  it('una línea de más de 64 KiB no llega a JSON.parse, aunque sea una fila válida (ADR-0023 §7)', async () => {
-    // La misma fila, con espacios dentro de su JSON: 64 KiB justos pasan y uno más no.
+  it('una línea de más de 64 KiB no llega a JSON.parse (ADR-0023 §7); una que no es el JCS de su fila no vale', async () => {
+    // La misma fila, con espacios dentro de su JSON: no es su JCS.
     const padded = (bytes: number) => {
       const text = canonicalJson(row(1, 3));
       return `${text.slice(0, -1)}${' '.repeat(bytes - text.length)}}`;
     };
     const lines = (bytes: number) => () => `${canonicalJson(row(0, 2))}\n${padded(bytes)}\n`;
-    expect((await outcomeWith({ lines: lines(64 * 1024) })).kind).toBe('computed');
+    const parse = vi.spyOn(JSON, 'parse');
+    expect(await outcomeWith({ lines: lines(64 * 1024) })).toEqual({
+      kind: 'part_integrity_failed',
+    });
+    expect(parse.mock.calls.some(([text]) => text.length === 64 * 1024)).toBe(true);
+    parse.mockClear();
     expect(await outcomeWith({ lines: lines(64 * 1024 + 1) })).toEqual({
       kind: 'part_integrity_failed',
     });
+    expect(parse.mock.calls.some(([text]) => text.length > 64 * 1024)).toBe(false);
+    parse.mockRestore();
   });
 
   it('una parte o un manifiesto que no son los de su nombre o de su manifiesto dan part_integrity_failed', async () => {

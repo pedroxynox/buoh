@@ -188,7 +188,6 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     row: PendingStatisticsRow,
     startStatistics: (job: StatisticsJob) => RunningChild,
   ): Promise<void> => {
-    const summary = researchSearchSummarySchema.parse(JSON.parse(row.summaryJcs));
     const startedAt = deps.clock();
     await insertStatisticsAttempt(deps.pool, {
       attemptId: deps.newId(),
@@ -196,6 +195,9 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
       searchId: row.searchId,
       startedAtUtc: iso(startedAt),
     });
+    // Después del intento: un resumen guardado que ya no cumple su contrato cuenta como un corte, y
+    // tras sus seis intentos termina como fallido, en lugar de esperar para siempre.
+    const summary = researchSearchSummarySchema.parse(JSON.parse(row.summaryJcs));
     // Parada mientras se guardaba el intento: no arranca el hijo, y el intento cuenta como cortado.
     if (isStopped()) {
       return;

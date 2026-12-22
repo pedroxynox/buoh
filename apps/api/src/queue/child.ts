@@ -27,7 +27,7 @@ export interface ChildLimits {
  * Los límites del hijo de los estadísticos (ADR-0025 §3 y §10): los de la réplica en su memoria
  * (`REPLICA_CHILD_LIMITS` de `@buoh/backtest/ejecutar`: 180 MiB, cada 100 ms, `oom_score_adj` de
  * 1000 y los mismos tamaños de V8), con un plazo de 1 hora. En la medición del PR 4a de ADR-0025,
- * tres series de 1 000 000 de filas llegaron a unos 133 MiB en unos 58 s (ADR-0019 §12, precisión
+ * tres series de 1 000 000 de filas llegaron a unos 130 MiB en unos 95 s (ADR-0019 §12, precisión
  * de ese PR).
  */
 export const STATISTICS_CHILD_LIMITS: ChildLimits = {

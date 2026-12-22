@@ -844,10 +844,15 @@ describe('la cola ante lo raro (ADR-0019 §12)', () => {
     expect(lines.map((line) => line.event)).toEqual(['api_queue_failed', 'api_queue_job']);
     expect(await statisticsRow(searchId)).toMatchObject({ outcome: 'consistent' });
     expect(await statisticsRow(brokenId)).toBeNull();
-    // En la vuelta siguiente lo vuelve a intentar, sin guardar nada.
-    const again = queueWith(realChild);
-    await again.queue.drain();
-    expect(again.lines.map((line) => line.event)).toEqual(['api_queue_failed']);
+    expect(await attempts(brokenId)).toBe(1);
+    // Cada vuelta guarda su intento: tras los tres seguidos, las 24 horas y otros tres, falla.
+    for (const wait of [0, 0, QUEUE_ROUND_WAIT_MS, 0, 0]) {
+      now += wait;
+      await queueWith(realChild).queue.drain();
+    }
+    expect(await attempts(brokenId)).toBe(6);
+    await queueWith(realChild).queue.drain();
+    expect(await statisticsRow(brokenId)).toMatchObject({ outcome: 'failed', code: 'interrupted' });
   });
 });
 
