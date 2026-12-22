@@ -176,6 +176,10 @@ describe('ResearchFamilyStats (ADR-0025 §3)', () => {
     const roles = family() as { series: Json[] };
     roles.series.reverse();
     expect(paths(researchFamilyStatsSchema, roles)).toContain('series');
+    // El control de R_100 solo va en una búsqueda del oro.
+    const r100 = family() as { series: Json[] };
+    r100.series.push({ ...at(r100.series, 1), role: 'r_100' });
+    expect(paths(researchFamilyStatsSchema, r100)).toEqual(['series.2.role']);
   });
 });
 
@@ -256,6 +260,9 @@ describe('ResearchCandidateFreeze (ADR-0025 §5)', () => {
     expect(paths(researchCandidateFreezeSchema, { ...freeze(), candidate_number: 1 })).toEqual([
       'definition.origin',
     ]);
+    const second = freeze() as { definition: Json };
+    second.definition['semantic_version'] = '2.0.0';
+    expect(paths(researchCandidateFreezeSchema, second)).toContain('definition.semantic_version');
     const shadow = { ...freeze(SHADOW), rules_id: RULES['multup-r100-shadow'] };
     expect(paths(researchCandidateFreezeSchema, shadow)).toEqual(['definition']);
     const candles = {
@@ -292,6 +299,10 @@ describe('ResearchCandidateFreeze (ADR-0025 §5)', () => {
     expect(paths(researchCandidateFreezeSchema, { ...failing, demonstration: true })).toEqual([
       'recent_controls',
     ]);
+    // La PBO por encima de 0,5 impide también la de demostración.
+    expect(
+      paths(researchCandidateFreezeSchema, { ...freeze(), pbo: '0.500001', demonstration: true }),
+    ).toEqual(['pbo']);
     const self = freeze() as { neighbors: Json[] };
     self.neighbors[2] = { strategy_version_id: R100.version_id, validation_net_result_cents: 5 };
     expect(paths(researchCandidateFreezeSchema, self)).toEqual(['neighbors']);
@@ -581,15 +592,17 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     const none = {
       ...report(),
       outcome: 'not_validated',
-      code: 'data_unavailable',
+      code: 'hash_mismatch',
       out_of_sample: null,
       betting: null,
       context: null,
+      baseline: null,
+      limitations: ['statistics_asserted', 'vps_asserted'],
     } as unknown as Json & { frozen_versions: Json[] };
     none.frozen_versions[1] = {
       ...none.frozen_versions[1],
       outcome: 'not_validated',
-      code: 'data_unavailable',
+      code: 'hash_mismatch',
     };
     expect(paths(evidenceReportSchema, none)).toEqual([]);
     expect(paths(evidenceReportSchema, { ...none, code: 'insufficient_sample' })).toContain(
@@ -598,6 +611,36 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     expect(paths(evidenceReportSchema, { ...none, betting: report()['betting'] })).toContain(
       'betting',
     );
+    // La causa de la revisión técnica, o un error de la prueba, también en las demás versiones.
+    expect(paths(evidenceReportSchema, { ...none, code: 'data_unavailable' })).toContain(
+      'frozen_versions',
+    );
+  });
+
+  it('sin línea base, con su resultado, queda no validada', () => {
+    const noBaseline = {
+      ...report(),
+      baseline: null,
+      limitations: ['statistics_asserted', 'vps_asserted'],
+    } as unknown as Json & { frozen_versions: Json[] };
+    expect(paths(evidenceReportSchema, noBaseline)).toContain('code');
+    noBaseline['outcome'] = 'not_validated';
+    noBaseline['code'] = 'baseline_unavailable';
+    noBaseline.frozen_versions[1] = {
+      ...noBaseline.frozen_versions[1],
+      outcome: 'not_validated',
+      code: 'baseline_unavailable',
+    };
+    expect(paths(evidenceReportSchema, noBaseline)).toEqual([]);
+  });
+
+  it('el Sharpe deflactado usa la familia del registro previo, y las limitaciones, su condición', () => {
+    const deflated = report() as { deflated_sharpe: { validation: Json } };
+    deflated.deflated_sharpe.validation['n'] = 129;
+    expect(paths(evidenceReportSchema, deflated)).toEqual(['deflated_sharpe.validation']);
+    expect(paths(evidenceReportSchema, { ...report(), limitations: ['vps_asserted'] })).toEqual([
+      'limitations',
+    ]);
   });
 
   it('una de demostración termina como demostración, sin criterio', () => {
@@ -606,6 +649,12 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
       ...report(),
       pre_registration: pre,
       outcome: 'demonstration',
+      limitations: [
+        'baseline_approximate',
+        'demonstration_no_edge',
+        'statistics_asserted',
+        'vps_asserted',
+      ],
     } as unknown as Json & {
       frozen_versions: Json[];
     };
@@ -623,6 +672,11 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     const sub = report() as { subwindows: Json[] };
     sub.subwindows[1] = { ...sub.subwindows[1], from_utc: '2026-10-12T00:00:00.000Z' };
     expect(paths(evidenceReportSchema, sub)).toEqual(['subwindows']);
+    // Tres tramos seguidos, pero el primero con un día de más.
+    const days = report() as { subwindows: Json[] };
+    days.subwindows[0] = { ...days.subwindows[0], to_utc: '2026-10-12T00:00:00.000Z' };
+    days.subwindows[1] = { ...days.subwindows[1], from_utc: '2026-10-12T00:00:00.000Z' };
+    expect(paths(evidenceReportSchema, days)).toEqual(['subwindows']);
     const order = report() as { frozen_versions: Json[] };
     order.frozen_versions.reverse();
     expect(paths(evidenceReportSchema, order)).toEqual(['frozen_versions']);

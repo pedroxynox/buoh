@@ -50,10 +50,15 @@
                 "version_unsupported",
                 "warmup_too_short",
                 "window_outside_series",
-                "betting_invalid",
                 "data_unavailable",
-                "insufficient_sample",
-                "review_failed"
+                "definition_mismatch",
+                "filters_mismatch",
+                "hash_mismatch",
+                "parity_not_matched",
+                "pre_registration_incomplete",
+                "baseline_unavailable",
+                "betting_invalid",
+                "insufficient_sample"
               ]
             },
             {
@@ -1990,7 +1995,7 @@
         },
         "frozen_versions": {
           "minItems": 1,
-          "maxItems": 10000,
+          "maxItems": 2000,
           "type": "array",
           "items": {
             "type": "object",
@@ -2042,10 +2047,15 @@
                       "version_unsupported",
                       "warmup_too_short",
                       "window_outside_series",
-                      "betting_invalid",
                       "data_unavailable",
-                      "insufficient_sample",
-                      "review_failed"
+                      "definition_mismatch",
+                      "filters_mismatch",
+                      "hash_mismatch",
+                      "parity_not_matched",
+                      "pre_registration_incomplete",
+                      "baseline_unavailable",
+                      "betting_invalid",
+                      "insufficient_sample"
                     ]
                   },
                   {

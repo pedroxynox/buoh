@@ -918,6 +918,24 @@ describe('AuditEvent', () => {
     );
     expect(rejectedPaths(entry('strategy_reviewed', { reason: 'failed' }))).toEqual(['code']);
     expect(rejectedPaths(entry('strategy_reviewed', { code: 'hash_mismatch' }))).toEqual(['code']);
+    // Si falla antes de la réplica, no la nombra.
+    const noReplica = (ENTRIES.strategy_reviewed['objects'] as Entry[]).filter(
+      (object) => object['kind'] !== 'strategy_replica',
+    );
+    for (const code of ['definition_mismatch', 'pre_registration_incomplete']) {
+      expect(
+        accepts(entry('strategy_reviewed', { code, objects: noReplica, reason: 'failed' })),
+        code,
+      ).toBe(true);
+      expect(rejectedPaths(entry('strategy_reviewed', { code, reason: 'failed' })), code).toEqual([
+        'objects',
+      ]);
+    }
+    expect(
+      rejectedPaths(
+        entry('strategy_reviewed', { code: 'hash_mismatch', objects: noReplica, reason: 'failed' }),
+      ),
+    ).toEqual(['objects']);
     // La prueba fuera de muestra: sin resultado, no lo nombra.
     for (const reason of ['passed', 'failed', 'demonstration']) {
       expect(accepts(entry('oos_test_completed', { reason })), reason).toBe(true);
@@ -928,7 +946,7 @@ describe('AuditEvent', () => {
     const version = (ENTRIES.oos_test_completed['objects'] as Entry[]).filter(
       (object) => object['kind'] !== 'strategy_oos_result',
     );
-    for (const code of ['data_unavailable', 'interrupted', 'review_failed']) {
+    for (const code of ['data_unavailable', 'interrupted', 'hash_mismatch']) {
       const noResult = { code, objects: version, reason: 'not_validated' };
       expect(accepts(entry('oos_test_completed', noResult)), code).toBe(true);
       expect(

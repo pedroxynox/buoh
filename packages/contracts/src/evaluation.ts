@@ -54,8 +54,11 @@ export const CONTROLS_WINDOW = 20;
 export const CONTROLS_FAILING_APPROVED = 4;
 /** Las búsquedas de una familia que caben en la respuesta de la API. */
 export const FAMILY_SEARCHES_MAX = 1000;
-/** Las versiones congeladas del mismo símbolo en un informe (ADR-0025 §11). */
-export const EVIDENCE_FROZEN_VERSIONS_MAX = 10_000;
+/**
+ * Las versiones congeladas del mismo símbolo en un informe (ADR-0025 §11): con unos 160 bytes cada
+ * una, 2000 caben en su MiB; con las 20 congelaciones por semana de ADR-0023 §5, unas 100 semanas.
+ */
+export const EVIDENCE_FROZEN_VERSIONS_MAX = 2000;
 
 const DAY_MS = 86_400_000;
 
@@ -260,6 +263,9 @@ export const researchFamilyStatsSchema = researchFamilyStatsStructuralSchema.sup
       if (series.symbol !== symbol) {
         issue('El símbolo de la serie es el de su papel.', path('symbol'));
       }
+      if (series.role === 'r_100' && value.series[0]?.symbol !== 'frxXAUUSD') {
+        issue('El control de R_100 solo va en una búsqueda del oro.', path('role'));
+      }
       const ids = series.searches.map((item) => item.search_id);
       if (!isSortedUnique(ids)) {
         issue('searches va por search_id, sin repetirlo.', path('searches'));
@@ -406,9 +412,9 @@ const LIVE_SYMBOLS: ReadonlySet<string> = new Set(EVALUATION_LIVE_SYMBOLS);
  * Las reglas de la congelación: la definición es la de su candidata, `disabled` y sin promoción, de
  * `ticks` de un mercado en vivo, con sus huellas; las repeticiones, distintas salvo la variante de la
  * latencia de la búsqueda, que es la de validación (precisión del PR 5a de ADR-0024 §12); las
- * vecinas, sin repetir; los controles, en orden, con R_100 solo en una del oro; y, salvo en una de
- * demostración, lo que afirma el VPS no impide congelarla: alguna vecina, al menos 2 de cada 3 con
- * resultado positivo, la PBO sin pasar de 0,5 y menos de 4 controles aprobados de los últimos 20.
+ * vecinas, sin repetir; los controles, en orden, con R_100 solo en una del oro; y lo que afirma el VPS no
+ * impide congelarla: la PBO sin pasar de 0,5, menos de 4 controles aprobados de los últimos 20 y,
+ * salvo en una de demostración, alguna vecina, con al menos 2 de cada 3 con resultado positivo.
  */
 export const researchCandidateFreezeSchema = researchCandidateFreezeStructuralSchema.superRefine(
   (value, context) => {
@@ -422,6 +428,12 @@ export const researchCandidateFreezeSchema = researchCandidateFreezeStructuralSc
     }
     if (definition.execution_mode !== 'disabled' || definition.promoted_from !== null) {
       issue('Una candidata se congela en disabled, sin promoción.', ['definition']);
+    }
+    if (definition.semantic_version !== '1.0.0') {
+      issue('Una candidata congelada empieza en su versión 1.0.0 (ADR-0023 §6).', [
+        'definition',
+        'semantic_version',
+      ]);
     }
     if (definition.market.data !== 'ticks' || !LIVE_SYMBOLS.has(definition.market.symbol)) {
       issue('Solo se congelan estrategias sobre ticks de un mercado en vivo.', [
@@ -473,13 +485,13 @@ export const researchCandidateFreezeSchema = researchCandidateFreezeStructuralSc
     if (value.recent_controls.approved >= CONTROLS_FAILING_APPROVED) {
       issue('Con los controles fallando, el motor no congela nada.', ['recent_controls']);
     }
+    if (value.pbo !== null && value.pbo > '0.500000') {
+      issue('Con la PBO por encima de 0,5, la búsqueda no congela nada.', ['pbo']);
+    }
     if (!value.demonstration) {
       const positive = value.neighbors.filter((item) => item.validation_net_result_cents > 0);
       if (value.neighbors.length === 0 || 3 * positive.length < 2 * value.neighbors.length) {
         issue('Al menos 2 de cada 3 vecinas, y alguna, con resultado positivo.', ['neighbors']);
-      }
-      if (value.pbo !== null && value.pbo > '0.500000') {
-        issue('Con la PBO por encima de 0,5, la búsqueda no congela nada.', ['pbo']);
       }
     }
   },
@@ -722,21 +734,6 @@ export function deriveStrategyPreRegistrationId(
 // --- EvidenceReport (ADR-0025 §7 y §11) ---
 
 /**
- * Por qué una versión queda «no validada» (ADR-0025 §6, §7 y §11): un código de error de su réplica
- * o de su prueba fuera de muestra (los de ADR-0024 §7, `interrupted` tras sus reintentos y
- * `data_unavailable`), retirada en la revisión técnica (`review_failed`), menos de 30 operaciones
- * fuera de muestra (`insufficient_sample`) o una prueba por apuestas inválida (`betting_invalid`).
- */
-export const NOT_VALIDATED_CODES = [
-  ...BACKTEST_ERROR_CODES,
-  'betting_invalid',
-  'data_unavailable',
-  'insufficient_sample',
-  'review_failed',
-] as const;
-
-/** Los de `NOT_VALIDATED_CODES` con los que la versión no tiene ningún resultado fuera de muestra. */
-/**
  * Por qué falla el cálculo de los estadísticos de una búsqueda (ADR-0025 §3 y §7, «Si falla»):
  * un corte repetido, la memoria, el tiempo o una parte de una lista que no es la de su manifiesto.
  */
@@ -747,16 +744,8 @@ export const RESEARCH_FAMILY_FAILURES = [
   'timeout',
 ] as const;
 
-/**
- * Por qué falla la revisión técnica (ADR-0025 §6): un código de error de la réplica, o lo que no
- * se cumple: la definición no es la de la congelación (`definition_mismatch`), el registro previo
- * no está completo (`pre_registration_incomplete`), un hash lógico de la réplica no es el de la
- * repetición (`hash_mismatch`), la paridad con Python no fue `match` (`parity_not_matched`) o un
- * filtro no da lo mismo con la réplica (`filters_mismatch`).
- */
-export const REVIEW_FAILURE_CODES = [
-  ...BACKTEST_ERROR_CODES,
-  'data_unavailable',
+/** Lo que no cumple la revisión técnica, además de los fallos de la réplica (ADR-0025 §6). */
+const REVIEW_MISMATCHES = [
   'definition_mismatch',
   'filters_mismatch',
   'hash_mismatch',
@@ -764,11 +753,44 @@ export const REVIEW_FAILURE_CODES = [
   'pre_registration_incomplete',
 ] as const;
 
-export const NO_RESULT_CODES: readonly string[] = [
+/**
+ * Por qué falla la revisión técnica (ADR-0025 §6): un código de error de la réplica (los de
+ * ADR-0024 §7, `interrupted` tras sus reintentos y `data_unavailable`), o lo que no se cumple: la
+ * definición no es la de la congelación (`definition_mismatch`), el registro previo no está
+ * completo (`pre_registration_incomplete`), un hash lógico de la réplica no es el de la repetición
+ * (`hash_mismatch`), la paridad con Python no fue `match` (`parity_not_matched`) o un filtro no da
+ * lo mismo con la réplica (`filters_mismatch`).
+ */
+export const REVIEW_FAILURE_CODES = [
   ...BACKTEST_ERROR_CODES,
   'data_unavailable',
-  'review_failed',
-];
+  ...REVIEW_MISMATCHES,
+] as const;
+
+/**
+ * Por qué una versión queda «no validada» (ADR-0025 §6, §7 y §11): la causa de su revisión técnica
+ * fallida (`REVIEW_FAILURE_CODES`), un código de error de su prueba fuera de muestra (los de
+ * ADR-0024 §7, `interrupted` tras sus reintentos y `data_unavailable`), una prueba por apuestas
+ * inválida (`betting_invalid`), menos de 30 operaciones fuera de muestra (`insufficient_sample`) o
+ * sin línea base (`baseline_unavailable`).
+ */
+export const NOT_VALIDATED_CODES = [
+  ...REVIEW_FAILURE_CODES,
+  'baseline_unavailable',
+  'betting_invalid',
+  'insufficient_sample',
+] as const;
+
+/** Los de `NOT_VALIDATED_CODES` con los que la versión no tiene ningún resultado fuera de muestra. */
+export const NO_RESULT_CODES: readonly string[] = REVIEW_FAILURE_CODES;
+
+/**
+ * Los códigos de error que vuelven a admitir unas reglas ya congeladas (ADR-0025 §5): los de la
+ * réplica o de la prueba fuera de muestra, de ADR-0024 §7, también `interrupted`, y
+ * `data_unavailable`. Una revisión técnica que no se cumple (`hash_mismatch`, `filters_mismatch` y
+ * los demás de su lista) no las vuelve a admitir, ni una versión con un resultado fuera de muestra.
+ */
+export const REFREEZE_CODES: readonly string[] = [...BACKTEST_ERROR_CODES, 'data_unavailable'];
 
 /**
  * Cómo terminó una evaluación, con los motivos de `oos_test_completed` (ADR-0025 §12): `passed`,
@@ -778,7 +800,11 @@ export const NO_RESULT_CODES: readonly string[] = [
  */
 export const EVALUATION_OUTCOMES = ['demonstration', 'failed', 'not_validated', 'passed'] as const;
 
-/** Las limitaciones y los supuestos que el informe dice (ADR-0025 §4 y §11). */
+/**
+ * Las limitaciones que el informe dice (ADR-0025 §4 y §11), cada una con su condición: la línea
+ * base, que es una aproximación; una de demostración, sin ventaja demostrada; sin vecinas; los
+ * estadísticos de la familia afirmados por el VPS; y, siempre, lo que afirma el VPS.
+ */
 export const EVIDENCE_LIMITATIONS = [
   'baseline_approximate',
   'demonstration_no_edge',
@@ -940,6 +966,14 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
   if ((value.out_of_sample === null) !== (value.context === null)) {
     issue('El contexto va con el resultado fuera de muestra.', ['context']);
   }
+  if (value.out_of_sample === null && value.baseline !== null) {
+    issue('La línea base sale de las operaciones fuera de muestra.', ['baseline']);
+  }
+  for (const window of ['train', 'validation'] as const) {
+    if (value.deflated_sharpe[window].n !== pre.family[window].n) {
+      issue('El Sharpe deflactado usa la familia fijada al congelar.', ['deflated_sharpe', window]);
+    }
+  }
   if (
     value.outcome !== 'not_validated' &&
     pre.demonstration !== (value.outcome === 'demonstration')
@@ -957,7 +991,13 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
   } else if (value.out_of_sample !== null && value.betting !== null) {
     const invalid = value.betting.invalid !== null;
     const sample = trades >= PROMOTION_MIN_TRADES;
-    const expected = invalid ? 'betting_invalid' : sample ? null : 'insufficient_sample';
+    const expected = invalid
+      ? 'betting_invalid'
+      : !sample
+        ? 'insufficient_sample'
+        : value.baseline === null
+          ? 'baseline_unavailable'
+          : null;
     if ((value.code ?? null) !== expected) {
       issue('El código es el de la muestra o de la prueba.', ['code']);
     }
@@ -986,6 +1026,20 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
     sub[1].to_utc !== sub[2].from_utc
   ) {
     issue('Las subventanas parten la validación en tres tramos seguidos.', ['subwindows']);
+  } else {
+    const third =
+      Math.floor(
+        (Date.parse(pre.windows.validation.to_utc) - Date.parse(pre.windows.validation.from_utc)) /
+          (3 * DAY_MS),
+      ) * DAY_MS;
+    if (
+      Date.parse(sub[0].to_utc) - Date.parse(sub[0].from_utc) !== third ||
+      Date.parse(sub[1].to_utc) - Date.parse(sub[1].from_utc) !== third
+    ) {
+      issue('Los dos primeros tramos tienen los mismos días, y el último, los que sobran.', [
+        'subwindows',
+      ]);
+    }
   }
   const frozen = value.frozen_versions;
   if (
@@ -1010,8 +1064,15 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
   if (!isSortedUnique(value.assumptions.map((item) => item.assumption))) {
     issue('assumptions va en orden, sin repetir.', ['assumptions']);
   }
-  if (!isSortedUnique([...value.limitations])) {
-    issue('limitations va en orden, sin repetir.', ['limitations']);
+  const limitations = [
+    ...(value.baseline === null ? [] : ['baseline_approximate']),
+    ...(pre.demonstration ? ['demonstration_no_edge'] : []),
+    ...(value.vps_asserted.neighbors.length === 0 ? ['no_neighbors'] : []),
+    ...(pre.family.source === 'asserted' ? ['statistics_asserted'] : []),
+    'vps_asserted',
+  ];
+  if (value.limitations.join() !== limitations.join()) {
+    issue('limitations son las que corresponden al informe, en orden.', ['limitations']);
   }
 }, WHEN_VALID);
 

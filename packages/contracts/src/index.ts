@@ -447,6 +447,7 @@ export {
   outOfSampleDays,
   ownerTextSchema,
   PROMOTION_MIN_TRADES,
+  REFREEZE_CODES,
   RESEARCH_FAMILY_FAILURES,
   RESEARCH_FREEZE_REJECTIONS,
   researchCandidateFreezeRegistrationSchema,

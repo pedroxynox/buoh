@@ -133,7 +133,7 @@ export const AUDIT_ACTIONS = [
   'strategy_reviewed',
 ] as const;
 
-/** Las acciones del motor de investigación (ADR-0023 §5), que solo admiten la 1.1.0 y la 1.2.0. */
+/** Las acciones del motor de investigación (ADR-0023 §5), que se admiten desde la 1.1.0. */
 const RESEARCH_ACTIONS: readonly string[] = AUDIT_ACTIONS.filter((action) =>
   action.startsWith('research_'),
 );
@@ -550,7 +550,8 @@ const SESSIONS_CLOSED_ACTOR = {
  * Los objetos de cada acción del motor y de la evaluación, además de la cuenta: cuántos de cada
  * clase (ADR-0023 §5; ADR-0025 §12). `research_requests_rejected` los lleva solo con cuenta; un
  * cálculo fallido de los estadísticos no los nombra, y una prueba fuera de muestra sin resultado
- * tampoco nombra el suyo.
+ * tampoco nombra el suyo. Una revisión técnica que falla antes de su réplica, porque la definición
+ * no es la de la congelación o el registro previo no está completo, no nombra la réplica.
  */
 const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   oos_test_completed: { strategy_oos_result: 1, strategy_version: 1 },
@@ -567,6 +568,7 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
   strategy_promoted: { evidence_report: 1, strategy_version: 2 },
   strategy_rejected: { evidence_report: 1, strategy_version: 1 },
   strategy_reviewed: { strategy_pre_registration: 1, strategy_replica: 1, strategy_version: 1 },
+  strategy_reviewed_no_replica: { strategy_pre_registration: 1, strategy_version: 1 },
   research_backtest_registered: {
     research_backtest: 1,
     research_backtest_result: 1,
@@ -714,6 +716,12 @@ function objectsKey(event: z.infer<typeof auditEventStructuralSchema>): string {
   }
   if (event.action === 'research_family_computed' && event.reason === 'failed') {
     return 'research_family_computed_failed';
+  }
+  if (
+    event.action === 'strategy_reviewed' &&
+    (event.code === 'definition_mismatch' || event.code === 'pre_registration_incomplete')
+  ) {
+    return 'strategy_reviewed_no_replica';
   }
   if (
     event.action === 'oos_test_completed' &&
