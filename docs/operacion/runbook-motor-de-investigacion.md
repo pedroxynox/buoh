@@ -69,12 +69,12 @@ Si en el punto 4 R2 lo rechaza y en el 6 responde, los dos tokens del VPS llevan
 ## 6. La API: su token y las direcciones del VPS (unos 10 minutos)
 
 1. En Cloudflare, crea el token `api-investigacion`, como en el paso 5: permiso **Object Read only**, solo para `buoh-investigacion` y **TTL** *Forever*. La API corría en Render, con direcciones que cambian.
-2. En el VPS de producción, por SSH con tu usuario, guarda cada valor como credencial cifrada, sin tocar las demás. Cada orden espera el valor: pégalo y pulsa **Ctrl+D** dos veces, sin **Enter** (`systemd-creds` guarda lo que pegas tal cual):
+2. En el VPS de producción, por SSH con tu usuario, guarda cada valor como credencial cifrada, sin tocar las demás. Cada orden pide el valor sin mostrarlo en pantalla, como `preparar.sh`: pégalo y pulsa **Enter**.
 
    ```sh
-   sudo sh -c 'umask 077; systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-id.cred'
-   sudo sh -c 'umask 077; systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-secreto.cred'
-   sudo sh -c 'umask 077; systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/api-motor-ips.cred'
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-id.cred'
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/r2-api-investigacion-secreto.cred'
+   sudo bash -c 'umask 077; IFS= read -rs -p "Valor: " v; echo >&2; printf %s "$v" | systemd-creds encrypt --with-key=auto --name= - /etc/buoh-produccion/credenciales/api-motor-ips.cred'
    sudo systemctl restart buoh-api
    ```
 
@@ -84,8 +84,8 @@ Si en el punto 4 R2 lo rechaza y en el 6 responde, los dos tokens del VPS llevan
    | `r2-api-investigacion-secreto` | `BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY` | su **Secret Access Key** |
    | `api-motor-ips` | `BUOH_API_MOTOR_IPS` | la IPv4 y la IPv6 del VPS del motor, separadas por una coma, sin espacios ni `/` |
 
-   Es lo mismo que hace `preparar.sh` con cada una (`cifrar`), pero `preparar.sh --credenciales` volvería a pedir también los demás tokens de R2 y las Ping URL, y no reinicia `buoh-api`, que solo lee sus credenciales al arrancar. El endpoint y la región son los del token `api` (ADR-0023 §5 y §7). Hasta la mudanza, estas tres eran variables de `buoh-api` en Render, que `render-datos.yaml` nombraba con `sync: false`.
-3. Si `buoh-api` no arranca tras el reinicio, `journalctl -u buoh-api -n 20` muestra `api_config_error` con el nombre de la variable que no vale, como una dirección mal copiada. Repite su orden del paso 2 con el valor bueno y vuelve a reiniciar. Mientras tanto, la web no responde.
+   Es lo mismo que hace `preparar.sh` con cada una (`pedir` y `cifrar`), salvo que no comprueba la forma del valor; pero `preparar.sh --credenciales` volvería a pedir también los demás tokens de R2 y las Ping URL, y no reinicia `buoh-api`, que solo lee sus credenciales al arrancar. El endpoint y la región son los del token `api` (ADR-0023 §5 y §7). Hasta la mudanza, estas tres eran variables de `buoh-api` en Render, que `render-datos.yaml` nombraba con `sync: false`.
+3. Si `buoh-api` no arranca tras el reinicio, `journalctl -u buoh-api -n 20` muestra `api_config_error` con el nombre de la variable que no vale, como una dirección mal copiada. Repite su orden del paso 2 con el valor bueno y vuelve a reiniciar. Mientras tanto, la web no responde. Una clave de `api-investigacion` mal pegada no impide arrancar: compruébalo en la sección Laboratorio, que muestra el motor solo si la API lee `buoh-investigacion`.
 
 ## 7. La credencial del motor (unos 5 minutos)
 
@@ -235,7 +235,7 @@ Se rota si una pudo filtrarse o si el agente lo pide. Ninguna pasa por el chat.
 - **Las tres del VPS** (la credencial del motor y los tokens `motor-lectura` y `motor-investigacion`). `preparar.sh --credenciales` pide las tres juntas, así que se rotan juntas: crea dos tokens nuevos y otra credencial del motor (paso 7), y en el VPS, desde el commit instalado, que el agente te dice con el diagnóstico (`cd ~/buoh && git fetch && git checkout <commit>`: el actualizador no cambia ese clon, así que sin `git fetch` puede no tener el commit), `sudo infra/vps-investigacion/preparar.sh --credenciales`. Los dos tokens van sin el filtro por direcciones (paso 5). El script repite las pruebas, unos 15 minutos, y vuelve a arrancar el motor. Cuando el agente vea un estado nuevo, borra los dos tokens viejos en Cloudflare.
 - **`api-investigacion`**: crea otro token como en el paso 6, guarda sus dos claves con las dos primeras órdenes del paso 6 y reinicia `buoh-api`. Cuando la sección Laboratorio vuelva a mostrar el motor, borra el token viejo en Cloudflare.
 - **`agente-investigacion`**: como el token `agente` en el [runbook de ingesta](runbook-ingesta-de-datos.md), «Rotar credenciales», con sus dos secretos de Kiro y una sesión nueva.
-- **`BUOH_API_TOKEN_KEY`**, en `buoh-api`: cambiarla anula también la credencial del motor (ADR-0023 §5). Después, rota las tres del VPS.
+- **`BUOH_API_TOKEN_KEY`**, en `buoh-api`: cambiarla anula también la credencial del motor (ADR-0023 §5). En el VPS de producción es `api-token-key`, con la forma que pide `preparar.sh`: 32 bytes en base64 (44 caracteres, el último `=`). Créala en el VPS con `openssl rand -base64 32`, que la muestra solo en tu terminal, como `preparar.sh` muestra la clave de las copias; guárdala donde guardas la copia de las tres claves (ADR-0028 §8), pégala con la orden del paso 6 sobre `api-token-key.cred` y reinicia `buoh-api`. Después, rota las tres del VPS.
 
 **Una petición del motor desde otra dirección** aparece en la **Auditoría** como peticiones rechazadas por su dirección: la credencial del motor se filtró (ADR-0023 §5). Anúlala enseguida en el VPS de producción, con `sudo /usr/local/lib/buoh-produccion/cuenta.sh motor revocar <tu-usuario>`, y después rota las tres del VPS.
 
