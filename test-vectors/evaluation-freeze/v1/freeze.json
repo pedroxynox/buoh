@@ -653,8 +653,349 @@
       }
     },
     {
-      "name": "r100-d-42-exacto",
-      "description": "130 operaciones en 91 días: 60 · 91 / 130 = 42 justos, sin redondeo.",
+      "name": "r100-d-37-hacia-arriba",
+      "description": "150 operaciones en 91 días: 60 · 91 / 150 = 36,4, que sube a 37, no baja a 36.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 150
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": null,
+        "pre_registration": {
+          "schema_version": "1.0.0",
+          "evaluation_id": "01934f3a-7b2c-7d4e-8f60-000000000001",
+          "registered_at_utc": "2026-12-23T12:00:00.000Z",
+          "strategy": {
+            "strategy_id": "busqueda-1f1f-c0",
+            "semantic_version": "1.0.0",
+            "version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+            "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
+          },
+          "origin": {
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "candidate_number": 0,
+            "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184"
+          },
+          "hypothesis": "positive_out_of_sample_result_per_trade",
+          "mechanism": "not_identified",
+          "universe": {
+            "source": "deriv_options",
+            "symbol": "R_100",
+            "data": "ticks"
+          },
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            },
+            "out_of_sample": {
+              "from_utc": "2026-12-23T12:00:00.000Z",
+              "to_utc": "2027-01-29T12:00:00.000Z",
+              "days": 37
+            },
+            "out_of_sample_indicators_from_utc": "2026-12-16T12:00:00.000Z"
+          },
+          "validation_trades": 150,
+          "execution": {
+            "latency_ms": 1000,
+            "cost_scale": "1"
+          },
+          "backtest_versions": {
+            "backtest": "backtest-1.0.0",
+            "data_view": "data-view-1.0.0",
+            "strategy_evaluator": "strategy-evaluator-1.0.0",
+            "strategy_host": "strategy-host-1.0.0"
+          },
+          "metrics": {
+            "primary": "daily_sharpe",
+            "auxiliary": "backtest_metrics"
+          },
+          "baseline": "no_trading_and_no_edge",
+          "family": {
+            "validation": {
+              "n": 130,
+              "statistics": {
+                "count": 100,
+                "sum_micros": "20",
+                "sum_squares_micros": "1200"
+              }
+            },
+            "train": {
+              "n": 3000,
+              "statistics": {
+                "count": 3000,
+                "sum_micros": "-100",
+                "sum_squares_micros": "17000"
+              }
+            },
+            "source": "asserted"
+          },
+          "promotion": {
+            "min_trades": 30,
+            "wealth_threshold": "200",
+            "net_result": "positive",
+            "max_drawdown_percent": "50"
+          },
+          "pause": "drift_or_max_drawdown",
+          "retirement": "owner_decision",
+          "demonstration": false
+        },
+        "pre_registration_id": "sha256:15cb18ba4f8925621a2ea03cec8bee41f84d6c94342796fce83e746bde8c275e"
+      }
+    },
+    {
+      "name": "r100-d-42-exacto-familia-recalculada",
+      "description": "130 operaciones en 91 días: 60 · 91 / 130 = 42 justos, sin redondeo. Las búsquedas de la familia con estadísticos los tienen recalculados por la API: el registro previo dice recomputed.",
       "freeze": {
         "schema_version": "1.0.0",
         "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
@@ -802,7 +1143,7 @@
               "searches": [
                 {
                   "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                  "state": "asserted",
+                  "state": "consistent",
                   "validation_finalists": 50,
                   "statistics": {
                     "train": {
@@ -978,7 +1319,7 @@
                 "sum_squares_micros": "17000"
               }
             },
-            "source": "asserted"
+            "source": "recomputed"
           },
           "promotion": {
             "min_trades": 30,
@@ -990,12 +1331,12 @@
           "retirement": "owner_decision",
           "demonstration": false
         },
-        "pre_registration_id": "sha256:30c371b6e66c65ba422bbab8c231ef9a2cef784b81c410a39f0f5c667e4116d8"
+        "pre_registration_id": "sha256:9436e969546b9f742f0570d0b3204b9785c5494618201a5cfc89b5db96a29980"
       }
     },
     {
       "name": "r100-d-14-al-cerrar-la-validacion",
-      "description": "400 operaciones: ceil(13,65) = 14, el mínimo. Congelada en el mismo milisegundo en que termina la validación: no se solapa.",
+      "description": "390 operaciones: 60 · 91 / 390 = 14 justos, el mínimo. Congelada en el mismo milisegundo en que termina la validación: no se solapa.",
       "freeze": {
         "schema_version": "1.0.0",
         "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
@@ -1130,7 +1471,7 @@
         "validation": {
           "window_from_utc": "2026-09-01T00:00:00.000Z",
           "window_to_utc": "2026-12-01T00:00:00.000Z",
-          "trade_count": 400
+          "trade_count": 390
         },
         "family": {
           "schema_version": "1.0.0",
@@ -1286,7 +1627,7 @@
             },
             "out_of_sample_indicators_from_utc": "2026-11-24T00:00:00.000Z"
           },
-          "validation_trades": 400,
+          "validation_trades": 390,
           "execution": {
             "latency_ms": 1000,
             "cost_scale": "1"
@@ -1331,7 +1672,7 @@
           "retirement": "owner_decision",
           "demonstration": false
         },
-        "pre_registration_id": "sha256:fb5c0451b88998cb65b88ae675a1a79fc394136453213c8fcfcdc25910c4ead6"
+        "pre_registration_id": "sha256:4dfb8d40c22e4c8b854777dbcb9d45c15d7bbb4a19a340ac7f3145d695553b64"
       }
     },
     {
@@ -9101,6 +9442,2359 @@
       },
       "expected": {
         "rejection": "demonstration_pending"
+      }
+    },
+    {
+      "name": "orden-sin-resumen-antes-que-las-repeticiones",
+      "description": "Sin resumen y sin repeticiones: primero el resumen.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": null,
+        "backtests": [],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": "search_not_summarized"
+      }
+    },
+    {
+      "name": "orden-finalista-antes-que-el-resumen",
+      "description": "Ni es finalista ni es la PBO del resumen: primero la finalista.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ],
+          "pbo": "0.100000",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": "not_a_finalist"
+      }
+    },
+    {
+      "name": "orden-resumen-antes-que-las-mismas-reglas",
+      "description": "Otra PBO y las mismas reglas congeladas: primero el resumen.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.100000",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": [
+          {
+            "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          }
+        ]
+      },
+      "expected": {
+        "rejection": "summary_mismatch"
+      }
+    },
+    {
+      "name": "orden-mismas-reglas-antes-que-las-repeticiones",
+      "description": "Las mismas reglas y una repetición sin paridad: primero las reglas, que se auditan (el segundo intento de F2-EVAL-001).",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "mismatch"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": [
+          {
+            "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          }
+        ]
+      },
+      "expected": {
+        "rejection": "already_frozen"
+      }
+    },
+    {
+      "name": "orden-repeticiones-antes-que-la-familia",
+      "description": "Sin los documentos de la validación y una familia inconsistente: primero las repeticiones.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": null,
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "inconsistent",
+                  "validation_finalists": 50,
+                  "statistics": null
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": true
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": "backtest_invalid"
+      }
+    },
+    {
+      "name": "orden-familia-bloqueada-antes-que-pendiente",
+      "description": "Una búsqueda de la familia inconsistente y otra pendiente: primero la bloqueada.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "inconsistent",
+                  "validation_finalists": 50,
+                  "statistics": null
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "pending",
+                  "validation_finalists": 50,
+                  "statistics": null
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 120,
+                "statistics": {
+                  "count": 0,
+                  "sum_micros": "0",
+                  "sum_squares_micros": "0"
+                }
+              },
+              "train": {
+                "n": 0,
+                "statistics": {
+                  "count": 0,
+                  "sum_micros": "0",
+                  "sum_squares_micros": "0"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": true,
+          "blocked": true
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": "family_blocked"
+      }
+    },
+    {
+      "name": "orden-familia-pendiente-antes-que-el-solape",
+      "description": "Una familia pendiente, congelada antes de terminar la validación: primero la familia, que se audita.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-11-30T23:59:59.999Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "pending",
+                  "validation_finalists": 50,
+                  "statistics": null
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": true,
+          "blocked": false
+        },
+        "frozen": []
+      },
+      "expected": {
+        "rejection": "family_pending"
+      }
+    },
+    {
+      "name": "orden-solape-antes-que-las-abiertas",
+      "description": "Antes de terminar la validación y con diez abiertas: primero el solape.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [
+          {
+            "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "validation_net_result_cents": 120
+          },
+          {
+            "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "validation_net_result_cents": 15
+          },
+          {
+            "strategy_version_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "validation_net_result_cents": -40
+          }
+        ],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": false,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:3c29364c78f1034172c8b63bcbdd2ed9e8c0b3230fe10e00e9d2587b67062184",
+      "context": {
+        "now_utc": "2026-11-30T23:59:59.999Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": [
+          {
+            "rules_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          }
+        ]
+      },
+      "expected": {
+        "rejection": "window_overlap"
+      }
+    },
+    {
+      "name": "orden-abiertas-antes-que-la-demostracion",
+      "description": "Una de demostración con diez abiertas de R_100 y otra de demostración esperando: primero el tope del símbolo.",
+      "freeze": {
+        "schema_version": "1.0.0",
+        "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+        "candidate_number": 0,
+        "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+        "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+        "backtests": {
+          "train": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "validation": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "cost_scale_1.5": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "cost_scale_2": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "latency_0": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "latency_2000": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        "neighbors": [],
+        "pbo": "0.312500",
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "recent_controls": {
+          "considered": 20,
+          "approved": 3
+        },
+        "mechanism": "not_identified",
+        "demonstration": true,
+        "definition": "multup-r100-ticks"
+      },
+      "freeze_id": "sha256:cc17224a3603db171467a4a5a3299d97be3cad996bb847657a95bb884fdff037",
+      "context": {
+        "now_utc": "2026-12-23T12:00:00.000Z",
+        "search": {
+          "windows": {
+            "train": {
+              "from_utc": "2026-06-01T00:00:00.000Z",
+              "to_utc": "2026-09-01T00:00:00.000Z"
+            },
+            "validation": {
+              "from_utc": "2026-09-01T00:00:00.000Z",
+              "to_utc": "2026-12-01T00:00:00.000Z"
+            }
+          },
+          "latency_ms": 1000,
+          "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "summary": {
+          "finalists": [
+            {
+              "candidate_number": 0,
+              "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8"
+            }
+          ],
+          "pbo": "0.312500",
+          "controls": [
+            {
+              "role": "shuffled",
+              "result": "not_approved"
+            }
+          ]
+        },
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
+        "validation": {
+          "window_from_utc": "2026-09-01T00:00:00.000Z",
+          "window_to_utc": "2026-12-01T00:00:00.000Z",
+          "trade_count": 100
+        },
+        "family": {
+          "schema_version": "1.0.0",
+          "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+          "data": "ticks",
+          "series": [
+            {
+              "role": "market",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "state": "asserted",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 1000,
+                      "sum_micros": "-200",
+                      "sum_squares_micros": "9000"
+                    },
+                    "validation": {
+                      "count": 40,
+                      "sum_micros": "30",
+                      "sum_squares_micros": "500"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                },
+                {
+                  "search_id": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                  "state": "running",
+                  "validation_finalists": 20,
+                  "statistics": null
+                }
+              ],
+              "validation": {
+                "n": 130,
+                "statistics": {
+                  "count": 100,
+                  "sum_micros": "20",
+                  "sum_squares_micros": "1200"
+                }
+              },
+              "train": {
+                "n": 3000,
+                "statistics": {
+                  "count": 3000,
+                  "sum_micros": "-100",
+                  "sum_squares_micros": "17000"
+                }
+              }
+            },
+            {
+              "role": "shuffled",
+              "symbol": "R_100",
+              "searches": [
+                {
+                  "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+                  "state": "consistent",
+                  "validation_finalists": 50,
+                  "statistics": {
+                    "train": {
+                      "count": 2000,
+                      "sum_micros": "100",
+                      "sum_squares_micros": "8000"
+                    },
+                    "validation": {
+                      "count": 60,
+                      "sum_micros": "-10",
+                      "sum_squares_micros": "700"
+                    }
+                  }
+                }
+              ],
+              "validation": {
+                "n": 60,
+                "statistics": {
+                  "count": 60,
+                  "sum_micros": "-10",
+                  "sum_squares_micros": "700"
+                }
+              },
+              "train": {
+                "n": 2000,
+                "statistics": {
+                  "count": 2000,
+                  "sum_micros": "100",
+                  "sum_squares_micros": "8000"
+                }
+              }
+            }
+          ],
+          "pending": false,
+          "blocked": false
+        },
+        "frozen": [
+          {
+            "rules_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          },
+          {
+            "rules_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symbol": "frxXAUUSD",
+            "demonstration": true,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          }
+        ]
+      },
+      "expected": {
+        "rejection": "too_many_open"
       }
     }
   ]

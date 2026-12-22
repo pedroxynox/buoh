@@ -24,8 +24,9 @@ import { useDeterminismGuards } from './support.js';
 
 // Vectores de la congelación (ADR-0025 §5, §7 y §14; PR 4b de su §15): cada caso da la congelación
 // que envía el motor y lo que la API lee al registrarla, y espera su rechazo o su registro previo,
-// con su identidad. Lo esperado y las huellas los calculó un programa aparte, en Python, desde la
-// ADR (`test-vectors/evaluation-freeze/v1/README.md`), no desde este paquete.
+// con su identidad. Los rechazos se escribieron a mano desde la ADR, y los casos que fallan dos
+// comprobaciones seguidas fijan su orden; los registros previos y las huellas los calculó un
+// programa aparte, en Python (`test-vectors/evaluation-freeze/v1/README.md`), no este paquete.
 useDeterminismGuards();
 
 const root = new URL('../../../test-vectors/evaluation-freeze/v1/', import.meta.url);
@@ -154,7 +155,7 @@ describe('vectores evaluation-freeze/v1 (ADR-0025 §14)', () => {
           : [vector.expected.pre_registration.windows.out_of_sample.days],
       ),
     );
-    expect([...days].sort((a, b) => a - b)).toEqual([14, 42, 55, 56]);
+    expect([...days].sort((a, b) => a - b)).toEqual([14, 37, 42, 55, 56]);
   });
 
   it.each(vectors.cases.map((vector) => [vector.name, vector] as const))('%s', (_name, vector) => {

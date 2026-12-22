@@ -1,9 +1,9 @@
 {
   "files": [
     {
-      "bytes": 352576,
+      "bytes": 458915,
       "path": "freeze.json",
-      "sha256": "6d74665ead546874652a3852c558e5b52c8839e0b9048d213bed332e8daeb72e"
+      "sha256": "26d272a3534a7eb833cee7c70ef69027dcde52c93a20dc485f982db155a57fbb"
     }
   ],
   "schema_version": "1.0.0",

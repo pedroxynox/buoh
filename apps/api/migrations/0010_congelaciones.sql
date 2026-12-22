@@ -60,6 +60,10 @@ CREATE TABLE research_freezes (
   ),
   CHECK ((pre_registration_jcs::jsonb #>> '{origin,freeze_id}') IS NOT DISTINCT FROM freeze_id),
   CHECK ((pre_registration_jcs::jsonb #>> '{origin,search_id}') IS NOT DISTINCT FROM search_id),
+  CHECK (
+    (pre_registration_jcs::jsonb #> '{origin,candidate_number}')
+      IS NOT DISTINCT FROM to_jsonb(candidate_number)
+  ),
   CHECK ((pre_registration_jcs::jsonb #>> '{strategy,version_id}') IS NOT DISTINCT FROM version_id),
   CHECK ((pre_registration_jcs::jsonb #>> '{strategy,rules_id}') IS NOT DISTINCT FROM rules_id),
   CHECK (

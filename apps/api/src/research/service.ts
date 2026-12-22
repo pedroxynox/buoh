@@ -216,8 +216,9 @@ export interface ResearchService {
    * ya registrada, la misma congelación, sin otra entrada. `null` si la cuenta no tiene la búsqueda.
    * Lanza `ResearchFreezeRejectedError`, con su entrada `research_freeze_rejected` en los cuatro
    * motivos de §12; `ApiRequestError` con `invalid_request` si la definición no es de la cuenta o su
-   * `strategy_id` ya es de otra versión, `limit_reached` tras 20 en la semana UTC o `not_ready` sin
-   * el token `api-investigacion`; o `StorageUnavailableError` si R2 no responde.
+   * `strategy_id` ya es de otra versión, `limit_reached` si pasa sus comprobaciones con 20 ya en la
+   * semana UTC, o `not_ready` sin el token `api-investigacion`; o `StorageUnavailableError` si R2
+   * no responde.
    */
   freeze(input: {
     readonly principal: ResearchPrincipal;
@@ -992,13 +993,6 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         await reject('limit_reached', principal, now);
         throw new ApiRequestError({ status: 429, code: 'limit_reached' });
       };
-      const before = deps.clock();
-      if (
-        (await countResearchFreezesSince(deps.pool, principal.accountId, weekStartOf(before))) >=
-        RESEARCH_FREEZES_PER_WEEK
-      ) {
-        await limitReached(before);
-      }
       if (deps.objects === null) {
         throw new ApiRequestError(NOT_READY_FAILURE);
       }
@@ -1026,12 +1020,6 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         }
         const now = deps.clock();
         const nowUtc = iso(now);
-        if (
-          (await countResearchFreezesSince(client, principal.accountId, weekStartOf(now))) >=
-          RESEARCH_FREEZES_PER_WEEK
-        ) {
-          return { kind: 'limit', now };
-        }
         const summaryRow = await findResearchSearchSummary(
           client,
           principal.accountId,
@@ -1089,6 +1077,14 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         }
         if (await hasStrategyFamily(client, principal.accountId, freeze.definition.strategy_id)) {
           return { kind: 'taken' };
+        }
+        // El tope semanal, después de las comprobaciones: un segundo intento de las mismas reglas
+        // es siempre `already_frozen`, con su entrada, aunque la semana esté llena.
+        if (
+          (await countResearchFreezesSince(client, principal.accountId, weekStartOf(now))) >=
+          RESEARCH_FREEZES_PER_WEEK
+        ) {
+          return { kind: 'limit', now };
         }
         const evaluationId = deps.newId();
         const preRegistration = composePreRegistration(freeze, context, {

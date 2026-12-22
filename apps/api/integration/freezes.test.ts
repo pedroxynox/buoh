@@ -821,20 +821,39 @@ describe('los topes de la congelación (ADR-0025 §4, §5 y §7; ADR-0023 §5)',
       [owner.accountId],
     );
     expect(rows[0]?.n).toBe(RESEARCH_FREEZES_PER_WEEK);
-    // La 21.ª de la semana, aunque fuera de otra cuenta su búsqueda, es limit_reached.
-    const extra = await prepare(owner, 'R_100', nextSeed());
-    now = Date.parse('2026-12-27T23:59:59.999Z');
+    // Con la semana llena, un segundo intento de las mismas reglas sigue siendo already_frozen, con
+    // su entrada: el tope semanal va después de las comprobaciones.
     expect(
       await reason(
         service().freeze({
           principal: owner,
-          freeze: extra.freeze,
+          freeze: freezeOf(demo.freeze.definition, { ...demo.freeze, mechanism: 'hour_of_day' }),
           requestId: '00000000-0000-4000-8000-000000000425',
         }),
       ),
-    ).toBe('limit_reached');
-    // El lunes siguiente, la semana es otra: el tope que queda es el de las 10 abiertas de R_100.
-    now = Date.parse('2026-12-28T00:00:00.000Z');
+    ).toBe('already_frozen');
+    // Una versión del oro retirada en su revisión técnica deja de contar en su tope (ADR-0025 §7):
+    // la 21.ª de la semana pasa sus comprobaciones y es limit_reached.
+    const { rows: retired } = await ready(admin).query<{
+      version_id: string;
+      audit_event_id: string;
+    }>(
+      `SELECT f.version_id, e.audit_event_id
+         FROM buoh_api.research_freezes f
+         JOIN buoh_api.strategy_lifecycle_events e
+           ON e.account_id = f.account_id AND e.version_id = f.version_id
+        WHERE f.account_id = $1 AND f.symbol = 'frxXAUUSD' AND NOT f.demonstration
+        ORDER BY f.frozen_at_utc LIMIT 1`,
+      [owner.accountId],
+    );
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'retired', 'system', 'hash_mismatch', '2026-12-24T00:00:00.000Z', $4)`,
+      [newId(), owner.accountId, retired[0]?.version_id, retired[0]?.audit_event_id],
+    );
+    const extra = await prepare(owner, 'frxXAUUSD', nextSeed());
+    now = Date.parse('2026-12-27T23:59:59.999Z');
     expect(
       await reason(
         service().freeze({
@@ -843,13 +862,24 @@ describe('los topes de la congelación (ADR-0025 §4, §5 y §7; ADR-0023 §5)',
           requestId: '00000000-0000-4000-8000-000000000426',
         }),
       ),
-    ).toBe('too_many_open');
+    ).toBe('limit_reached');
+    // El lunes siguiente, la semana es otra.
+    now = Date.parse('2026-12-28T00:00:00.000Z');
+    expect(
+      await reason(
+        service().freeze({
+          principal: owner,
+          freeze: extra.freeze,
+          requestId: '00000000-0000-4000-8000-000000000427',
+        }),
+      ),
+    ).toBe('aceptado');
     const audit = await freezeAudit(owner);
     expect(
       audit
         .filter((event) => event.action === 'research_freeze_rejected')
         .map((event) => event.reason),
-    ).toEqual(['demonstration_pending', 'too_many_open', 'too_many_open']);
+    ).toEqual(['demonstration_pending', 'too_many_open', 'already_frozen']);
   });
 });
 
