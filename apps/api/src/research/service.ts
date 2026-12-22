@@ -13,6 +13,7 @@ import {
   type ResearchBacktest,
   type ResearchBacktestRegistration,
   type ResearchDatasets,
+  type ResearchFamilyStats,
   type ResearchSearch,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
@@ -33,6 +34,7 @@ import { withTransaction } from '../postgres/transaction.js';
 import { checkResearchBacktest, ResearchBacktestRejectedError } from './backtests.js';
 import { researchDatasetsOf, selectResearchDatasets } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
+import { readFamily } from './family.js';
 import type {
   ResearchRejectionBuffer,
   ResearchRejectionReason,
@@ -169,6 +171,14 @@ export interface ResearchService {
     readonly created: boolean;
     readonly registration: ResearchBacktestRegistration;
   } | null>;
+  /**
+   * La familia de una búsqueda de la cuenta (ADR-0025 §3), o `null` si la cuenta no la tiene. Lee
+   * solo PostgreSQL.
+   */
+  family(input: {
+    readonly principal: ResearchPrincipal;
+    readonly searchId: string;
+  }): Promise<ResearchFamilyStats | null>;
   /** Escribe las ventanas de rechazos pendientes, al parar la API. */
   flushPendingRejections(): Promise<void>;
 }
@@ -192,6 +202,11 @@ export interface ResearchServiceDeps {
    * el resumen responde `not_ready`.
    */
   readonly objects: ResearchObjects | null;
+  /**
+   * Se llama después de registrar un resumen nuevo: la cola de la API calcula entonces sus
+   * estadísticos (ADR-0025 §3 y §10).
+   */
+  readonly onSummarized?: () => void;
 }
 
 /** Los manifiestos que guarda una búsqueda, como los devuelve la API. */
@@ -676,7 +691,7 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         throw new ApiRequestError(NOT_READY_FAILURE);
       }
       await checkSummaryLists(summary, deps.objects);
-      return withTransaction(deps.pool, async (client) => {
+      const result = await withTransaction(deps.pool, async (client) => {
         await lockAccountResearch(client, principal.accountId);
         const raced = await findResearchSearchSummary(client, principal.accountId, searchId);
         if (raced !== null) {
@@ -714,6 +729,10 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
           registration: { search_id: searchId, summary_id: summaryId, summarized_at_utc: nowUtc },
         };
       });
+      if (result.created) {
+        deps.onSummarized?.();
+      }
+      return result;
     },
 
     async registerBacktest({ principal, backtest, requestId }) {
@@ -823,6 +842,10 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         return limitReached(result.now ?? deps.clock());
       }
       return { created: result.created, registration: result.registration };
+    },
+
+    async family({ principal, searchId }) {
+      return readFamily(deps.pool, principal.accountId, searchId);
     },
 
     async flushPendingRejections() {

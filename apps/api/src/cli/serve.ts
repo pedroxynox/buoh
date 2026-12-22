@@ -19,10 +19,13 @@ import { createUuidV7Generator } from '../ids.js';
 import { errorName, jsonLines } from '../log.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../postgres/pool.js';
 import { migrationState } from '../postgres/readiness.js';
+import { startChild, STATISTICS_CHILD_LIMITS } from '../queue/child.js';
+import { createEvaluationQueue } from '../queue/queue.js';
 import { createReadiness } from '../readiness.js';
 import { createResearchLaboratory } from '../research/laboratory.js';
 import { createResearchRejectionBuffer } from '../research/rejections.js';
 import { createResearchService } from '../research/service.js';
+import { STATISTICS_CHILD_VARIABLES } from '../research/statistics.js';
 import { apiRoutes } from '../routes.js';
 import { createStrategyRegistry } from '../strategies/registry.js';
 import { serve, signalsOf } from '../serve.js';
@@ -140,6 +143,43 @@ if (config !== undefined) {
       : new S3ObjectStore(researchS3, config.researchStorage.bucket, '', {
           readSignal: () => AbortSignal.timeout(STORAGE_READ_TIMEOUT_MS),
         });
+  const schedule = (run: () => void, ms: number) => {
+    const timer = setTimeout(run, ms);
+    return () => {
+      clearTimeout(timer);
+    };
+  };
+  // La cola del proceso hijo (ADR-0019 §12; ADR-0025 §10). El hijo de los estadísticos recibe
+  // solo el token api-investigacion, de solo lectura, y dónde está buoh-investigacion: sin él, los
+  // estadísticos esperan en la cola.
+  const researchStorage = config.researchStorage;
+  const queue = createEvaluationQueue({
+    pool,
+    clock,
+    newId,
+    log,
+    isReady: () => readiness.isReady(),
+    startStatistics:
+      researchStorage === null
+        ? null
+        : (job) =>
+            startChild({
+              script: fileURLToPath(new URL('./estadisticos.js', import.meta.url)),
+              env: {
+                [STATISTICS_CHILD_VARIABLES.endpoint]: researchStorage.endpoint,
+                [STATISTICS_CHILD_VARIABLES.region]: researchStorage.region,
+                [STATISTICS_CHILD_VARIABLES.bucket]: researchStorage.bucket,
+                [STATISTICS_CHILD_VARIABLES.accessKeyId]: researchStorage.accessKeyId,
+                [STATISTICS_CHILD_VARIABLES.secretAccessKey]: researchStorage.secretAccessKey,
+              },
+              limits: STATISTICS_CHILD_LIMITS,
+              message: job,
+              onOomScoreAdjFailed: () => {
+                log({ event: 'api_queue_oom_score_adj_failed' });
+              },
+            }),
+    schedule,
+  });
   const research = createResearchService({
     pool,
     reader: readerPool,
@@ -152,6 +192,9 @@ if (config !== undefined) {
     limiter,
     rejections: createResearchRejectionBuffer(),
     objects: researchObjects,
+    onSummarized: () => {
+      queue.notify();
+    },
   });
   // La exportación `out-api` de la web, junto a la API en el repositorio; `apps/web/out-api` desde
   // `apps/api/dist/cli/`. Sin ella, la API sirve solo JSON (el despliegue la compila, ADR-0019 §10).
@@ -186,6 +229,7 @@ if (config !== undefined) {
   });
   app.addHook('onClose', async () => {
     readiness.stop();
+    await queue.stop().catch(() => undefined);
     await sessions.flushPendingFailures().catch(() => undefined);
     await research.flushPendingRejections().catch(() => undefined);
     await Promise.all([pool.end(), readerPool?.end()]);
@@ -193,6 +237,7 @@ if (config !== undefined) {
     researchS3?.destroy();
   });
   readiness.start();
+  queue.start();
   try {
     await serve({
       app,
