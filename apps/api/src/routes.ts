@@ -33,6 +33,8 @@ import {
   preferencesRequestSchema,
   researchBacktestRegistrationSchema,
   researchBacktestSchema,
+  researchCandidateFreezeRegistrationSchema,
+  researchCandidateFreezeSchema,
   researchDatasetsSchema,
   researchFamilyParamsSchema,
   researchFamilyStatsSchema,
@@ -59,6 +61,7 @@ import {
   type LaboratorySearchParams,
   type PreferencesRequest,
   type ResearchBacktest,
+  type ResearchCandidateFreeze,
   type ResearchSearchParams,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -98,6 +101,7 @@ import {
 import type { Readiness } from './readiness.js';
 import { ResearchBacktestRejectedError } from './research/backtests.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
+import { ResearchFreezeRejectedError } from './research/freezes.js';
 import type { ResearchLaboratory } from './research/laboratory.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
@@ -692,6 +696,33 @@ const INVESTIGACION_FAMILIA = {
   },
 } as const satisfies ApiRouteSpec;
 
+const INVESTIGACION_CONGELACIONES = {
+  method: 'POST',
+  url: '/api/v1/investigacion/congelaciones',
+  operationId: 'postInvestigacionCongelaciones',
+  summary:
+    'Registra la congelación de una finalista de una búsqueda de la cuenta de la credencial: su versión en draft, su registro previo con su ventana fuera de muestra, que empieza ahora y dura D días, y su entrada de auditoría, después de comprobar su resumen, sus repeticiones, su familia y los topes; la misma congelación devuelve la ya registrada (ADR-0025 §5 y §7).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  body: researchCandidateFreezeSchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: {
+    200: researchCandidateFreezeRegistrationSchema,
+    201: researchCandidateFreezeRegistrationSchema,
+  },
+  errors: {
+    400: 'La petición no cumple su contrato: el cuerpo no es un ResearchCandidateFreeze válido, su definición no es de la cuenta de la credencial o su strategy_id ya es de otra versión (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'La API no registra la congelación, con su motivo (freeze_rejected): la búsqueda sin resumen, una candidata que no es su finalista, la PBO o los controles que no son los del resumen, unas reglas ya congeladas, sus repeticiones, una familia bloqueada o pendiente, una ventana que se solapa con la búsqueda, 10 versiones abiertas del símbolo u otra de demostración pendiente.',
+    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 congelaciones de la semana UTC, de lunes a lunes (limit_reached).`,
+    503: 'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 /** Las rutas de la API, en el orden en que se registran. De esta lista sale el OpenAPI. */
 export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   SALUD,
@@ -726,6 +757,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_RESUMEN,
   INVESTIGACION_BACKTESTS,
   INVESTIGACION_FAMILIA,
+  INVESTIGACION_CONGELACIONES,
 ];
 
 /**
@@ -1372,6 +1404,32 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: family };
+      },
+    },
+    {
+      ...INVESTIGACION_CONGELACIONES,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        try {
+          const result = await research().freeze({
+            principal: researchPrincipal(request),
+            freeze: request.body as ResearchCandidateFreeze,
+            requestId: request.id,
+          });
+          if (result === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: result.created ? 201 : 200, body: result.registration };
+        } catch (error) {
+          if (error instanceof ResearchFreezeRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'freeze_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
       },
     },
   ];

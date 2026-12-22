@@ -50,7 +50,7 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
  * grande que su techo, con otro SHA-256, que no es JSON en UTF-8, que no cumple su contrato o que no
  * es su JCS, `invalid`; y otro error de R2, `StorageUnavailableError`.
  */
-async function readDocument<T>(
+export async function readDocument<T>(
   objects: ResearchObjects,
   sha256: string,
   maxBytes: number,

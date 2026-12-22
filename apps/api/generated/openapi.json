@@ -1118,6 +1118,150 @@
         }
       }
     },
+    "/api/v1/investigacion/congelaciones": {
+      "post": {
+        "operationId": "postInvestigacionCongelaciones",
+        "summary": "Registra la congelación de una finalista de una búsqueda de la cuenta de la credencial: su versión en draft, su registro previo con su ventana fuera de muestra, que empieza ahora y dura D días, y su entrada de auditoría, después de comprobar su resumen, sus repeticiones, su familia y los topes; la misma congelación devuelve la ya registrada (ADR-0025 §5 y §7).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchCandidateFreeze"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchCandidateFreezeRegistration"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchCandidateFreezeRegistration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el cuerpo no es un ResearchCandidateFreeze válido, su definición no es de la cuenta de la credencial o su strategy_id ya es de otra versión (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La API no registra la congelación, con su motivo (freeze_rejected): la búsqueda sin resumen, una candidata que no es su finalista, la PBO o los controles que no son los del resumen, unas reglas ya congeladas, sus repeticiones, una familia bloqueada o pendiente, una ventana que se solapa con la búsqueda, 10 versiones abiertas del símbolo u otra de demostración pendiente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 20 congelaciones de la semana UTC, de lunes a lunes (limit_reached).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/investigacion/datasets": {
       "get": {
         "operationId": "getInvestigacionDatasets",
@@ -9397,6 +9541,265 @@
         ],
         "additionalProperties": false,
         "title": "ResearchBacktestRegistration"
+      },
+      "ResearchCandidateFreeze": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "candidate_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "definition": {
+            "$ref": "#/components/schemas/StrategyDefinition"
+          },
+          "strategy_version_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "rules_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "backtests": {
+            "type": "object",
+            "properties": {
+              "train": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "validation": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "cost_scale_1.5": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "cost_scale_2": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "latency_0": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "latency_2000": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "train",
+              "validation",
+              "cost_scale_1.5",
+              "cost_scale_2",
+              "latency_0",
+              "latency_2000"
+            ],
+            "additionalProperties": false
+          },
+          "neighbors": {
+            "maxItems": 24,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "strategy_version_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "validation_net_result_cents": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "strategy_version_id",
+                "validation_net_result_cents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "pbo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:0\\.[0-9]{6}|1\\.000000)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "controls": {
+            "minItems": 1,
+            "maxItems": 2,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "shuffled",
+                    "r_100"
+                  ]
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "not_approved",
+                    "not_computed"
+                  ]
+                }
+              },
+              "required": [
+                "role",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "recent_controls": {
+            "type": "object",
+            "properties": {
+              "considered": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "approved": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              }
+            },
+            "required": [
+              "considered",
+              "approved"
+            ],
+            "additionalProperties": false
+          },
+          "mechanism": {
+            "type": "string",
+            "enum": [
+              "autocorrelation",
+              "cross_market",
+              "day_of_week",
+              "hour_of_day",
+              "volatility_regime",
+              "not_identified"
+            ]
+          },
+          "demonstration": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schema_version",
+          "search_id",
+          "candidate_number",
+          "definition",
+          "strategy_version_id",
+          "rules_id",
+          "backtests",
+          "neighbors",
+          "pbo",
+          "controls",
+          "recent_controls",
+          "mechanism",
+          "demonstration"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchCandidateFreeze"
+      },
+      "ResearchCandidateFreezeRegistration": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "candidate_number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "freeze_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "version_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "evaluation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "pre_registration_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "frozen_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "out_of_sample": {
+            "type": "object",
+            "properties": {
+              "from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "to_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 14,
+                "maximum": 56
+              }
+            },
+            "required": [
+              "from_utc",
+              "to_utc",
+              "days"
+            ],
+            "additionalProperties": false
+          },
+          "demonstration": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "search_id",
+          "candidate_number",
+          "freeze_id",
+          "version_id",
+          "evaluation_id",
+          "pre_registration_id",
+          "frozen_at_utc",
+          "out_of_sample",
+          "demonstration"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchCandidateFreezeRegistration"
       },
       "ResearchDatasetSet": {
         "type": "object",

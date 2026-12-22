@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "bytes": 352576,
+      "path": "freeze.json",
+      "sha256": "6d74665ead546874652a3852c558e5b52c8839e0b9048d213bed332e8daeb72e"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "vector_id": "evaluation-freeze-v1"
+}
