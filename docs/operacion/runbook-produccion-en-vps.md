@@ -230,7 +230,7 @@ El cerrojo sigue hasta el día 8: si `buoh-ingesta` o los lotes arrancaran en Re
 
 ## Volver atrás
 
-Durante los 7 días siguientes, si la captura o la web fallan más de 30 minutos sin arreglo, si una comprobación encuentra datos distintos o si las copias no funcionan, el agente te lo presenta con su recomendación, y decides tú (ADR-0028 §13). Es la ventana al revés:
+Solo valía hasta el día 8, que ya se hizo («El día 8»): sin Render, producción se reconstruye desde las copias, como en «Desde la mudanza» de «La llave del agente». Durante los 7 días siguientes a la mudanza, si la captura o la web fallaban más de 30 minutos sin arreglo, si una comprobación encuentra datos distintos o si las copias no funcionan, el agente te lo presentaba con su recomendación, y decidías tú (ADR-0028 §13). Era la ventana al revés:
 
 1. **Congelar el VPS.** `sudo systemctl disable --now buoh-api.service buoh-operaciones.timer buoh-vigilar-web.timer`, esperar a que termine `buoh-operaciones.service` y `sudo systemctl disable --now buoh-ingesta@1.service buoh-ingesta@2.service`.
 2. **El cerrojo, al VPS.** `sudo systemctl disable --now buoh-cerrojo@render.service` y `sudo systemctl enable --now buoh-cerrojo@vps.service`, hasta que `/run/buoh-cerrojo-vps/estado` diga `retiene 8 de 8`, o `9 de 9` con el `mudanza.sh` del PR de los horarios que faltan, o `10 de 10` con el del PR del horario del 2026-07-14. Si el instalado es anterior, antes instalas el del commit del PR del horario del 2026-07-14 o uno posterior con `preparar.sh`: el anterior no lleva `lotes_historia_horarios` o `lotes_historia_horarios_b`, y `comparar` y `devolver` no las llevarían a Render.
@@ -239,10 +239,10 @@ Durante los 7 días siguientes, si la captura o la web fallan más de 30 minutos
 
 ## El día 8
 
-Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y §13):
+Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y §13). Los pasos 1 y 3 se hicieron el 2026-12-22, con la restauración de ese día, y el 2 lo hace el propietario después ([evidencia de la mudanza](evidencia-de-la-mudanza.md), «El día 8»):
 
 1. Tú, en Render: desconectas el Blueprint `buoh-datos`, y después borras `buoh-ingesta`, `buoh-operaciones`, `buoh-api` y `buoh-postgres`.
-2. Tú, en Cloudflare: borras los tokens de Render y el token `agente`; en Kiro, los secretos `BUOH_AGENTE_POSTGRES_*` y `BUOH_AGENTE_S3_*` (ADR-0028 §8).
+2. Tú, en Cloudflare: borras los tokens de Render y el token `agente`; en Kiro, los secretos `BUOH_AGENTE_POSTGRES_HOST`, `BUOH_AGENTE_POSTGRES_PASSWORD`, `BUOH_AGENTE_S3_ACCESS_KEY_ID` y `BUOH_AGENTE_S3_SECRET_ACCESS_KEY` (ADR-0028 §8). `BUOH_AGENTE_S3_ENDPOINT` se queda: con él y `BUOH_AGENTE_INVESTIGACION_*` el agente lee el bucket del motor ([runbook del motor](runbook-motor-de-investigacion.md), «El diagnóstico»).
 3. El agente: `sudo systemctl disable --now buoh-cerrojo@render.service` y borra `/etc/buoh-produccion/credenciales/render-dueno.cred`. Sin ella, `buoh-cerrojo@` ya no arranca, tampoco su instancia `vps`, que solo servía para volver atrás. El PR 6 quita `render-datos.yaml` y su prueba.
 
 ## El actualizador

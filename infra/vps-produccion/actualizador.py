@@ -15,11 +15,11 @@ Lo arranca systemd como `buoh-actualizador`, con su propia unidad (`buoh-actuali
   commit que revisaron (runbook de producción en el VPS, «El actualizador»): instala ese commit sin
   preguntar a GitHub y lo toma como el último comprobado.
 
-Si los commits nuevos cambian lo que corre un servicio (`SERVICES`, los `buildFilter` de
-`render-datos.yaml`), arma la versión en `versiones/<commit>/`: su árbol, con `git`, que comprueba
-cada objeto por su hash; sus dependencias, con `pnpm install --frozen-lockfile`, y su compilación,
-con los filtros de Render. Después cambia de una vez el enlace `actual`, del que arrancan las
-unidades, y despliega lo que cambió de lo que está corriendo:
+Si los commits nuevos cambian lo que corre un servicio (`SERVICES`, los `buildFilter` que tenía
+`render-datos.yaml` hasta el día 8 de la mudanza), arma la versión en `versiones/<commit>/`: su
+árbol, con `git`, que comprueba cada objeto por su hash; sus dependencias, con `pnpm install
+--frozen-lockfile`, y su compilación, con los filtros de Render. Después cambia de una vez el enlace
+`actual`, del que arrancan las unidades, y despliega lo que cambió de lo que está corriendo:
 
 - la captura sin corte (§4): la otra instancia de `buoh-ingesta@` arranca y espera el bloqueo de su
   fuente; si sigue en marcha después de `OBSERVE_S`, la vieja recibe `SIGTERM`, y si no, se para la
@@ -73,8 +73,9 @@ CLONE_URL = f"https://github.com/{REPOSITORY}.git"
 REQUIRED_CHECKS = ("verify:pr", "test:integration")
 ROOT = Path("/var/lib/buoh-produccion")
 
-#: Lo que vuelve a armar y desplegar cada servicio: su `buildFilter` de `render-datos.yaml`, sin
-#: `render-datos.yaml`, que es de Render. Las rutas que acaban en `/` son carpetas.
+#: Lo que vuelve a armar y desplegar cada servicio: el `buildFilter` que tenía en
+#: `render-datos.yaml` hasta el día 8 de la mudanza, sin `render-datos.yaml`, que era de Render. Las
+#: rutas que acaban en `/` son carpetas.
 _ROOT_FILES = (
     "package.json",
     "pnpm-lock.yaml",

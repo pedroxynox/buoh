@@ -77,7 +77,7 @@ Si en el punto 4 R2 lo rechaza y en el 6 responde, los dos tokens del VPS llevan
    | `BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY` | su **Secret Access Key** |
    | `BUOH_API_MOTOR_IPS` | la IPv4 y la IPv6 del VPS, separadas por una coma, sin espacios ni `/` |
 
-   `render-datos.yaml` las nombra con `sync: false`, así que Render no las pide ni las cambia al sincronizar (ADR-0023 §5 y §7). El endpoint y la región son los del token `api`.
+   `render-datos.yaml` las nombraba con `sync: false`, así que Render no las pedía ni las cambiaba al sincronizar (ADR-0023 §5 y §7). El endpoint y la región son los del token `api`. Desde la mudanza, la API corre en el VPS de producción, y estos tres valores son sus credenciales `r2-api-investigacion-id`, `r2-api-investigacion-secreto` y `api-motor-ips`, que pide su `preparar.sh`, o `preparar.sh --credenciales` para cambiarlas ([runbook de producción en el VPS](runbook-produccion-en-vps.md), paso 6). Render ya no tiene `buoh-api` desde el día 8 de la mudanza.
 3. Si el despliegue falla con `api_config_error` en los **Logs** de `buoh-api`, la línea nombra la variable que no vale, como una dirección mal copiada. Corrígela y guarda otra vez; mientras tanto, Render sigue sirviendo la versión anterior.
 
 ## 7. La credencial del motor (unos 5 minutos)
@@ -245,9 +245,9 @@ Quien tenga ese token puede dejar en `estado/` un punto de control con medicione
 
 Borra el motor y su VPS, no la captura ni la API. No se puede deshacer, así que lo decide el propietario.
 
-1. En la Shell de `buoh-api`, `node apps/api/dist/cli/cuenta.js motor revocar <tu-usuario>`.
+1. En el VPS de producción, `sudo /usr/local/lib/buoh-produccion/cuenta.sh motor revocar <tu-usuario>` (runbook de producción en el VPS, «La orden `cuenta`»).
 2. En el VPS, `sudo systemctl disable --now buoh-motor buoh-motor-actualizar.timer buoh-backtest.path`. Después, en OVHcloud, da de baja el VPS.
-3. En Render, borra `BUOH_API_MOTOR_IPS` y las dos `BUOH_API_INVESTIGACION_S3_*` de `buoh-api`, y guarda con **Save and deploy**. Después, el agente quita sus tres entradas de `render-datos.yaml` con un PR, para que el archivo diga lo mismo que el panel.
+3. Avísale al agente, que prepara un PR que quita de `buoh-api.service` y de `preparar.sh` las tres credenciales del motor (`api-motor-ips` y las dos `r2-api-investigacion-*`). Cuando el actualizador lo instale, borra sus tres archivos `.cred` en `/etc/buoh-produccion/credenciales/`.
 4. En Cloudflare, borra los cuatro tokens (`motor-lectura`, `motor-investigacion`, `api-investigacion` y `agente-investigacion`), y en Kiro, los dos secretos `BUOH_AGENTE_INVESTIGACION_*`.
 5. El bucket guarda en `permanente/` los informes semanales, en `permanente/informes/` desde el PR 6a de ADR-0023 §14, las listas de las búsquedas con finalistas, las repeticiones de sus finalistas y, desde el PR 5a de ADR-0027 §9, sus definiciones, en `permanente/estrategias/`, sin vencimiento. Para borrarlo, quita antes sus tres reglas de bloqueo: con alguna puesta, Cloudflare no deja vaciarlo. Después, **Empty Bucket** y bórralo.
 6. Avísale al agente, que registra el borrado en un PR.

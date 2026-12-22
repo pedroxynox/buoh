@@ -878,6 +878,8 @@ Cada informe se guarda además, como `buoh_dueno`, en la tabla `operations_repor
 
 ## Producción (F2.2)
 
+**Desde el día 8 de la mudanza, esta sección es el registro de producción en Render**, del 2026-11-01 al 2026-12-14. Desde el 2026-12-14, la captura, las operaciones y la API corren en el VPS de producción, y en el día 8 el propietario desconectó el Blueprint `buoh-datos` y borró sus servicios y su base, y el PR 6 de [ADR-0028](../arquitectura/adr/0028-produccion-en-un-vps-de-ovhcloud.md) §15 quitó `render-datos.yaml`. Preparar, desplegar, parar, volver atrás, el acceso del agente, rotar las credenciales de R2 y borrar están en el [runbook de producción en el VPS](runbook-produccion-en-vps.md). Lo que no depende de Render, como las comprobaciones de R2, los umbrales y los pasos de las operaciones, sigue igual.
+
 Los pasos para poner en producción el sistema de datos de [ADR-0018](../arquitectura/adr/0018-sistema-de-datos-en-produccion.md) llegan en tres PR (§16, PR 6): el 6a trajo las comprobaciones previas de R2; el 6b, el Blueprint `render-datos.yaml` y los pasos para preparar, desplegar, parar, recuperar, rotar credenciales y borrar; y el 6c, una cuarta comprobación, con una regla de bloqueo, y la respuesta de esa regla en el worker. Qué define el Blueprint está en [despliegue en Render](despliegue-en-render.md) («Qué define `render-datos.yaml`»). Producción está desplegada desde el 2026-11-01 («Desplegar»). Nada de esta sección cuesta dinero salvo que se diga, y ninguna credencial pasa por el chat ni por Git.
 
 El orden es: las comprobaciones previas de R2; «Preparar», con el PR 7 de §16 fusionado; «Desplegar»; y «Acceso del agente».

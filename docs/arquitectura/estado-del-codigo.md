@@ -16,7 +16,7 @@ Radiografía del repositorio el 2026-10-25 (commit `869ba4e`; la fila del sitio 
 | `apps/site` | Sitio oficial estático; `render.yaml` lo define para Render, sin indexar. | design-system | [Sitio oficial](../diseno/sitio-oficial.md), ADR-0008, ADR-0013 |
 | `apps/mobile` | Prototipo Expo con cinco pestañas. | design-system (solo la entrada raíz), prototype-data | ADR-0009 |
 | `apps/desktop` | Ventana Tauri 2 que muestra `apps/web/out`, con su instalador de Windows. | web (para compilar) | ADR-0010 |
-| `scripts/` | Guardia documental (`check-doc-impact.mjs`), comprobación del runtime, envoltorios de `data:replay`, `data:smoke` y `data:health`, las pruebas de `render.yaml` y de `render-datos.yaml`, el Blueprint del sistema de datos (ADR-0018 §2), y los scripts de evidencia (`scripts/evidencia-*`), que no son comandos del producto. | — | CONTRIBUTING.md |
+| `scripts/` | Guardia documental (`check-doc-impact.mjs`), comprobación del runtime, envoltorios de `data:replay`, `data:smoke` y `data:health`, las pruebas de `render.yaml` y, hasta el PR 6 de ADR-0028 §15, de `render-datos.yaml`, el Blueprint del sistema de datos (ADR-0018 §2), y los scripts de evidencia (`scripts/evidencia-*`), que no son comandos del producto. | — | CONTRIBUTING.md |
 
 ```mermaid
 graph BT

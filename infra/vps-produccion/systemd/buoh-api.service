@@ -1,7 +1,7 @@
-# La API con la web (ADR-0028 §3, §4 y §6; ADR-0019 §10): la orden de buoh-api en
-# render-datos.yaml, con las mismas variables, detrás de Caddy. Escucha solo en 127.0.0.1:10000
-# (BUOH_API_HOST). El origen público, https://<IPv4 del VPS>, sale de api.env, que escribe
-# infra/vps-produccion/preparar.sh. Hasta la mudanza (§12) no se arranca.
+# La API con la web (ADR-0028 §3, §4 y §6; ADR-0019 §10): la orden que tenía buoh-api en
+# render-datos.yaml, hasta el día 8 de la mudanza, con las mismas variables, detrás de Caddy.
+# Escucha solo en 127.0.0.1:10000 (BUOH_API_HOST). El origen público, https://<IPv4 del VPS>, sale
+# de api.env, que escribe infra/vps-produccion/preparar.sh. Hasta la mudanza (§12) no se arranca.
 [Unit]
 Description=buoh: API y web
 Wants=network-online.target

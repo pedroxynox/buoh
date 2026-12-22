@@ -287,13 +287,16 @@ test('el script instala uv y pnpm en sus versiones fijadas y escribe la configur
   const manifest = JSON.parse(read('package.json'));
   assert.equal(`pnpm@${constant('PNPM_VERSION')}`, manifest.packageManager);
   assert.match(constant('PNPM_SHA256'), /^[0-9a-f]{64}$/u);
-  // El origen de la API lo pide el script (ADR-0028 §12, paso 4): el de buoh-api en su Blueprint o
+  // El origen de la API lo pide el script (ADR-0028 §12, paso 4): el que tenía buoh-api en Render o
   // el del VPS de producción, con la forma de check_origin, y ninguno fijo.
   assert.equal(constant('API_ORIGIN'), undefined);
   assert.doesNotMatch(script, /onrender\.com"?$/mu);
   const forma = new RegExp(/^readonly ORIGEN='(.+)'$/mu.exec(script)?.[1] ?? '^$', 'u');
-  const origin = /- key: BUOH_API_ORIGIN\n\s+value: (\S+)\n/u.exec(read('render-datos.yaml'))?.[1];
-  for (const valid of [origin, 'https://203.0.113.7', 'https://203.0.113.7:8443']) {
+  for (const valid of [
+    'https://buoh-api.onrender.com',
+    'https://203.0.113.7',
+    'https://203.0.113.7:8443',
+  ]) {
     assert.match(valid, forma);
   }
   for (const invalid of ['http://203.0.113.7', 'https://203.0.113.7/api', 'https://a@b', '']) {

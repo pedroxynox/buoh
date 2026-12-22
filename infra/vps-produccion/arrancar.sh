@@ -1,6 +1,6 @@
 #!/bin/bash
-# Arranca un proceso de buoh en el VPS de producción (ADR-0028 §4 y §8), con su orden de
-# render-datos.yaml:
+# Arranca un proceso de buoh en el VPS de producción (ADR-0028 §4 y §8), con la orden que tenía en
+# render-datos.yaml hasta el día 8 de la mudanza:
 #
 #   arrancar.sh <programa> [argumentos...]
 #

@@ -104,7 +104,6 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'vps-produccion',
       'infrastructure',
       'render',
-      'render-datos',
       'test-vectors',
       'design-system',
       'web-clients',
@@ -160,13 +159,6 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     ['render.yaml', 'docs/operacion/despliegue-en-render.md'],
     ['render.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],
     ['scripts/render-blueprint.test.mjs', 'docs/operacion/despliegue-en-render.md'],
-    ['render-datos.yaml', 'docs/operacion/despliegue-en-render.md'],
-    ['render-datos.yaml', 'docs/operacion/runbook-ingesta-de-datos.md'],
-    ['render-datos.yaml', 'docs/arquitectura/adr/0018-sistema-de-datos-en-produccion.md'],
-    [
-      'scripts/render-datos-blueprint.test.mjs',
-      'docs/arquitectura/adr/0018-sistema-de-datos-en-produccion.md',
-    ],
     ['test-vectors/market-data/v1/manifest.json', 'docs/arquitectura/contratos-de-dominio.md'],
     ['packages/design-system/src/tokens.ts', 'docs/diseno/marca-buoh.md'],
     ['apps/web/app/page.tsx', 'docs/diseno/concepto-de-interfaz.md'],
@@ -194,8 +186,8 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     assert.equal(satisfied.violations.length, 0, changed);
   }
 
-  // Las reglas de infraestructura local y de Render no se cubren con la fuente de la otra, ni
-  // las de los dos Blueprints con la ADR del otro, ni la de la API con la fuente del worker.
+  // Las reglas de infraestructura local y de Render no se cubren con la fuente de la otra, ni la del
+  // Blueprint del sitio con la ADR del sistema de datos, ni la de la API con la fuente del worker.
   for (const [changed, documentation] of [
     ['apps/api/src/app.ts', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['infra/compose.yaml', 'docs/operacion/despliegue-en-render.md'],
@@ -206,7 +198,6 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     ['infra/vps-investigacion/preparar.sh', 'docs/operacion/runbook-produccion-en-vps.md'],
     ['render.yaml', 'docs/operacion/runbook-ingesta-de-datos.md'],
     ['render.yaml', 'docs/arquitectura/adr/0018-sistema-de-datos-en-produccion.md'],
-    ['render-datos.yaml', 'docs/arquitectura/adr/0013-publicacion-del-sitio-en-render.md'],
   ]) {
     const unrelated = evaluateDocumentationImpact([changed, documentation], actualMap);
     assert.equal(unrelated.violations.length, 1, `${changed} con ${documentation}`);

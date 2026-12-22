@@ -25,7 +25,7 @@ import {
 
 // El VPS de producción (ADR-0028 §4 a §11; PR 1 de su §15): que cada unidad lleva el aislamiento
 // del VPS del motor, su usuario y sus límites; que la captura, las operaciones y la API reciben las
-// mismas variables que sus servicios de render-datos.yaml, con sus órdenes; que Caddy, PostgreSQL,
+// mismas variables que tenían sus servicios en Render, con sus órdenes; que Caddy, PostgreSQL,
 // pgBackRest, SSH y el cortafuegos dicen lo que fija la ADR, y la decisión de la vigilancia «salud».
 // `systemd-analyze verify`, `shellcheck` y la prueba del proxy de Caddy corren en CI, en infra:vps.
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -116,37 +116,96 @@ const OTHERS = {
   'buoh-reiniciar.service': null,
 };
 
-/** Los servicios de render-datos.yaml: su orden y sus variables, con el valor de las que lo fijan. */
+/**
+ * Lo que tenían sus servicios en `render-datos.yaml` hasta que lo quitó el PR 6 de ADR-0028 §15, el
+ * día 8 de la mudanza: su orden y sus variables, con el valor de las que lo fijan (`null`, las que
+ * daba Render o un secreto). Las unidades del VPS siguen dándoles lo mismo.
+ */
+const RENDER = {
+  'buoh-ingesta': {
+    start:
+      'node --max-semi-space-size=1 --max-old-space-size=256 apps/market-data-worker/dist/cli/ingest.js --live --symbol R_100 --symbol frxXAUUSD',
+    env: new Map([
+      ['BUOH_DEPLOYMENT_ENVIRONMENT', 'production'],
+      ['BUOH_POSTGRES_HOST', null],
+      ['BUOH_POSTGRES_PORT', null],
+      ['BUOH_POSTGRES_DB', null],
+      ['BUOH_POSTGRES_USER', 'buoh_ingesta'],
+      ['BUOH_POSTGRES_PASSWORD', null],
+      ['BUOH_POSTGRES_SSLMODE', 'require'],
+      ['BUOH_S3_ENDPOINT', null],
+      ['BUOH_S3_REGION', 'auto'],
+      ['BUOH_S3_BUCKET', 'buoh-captura'],
+      ['BUOH_S3_ACCESS_KEY_ID', null],
+      ['BUOH_S3_SECRET_ACCESS_KEY', null],
+    ]),
+  },
+  'buoh-operaciones': {
+    start:
+      'node --max-semi-space-size=1 --max-old-space-size=256 apps/market-data-worker/dist/cli/operations.js',
+    env: new Map([
+      ['BUOH_DEPLOYMENT_ENVIRONMENT', 'production'],
+      ['BUOH_DUENO_POSTGRES_HOST', null],
+      ['BUOH_DUENO_POSTGRES_PORT', null],
+      ['BUOH_DUENO_POSTGRES_DB', null],
+      ['BUOH_DUENO_POSTGRES_USER', null],
+      ['BUOH_DUENO_POSTGRES_PASSWORD', null],
+      ['BUOH_DUENO_POSTGRES_SSLMODE', 'require'],
+      ['BUOH_INGESTA_POSTGRES_PASSWORD', null],
+      ['BUOH_API_POSTGRES_PASSWORD', null],
+      ['BUOH_API_LECTURA_POSTGRES_PASSWORD', null],
+      ['BUOH_SALUD_POSTGRES_PASSWORD', null],
+      ['BUOH_AGENTE_POSTGRES_PASSWORD', null],
+      ['BUOH_PUBLICACION_POSTGRES_PASSWORD', null],
+      ['BUOH_LOTES_POSTGRES_PASSWORD', null],
+      ['BUOH_SALUD_S3_ENDPOINT', null],
+      ['BUOH_SALUD_S3_REGION', 'auto'],
+      ['BUOH_SALUD_S3_BUCKET', 'buoh-captura'],
+      ['BUOH_SALUD_S3_ACCESS_KEY_ID', null],
+      ['BUOH_SALUD_S3_SECRET_ACCESS_KEY', null],
+      ['BUOH_OPERACIONES_S3_ENDPOINT', null],
+      ['BUOH_OPERACIONES_S3_REGION', 'auto'],
+      ['BUOH_OPERACIONES_S3_BUCKET', 'buoh-captura'],
+      ['BUOH_OPERACIONES_S3_ACCESS_KEY_ID', null],
+      ['BUOH_OPERACIONES_S3_SECRET_ACCESS_KEY', null],
+      ['BUOH_LOTES_S3_ENDPOINT', null],
+      ['BUOH_LOTES_S3_REGION', 'auto'],
+      ['BUOH_LOTES_S3_BUCKET', 'buoh-captura'],
+      ['BUOH_LOTES_S3_ACCESS_KEY_ID', null],
+      ['BUOH_LOTES_S3_SECRET_ACCESS_KEY', null],
+      ['BUOH_OPERACIONES_SIMBOLOS', 'R_100,frxXAUUSD'],
+    ]),
+  },
+  'buoh-api': {
+    start: 'node --max-semi-space-size=1 --max-old-space-size=256 apps/api/dist/cli/serve.js',
+    env: new Map([
+      ['BUOH_DEPLOYMENT_ENVIRONMENT', 'production'],
+      ['BUOH_API_ORIGIN', 'https://buoh-api.onrender.com'],
+      ['BUOH_POSTGRES_HOST', null],
+      ['BUOH_POSTGRES_PORT', null],
+      ['BUOH_POSTGRES_DB', null],
+      ['BUOH_POSTGRES_USER', 'buoh_api'],
+      ['BUOH_POSTGRES_PASSWORD', null],
+      ['BUOH_POSTGRES_SSLMODE', 'require'],
+      ['BUOH_API_LECTURA_POSTGRES_PASSWORD', null],
+      ['BUOH_API_S3_ENDPOINT', null],
+      ['BUOH_API_S3_REGION', 'auto'],
+      ['BUOH_API_S3_BUCKET', 'buoh-captura'],
+      ['BUOH_API_S3_ACCESS_KEY_ID', null],
+      ['BUOH_API_S3_SECRET_ACCESS_KEY', null],
+      ['BUOH_API_INVESTIGACION_S3_ACCESS_KEY_ID', null],
+      ['BUOH_API_INVESTIGACION_S3_SECRET_ACCESS_KEY', null],
+      ['BUOH_API_MOTOR_IPS', null],
+      ['BUOH_API_PASSWORD_PEPPER', null],
+      ['BUOH_API_TOTP_KEY', null],
+      ['BUOH_API_TOKEN_KEY', null],
+    ]),
+  },
+};
+
+/** Los servicios de Render, con su orden y sus variables. */
 function renderServices() {
-  const services = {};
-  let current = null;
-  let key = null;
-  for (const line of read('render-datos.yaml').split('\n')) {
-    const name = /^ {4}name: (\S+)$/u.exec(line);
-    if (name !== null) {
-      current = { env: new Map(), start: null };
-      services[name[1]] = current;
-      continue;
-    }
-    if (current === null) {
-      continue;
-    }
-    const start = /^ {4}startCommand: (.+)$/u.exec(line);
-    if (start !== null) {
-      current.start = start[1];
-    }
-    const variable = /^ {6}- key: (\S+)$/u.exec(line);
-    if (variable !== null) {
-      key = variable[1];
-      current.env.set(key, null);
-      continue;
-    }
-    const value = /^ {8}value: (.+)$/u.exec(line);
-    if (value !== null && key !== null) {
-      current.env.set(key, value[1].replace(/^'(.*)'$/u, '$1'));
-    }
-  }
-  return services;
+  return RENDER;
 }
 
 /** Las variables que da una unidad: las de Environment, las de sus archivos y las credenciales. */
@@ -903,28 +962,92 @@ test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
   }
 });
 
-/** Las rutas de `buildFilter` de un servicio de render-datos.yaml, las que ignora y sus filtros de pnpm. */
+/**
+ * El `buildFilter` de cada servicio en `render-datos.yaml` hasta el PR 6 de ADR-0028 §15: sus rutas,
+ * las que ignoraba y sus filtros de pnpm. El actualizador arma y despliega con lo mismo.
+ */
+const RENDER_BUILD_FILTERS = {
+  'buoh-ingesta': {
+    builds: ['@buoh/market-data-worker...'],
+    paths: [
+      'apps/market-data-worker/**',
+      'packages/contracts/**',
+      'packages/domain/**',
+      'package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      '.npmrc',
+      '.node-version',
+      'tsconfig.base.json',
+    ],
+    ignored: [
+      'apps/market-data-worker/test/**',
+      'apps/market-data-worker/integration/**',
+      'packages/contracts/test/**',
+      'packages/domain/test/**',
+      '**/*.md',
+    ],
+  },
+  'buoh-operaciones': {
+    builds: ['@buoh/api...', '@buoh/market-data-worker...'],
+    paths: [
+      'apps/market-data-worker/**',
+      'apps/api/**',
+      'packages/contracts/**',
+      'packages/domain/**',
+      'package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      '.npmrc',
+      '.node-version',
+      'tsconfig.base.json',
+    ],
+    ignored: [
+      'apps/market-data-worker/test/**',
+      'apps/market-data-worker/integration/**',
+      'apps/api/test/**',
+      'apps/api/integration/**',
+      'packages/contracts/test/**',
+      'packages/domain/test/**',
+      '**/*.md',
+    ],
+  },
+  'buoh-api': {
+    builds: ['@buoh/api...', '@buoh/web...'],
+    paths: [
+      'apps/api/**',
+      'apps/web/**',
+      'apps/market-data-worker/**',
+      'packages/contracts/**',
+      'packages/design-system/**',
+      'packages/domain/**',
+      'packages/prototype-data/**',
+      'package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      '.npmrc',
+      '.node-version',
+      'tsconfig.base.json',
+    ],
+    ignored: [
+      'apps/api/test/**',
+      'apps/api/integration/**',
+      'apps/web/test/**',
+      'apps/market-data-worker/test/**',
+      'apps/market-data-worker/integration/**',
+      'packages/contracts/test/**',
+      'packages/design-system/test/**',
+      'packages/domain/test/**',
+      'packages/prototype-data/test/**',
+      '**/*.md',
+    ],
+  },
+};
+
+/** El `buildFilter` de un servicio de Render. */
 function renderBuildFilter(name) {
-  const lines = read('render-datos.yaml').split('\n');
-  const from = lines.indexOf(`    name: ${name}`);
-  assert.ok(from >= 0, name);
-  const to = lines.findIndex((line, index) => index > from && /^ {2}- /u.test(line));
-  const block = lines.slice(from + 1, to < 0 ? undefined : to);
-  const filter = { builds: [], paths: [], ignored: [] };
-  let list = null;
-  for (const line of block) {
-    filter.builds.push(...[...line.matchAll(/--filter "([^"]+)"/gu)].map((match) => match[1]));
-    if (/^ {6}(paths|ignoredPaths):$/u.test(line)) {
-      list = line.trim() === 'paths:' ? filter.paths : filter.ignored;
-      continue;
-    }
-    const item = /^ {8}- '?([^']+)'?$/u.exec(line);
-    if (item !== null && list !== null) {
-      list.push(item[1]);
-    } else {
-      list = null;
-    }
-  }
+  const filter = RENDER_BUILD_FILTERS[name];
+  assert.ok(filter !== undefined, name);
   return filter;
 }
 
@@ -1005,12 +1128,8 @@ test('el actualizador arma y despliega cada servicio con el buildFilter de Rende
     api: 'buoh-api',
   })) {
     const filter = renderBuildFilter(render);
-    // render-datos.yaml es de Render, y el actualizador no despliega ningún .md.
-    assert.deepEqual(
-      services[name][0],
-      filter.paths.filter((path) => path !== 'render-datos.yaml').map(glob),
-      name,
-    );
+    // Sin render-datos.yaml, que era de Render; el actualizador no despliega ningún .md.
+    assert.deepEqual(services[name][0], filter.paths.map(glob), name);
     assert.deepEqual(
       services[name][1],
       filter.ignored.filter((path) => path !== '**/*.md').map(glob),

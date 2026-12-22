@@ -1,8 +1,9 @@
-# Las operaciones de producción (ADR-0028 §3 y §4; ADR-0018 §11): la orden de buoh-operaciones en
-# render-datos.yaml, con las mismas variables y el commit en BUOH_GIT_COMMIT. La arranca
-# buoh-operaciones.timer cada 5 minutos, una ejecución a la vez. Al terminar, bien o mal, arranca
-# buoh-vigilar-operaciones@, que manda las señales de las vigilancias «operaciones» y «salud» (§10):
-# una instancia para cada caso, para que reciba el resultado de la ejecución.
+# Las operaciones de producción (ADR-0028 §3 y §4; ADR-0018 §11): la orden que tenía
+# buoh-operaciones en render-datos.yaml hasta el día 8 de la mudanza, con las mismas variables y el
+# commit en BUOH_GIT_COMMIT. La arranca buoh-operaciones.timer cada 5 minutos, una ejecución a la
+# vez. Al terminar, bien o mal, arranca buoh-vigilar-operaciones@, que manda las señales de las
+# vigilancias «operaciones» y «salud» (§10): una instancia para cada caso, para que reciba el
+# resultado de la ejecución.
 [Unit]
 Description=buoh: operaciones
 Wants=network-online.target
