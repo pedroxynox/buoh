@@ -98,22 +98,105 @@ def test_una_repetida_no_se_vuelve_a_evaluar(result: se.SearchResult) -> None:
         assert series.duplicates() > 0
 
 
-def test_las_finalistas_son_las_mejores_en_entrenamiento(
+def test_las_finalistas_son_las_mejores_en_entrenamiento_con_tres_por_estructura(
     spec: dict[str, Any], result: se.SearchResult
 ) -> None:
+    """Como decidió el propietario el 2026-12-22 (decisiones vigentes, «Finalistas por idea»):
+    las mejores en entrenamiento, con como mucho 3 de cada estructura, en cada serie."""
+    grammar = gr.Grammar(spec)
+    assert se.FINALISTS_PER_STRUCTURE == 3
+    capped = False
     for item, series in zip(spec["series"], result.series, strict=True):
         evaluated = [row for row in series.rows if row.duplicate_of is None]
-        assert row_numbers(evaluated, item["validation_finalists"]) == list(series.finalists)
+        count = item["validation_finalists"]
+        expected = row_numbers(evaluated, count, grammar, per_structure=3)
+        assert expected == list(series.finalists)
+        assert len(series.finalists) == count
+        structures = Counter(
+            grammar.structure(gr.from_genome(series.rows[number].genome))
+            for number in series.finalists
+        )
+        assert max(structures.values()) <= 3
+        capped = capped or row_numbers(evaluated, count, grammar, per_structure=None) != expected
         for row in series.rows:
             assert (row.validation is not None) == (row.candidate_number in series.finalists)
+    # En la serie del mercado, 4 de las 5 mejores son de una misma estructura: el tope cambia
+    # las finalistas, así que la prueba lo comprueba de verdad.
+    assert capped
 
 
-def row_numbers(rows: list[se.CandidateRow], count: int) -> list[int]:
+def row_numbers(
+    rows: list[se.CandidateRow], count: int, grammar: gr.Grammar, *, per_structure: int | None
+) -> list[int]:
+    """Los números de las `count` mejores de `rows` en entrenamiento, por su métrica y, con un
+    empate, por su número, con como mucho `per_structure` de cada estructura."""
     ranked = sorted(
         rows,
         key=lambda row: (-(row.train.metric_micros if row.train else 0), row.candidate_number),
     )
-    return sorted(row.candidate_number for row in ranked[:count])
+    chosen: list[int] = []
+    taken: Counter[str] = Counter()
+    for row in ranked:
+        key = grammar.structure(gr.from_genome(row.genome))
+        if len(chosen) < count and (per_structure is None or taken[key] < per_structure):
+            taken[key] += 1
+            chosen.append(row.candidate_number)
+    return sorted(chosen)
+
+
+def test_el_tope_por_estructura_salta_y_rellena_en_orden() -> None:
+    """`_capped` recorre en el orden de la selección: la cuarta de una estructura se salta y la
+    siguiente de otra ocupa su lugar; con pocas estructuras salen menos, y no pide la estructura de
+    las que no recorre."""
+    structure = {1: "a", 2: "a", 3: "a", 4: "a", 5: "b", 6: "a", 7: "c", 8: "b"}
+    asked: list[int] = []
+
+    def of(number: int) -> str:
+        asked.append(number)
+        return structure[number]
+
+    assert se._capped([1, 2, 3, 4, 5, 6, 7, 8], of, 5) == [1, 2, 3, 5, 7]
+    assert asked == [1, 2, 3, 4, 5, 6, 7]
+    assert se._capped([1, 2, 3, 4, 6], structure.__getitem__, 5) == [1, 2, 3]
+    assert se._capped([5, 1, 8, 2], structure.__getitem__, 2) == [5, 1]
+    assert se._capped([], structure.__getitem__, 5) == []
+
+
+def test_con_pocas_estructuras_mide_menos_finalistas_de_las_registradas() -> None:
+    """Con menos estructuras que las finalistas registradas entre 3, cada serie mide 3 de cada
+    una, o las que tenga, y el resumen registra lo medido: la familia cuenta el mayor de lo
+    registrado y de lo medido (ADR-0025 §3). El afinado de una estructura le da más de 3."""
+    spec = ds.spec(
+        days=DAYS,
+        train_days=TRAIN_DAYS,
+        random=6,
+        generations=0,
+        structures=1,
+        trials=8,
+        batch=4,
+        finalists=50,
+    )
+    data = ds.series("R_100", DAYS, seed=1, pattern=True)
+    result = se.run_search(spec, {"market": data}, responsible=RESPONSIBLE)
+    grammar = gr.Grammar(spec)
+    for series in result.series:
+        evaluated = [row for row in series.rows if row.duplicate_of is None]
+        per = Counter(grammar.structure(gr.from_genome(row.genome)) for row in evaluated)
+        assert max(per.values()) > 3
+        assert len(series.finalists) == sum(min(3, count) for count in per.values()) < 50
+        assert list(series.finalists) == row_numbers(evaluated, 50, grammar, per_structure=3)
+    lists = [se.candidate_list(result.search_id, series) for series in result.series]
+    summary = se.summary_document(
+        result,
+        lists,
+        location="temporal",
+        started_at_utc="2026-12-02T00:00:00.000Z",
+        finished_at_utc="2026-12-02T02:00:00.000Z",
+        environment=ENVIRONMENT,
+    )
+    assert not load_validator("research-search-summary").errors(summary)
+    for item, series in zip(summary["series"], result.series, strict=True):
+        assert item["validation_measurements"] == len(series.finalists)
 
 
 def test_un_patron_sembrado_se_encuentra_y_su_serie_barajada_no(result: se.SearchResult) -> None:
