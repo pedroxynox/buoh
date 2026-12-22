@@ -11,15 +11,29 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // entorno vacío, importa el paquete por su nombre, y su ruta `ejecutar`, la que carga el proceso
 // hijo de la API, con un gancho de resolución (`module.registerHooks`) que anota la URL de cada
 // módulo que se resuelve. Que el gancho ve los módulos de Node lo demuestra `node:zlib`, que el
-// paquete sí carga.
+// paquete sí carga, o `node:crypto` en la ruta `estadistica`, que no lee datos.
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '..');
 const ENTRIES = [
-  { name: '@buoh/backtest', path: resolve(PACKAGE_ROOT, 'dist/index.js') },
-  { name: '@buoh/backtest/ejecutar', path: resolve(PACKAGE_ROOT, 'dist/ejecutar.js') },
+  { name: '@buoh/backtest', path: resolve(PACKAGE_ROOT, 'dist/index.js'), witness: 'node:zlib' },
+  {
+    name: '@buoh/backtest/ejecutar',
+    path: resolve(PACKAGE_ROOT, 'dist/ejecutar.js'),
+    witness: 'node:zlib',
+  },
   // Lo que corre `buoh-backtest` en el VPS: `dist/encargo-cli.js` solo importa esta ruta
   // (precisión del PR 5a de ADR-0023 §14).
-  { name: '@buoh/backtest/encargo', path: resolve(PACKAGE_ROOT, 'dist/encargo.js') },
+  {
+    name: '@buoh/backtest/encargo',
+    path: resolve(PACKAGE_ROOT, 'dist/encargo.js'),
+    witness: 'node:zlib',
+  },
+  // La estadística de la evidencia, que usan la API y `buoh-backtest` (ADR-0025 §8).
+  {
+    name: '@buoh/backtest/estadistica',
+    path: resolve(PACKAGE_ROOT, 'dist/estadistica/index.js'),
+    witness: 'node:crypto',
+  },
 ];
 
 const PROBE = `
@@ -49,7 +63,7 @@ const NETWORK = [
 ];
 const CLIENTS = /\/node_modules\/(@aws-sdk|fflate|pg|undici|ws)\//u;
 
-describe.each(ENTRIES)('$name sin red (ADR-0024 §9)', ({ name, path }) => {
+describe.each(ENTRIES)('$name sin red (ADR-0024 §9)', ({ name, path, witness }) => {
   let urls: readonly string[];
 
   beforeAll(() => {
@@ -66,7 +80,7 @@ describe.each(ENTRIES)('$name sin red (ADR-0024 §9)', ({ name, path }) => {
 
   it('importarlo no carga ningún módulo de red ni ningún cliente', () => {
     expect(urls).toContain(pathToFileURL(path).href);
-    expect(urls).toContain('node:zlib');
+    expect(urls).toContain(witness);
     const loaded = urls
       .map((url) => (url.startsWith('node:') ? url : CLIENTS.exec(url)?.[1]))
       .filter(
