@@ -28,6 +28,7 @@ import {
 } from '@buoh/strategy-sdk';
 
 import type { BacktestErrorCode } from './errors.js';
+import { DailyAccumulator, type DailyResults } from './estadistica/filtros.js';
 import { MetricsAccumulator } from './metrics.js';
 import { PartLimitError, PartSequence, resultManifestBytes, type ResultStore } from './result.js';
 
@@ -40,10 +41,14 @@ import { PartLimitError, PartSequence, resultManifestBytes, type ResultStore } f
 
 export type BacktestEnvironment = BacktestResult['environment'];
 
-/** Un backtest y lo que da: su manifiesto, en JCS, y sus partes, ya en el almacén. */
+/**
+ * Un backtest y lo que da: su manifiesto, en JCS, y sus partes, ya en el almacén; y, si terminó, sus
+ * resultados diarios y por tramo para los filtros de ADR-0025 §4, que no van en el manifiesto.
+ */
 export interface BacktestOutput {
   readonly result: BacktestResult;
   readonly manifest_bytes: Uint8Array;
+  readonly daily: DailyResults | null;
 }
 
 type Assumption = (typeof BACKTEST_ASSUMPTIONS)[number];
@@ -83,7 +88,7 @@ export function failedResult(
     schema_version: BACKTEST_SCHEMA_VERSION,
     status: 'failed',
   };
-  return { manifest_bytes: resultManifestBytes(result), result };
+  return { daily: null, manifest_bytes: resultManifestBytes(result), result };
 }
 
 /** Las decisiones de un paso, como filas, con las omisiones seguidas agrupadas (§10). */
@@ -275,6 +280,7 @@ export class SpecRun {
   private readonly positions: PartSequence;
   private readonly rows: DecisionRows;
   private readonly metrics: MetricsAccumulator;
+  private readonly daily: DailyAccumulator;
   private readonly stake: string;
   private readonly windowToMs: number;
   private readonly openedAt = new Map<number, number>();
@@ -316,6 +322,7 @@ export class SpecRun {
     this.positions = new PartSequence(store, 'positions');
     this.rows = new DecisionRows(this.decisions);
     this.metrics = new MetricsAccumulator(from, this.windowToMs);
+    this.daily = new DailyAccumulator(from, this.windowToMs);
     this.stake = definition.position.stake;
     this.profile = {
       id: definition.market.quality_profile_id,
@@ -405,6 +412,8 @@ export class SpecRun {
         this.quoteBasis = event.quote.basis;
       } else if (event.kind === 'tick' || event.kind === 'deriv_candle') {
         this.profile = { id: event.profile.id, sha256: event.profile.sha256 };
+      } else if (event.kind === 'schedule') {
+        this.daily.schedule(event.date, event.intervals.length > 0);
       }
       if (event.kind === 'window_open') {
         this.windowOpen = true;
@@ -432,6 +441,7 @@ export class SpecRun {
       if (event.kind === 'window_close') {
         this.windowOpen = false;
         closedThisStep = true;
+        this.daily.close();
       }
     }
     if (next !== step.decisions.length) {
@@ -467,6 +477,7 @@ export class SpecRun {
         const opened = this.openedAt.get(decision.positionNumber) ?? decision.instantMs;
         this.openedAt.delete(decision.positionNumber);
         this.metrics.position(row, opened, decision.instantMs);
+        this.daily.settle(decision.instantMs, decision.resultCents);
         break;
       }
       case 'omitir':
@@ -529,7 +540,11 @@ export class SpecRun {
           schema_version: BACKTEST_SCHEMA_VERSION,
           status: 'completed',
         };
-        this.output = { manifest_bytes: resultManifestBytes(result), result };
+        this.output = {
+          daily: this.daily.finish(),
+          manifest_bytes: resultManifestBytes(result),
+          result,
+        };
         return this.output;
       } catch (error) {
         if (!(error instanceof PartLimitError)) {

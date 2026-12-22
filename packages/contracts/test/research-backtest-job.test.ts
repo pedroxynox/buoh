@@ -11,6 +11,7 @@ import * as publicContracts from '../src/index.js';
 import {
   canonicalJson,
   deriveBacktestId,
+  deriveStrategyVersionId,
   RESEARCH_BACKTEST_JOB_MAX_BACKTESTS,
   researchBacktestJobResultSchema,
   researchBacktestJobSchema,
@@ -18,8 +19,11 @@ import {
   researchBacktestJobSpecs,
   sha256Hex,
   type JsonValue,
+  researchFailedFilters,
   type ResearchBacktestJob,
   type ResearchBacktestJobResult,
+  type ResearchCandidateFilters,
+  type StrategyDefinition,
 } from '../src/index.js';
 
 // El encargo de la repetición (ADR-0024 §9; precisión del PR 5b de su §12; contratos de dominio,
@@ -285,5 +289,335 @@ describe('el resultado', () => {
         backtests: [{ ...at(fixtures.result.backtests, 0), result_bytes: 1024 * 1024 + 1 }],
       }),
     ).toEqual(['backtests.0.result_bytes']);
+  });
+});
+
+// La versión 1.1.0, con los filtros de ADR-0025 §4 (precisión del PR 6a de ADR-0025 §15).
+
+type FiltersJob = Extract<ResearchBacktestJob, { schema_version: '1.1.0' }>;
+type FiltersResult = Extract<ResearchBacktestJobResult, { schema_version: '1.1.0' }>;
+
+/**
+ * El encargo de los ejemplos con su variante de latencia y una vecina con otro `n`, y los filtros
+ * de su finalista: la validación es el 1, la de costos el 2, la de latencia el 3 y la vecina el 4.
+ */
+function filtersJob(edit: (value: FiltersJob) => void = () => undefined): FiltersJob {
+  const base = structuredClone(fixtures.job);
+  const validation = at(base.backtests, 1);
+  const neighbor: StrategyDefinition = structuredClone(validation.definition);
+  neighbor.indicators = [{ indicator: 'return', n: 2 }];
+  const value: FiltersJob = {
+    ...base,
+    backtests: [
+      ...base.backtests,
+      {
+        definition: validation.definition,
+        spec: { ...validation.spec, execution: { cost_scale: '1', latency_ms: 2000 } },
+      },
+      {
+        definition: neighbor,
+        spec: { ...validation.spec, strategy_version_id: deriveStrategyVersionId(neighbor) },
+      },
+    ],
+    filters: {
+      candidates: [{ 'cost_scale_1.5': 2, latency_2000: 3, neighbors: [4], validation: 1 }],
+      family: {
+        n: 120,
+        statistics: { count: 100, sum_micros: '-2500000', sum_squares_micros: '900000000000' },
+      },
+    },
+    schema_version: '1.1.0',
+  };
+  edit(value);
+  return value;
+}
+
+const candidate: ResearchCandidateFilters = {
+  backtest_id: at(fixtures.backtest_ids, 1),
+  daily_sharpe: { days: 45, kurtosis: '3.210000', sharpe: '0.310000', skewness: '-0.120000' },
+  deflated_sharpe: { expected_max: '0.250000', n: 120, value: '0.950000', variance: '0.009000' },
+  failed: [],
+  neighbors: [
+    { strategy_version_id: `sha256:${'a'.repeat(64)}`, validation_net_result_cents: 12 },
+    { strategy_version_id: `sha256:${'b'.repeat(64)}`, validation_net_result_cents: 3 },
+    { strategy_version_id: `sha256:${'c'.repeat(64)}`, validation_net_result_cents: null },
+  ],
+  sample: { schedule_days: 30, trades: 30 },
+  subwindows: [
+    {
+      from_utc: '2026-01-01T00:00:00.000Z',
+      net_result_cents: 10,
+      to_utc: '2026-01-16T00:00:00.000Z',
+    },
+    {
+      from_utc: '2026-01-16T00:00:00.000Z',
+      net_result_cents: -4,
+      to_utc: '2026-01-31T00:00:00.000Z',
+    },
+    {
+      from_utc: '2026-01-31T00:00:00.000Z',
+      net_result_cents: 1,
+      to_utc: '2026-02-17T00:00:00.000Z',
+    },
+  ],
+  variants: { 'cost_scale_1.5': 1, latency_2000: 7 },
+};
+
+function filtersResult(
+  edit: (value: ResearchCandidateFilters) => void = () => undefined,
+): FiltersResult {
+  const value = structuredClone(candidate);
+  edit(value);
+  return { ...structuredClone(fixtures.result), filters: [value], schema_version: '1.1.0' };
+}
+
+describe('el encargo y el resultado 1.1.0, con filtros', () => {
+  it('pasan el runtime y su JSON Schema, y la 1.0.0 no lleva filtros', () => {
+    const cases: [z.ZodType, string, unknown][] = [
+      [researchBacktestJobSchema, 'research-backtest-job', filtersJob()],
+      [
+        researchBacktestJobSchema,
+        'research-backtest-job',
+        filtersJob((value) => (value.filters = null)),
+      ],
+      [researchBacktestJobResultSchema, 'research-backtest-job-result', filtersResult()],
+      [
+        researchBacktestJobResultSchema,
+        'research-backtest-job-result',
+        { ...fixtures.failed, filters: null, schema_version: '1.1.0' },
+      ],
+    ];
+    for (const [schema, file, value] of cases) {
+      expect(schema.parse(value)).toEqual(value);
+      expect(exportedValidator(file)(value)).toBe(true);
+    }
+    const legacy = { ...filtersJob(), schema_version: '1.0.0' };
+    expect(researchBacktestJobSchema.safeParse(legacy).success).toBe(false);
+    expect(exportedValidator('research-backtest-job')(legacy)).toBe(false);
+    const withoutFilters: Record<string, unknown> = { ...filtersJob() };
+    delete withoutFilters['filters'];
+    expect(rejected(researchBacktestJobSchema, withoutFilters)).toEqual(['filters']);
+    // `version` sigue siendo la última clave, y `backtests`, la primera.
+    const text = canonicalJson(filtersJob());
+    expect(text.startsWith('{"backtests":')).toBe(true);
+    expect(text.endsWith(`,"version":"${fixtures.job.version}"}`)).toBe(true);
+  });
+
+  it('cada número es un backtest del encargo, y cada finalista tiene su propia validación', () => {
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => (at(value.filters?.candidates ?? [], 0).validation = 5)),
+      ),
+    ).toEqual(['filters.candidates.0.validation']);
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => {
+          const first = at(value.filters?.candidates ?? [], 0);
+          value.filters?.candidates.push({ ...first, neighbors: [] });
+        }),
+      ),
+    ).toEqual(['filters.candidates.1.validation']);
+    // La validación de entrenamiento, con otra ventana, no tiene esas variantes ni esa vecina.
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => (at(value.filters?.candidates ?? [], 0).validation = 0)),
+      ),
+    ).toEqual([
+      'filters.candidates.0.cost_scale_1.5',
+      'filters.candidates.0.latency_2000',
+      'filters.candidates.0.neighbors.0',
+    ]);
+  });
+
+  it('las variantes son la validación con cost_scale de 1,5 y con 2000 ms', () => {
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => {
+          const item = at(value.filters?.candidates ?? [], 0);
+          item['cost_scale_1.5'] = 3;
+          item.latency_2000 = 2;
+        }),
+      ),
+    ).toEqual(['filters.candidates.0.cost_scale_1.5', 'filters.candidates.0.latency_2000']);
+    // Una validación con cost_scale de 1,5 no es la validación.
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => (at(value.filters?.candidates ?? [], 0).validation = 2)),
+      ),
+    ).toEqual(expect.arrayContaining(['filters.candidates.0.validation']));
+  });
+
+  it('con una búsqueda de 2000 ms, la variante de latencia es la validación misma', () => {
+    const job2000 = (latency: number) =>
+      filtersJob((value) => {
+        for (const index of [1, 2, 4]) {
+          at(value.backtests, index).spec.execution.latency_ms = 2000;
+        }
+        value.backtests.splice(3, 1);
+        const item = at(value.filters?.candidates ?? [], 0);
+        item.neighbors = [3];
+        item.latency_2000 = latency;
+      });
+    expect(researchBacktestJobSchema.safeParse(job2000(1)).success).toBe(true);
+    expect(rejected(researchBacktestJobSchema, job2000(2))).toEqual([
+      'filters.candidates.0.latency_2000',
+    ]);
+  });
+
+  it('cada vecina es la validación con otra estrategia, una vez', () => {
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => (at(value.filters?.candidates ?? [], 0).neighbors = [4, 4])),
+      ),
+    ).toEqual(['filters.candidates.0.neighbors']);
+    for (const neighbors of [[2], [1]]) {
+      expect(
+        rejected(
+          researchBacktestJobSchema,
+          filtersJob((value) => (at(value.filters?.candidates ?? [], 0).neighbors = neighbors)),
+        ),
+      ).toEqual(['filters.candidates.0.neighbors.0']);
+    }
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob(
+          (value) => (at(value.backtests, 4).spec.window_to_utc = '2026-01-01T17:00:00.000Z'),
+        ),
+      ),
+    ).toEqual(['filters.candidates.0.neighbors.0']);
+  });
+
+  it('la familia cuenta al menos sus mediciones, que pueden dar sus sumas', () => {
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => {
+          if (value.filters !== null) value.filters.family.n = 99;
+        }),
+      ),
+    ).toEqual(['filters.family']);
+    expect(
+      rejected(
+        researchBacktestJobSchema,
+        filtersJob((value) => {
+          if (value.filters !== null) value.filters.family.statistics.sum_squares_micros = '1';
+        }),
+      ),
+    ).toEqual(['filters.family']);
+  });
+
+  it('el resultado dice los filtros que no pasa, en orden, con sus umbrales', () => {
+    expect(researchFailedFilters(candidate)).toEqual([]);
+    const failing = filtersResult((value) => {
+      value.deflated_sharpe.value = '0.949999';
+      value.sample = { schedule_days: 29, trades: 30 };
+      value.variants.latency_2000 = 0;
+      at(value.neighbors, 1).validation_net_result_cents = 0;
+      at(value.subwindows ?? [], 2).net_result_cents = 0;
+    });
+    const filters = at(failing.filters ?? [], 0);
+    expect(researchFailedFilters(filters)).toEqual([
+      'costs_and_latency',
+      'deflated_sharpe',
+      'min_sample',
+      'neighbors',
+      'subwindows',
+    ]);
+    expect(rejected(researchBacktestJobResultSchema, failing)).toEqual(['filters.0.failed']);
+    filters.failed = researchFailedFilters(filters);
+    expect(researchBacktestJobResultSchema.safeParse(failing).success).toBe(true);
+    expect(
+      researchFailedFilters({
+        ...candidate,
+        neighbors: [],
+        sample: { schedule_days: 30, trades: 29 },
+      }),
+    ).toEqual(['min_sample', 'neighbors']);
+  });
+
+  it('sin la validación no hay muestra, Sharpe, deflactado ni tramos', () => {
+    const missing = (edit: (value: ResearchCandidateFilters) => void) =>
+      filtersResult((value) => {
+        value.sample = null;
+        value.daily_sharpe = null;
+        value.subwindows = null;
+        value.deflated_sharpe.value = null;
+        edit(value);
+        value.failed = researchFailedFilters(value);
+      });
+    expect(researchBacktestJobResultSchema.safeParse(missing(() => undefined)).success).toBe(true);
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        missing((value) => (value.deflated_sharpe.value = '0.990000')),
+      ),
+    ).toEqual(['filters.0.sample']);
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        filtersResult((value) => {
+          if (value.daily_sharpe !== null) value.daily_sharpe.sharpe = null;
+        }),
+      ),
+    ).toEqual(['filters.0.daily_sharpe']);
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        filtersResult((value) => {
+          value.deflated_sharpe.n = 1;
+        }),
+      ),
+    ).toEqual(['filters.0.deflated_sharpe']);
+  });
+
+  it('los tramos van seguidos, los dos primeros con los mismos días', () => {
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        filtersResult((value) => {
+          at(value.subwindows ?? [], 1).to_utc = '2026-01-30T00:00:00.000Z';
+        }),
+      ),
+    ).toEqual(['filters.0.subwindows']);
+    // El último, con los días que sobran: de 0 a 2 más que los otros.
+    const last = (to: string) =>
+      filtersResult((value) => {
+        at(value.subwindows ?? [], 2).to_utc = to;
+      });
+    expect(
+      researchBacktestJobResultSchema.safeParse(last('2026-02-15T00:00:00.000Z')).success,
+    ).toBe(true);
+    for (const to of ['2026-02-14T00:00:00.000Z', '2026-02-18T00:00:00.000Z']) {
+      expect(rejected(researchBacktestJobResultSchema, last(to))).toEqual(['filters.0.subwindows']);
+    }
+  });
+
+  it('cada finalista es un backtest del resultado, una vez, y un encargo fallido no da filtros', () => {
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        filtersResult((value) => (value.backtest_id = `sha256:${'0'.repeat(64)}`)),
+      ),
+    ).toEqual(['filters.0.backtest_id']);
+    expect(
+      rejected(
+        researchBacktestJobResultSchema,
+        filtersResult((value) => (value.neighbors[1] = at(value.neighbors, 0))),
+      ),
+    ).toEqual(['filters.0.neighbors']);
+    expect(
+      rejected(researchBacktestJobResultSchema, {
+        ...fixtures.failed,
+        filters: [candidate],
+        schema_version: '1.1.0',
+      }),
+    ).toEqual(expect.arrayContaining(['filters']));
   });
 });

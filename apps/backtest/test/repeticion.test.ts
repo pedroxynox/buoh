@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { backtestEnvironment } from '../src/ejecutar.js';
 import { finishJobs, JOB_FOLDERS, runJobs } from '../src/encargo.js';
+import { expectedMaxSharpe, familyVariance, fixed6 } from '../src/estadistica/index.js';
 import { MemoryResultStore, runBacktests, type SeriesDataset } from '../src/index.js';
 import { FolderResultStore } from '../src/repeticion.js';
 import { at } from './support/datasets.js';
@@ -226,6 +227,160 @@ describe('un encargo de la repetición', { timeout: 60_000 }, () => {
       'utf8',
     );
     expect(JSON.parse(text)).toMatchObject({ error_code: 'part_integrity_failed', parts: [] });
+  });
+});
+
+const FAMILY = { count: 50, sum_micros: '1000000', sum_squares_micros: '500000000000' };
+
+/**
+ * Un encargo 1.1.0 con los filtros de una finalista (precisión del PR 6a de ADR-0025 §15): su
+ * validación, sus dos variantes que deciden y una vecina, con otro `n`.
+ */
+function filtersJob(world: Scenario): Extract<ResearchBacktestJob, { schema_version: '1.1.0' }> {
+  const definition = definitionWith();
+  const neighbor: StrategyDefinition = {
+    ...definition,
+    // La duración del contrato, el valor anterior de su lista.
+    contract: { ...definition.contract, max_duration_ms: 30_000 } as StrategyDefinition['contract'],
+  };
+  const window = { window_from_utc: at(300), window_to_utc: at(560) };
+  const base = jobOf(world);
+  return {
+    ...base,
+    backtests: [
+      { definition, spec: jobSpec(definition, window) },
+      {
+        definition,
+        spec: jobSpec(definition, {
+          ...window,
+          execution: { cost_scale: '1.5', latency_ms: 1000 },
+        }),
+      },
+      {
+        definition,
+        spec: jobSpec(definition, { ...window, execution: { cost_scale: '1', latency_ms: 2000 } }),
+      },
+      { definition: neighbor, spec: jobSpec(neighbor, window) },
+    ],
+    filters: {
+      candidates: [{ 'cost_scale_1.5': 1, latency_2000: 2, neighbors: [3], validation: 0 }],
+      family: { n: 100, statistics: FAMILY },
+    },
+    schema_version: '1.1.0',
+  };
+}
+
+describe('un encargo de la repetición con filtros (versión 1.1.0)', { timeout: 60_000 }, () => {
+  it('da de cada finalista lo que calcula la estadística sobre sus backtests', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = filtersJob(world);
+    const oracle = await expected(world, job);
+    const sha256 = await leave(job);
+    await run();
+    const result = await resultOf(sha256);
+    expect(result.schema_version).toBe('1.1.0');
+    expect(result.status).toBe('completed');
+    const [validation, costs, latency, neighbor] = oracle.outputs;
+    const net = (output: (typeof oracle.outputs)[number] | undefined) =>
+      output?.result.metrics?.net_result_cents ?? null;
+    // Los resultados diarios suman el resultado neto, y el escenario dura un solo día con horario.
+    expect(validation?.daily?.daily_cents.reduce((total, cents) => total + cents, 0)).toBe(
+      net(validation),
+    );
+    expect(validation?.daily).toMatchObject({
+      schedule_days: 1,
+      subwindows: null,
+      trades: validation?.result.metrics?.trade_count,
+    });
+    expect('filters' in result ? result.filters : undefined).toEqual([
+      {
+        backtest_id: validation?.result.backtest_id,
+        // Un solo día: sin Sharpe, sin tramos y sin muestra; la vecina y las variantes, por su signo.
+        daily_sharpe: { days: 1, kurtosis: null, sharpe: null, skewness: null },
+        deflated_sharpe: {
+          expected_max: fixed6(expectedMaxSharpe(100, familyVariance(FAMILY) ?? NaN)),
+          n: 100,
+          value: null,
+          variance: '0.009796',
+        },
+        failed: [
+          ...((net(costs) ?? 0) > 0 && (net(latency) ?? 0) > 0 ? [] : ['costs_and_latency']),
+          'deflated_sharpe',
+          'min_sample',
+          ...((net(neighbor) ?? 0) > 0 ? [] : ['neighbors']),
+          'subwindows',
+        ],
+        neighbors: [
+          {
+            strategy_version_id: job.backtests[3]?.spec.strategy_version_id,
+            validation_net_result_cents: net(neighbor),
+          },
+        ],
+        sample: { schedule_days: 1, trades: validation?.result.metrics?.trade_count },
+        subwindows: null,
+        variants: { 'cost_scale_1.5': net(costs), latency_2000: net(latency) },
+      },
+    ]);
+    // Cada cifra es la de su backtest: ninguna se confunde con otra.
+    expect(new Set([net(validation), net(costs), net(latency), net(neighbor)]).size).toBe(4);
+  });
+
+  it('sin filtros, o con su validación fallida, los da como corresponde', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = filtersJob(world);
+    const without = await leave({ ...job, filters: null });
+    const backtests = job.backtests.map((item) => ({
+      ...item,
+      spec: { ...item.spec, window_to_utc: at(900) },
+    }));
+    const failing = await leave({ ...job, backtests });
+    await run();
+    const plain = await resultOf(without);
+    expect(plain).toMatchObject({ filters: null, schema_version: '1.1.0', status: 'completed' });
+    const failed = await resultOf(failing);
+    expect('filters' in failed ? failed.filters : undefined).toEqual([
+      expect.objectContaining({
+        daily_sharpe: null,
+        failed: ['costs_and_latency', 'deflated_sharpe', 'min_sample', 'neighbors', 'subwindows'],
+        neighbors: [expect.objectContaining({ validation_net_result_cents: null })],
+        sample: null,
+        subwindows: null,
+        variants: { 'cost_scale_1.5': null, latency_2000: null },
+      }),
+    ]);
+  });
+
+  it('uno que falla entero da su código en su versión, sin filtros', async () => {
+    const world = scenario();
+    const job = filtersJob(world);
+    const other = await leave({ ...job, version: 'b'.repeat(40) });
+    const invalid = await leave({
+      ...job,
+      filters: { ...job.filters, candidates: [{ ...job.filters?.candidates[0], validation: 9 }] },
+    });
+    await run();
+    expect(await resultOf(other)).toEqual({
+      backtests: [],
+      error_code: 'version_unsupported',
+      filters: null,
+      job_sha256: other,
+      schema_version: '1.1.0',
+      status: 'failed',
+    });
+    expect(await resultOf(invalid)).toMatchObject({ error_code: 'job_invalid', filters: null });
+
+    // El que deja `terminar` a uno que quedó en curso, también.
+    const bytes = canonicalJson(job);
+    const sha256 = sha256Hex(bytes);
+    await writeFile(join(folder, JOB_FOLDERS.running, `${sha256}.json`), bytes);
+    expect(await finishJobs(folder, 'timeout')).toBe(1);
+    expect(await resultOf(sha256)).toMatchObject({
+      error_code: 'timeout',
+      filters: null,
+      schema_version: '1.1.0',
+    });
   });
 });
 
