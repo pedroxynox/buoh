@@ -117,13 +117,22 @@ El propietario puede pedir cambios, cerrar un PR sin fusionarlo o revertir uno f
 
 ### Sesiones a la vez
 
-Cuando `PROJECT_STATUS.md` fija un reparto en grupos de PR («Siguiente tarea autorizada»), varias sesiones de Kiro pueden trabajar a la vez en los PR de un mismo grupo. Gasta más crédito y solo ahorra tiempo de calendario. Las reglas las dio el propietario el 2026-12-22 ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Sesión de reparto de F2.8»):
+Cuando `PROJECT_STATUS.md` fija un reparto en grupos de PR («Siguiente tarea autorizada»), varias sesiones de Kiro pueden trabajar a la vez en los PR de un mismo grupo. Gasta más crédito y solo ahorra tiempo de calendario. El propietario dio el 2026-12-22 estas cuatro reglas ([decisiones vigentes](docs/gobierno/decisiones-vigentes.md), «Sesión de reparto de F2.8»):
 
-- **Una sesión por PR, cada PR desde `main`.** Un grupo empieza cuando el anterior está fusionado entero, y cada sesión saca su rama de `main` actualizado.
-- **Archivos distintos en cada PR.** Dos PR de un grupo no cambian el mismo archivo, tampoco uno generado, como `apps/api/generated/openapi.json` o `pnpm-lock.yaml`, ni el documento que la guardia documental pide al cambiar su carpeta (`docs/impact-map.json`). Si una sesión descubre que necesita un archivo de otro PR de su grupo, no lo toca: detiene esa parte y se lo dice al propietario, y su PR pasa a esperar al otro.
-- **Solo el último PR de cada grupo actualiza `PROJECT_STATUS.md`**, y también `docs/gobierno/decisiones-vigentes.md`. Escribe el estado como queda con todo el grupo fusionado. Una decisión del propietario que recibe la sesión de otro PR del grupo pasa, como pendiente de registrar, a la sesión del último, o, si este ya tuvo su revisión semántica, al mensaje para la sesión siguiente («Eficiencia», «Una sesión de Kiro por PR»). Si otro PR del grupo se cierra sin fusionar o cambia lo que entrega, el estado se corrige en el último si todavía no tuvo su revisión semántica, y si no, en un PR nuevo («Fusión»).
-- **El propietario fusiona en el orden del reparto.** Tras cada fusión, cada PR del grupo que sigue abierto se actualiza con `main`, sin otros cambios, en su propia sesión, y vuelve a pasar CI, con un comentario de listo nuevo. Eso no reabre la revisión semántica, y si hubo que resolver un conflicto, el comentario dice cómo («Fusión»).
-- **El mensaje para el grupo siguiente** lo da la sesión del último PR del grupo, con un mensaje por cada PR del grupo siguiente.
+- **Una sesión por PR, cada PR desde `main`.**
+- **Archivos distintos en cada PR.**
+- **Solo el último PR de cada grupo actualiza `PROJECT_STATUS.md`.**
+- **El propietario fusiona en orden, y los PR que quedan abiertos se actualizan con `main` y vuelven a pasar CI.**
+
+El agente las aplica así:
+
+- Un grupo empieza cuando el anterior está fusionado entero, y cada sesión saca su rama de `main` actualizado.
+- Dos PR de un grupo no cambian el mismo archivo, tampoco uno generado, como `apps/api/generated/openapi.json` o `pnpm-lock.yaml`, ni el documento que la guardia documental pide al cambiar su carpeta (`docs/impact-map.json`). Si una sesión descubre que necesita un archivo de otro PR de su grupo, no lo toca: detiene esa parte y se lo dice al propietario, y su PR pasa a esperar al otro.
+- El último PR del grupo escribe `PROJECT_STATUS.md` como queda con todo el grupo fusionado, y es también el único que cambia `docs/gobierno/decisiones-vigentes.md`, que comparten las sesiones.
+- Una decisión del propietario que recibe la sesión de otro PR del grupo no se aplica en ese PR: la sesión le da al propietario el texto pendiente de registrar, con sus palabras y su fecha, para la sesión del último PR, que la registra antes de su revisión semántica. Si esa revisión ya se hizo, la registra el primer PR del grupo siguiente que se abra, o, si es un grupo de dos, el último («Eficiencia», «Una sesión de Kiro por PR»).
+- Si un PR del grupo se cierra sin fusionar o cambia lo que entrega, el estado se corrige en el último si todavía no tuvo su revisión semántica. Si ya la tuvo, la corrección va en un PR nuevo, solo, y el grupo siguiente espera a que esté fusionado («Fusión»).
+- Tras cada fusión, cada PR del grupo que sigue abierto se actualiza con `main`, sin otros cambios, en su propia sesión, y vuelve a pasar CI, con un comentario de listo nuevo. Eso no reabre la revisión semántica, y si hubo que resolver un conflicto, el comentario dice cómo («Fusión»).
+- La sesión del último PR del grupo da al propietario un mensaje para cada PR del grupo siguiente.
 
 ## Eficiencia
 
