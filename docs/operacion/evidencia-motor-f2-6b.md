@@ -128,6 +128,6 @@ La medición en el VPS con el criterio de §11. El agente leyó con `agente-inve
 ## Límites
 
 - **Las capturas** se leyeron a ojo, y la de las métricas cubre unas 22 horas, del 2026-12-07 hacia las 12:00 hora de Brasil al 2026-12-08 hacia las 10:00, no el mes. Las cifras al mes son cálculos con esas horas.
-- **La velocidad** se cuenta con las horas de los estados, que se escriben entre lotes, cada 1 a 2 horas.
-- **La memoria y el disco** se leen solo en los estados y en el diagnóstico. Lo que pasa entre dos de ellos no queda.
+- **La velocidad** de la primera búsqueda se cuenta con las horas de los estados, que se escriben entre lotes, cada 1 a 2 horas.
+- **La memoria y el disco** de la primera búsqueda se leen solo en los estados y en el diagnóstico. Lo que pasa entre dos de ellos no queda.
 - **La memoria del 2026-12-22** se lee en las notas de cada minuto: su máximo, 4,49 GiB, a unos 0,51 GiB de los 5 GiB de §11, es el de una muestra por minuto, y un pico entre dos notas no queda.
