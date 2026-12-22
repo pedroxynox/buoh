@@ -233,47 +233,57 @@ describe('los estadísticos de Python y de TypeScript (ADR-0025 §14)', () => {
 describe('computeSearchStatistics', () => {
   const MAX = Number.MAX_SAFE_INTEGER;
 
-  it('suma cada ventana de cada serie, con varias partes, sin las repetidas', async () => {
-    const { bytes, objects, reads } = memoryObjects();
-    const rows: ResearchCandidateRow[] = [];
-    const train: number[] = [];
-    const validation: number[] = [];
-    for (let number = 0; number < 50_003; number += 1) {
-      if (number % 1000 === 7) {
-        rows.push(duplicate(number));
-        continue;
+  // 50 003 filas, cada una validada y comprobada como su JCS: dentro de verify:pr pasó de los 5 s.
+  it(
+    'suma cada ventana de cada serie, con varias partes, sin las repetidas',
+    { timeout: 30_000 },
+    async () => {
+      const { bytes, objects, reads } = memoryObjects();
+      const rows: ResearchCandidateRow[] = [];
+      const train: number[] = [];
+      const validation: number[] = [];
+      for (let number = 0; number < 50_003; number += 1) {
+        if (number % 1000 === 7) {
+          rows.push(duplicate(number));
+          continue;
+        }
+        const value = number < 3 ? ([MAX, -MAX, 0][number] ?? 0) : (number * 7919) % 2_000_001;
+        const measured = number % 4999 === 0 ? -value : null;
+        rows.push(row(number, value, measured));
+        train.push(value);
+        if (measured !== null) {
+          validation.push(measured);
+        }
       }
-      const value = number < 3 ? ([MAX, -MAX, 0][number] ?? 0) : (number * 7919) % 2_000_001;
-      const measured = number % 4999 === 0 ? -value : null;
-      rows.push(row(number, value, measured));
-      train.push(value);
-      if (measured !== null) {
-        validation.push(measured);
-      }
-    }
-    const market = writeList(bytes, { role: 'market', symbol: 'R_100', rows });
-    const shuffled = writeList(bytes, {
-      role: 'shuffled',
-      symbol: 'R_100',
-      rows: [row(0, 5, 2), row(1, -3)],
-    });
-    const outcome = await computeSearchStatistics(jobOf([market, shuffled]), objects);
-    expect(outcome).toEqual({
-      kind: 'computed',
-      series: [
-        {
-          role: 'market',
-          symbol: 'R_100',
-          train: expected(train),
-          validation: expected(validation),
-        },
-        { role: 'shuffled', symbol: 'R_100', train: expected([5, -3]), validation: expected([2]) },
-      ],
-    });
-    // El manifiesto y sus dos partes, y después la otra serie: de una en una.
-    expect(reads).toHaveLength(5);
-    expect(reads[0]).toBe(`temporal/${market.manifest_sha256}`);
-  });
+      const market = writeList(bytes, { role: 'market', symbol: 'R_100', rows });
+      const shuffled = writeList(bytes, {
+        role: 'shuffled',
+        symbol: 'R_100',
+        rows: [row(0, 5, 2), row(1, -3)],
+      });
+      const outcome = await computeSearchStatistics(jobOf([market, shuffled]), objects);
+      expect(outcome).toEqual({
+        kind: 'computed',
+        series: [
+          {
+            role: 'market',
+            symbol: 'R_100',
+            train: expected(train),
+            validation: expected(validation),
+          },
+          {
+            role: 'shuffled',
+            symbol: 'R_100',
+            train: expected([5, -3]),
+            validation: expected([2]),
+          },
+        ],
+      });
+      // El manifiesto y sus dos partes, y después la otra serie: de una en una.
+      expect(reads).toHaveLength(5);
+      expect(reads[0]).toBe(`temporal/${market.manifest_sha256}`);
+    },
+  );
 
   it('una serie sin filas medidas en validación da ceros', async () => {
     const { bytes, objects } = memoryObjects();
