@@ -178,7 +178,8 @@ function sameSpecBut(spec: JobSpec, base: JobSpec, changes: Partial<JobSpec>): b
  * validación, con `cost_scale` de 1; su variante de costos es esa validación con `cost_scale` de 1,5,
  * y su variante de latencia, con 2000 ms, o la validación misma si ya tiene 2000 ms (precisión del
  * PR 5a de ADR-0024 §12); cada vecina es la validación con otra estrategia; y la familia cuenta al
- * menos las mediciones de sus estadísticos, que pueden salir de ellas.
+ * menos las mediciones de sus estadísticos, con la misma comprobación de sus sumas que
+ * `ResearchFamilyStats`.
  */
 function checkFilters(
   filters: z.infer<typeof jobFiltersSchema>,
@@ -192,9 +193,7 @@ function checkFilters(
     n < statistics.count ||
     (statistics.count === 0
       ? sum !== 0n || squares !== 0n
-      : statistics.count === 1
-        ? squares !== sum * sum
-        : BigInt(statistics.count) * squares < sum * sum)
+      : BigInt(statistics.count) * squares < sum * sum)
   ) {
     issue('La familia no puede salir de esas mediciones.', ['filters', 'family']);
   }

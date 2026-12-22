@@ -153,14 +153,17 @@ const bitLength = (value: bigint): number => value.toString(2).length;
 const bits = new DataView(new ArrayBuffer(8));
 
 /**
- * `2^e` exacto, desde sus bits: la especificación de ECMAScript no fija bit a bit `**`. Fuera del
- * rango de un binario64 normal es un error, porque el producto ya no sería exacto.
+ * `2^e` exacto, desde sus bits, normal o subnormal: la especificación de ECMAScript no fija bit a
+ * bit `**`. Fuera de los binario64 positivos, es un error.
  */
 function powerOfTwo(exponent: number): number {
-  if (!Number.isInteger(exponent) || exponent < -1022 || exponent > 1023) {
-    throw new RangeError('La fracción no cabe en un binario64 normal.');
+  if (!Number.isInteger(exponent) || exponent < -1074 || exponent > 1023) {
+    throw new RangeError('La fracción no cabe en un binario64.');
   }
-  bits.setBigUint64(0, BigInt(exponent + 1023) << 52n);
+  bits.setBigUint64(
+    0,
+    exponent >= -1022 ? BigInt(exponent + 1023) << 52n : 1n << BigInt(exponent + 1074),
+  );
   return bits.getFloat64(0);
 }
 

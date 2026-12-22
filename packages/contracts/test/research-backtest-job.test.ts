@@ -511,19 +511,6 @@ describe('el encargo y el resultado 1.1.0, con filtros', () => {
         }),
       ),
     ).toEqual(['filters.family']);
-    // Con una medición, la suma de cuadrados es el cuadrado de la suma.
-    const single = (squares: string) =>
-      filtersJob((value) => {
-        if (value.filters !== null) {
-          value.filters.family.statistics = {
-            count: 1,
-            sum_micros: '-3',
-            sum_squares_micros: squares,
-          };
-        }
-      });
-    expect(researchBacktestJobSchema.safeParse(single('9')).success).toBe(true);
-    expect(rejected(researchBacktestJobSchema, single('10'))).toEqual(['filters.family']);
   });
 
   it('el resultado dice los filtros que no pasa, en orden, con sus umbrales', () => {
