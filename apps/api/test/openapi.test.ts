@@ -224,6 +224,16 @@ describe('buildOpenApiDocument', () => {
       '500',
       '503',
     ]);
+    expect(statuses('/api/v1/investigacion/familias/{busqueda}', 'get')).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '404',
+      '429',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/enlace', 'post')).toEqual([
       '200',
       '400',
@@ -281,6 +291,7 @@ describe('buildOpenApiDocument', () => {
       'ResearchDatasets',
       'ResearchEngineNote',
       'ResearchEngineStatus',
+      'ResearchFamilyStats',
       'ResearchSearch',
       'ResearchSearchRegistration',
       'ResearchSearchSpec',

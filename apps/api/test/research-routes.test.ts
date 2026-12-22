@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   apiErrorSchema,
+  canonicalJson,
   deriveResearchDatasetSetId,
   deriveResearchSearchId,
   type ResearchBacktest,
@@ -16,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import { composeFamily } from '../src/research/family.js';
 import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
 import { ApiRequestError } from '../src/errors.js';
@@ -73,6 +75,17 @@ const REGISTRATION: ResearchSearchRegistration = {
     },
   ],
 };
+
+/** La familia de la búsqueda sola, todavía sin resumen. */
+const FAMILY = composeFamily(SEARCH_ID, SPEC, [
+  {
+    searchId: SEARCH_ID,
+    specJcs: canonicalJson(SPEC),
+    summarized: false,
+    outcome: null,
+    statisticsJcs: null,
+  },
+]);
 
 const SUMMARY_REGISTRATION: ResearchSearchSummaryRegistration = {
   search_id: SEARCH_ID,
@@ -146,6 +159,10 @@ function fakeResearch(
         )
       );
     },
+    family: (input) => {
+      calls.push({ family: input });
+      return Promise.resolve(input.searchId === SEARCH_ID ? FAMILY : null);
+    },
     flushPendingRejections: () => Promise.resolve(),
   };
   return { research, calls };
@@ -216,6 +233,7 @@ describe('las rutas del motor de investigación', () => {
         ['POST', '/api/v1/investigacion/busquedas'],
         ['GET', `/api/v1/investigacion/busquedas/${SEARCH_ID}`],
         ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],
+        ['GET', `/api/v1/investigacion/familias/${SEARCH_ID}`],
       ] as const) {
         const response = await app.inject({
           method,
@@ -227,6 +245,36 @@ describe('las rutas del motor de investigación', () => {
       }
       expect(calls).toEqual([]);
     }
+  });
+
+  it('GET familias da la familia de una búsqueda de la cuenta; otra es not_found', async () => {
+    const { app, calls } = appWith();
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/investigacion/familias/${SEARCH_ID.replace(':', '%3A')}`,
+      headers: BEARER,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(FAMILY);
+    expect(calls[1]).toEqual({ family: { principal: PRINCIPAL, searchId: SEARCH_ID } });
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/investigacion/familias/sha256:${'0'.repeat(64)}`,
+        headers: BEARER,
+      }),
+      404,
+      'not_found',
+    );
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/investigacion/familias/sha256:corto',
+        headers: BEARER,
+      }),
+      400,
+      'invalid_request',
+    );
   });
 
   it('la cookie de la sesión no vale en las rutas del motor', async () => {

@@ -133,6 +133,7 @@ describe('la tabla de rutas', () => {
       'GET /api/v1/investigacion/busquedas/:id',
       'POST /api/v1/investigacion/busquedas/:id/resumen',
       'POST /api/v1/investigacion/backtests',
+      'GET /api/v1/investigacion/familias/:busqueda',
     ]);
   });
 });

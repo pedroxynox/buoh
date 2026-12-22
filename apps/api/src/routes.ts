@@ -34,6 +34,8 @@ import {
   researchBacktestRegistrationSchema,
   researchBacktestSchema,
   researchDatasetsSchema,
+  researchFamilyParamsSchema,
+  researchFamilyStatsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
   researchSearchSchema,
@@ -668,6 +670,28 @@ const DATOS_CATALOGO = {
   errors: { 401: UNAUTHENTICATED, 503: R2_NOT_READY },
 } as const satisfies ApiRouteSpec;
 
+type ResearchFamilyParams = z.infer<typeof researchFamilyParamsSchema>;
+
+const INVESTIGACION_FAMILIA = {
+  method: 'GET',
+  url: '/api/v1/investigacion/familias/:busqueda',
+  operationId: 'getInvestigacionFamilia',
+  summary:
+    'La familia de una búsqueda de la cuenta de la credencial: de cada serie, las búsquedas con una serie del mismo papel y del mismo símbolo, la misma clase de datos y la validación solapada, con su estado y los estadísticos que recalculó la API desde sus listas, y lo que suman, N_val y V_val, para los filtros del motor (ADR-0025 §3).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  params: researchFamilyParamsSchema,
+  responses: { 200: researchFamilyStatsSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    429: RESEARCH_RATE_LIMITED,
+    503: 'Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 /** Las rutas de la API, en el orden en que se registran. De esta lista sale el OpenAPI. */
 export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   SALUD,
@@ -701,6 +725,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_BUSQUEDA,
   INVESTIGACION_RESUMEN,
   INVESTIGACION_BACKTESTS,
+  INVESTIGACION_FAMILIA,
 ];
 
 /**
@@ -1332,6 +1357,21 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           }
           throw error;
         }
+      },
+    },
+    {
+      ...INVESTIGACION_FAMILIA,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        const { busqueda } = request.params as ResearchFamilyParams;
+        const family = await research().family({
+          principal: researchPrincipal(request),
+          searchId: busqueda,
+        });
+        if (family === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: family };
       },
     },
   ];

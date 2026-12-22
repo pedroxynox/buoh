@@ -28,6 +28,7 @@ const MIGRATION_NAMES = [
   '0006_resumenes.sql',
   '0007_estrategias.sql',
   '0008_repeticiones.sql',
+  '0009_familias.sql',
 ];
 
 interface Recorded {

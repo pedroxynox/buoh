@@ -24,6 +24,22 @@ export type ApiLogLine =
    * lleva `datasets: null` (PR 3b de ADR-0027 §9): una vez por lectura, como mucho cada 5 minutos.
    */
   | { readonly event: 'api_laboratory_datasets_failed'; readonly error: string }
+  /**
+   * Un trabajo de la cola del proceso hijo terminó (ADR-0019 §12; ADR-0025 §10): los estadísticos
+   * de una búsqueda, con su resultado y su código (`RESEARCH_FAMILY_FAILURES`), o `retry` con el
+   * motivo por el que se repite (`interrupted`, `crashed` o `storage_unavailable`).
+   */
+  | {
+      readonly event: 'api_queue_job';
+      readonly job: 'statistics';
+      readonly outcome: 'asserted' | 'consistent' | 'failed' | 'inconsistent' | 'retry';
+      readonly code: string | null;
+      readonly duration_ms: number;
+    }
+  /** La cola no pudo leer o guardar en PostgreSQL; lo vuelve a mirar en su vuelta siguiente. */
+  | { readonly event: 'api_queue_failed'; readonly error: string }
+  /** No se pudo escribir el `oom_score_adj` del hijo de la cola, que sigue sin él. */
+  | { readonly event: 'api_queue_oom_score_adj_failed' }
   /** Los nombres de las variables de entorno rechazadas, nunca sus valores. */
   | { readonly event: 'api_config_error'; readonly variables: readonly string[] }
   /** La API todavía no tiene sus migraciones (ADR-0019 §7), con el código del error, si lo hay. */

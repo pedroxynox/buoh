@@ -1202,6 +1202,110 @@
         }
       }
     },
+    "/api/v1/investigacion/familias/{busqueda}": {
+      "get": {
+        "operationId": "getInvestigacionFamilia",
+        "summary": "La familia de una búsqueda de la cuenta de la credencial: de cada serie, las búsquedas con una serie del mismo papel y del mismo símbolo, la misma clase de datos y la validación solapada, con su estado y los estadísticos que recalculó la API desde sus listas, y lo que suman, N_val y V_val, para los filtros del motor (ADR-0025 §3).",
+        "parameters": [
+          {
+            "name": "busqueda",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchFamilyStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/laboratorio/backtests/{id}": {
       "get": {
         "operationId": "getLaboratorioBacktest",
@@ -10156,6 +10260,261 @@
         ],
         "additionalProperties": false,
         "title": "ResearchEngineStatus"
+      },
+      "ResearchFamilyStats": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "data": {
+            "type": "string",
+            "enum": [
+              "ticks",
+              "deriv_candles"
+            ]
+          },
+          "series": {
+            "minItems": 2,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "market",
+                    "shuffled",
+                    "r_100"
+                  ]
+                },
+                "symbol": {
+                  "type": "string",
+                  "enum": [
+                    "R_100",
+                    "cryBTCUSD",
+                    "cryETHUSD",
+                    "frxEURUSD",
+                    "frxGBPUSD",
+                    "frxUSDJPY",
+                    "frxXAGUSD",
+                    "frxXAUUSD"
+                  ]
+                },
+                "searches": {
+                  "minItems": 1,
+                  "maxItems": 1000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "search_id": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "asserted",
+                          "consistent",
+                          "failed",
+                          "inconsistent",
+                          "pending",
+                          "running"
+                        ]
+                      },
+                      "validation_finalists": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "statistics": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "train": {
+                                "type": "object",
+                                "properties": {
+                                  "count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "sum_micros": {
+                                    "type": "string",
+                                    "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                                  },
+                                  "sum_squares_micros": {
+                                    "type": "string",
+                                    "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                                  }
+                                },
+                                "required": [
+                                  "count",
+                                  "sum_micros",
+                                  "sum_squares_micros"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "validation": {
+                                "type": "object",
+                                "properties": {
+                                  "count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "sum_micros": {
+                                    "type": "string",
+                                    "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                                  },
+                                  "sum_squares_micros": {
+                                    "type": "string",
+                                    "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                                  }
+                                },
+                                "required": [
+                                  "count",
+                                  "sum_micros",
+                                  "sum_squares_micros"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "train",
+                              "validation"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "search_id",
+                      "state",
+                      "validation_finalists",
+                      "statistics"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "validation": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "statistics": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sum_micros": {
+                          "type": "string",
+                          "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                        },
+                        "sum_squares_micros": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "sum_micros",
+                        "sum_squares_micros"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "statistics"
+                  ],
+                  "additionalProperties": false
+                },
+                "train": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "statistics": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sum_micros": {
+                          "type": "string",
+                          "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                        },
+                        "sum_squares_micros": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "sum_micros",
+                        "sum_squares_micros"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "statistics"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "role",
+                "symbol",
+                "searches",
+                "validation",
+                "train"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schema_version",
+          "search_id",
+          "data",
+          "series",
+          "pending",
+          "blocked"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchFamilyStats"
       },
       "ResearchSearch": {
         "type": "object",
