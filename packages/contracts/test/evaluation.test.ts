@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   apiErrorSchema,
+  BACKTEST_ERROR_CODES,
+  REFREEZE_CODES,
   deriveStrategyRulesId,
   evidenceReportSchema,
   outOfSampleDays,
@@ -632,6 +634,49 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
       code: 'baseline_unavailable',
     };
     expect(paths(evidenceReportSchema, noBaseline)).toEqual([]);
+    // También una de demostración: sin línea base, no validada.
+    const pre = { ...preRegistration(), promotion: null, demonstration: true };
+    const demo = {
+      ...noBaseline,
+      pre_registration: pre,
+      limitations: ['demonstration_no_edge', 'statistics_asserted', 'vps_asserted'],
+    };
+    expect(paths(evidenceReportSchema, demo)).toEqual([]);
+    expect(
+      paths(evidenceReportSchema, {
+        ...demo,
+        outcome: 'demonstration',
+        code: null,
+        frozen_versions: report()['frozen_versions'],
+      }),
+    ).toContain('code');
+    // Sin resultado, sin línea base.
+    const none = {
+      ...report(),
+      outcome: 'not_validated',
+      code: 'hash_mismatch',
+      out_of_sample: null,
+      betting: null,
+      context: null,
+    } as unknown as Json & { frozen_versions: Json[] };
+    none.frozen_versions[1] = {
+      ...none.frozen_versions[1],
+      outcome: 'not_validated',
+      code: 'hash_mismatch',
+    };
+    expect(paths(evidenceReportSchema, none)).toContain('baseline');
+  });
+
+  it('solo los errores de la réplica o de la prueba vuelven a admitir unas reglas (ADR-0025 §5)', () => {
+    expect(REFREEZE_CODES).toEqual([...BACKTEST_ERROR_CODES, 'data_unavailable']);
+    for (const code of [
+      'hash_mismatch',
+      'filters_mismatch',
+      'definition_mismatch',
+      'insufficient_sample',
+    ]) {
+      expect(REFREEZE_CODES, code).not.toContain(code);
+    }
   });
 
   it('el Sharpe deflactado usa la familia del registro previo, y las limitaciones, su condición', () => {
@@ -641,6 +686,17 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     expect(paths(evidenceReportSchema, { ...report(), limitations: ['vps_asserted'] })).toEqual([
       'limitations',
     ]);
+    // Sin vecinas, lo dice.
+    const lonely = report() as { vps_asserted: Json; limitations: string[] };
+    lonely.vps_asserted['neighbors'] = [];
+    expect(paths(evidenceReportSchema, lonely)).toEqual(['limitations']);
+    lonely.limitations = [
+      'baseline_approximate',
+      'no_neighbors',
+      'statistics_asserted',
+      'vps_asserted',
+    ];
+    expect(paths(evidenceReportSchema, lonely)).toEqual([]);
   });
 
   it('una de demostración termina como demostración, sin criterio', () => {
@@ -677,6 +733,11 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     days.subwindows[0] = { ...days.subwindows[0], to_utc: '2026-10-12T00:00:00.000Z' };
     days.subwindows[1] = { ...days.subwindows[1], from_utc: '2026-10-12T00:00:00.000Z' };
     expect(paths(evidenceReportSchema, days)).toEqual(['subwindows']);
+    // Y el segundo con un día de más.
+    const second = report() as { subwindows: Json[] };
+    second.subwindows[1] = { ...second.subwindows[1], to_utc: '2026-10-22T00:00:00.000Z' };
+    second.subwindows[2] = { ...second.subwindows[2], from_utc: '2026-10-22T00:00:00.000Z' };
+    expect(paths(evidenceReportSchema, second)).toEqual(['subwindows']);
     const order = report() as { frozen_versions: Json[] };
     order.frozen_versions.reverse();
     expect(paths(evidenceReportSchema, order)).toEqual(['frozen_versions']);

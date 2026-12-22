@@ -55,8 +55,8 @@ export const CONTROLS_FAILING_APPROVED = 4;
 /** Las búsquedas de una familia que caben en la respuesta de la API. */
 export const FAMILY_SEARCHES_MAX = 1000;
 /**
- * Las versiones congeladas del mismo símbolo en un informe (ADR-0025 §11): con unos 160 bytes cada
- * una, 2000 caben en su MiB; con las 20 congelaciones por semana de ADR-0023 §5, unas 100 semanas.
+ * Las versiones congeladas del mismo símbolo en un informe (ADR-0025 §11): con hasta unos 220 bytes
+ * cada una, 2000 caben en su MiB; con las 20 congelaciones por semana de ADR-0023 §5, unas 100 semanas.
  */
 export const EVIDENCE_FROZEN_VERSIONS_MAX = 2000;
 
@@ -938,9 +938,11 @@ const VARIANT_ORDER = ['cost_scale_1.5', 'cost_scale_2', 'latency_0', 'latency_2
 /**
  * Las reglas del informe: el registro previo es el de su evaluación y su versión, con sus ventanas;
  * el resultado de la ventana fuera de muestra existe salvo con un código sin resultado, y la prueba
- * por apuestas con él; el resultado, el que dicen la prueba y el criterio de promoción; las
- * variantes y las subventanas, en orden; las versiones congeladas, en su orden, con esta; y las
- * limitaciones y los supuestos, en orden y sin repetir.
+ * por apuestas, el contexto y la línea base, solo con él; el Sharpe deflactado, con la familia del
+ * registro previo; el código y el resultado, los que dicen la prueba, la muestra, la línea base y
+ * el criterio de promoción; las variantes, en orden; las subventanas, tres tramos seguidos con sus
+ * días; las versiones congeladas, en su orden, con esta; los supuestos, en orden y sin repetir; y
+ * las limitaciones, las de su condición.
  */
 export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((value, context) => {
   const issue = issuer(context);
@@ -985,8 +987,11 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
     issue('La prueba usa cada operación fuera de muestra.', ['betting', 'trades']);
   }
   if (value.out_of_sample !== null && value.betting !== null && pre.demonstration) {
-    if (value.code !== null) {
-      issue('Una de demostración con su resultado termina como demostración.', ['code']);
+    // Sin criterio de ventaja (§7), pero sin línea base sigue sin validar (§11).
+    if ((value.code ?? null) !== (value.baseline === null ? 'baseline_unavailable' : null)) {
+      issue('Una de demostración con su resultado y su línea base termina como demostración.', [
+        'code',
+      ]);
     }
   } else if (value.out_of_sample !== null && value.betting !== null) {
     const invalid = value.betting.invalid !== null;
