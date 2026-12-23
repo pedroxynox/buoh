@@ -8,6 +8,7 @@ import {
   type ResearchFreezeRejection,
   type ResearchSearchRejection,
   type ResearchSummaryRejection,
+  type StrategyDecisionRejection,
 } from '@buoh/contracts';
 
 import { JSON_CONTENT_TYPE, JSON_RESPONSE_HEADERS } from './headers.js';
@@ -22,12 +23,13 @@ export type PlainApiErrorCode = Exclude<
   | 'summary_rejected'
   | 'backtest_rejected'
   | 'freeze_rejected'
+  | 'decision_rejected'
 >;
 
 /**
  * Un fallo clasificado: el estado HTTP y el código de su contrato (ADR-0019 §6). `rate_limited`
  * lleva además los segundos que faltan; `password_rejected`, `search_rejected`, `summary_rejected`,
- * `backtest_rejected` y `freeze_rejected`, su motivo.
+ * `backtest_rejected`, `freeze_rejected` y `decision_rejected`, su motivo.
  */
 export type ApiFailure =
   | { readonly status: number; readonly code: PlainApiErrorCode }
@@ -56,6 +58,11 @@ export type ApiFailure =
       readonly status: 422;
       readonly code: 'freeze_rejected';
       readonly reason: ResearchFreezeRejection;
+    }
+  | {
+      readonly status: 422;
+      readonly code: 'decision_rejected';
+      readonly reason: StrategyDecisionRejection;
     };
 
 export const INTERNAL_FAILURE: ApiFailure = { status: 500, code: 'internal' };
@@ -157,7 +164,8 @@ export function errorBody(failure: ApiFailure, requestId: string): string {
           failure.code === 'search_rejected' ||
           failure.code === 'summary_rejected' ||
           failure.code === 'backtest_rejected' ||
-          failure.code === 'freeze_rejected'
+          failure.code === 'freeze_rejected' ||
+          failure.code === 'decision_rejected'
         ? { code: failure.code, request_id: requestId, reason: failure.reason }
         : { code: failure.code, request_id: requestId };
   return JSON.stringify(apiErrorSchema.parse({ error }));

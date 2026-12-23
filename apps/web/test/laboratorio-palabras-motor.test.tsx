@@ -242,7 +242,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     );
     noneMarket.filters = [];
     expect(summarySentences(none)).toContain(
-      'Los filtros no se calcularon en esta búsqueda: ninguna finalista pasó por ellos.',
+      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, y no los guarda. Los de una versión congelada los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
   });
 

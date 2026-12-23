@@ -18,6 +18,8 @@ import {
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
+  strategyDecisionSchema,
+  strategyEvidenceSchema,
   type AuditEvent,
   type BacktestResult,
   type BacktestSpec,
@@ -40,6 +42,7 @@ import {
 } from '../../backtest/test/support/scenario.js';
 import { at } from '../../backtest/test/support/datasets.js';
 import { createAccountService } from '../src/accounts/links.js';
+import type { AuthenticatedSession } from '../src/accounts/sessions.js';
 import { createRateLimiter } from '../src/accounts/limits.js';
 import { hotp, totpStep } from '../src/auth/totp.js';
 import { ApiRequestError } from '../src/errors.js';
@@ -73,7 +76,12 @@ import {
 } from '../src/research/oos.js';
 import { runOutOfSample } from '../src/research/oos-run.js';
 import { createResearchCommandService, createResearchService } from '../src/research/service.js';
-import { listStrategyVersions } from '../src/strategies/registry.js';
+import {
+  openShadowVersions,
+  shadowDefinitionOf,
+  StrategyDecisionRejectedError,
+} from '../src/strategies/decision.js';
+import { createStrategyRegistry, listStrategyVersions } from '../src/strategies/registry.js';
 import { freezeOf, R100_DEFINITION } from '../test/freeze-fixture.js';
 
 /**
@@ -1746,6 +1754,257 @@ describe('la prueba fuera de muestra en la cola, contra PostgreSQL (ADR-0025 §7
     );
     // La réplica de la pendiente va antes que la prueba de la revisada, aunque se congeló después.
     expect(own).toEqual([`review ${pending.versionId}`, `oos ${tested.versionId}`]);
+  });
+});
+
+/** La sesión del propietario de una cuenta, para el registro de estrategias. */
+const sessionOf = (owner: Account): AuthenticatedSession => ({
+  sessionId: newId(),
+  sessionSecret: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
+  accountId: owner.accountId,
+  lastActivityMs: 0,
+});
+
+const registry = () => createStrategyRegistry({ pool: ready(api), clock, newId });
+
+/** Una versión revisada con su prueba fuera de muestra terminada, con el resultado sintético. */
+async function tested(owner: Account, entries: number, demonstration = false): Promise<Revised> {
+  const item = await revised(owner, entries, demonstration);
+  const base = await templateOutcome();
+  now = Date.parse(item.windows.to);
+  await oosQueueWith(
+    oosChild((job) => asJob(job, base)),
+    () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to)),
+  ).queue.drain();
+  expect(await oosRow(owner, item.versionId)).not.toBeNull();
+  now += 60_000;
+  return item;
+}
+
+const decisionRejectionOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'aplicada',
+    (error: unknown) =>
+      error instanceof StrategyDecisionRejectedError ? error.reason : (error as Error).name,
+  );
+
+async function decisionAudit(owner: Account): Promise<AuditEvent[]> {
+  const { rows } = await ready(admin).query<{ event_jcs: string }>(
+    `SELECT event_jcs FROM buoh_api.audit_events
+      WHERE account_id = $1 AND action IN ('strategy_promoted', 'strategy_rejected')
+      ORDER BY audit_event_id`,
+    [owner.accountId],
+  );
+  return rows.map((row) => auditEventSchema.parse(JSON.parse(row.event_jcs)));
+}
+
+describe('la aprobación y el rechazo del propietario, contra PostgreSQL (ADR-0025 §11; ADR-0022 §10; PR 7)', () => {
+  let irene: Account;
+  let jorge: Account;
+
+  beforeAll(async () => {
+    irene = await account('irene');
+    jorge = await account('jorge');
+  });
+
+  it('sin su informe espera; aprobar una de demostración crea su versión de shadow, que sigue bloqueando otra', async () => {
+    const session = sessionOf(irene);
+    const waiting = await revised(irene, 59, true);
+    const request = (decision: 'approve' | 'reject', text: string | null = null) => ({
+      session,
+      versionId: waiting.versionId,
+      request: { decision, text },
+      requestId: '00000000-0000-4000-8000-000000000701',
+    });
+    // Sin su prueba fuera de muestra no hay informe, y la decisión lo espera.
+    expect(
+      strategyEvidenceSchema.parse(await registry().evidence(session, waiting.versionId)),
+    ).toEqual({ version_id: waiting.versionId, evidence: null, decision: null });
+    await expect(decisionRejectionOf(registry().decide(request('approve')))).resolves.toBe(
+      'evidence_pending',
+    );
+    await expect(decisionRejectionOf(registry().decide(request('reject', 'No.')))).resolves.toBe(
+      'evidence_pending',
+    );
+    // Otra cuenta no la ve.
+    await expect(registry().evidence(sessionOf(jorge), waiting.versionId)).resolves.toBeNull();
+    await expect(
+      registry().decide({ ...request('approve'), session: sessionOf(jorge) }),
+    ).resolves.toBeNull();
+
+    const base = await templateOutcome();
+    now = Date.parse(waiting.windows.to);
+    await oosQueueWith(
+      oosChild((job) => asJob(job, base)),
+      () => Promise.resolve(liveDatasets(waiting.windows.indicators, waiting.windows.to)),
+    ).queue.drain();
+    const row = must(await oosRow(irene, waiting.versionId));
+    expect(row.outcome).toBe('demonstration');
+    now += 60_000;
+    const evidence = strategyEvidenceSchema.parse(
+      await registry().evidence(session, waiting.versionId),
+    );
+    expect(evidence.decision).toBeNull();
+    expect(evidence.evidence?.report_id).toBe(row.report_id);
+    expect(canonicalJson(evidence.evidence?.report ?? null)).toBe(row.report_jcs);
+
+    const decided = strategyDecisionSchema.parse(await registry().decide(request('approve')));
+    const report = evidenceReportSchema.parse(JSON.parse(row.report_jcs));
+    const { rows: frozenRows } = await ready(admin).query<{ definition_jcs: string }>(
+      `SELECT definition_jcs FROM buoh_api.strategy_versions
+        WHERE account_id = $1 AND version_id = $2`,
+      [irene.accountId, waiting.versionId],
+    );
+    const shadow = shadowDefinitionOf(
+      JSON.parse(must(frozenRows[0]).definition_jcs) as StrategyDefinition,
+      waiting.versionId,
+      report.evaluation_id,
+    );
+    const shadowId = deriveStrategyVersionId(shadow);
+    expect(decided).toEqual({
+      version_id: waiting.versionId,
+      decision: 'approve',
+      shadow_version_id: shadowId,
+      decided_at_utc: new Date(now).toISOString(),
+      audit_event_id: decided.audit_event_id,
+    });
+    // La versión de shadow, igual salvo su modo y su referencia, en active, de la cuenta; la
+    // congelada sigue en reviewed.
+    const { versions } = await listStrategyVersions(ready(api), irene.accountId);
+    const promoted = must(versions.find((item) => item.version_id === shadowId));
+    expect(promoted.definition).toEqual(shadow);
+    expect(promoted.definition.promoted_from).toEqual({
+      version_id: waiting.versionId,
+      evaluation_id: report.evaluation_id,
+    });
+    expect(await lifecycle(irene, shadowId)).toEqual([['active', 'account', 'approved']]);
+    expect(await lastState(irene, waiting.versionId)).toBe('reviewed');
+    const [entry] = await decisionAudit(irene);
+    expect(entry).toMatchObject({
+      schema_version: '1.3.0',
+      actor: 'account',
+      action: 'strategy_promoted',
+      reason: 'approved',
+      text: null,
+      request_id: '00000000-0000-4000-8000-000000000701',
+      audit_event_id: decided.audit_event_id,
+    });
+    // Ordenados por clase y después por identificador, como todas las entradas.
+    const versionsInOrder = [waiting.versionId, shadowId].sort();
+    expect(entry?.objects.map((object) => [object.kind, object.id])).toEqual([
+      ['account', irene.accountId],
+      ['evidence_report', row.report_id],
+      ...versionsInOrder.map((id) => ['strategy_version', id]),
+    ]);
+    // El informe dice la decisión, y otra ya no se aplica, ni sobre la de shadow.
+    expect(
+      strategyEvidenceSchema.parse(await registry().evidence(session, waiting.versionId)).decision,
+    ).toEqual(decided);
+    await expect(decisionRejectionOf(registry().decide(request('approve')))).resolves.toBe(
+      'already_decided',
+    );
+    await expect(decisionRejectionOf(registry().decide(request('reject', 'No.')))).resolves.toBe(
+      'already_decided',
+    );
+    await expect(
+      decisionRejectionOf(registry().decide({ ...request('reject', 'No.'), versionId: shadowId })),
+    ).resolves.toBe('already_decided');
+    await expect(openShadowVersions(ready(api), irene.accountId)).resolves.toBe(1);
+    // En shadow, sin retirar, la de demostración sigue impidiendo congelar otra.
+    await expect(
+      rejection(frozen(irene, nextSeed(), { entries: 63, demonstration: true })),
+    ).resolves.toBe('demonstration_pending');
+    // Retirada su versión de shadow (F2.9), deja de contar en el tope de shadow.
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'retired', 'account', 'retired', $4, $5)`,
+      [newId(), irene.accountId, shadowId, new Date(now).toISOString(), decided.audit_event_id],
+    );
+    await expect(openShadowVersions(ready(api), irene.accountId)).resolves.toBe(0);
+  });
+
+  it('rechazar la retira con su motivo, y una de demostración terminada deja de bloquear otra', async () => {
+    const session = sessionOf(jorge);
+    const demo = await tested(jorge, 67, true);
+    // Terminada su prueba, sigue en reviewed y bloquea otra de demostración.
+    expect(await lastState(jorge, demo.versionId)).toBe('reviewed');
+    await expect(
+      rejection(frozen(jorge, nextSeed(), { entries: 71, demonstration: true })),
+    ).resolves.toBe('demonstration_pending');
+    const decided = strategyDecisionSchema.parse(
+      await registry().decide({
+        session,
+        versionId: demo.versionId,
+        request: { decision: 'reject', text: 'Solo demuestra el motor; espero otra.' },
+        requestId: '00000000-0000-4000-8000-000000000702',
+      }),
+    );
+    expect(decided).toMatchObject({
+      version_id: demo.versionId,
+      decision: 'reject',
+      shadow_version_id: null,
+      decided_at_utc: new Date(now).toISOString(),
+    });
+    expect(await lifecycle(jorge, demo.versionId)).toEqual([
+      ['draft', 'research_engine', 'demonstration'],
+      ['reviewed', 'system', 'passed'],
+      ['retired', 'account', 'rejected'],
+    ]);
+    const row = must(await oosRow(jorge, demo.versionId));
+    const [entry] = await decisionAudit(jorge);
+    expect(entry).toMatchObject({
+      actor: 'account',
+      action: 'strategy_rejected',
+      reason: 'rejected',
+      text: 'Solo demuestra el motor; espero otra.',
+      request_id: '00000000-0000-4000-8000-000000000702',
+      audit_event_id: decided.audit_event_id,
+    });
+    expect(entry?.objects.map((object) => [object.kind, object.id])).toEqual([
+      ['account', jorge.accountId],
+      ['evidence_report', row.report_id],
+      ['strategy_version', demo.versionId],
+    ]);
+    expect(
+      strategyEvidenceSchema.parse(await registry().evidence(session, demo.versionId)).decision,
+    ).toEqual(decided);
+    await expect(
+      decisionRejectionOf(
+        registry().decide({
+          session,
+          versionId: demo.versionId,
+          request: { decision: 'approve', text: null },
+          requestId: '00000000-0000-4000-8000-000000000703',
+        }),
+      ),
+    ).resolves.toBe('already_decided');
+    // Retirada, ya no impide congelar otra de demostración (ADR-0025 §4 y §5).
+    await expect(
+      rejection(frozen(jorge, nextSeed(), { entries: 73, demonstration: true })),
+    ).resolves.toBe('aceptado');
+  });
+
+  it('una versión «no validada» no se aprueba, pero se rechaza', async () => {
+    const session = sessionOf(jorge);
+    const item = await tested(jorge, 79);
+    expect(must(await oosRow(jorge, item.versionId))).toMatchObject({
+      outcome: 'not_validated',
+      code: 'insufficient_sample',
+    });
+    const decide = (decision: 'approve' | 'reject', text: string | null) =>
+      registry().decide({
+        session,
+        versionId: item.versionId,
+        request: { decision, text },
+        requestId: '00000000-0000-4000-8000-000000000704',
+      });
+    await expect(decisionRejectionOf(decide('approve', 'Me gusta.'))).resolves.toBe(
+      'not_promotable',
+    );
+    expect(await lastState(jorge, item.versionId)).toBe('reviewed');
+    await expect(decisionRejectionOf(decide('reject', 'Muestra corta.'))).resolves.toBe('aplicada');
+    expect(await lastState(jorge, item.versionId)).toBe('retired');
   });
 });
 

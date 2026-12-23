@@ -1149,6 +1149,52 @@ export const STRATEGY_DECISION_REJECTIONS = [
 
 export const strategyDecisionRejectionSchema = z.enum(STRATEGY_DECISION_REJECTIONS);
 
+/** Cuántas versiones de `shadow` sin retirar puede tener una cuenta: la API no promueve otra (ADR-0026 §1). */
+export const SHADOW_VERSIONS_MAX = 10;
+
+/**
+ * La respuesta de `GET /api/v1/estrategias/{id}/informe` (ADR-0025 §11; PR 7 de su §15): el
+ * informe de evidencia de una versión de la cuenta de la sesión, con su identidad y la hora en que
+ * terminó su prueba fuera de muestra, o `null` si todavía no lo tiene; y la decisión del
+ * propietario, o `null` si todavía no la tomó. Solo hay decisión con un informe, de esta versión y
+ * no antes que él.
+ */
+export const strategyEvidenceSchema = z
+  .strictObject({
+    version_id: prefixedSha256Schema,
+    evidence: z
+      .strictObject({
+        report_id: prefixedSha256Schema,
+        completed_at_utc: utcTimestampMsSchema,
+        report: evidenceReportSchema,
+      })
+      .nullable(),
+    decision: strategyDecisionSchema.nullable(),
+  })
+  .superRefine((value, context) => {
+    const issue = issuer(context);
+    const { evidence, decision } = value;
+    if (evidence !== null) {
+      if (evidence.report.version_id !== value.version_id) {
+        issue('El informe es el de la versión.', ['evidence', 'report', 'version_id']);
+      }
+      if (deriveEvidenceReportId(evidence.report) !== evidence.report_id) {
+        issue('report_id es la identidad del informe.', ['evidence', 'report_id']);
+      }
+    }
+    if (decision !== null) {
+      if (evidence === null) {
+        issue('Solo se decide sobre una versión con su informe.', ['decision']);
+      } else if (decision.decided_at_utc < evidence.completed_at_utc) {
+        issue('La decisión no va antes que el informe.', ['decision', 'decided_at_utc']);
+      }
+      if (decision.version_id !== value.version_id) {
+        issue('La decisión es la de la versión.', ['decision', 'version_id']);
+      }
+    }
+  }, WHEN_VALID)
+  .meta({ id: 'StrategyEvidence', title: 'StrategyEvidence' });
+
 export type ResearchFreezeRejection = z.infer<typeof researchFreezeRejectionSchema>;
 export type ResearchCandidateFreezeRegistration = z.infer<
   typeof researchCandidateFreezeRegistrationSchema
@@ -1156,5 +1202,6 @@ export type ResearchCandidateFreezeRegistration = z.infer<
 export type StrategyDecisionRequest = z.infer<typeof strategyDecisionRequestSchema>;
 export type StrategyDecision = z.infer<typeof strategyDecisionSchema>;
 export type StrategyDecisionRejection = z.infer<typeof strategyDecisionRejectionSchema>;
+export type StrategyEvidence = z.infer<typeof strategyEvidenceSchema>;
 export type EvaluationOutcome = (typeof EVALUATION_OUTCOMES)[number];
 export type NotValidatedCode = (typeof NOT_VALIDATED_CODES)[number];

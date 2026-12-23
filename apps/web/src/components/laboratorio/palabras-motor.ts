@@ -99,9 +99,18 @@ function controlSentence(series: SummarySeries): string | null {
   }
 }
 
+/** El texto de un resumen sin los filtros de la serie del mercado. */
+export const FILTERS_AFTER_SUMMARY =
+  'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, y no los guarda. Los de una versión congelada los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+
+/**
+ * Los filtros de la serie del mercado. Desde el PR 6b de ADR-0025, el resumen los lleva vacíos: el
+ * motor los calcula después, con la repetición de las finalistas, y no los guarda; los de una
+ * versión congelada los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.
+ */
 function filtersSentences(market: SummarySeries): string[] {
   if (market.filters.length === 0) {
-    return ['Los filtros no se calcularon en esta búsqueda: ninguna finalista pasó por ellos.'];
+    return [FILTERS_AFTER_SUMMARY];
   }
   const counts = market.filters
     .map((item) => `${FILTER_NAMES[item.filter]}, ${String(item.passed)}`)

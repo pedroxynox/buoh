@@ -4,6 +4,7 @@ import { formatUtc, LIFECYCLE_PRESENTATION } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { HelpLink } from './Ayuda';
+import { EVIDENCE_CARD_ID } from './Evidencia';
 import { LIFECYCLE_ACTORS, strategyRules, timeframeText, versionTitle } from './reglas';
 import { STRATEGY_LIFECYCLE_EVENTS_MAX, STRATEGY_VERSIONS_MAX } from './respuesta';
 
@@ -71,8 +72,9 @@ function StateCell({ event }: { readonly event: Event }) {
 /**
  * La lista de versiones (ADR-0022 §10; concepto de interfaz §15): una fila por versión, de la más
  * nueva a la más vieja, con su estrategia y su versión semántica, su mercado, su contrato, su modo, su
- * último estado, su registro y su identificador. El botón de cada fila elige la versión cuyas reglas y
- * cuyo ciclo de vida se muestran debajo; no cambia nada. Recibe el estado y no pide nada.
+ * último estado, su registro y su identificador. El botón de cada fila elige la versión cuyas reglas,
+ * cuyo ciclo de vida y cuyo informe de evidencia se muestran debajo; no cambia nada. Recibe el estado
+ * y no pide nada.
  */
 export function VersionesView({
   state,
@@ -106,8 +108,7 @@ export function VersionesView({
       ) : state.data.versions.length === 0 ? (
         <p className="b-secondary">
           Todavía no hay versiones de estrategia: el motor de investigación registra aquí cada
-          candidata que congela, y eso empieza con la evaluación. Vuelve a abrir la página más
-          tarde.
+          candidata que congela. Vuelve a abrir la página más tarde.
         </p>
       ) : (
         <div className="w-table-wrap">
@@ -145,11 +146,11 @@ export function VersionesView({
                     <button
                       type="button"
                       className="b-button b-button--secondary"
-                      aria-controls={VERSION_CARD_ID}
+                      aria-controls={`${VERSION_CARD_ID} ${EVIDENCE_CARD_ID}`}
                       aria-pressed={selectedId === version.version_id}
                       onClick={() => onSelect?.(version.version_id)}
                     >
-                      Ver reglas y ciclo de vida
+                      Ver reglas, ciclo de vida e informe
                     </button>
                   </td>
                 </tr>

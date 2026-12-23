@@ -73,7 +73,8 @@ export function AyudaView() {
       </div>
       <p className="b-secondary w-small">
         Lo que dicen el Laboratorio y el Motor de las búsquedas lo calcula el motor y no es
-        evidencia: la evidencia llega con la evaluación, con la prueba fuera de muestra.
+        evidencia: la evidencia es la réplica de buoh y la prueba fuera de muestra de cada versión
+        congelada, que dice su informe de evidencia.
       </p>
     </Card>
   );

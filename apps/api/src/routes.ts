@@ -47,6 +47,9 @@ import {
   sessionInfoSchema,
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
+  strategyDecisionRequestSchema,
+  strategyDecisionSchema,
+  strategyEvidenceSchema,
   strategyVersionParamsSchema,
   strategyVersionSchema,
   strategyVersionsSchema,
@@ -68,6 +71,7 @@ import {
   type LinkSecretRequest,
   type LinkUseRequest,
   type SessionLoginRequest,
+  type StrategyDecisionRequest,
   type StrategyVersionParams,
 } from '@buoh/contracts';
 import type { FastifyRequest } from 'fastify';
@@ -105,6 +109,7 @@ import { ResearchFreezeRejectedError } from './research/freezes.js';
 import type { ResearchLaboratory } from './research/laboratory.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
+import { StrategyDecisionRejectedError } from './strategies/decision.js';
 import type { StrategyRegistry } from './strategies/registry.js';
 
 /**
@@ -393,6 +398,44 @@ const ESTRATEGIA = {
     400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
     401: UNAUTHENTICATED,
     404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA_INFORME = {
+  method: 'GET',
+  url: '/api/v1/estrategias/:id/informe',
+  operationId: 'getEstrategiaInforme',
+  summary:
+    'El informe de evidencia de una versión de estrategia de la cuenta de la sesión, con su identidad y la hora en que terminó su prueba fuera de muestra (null si todavía no lo tiene), y la decisión del propietario sobre ella (null si todavía no la tomó) (ADR-0025 §11).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  responses: { 200: strategyEvidenceSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA_DECISION = {
+  method: 'POST',
+  url: '/api/v1/estrategias/:id/decision',
+  operationId: 'postEstrategiaDecision',
+  summary:
+    'Aprueba o rechaza una versión congelada de la cuenta de la sesión con su informe de evidencia, tras la confirmación del propietario: aprobar crea su versión de shadow, en active, y rechazar la retira, con el motivo, cada una con su entrada de auditoría (ADR-0025 §11; ADR-0022 §10).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  body: strategyDecisionRequestSchema,
+  responses: { 200: strategyDecisionSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el cuerpo no es un StrategyDecisionRequest válido, como un rechazo sin motivo (invalid_request).',
+    401: UNAUTHENTICATED,
+    403: CSRF,
+    404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    413: BODY_TOO_LARGE,
+    422: 'La API no aplica la decisión, con su motivo (decision_rejected): la versión ya se decidió, todavía no tiene su informe, no superó su criterio de promoción ni es de demostración, o ya hay 10 versiones en shadow.',
     503: NOT_READY,
   },
 } as const satisfies ApiRouteSpec;
@@ -743,6 +786,8 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   DATOS_CATALOGO,
   ESTRATEGIAS,
   ESTRATEGIA,
+  ESTRATEGIA_INFORME,
+  ESTRATEGIA_DECISION,
   LABORATORIO_MOTOR,
   LABORATORIO_BUSQUEDAS,
   LABORATORIO_BUSQUEDA,
@@ -1194,6 +1239,52 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: version };
+      },
+    },
+    {
+      ...ESTRATEGIA_INFORME,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as StrategyVersionParams;
+        const evidence = await strategies().evidence(session, id);
+        if (evidence === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: evidence };
+      },
+    },
+    {
+      ...ESTRATEGIA_DECISION,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        requireCsrf(request, session, deps);
+        const { id } = request.params as StrategyVersionParams;
+        try {
+          const decision = await strategies().decide({
+            session,
+            versionId: id,
+            request: request.body as StrategyDecisionRequest,
+            requestId: request.id,
+          });
+          if (decision === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          // Decidir es una acción del propietario: renueva la inactividad (ADR-0019 §2).
+          await deps.sessions.renewActivity(session);
+          return { status: 200, body: decision };
+        } catch (error) {
+          if (error instanceof StrategyDecisionRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'decision_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
       },
     },
     {

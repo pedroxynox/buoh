@@ -272,7 +272,7 @@ if (config !== undefined) {
       data,
       market,
       research,
-      strategies: createStrategyRegistry({ pool }),
+      strategies: createStrategyRegistry({ pool, clock, newId }),
       laboratory: createResearchLaboratory({
         pool,
         reader: readerPool,
