@@ -17,11 +17,14 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import decisions as dec
+from buoh_research import evidence as ef
 from buoh_research import replay as rp
 from buoh_research import view_jobs as vj
 from buoh_research.api_client import ApiRejectedError, ApiUnavailableError
 from buoh_research.contracts import canonical_json, load_validator, strategy_version_id
 from buoh_research.retry import Retrying
+from buoh_research.service import utc_text
+from buoh_research.view import instant_ms
 from tests.vectors import REPO_ROOT
 
 FIXTURES: Final = REPO_ROOT / "packages" / "contracts" / "test" / "fixtures"
@@ -165,6 +168,10 @@ class FakeBacktest:
         self.results: dict[str, Callable[[dict[str, Any]], None]] = {}
         # Las partes que no deja, por su clase.
         self.skip_parts: set[str] = set()
+        # El resultado neto en validación de cada estrategia en los filtros, por su versión (100
+        # si no está), y lo que cambia en los filtros de cada finalista, por su validación.
+        self.nets: dict[str, int | None] = {}
+        self.filter_edits: dict[str, Callable[[dict[str, Any]], None]] = {}
         for name in (vj.JOBS, vj.RUNNING, vj.RESULTS):
             (folder / name).mkdir(parents=True, exist_ok=True)
 
@@ -187,8 +194,69 @@ class FakeBacktest:
     def _write(self, name: str, data: bytes) -> None:
         (self.folder / vj.RESULTS / name).write_bytes(data)
 
+    def _filters(self, job: dict[str, Any], out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Los filtros de cada finalista, con el resultado neto de `nets` y lo demás fijo."""
+        family = job["filters"]["family"]
+        backtests = job["backtests"]
+
+        def version(index: int) -> str:
+            return str(backtests[index]["spec"]["strategy_version_id"])
+
+        def net(index: int) -> int | None:
+            return self.nets.get(version(index), 100)
+
+        entries = []
+        for candidate in job["filters"]["candidates"]:
+            spec = backtests[candidate["validation"]]["spec"]
+            start = instant_ms(spec["window_from_utc"])
+            end = instant_ms(spec["window_to_utc"])
+            third = (end - start) // (3 * 86_400_000) * 86_400_000
+            entry: dict[str, Any] = {
+                "backtest_id": out[candidate["validation"]]["backtest_id"],
+                "daily_sharpe": {
+                    "days": 30,
+                    "kurtosis": "3.000000",
+                    "sharpe": "0.300000",
+                    "skewness": "0.000000",
+                },
+                "deflated_sharpe": {
+                    "expected_max": "0.000000" if family["n"] == 1 else "0.100000",
+                    "n": family["n"],
+                    "value": "0.990000",
+                    "variance": None if family["n"] == 1 else "0.010000",
+                },
+                "neighbors": [
+                    {
+                        "strategy_version_id": version(index),
+                        "validation_net_result_cents": net(index),
+                    }
+                    for index in candidate["neighbors"]
+                ],
+                "sample": {"schedule_days": 30, "trades": 30},
+                "subwindows": [
+                    {"from_utc": utc_text(a), "net_result_cents": 10, "to_utc": utc_text(b)}
+                    for a, b in (
+                        (start, start + third),
+                        (start + third, start + 2 * third),
+                        (start + 2 * third, end),
+                    )
+                ],
+                "variants": {
+                    "cost_scale_1.5": net(candidate["cost_scale_1.5"]),
+                    "latency_2000": net(candidate["latency_2000"]),
+                },
+            }
+            entry["failed"] = ef.failed_of(entry)
+            edit = self.filter_edits.get(entry["backtest_id"])
+            if edit is not None:
+                edit(entry)
+            entries.append(entry)
+        return entries
+
     def _job(self, job: dict[str, Any], sha256: str) -> dict[str, Any]:
-        base = {"schema_version": "1.0.0", "job_sha256": sha256}
+        base: dict[str, Any] = {"schema_version": job["schema_version"], "job_sha256": sha256}
+        if job["schema_version"] == "1.1.0":
+            base["filters"] = None
         if self.failures:
             code = self.failures.pop(0)
             return {**base, "status": "failed", "error_code": code, "backtests": []}
@@ -218,6 +286,8 @@ class FakeBacktest:
             out.append(
                 {"backtest_id": backtest_id, "result_sha256": _sha(raw), "result_bytes": len(raw)}
             )
+        if job["schema_version"] == "1.1.0" and job["filters"] is not None:
+            base["filters"] = self._filters(job, out)
         return {**base, "status": "completed", "error_code": None, "backtests": out}
 
 
@@ -699,3 +769,141 @@ def test_un_fallo_pasajero_de_la_api_se_espera(harness: Harness) -> None:
     harness.replay(_plan((TEMPLATE_SHA, TEMPLATE_SHA)))
     assert len(harness.api.registered) == 6
     assert harness.codes == ["api_unavailable"]
+
+
+# -- Con los filtros (PR 6b de ADR-0025 §15)
+
+
+def _filtered(count: int, neighbors: int, latency_sha: str = TEMPLATE_SHA) -> rp.ReplayPlan:
+    """Un plan de `count` finalistas, cada una con `neighbors` vecinas, con la familia."""
+    plan = _plan(*[(TEMPLATE_SHA, latency_sha)] * count)
+    others = [copy.deepcopy(_VALID) for _ in range(count * neighbors)]
+    for index, definition in enumerate(others):
+        definition["origin"]["candidate_number"] = 1000 + index
+    plan.finalists = tuple(
+        dataclasses.replace(
+            finalist, neighbors=tuple(others[index * neighbors : (index + 1) * neighbors])
+        )
+        for index, finalist in enumerate(plan.finalists)
+    )
+    plan.family_state, plan.family = "ready", FAMILY
+    return plan
+
+
+def test_cada_finalista_va_entera_con_sus_vecinas_en_su_encargo() -> None:
+    plan = _filtered(3, 24)
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    chunks = rp.filter_chunks(plan, backtests)
+    # 6 backtests y 24 vecinas: 30, así que no caben dos en un encargo de 50.
+    assert [len(chunk) for chunk, _filters, _ids in chunks] == [30, 30, 30]
+    chunk, filters, validations = chunks[0]
+    assert filters is not None
+    assert filters["family"] == FAMILY
+    [candidate] = filters["candidates"]
+    assert chunk[candidate["validation"]].window == "validation"
+    assert chunk[candidate["validation"]].variant is None
+    assert chunk[candidate["cost_scale_1.5"]].variant == "cost_scale_1.5"
+    assert chunk[candidate["latency_2000"]].variant == "latency_2000"
+    assert [chunk[index].neighbor for index in candidate["neighbors"]] == [True] * 24
+    assert [chunk[index].definition for index in candidate["neighbors"]] == list(
+        plan.finalists[0].neighbors
+    )
+    # Cada vecina es la validación con otra estrategia.
+    for index in candidate["neighbors"]:
+        spec = dict(chunk[index].spec)
+        assert spec.pop("strategy_version_id") == strategy_version_id(chunk[index].definition)
+        assert {**spec, "strategy_version_id": plan.finalists[0].strategy_version_id} == (
+            chunk[candidate["validation"]].spec
+        )
+    assert validations == (chunk[candidate["validation"]].backtest_id,)
+    # Con 10 vecinas caben tres finalistas por encargo.
+    small = _filtered(4, 10)
+    found = rp.filter_chunks(small, rp.finalist_backtests(_search_spec(), _registration(), small))
+    assert [len(chunk) for chunk, _filters, _ids in found] == [48, 16]
+
+
+def test_con_una_busqueda_de_2000_ms_su_variante_de_latencia_es_la_validacion() -> None:
+    plan = _filtered(1, 2)
+    spec = _search_spec(latency=2000)
+    [(chunk, filters, _ids)] = rp.filter_chunks(
+        plan, rp.finalist_backtests(spec, _registration(), plan)
+    )
+    assert filters is not None
+    [candidate] = filters["candidates"]
+    assert candidate["latency_2000"] == candidate["validation"]
+    assert len(chunk) == 5 + 2
+
+
+def test_repite_con_los_filtros_sin_subir_ni_registrar_las_vecinas(harness: Harness) -> None:
+    plan = _filtered(2, 3)
+    harness.backtest.nets[strategy_version_id(plan.finalists[1].neighbors[0])] = -5
+    done = harness.replay(plan)
+    jobs = harness.backtest.jobs
+    assert [job["schema_version"] for job in jobs] == ["1.1.0"]
+    assert load_validator("research-backtest-job").errors(jobs[0]) == []
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    # Solo los de las finalistas, no los de sus vecinas.
+    assert [call["backtest_id"] for call in harness.api.calls] == [
+        item.backtest_id for item in backtests
+    ]
+    neighbors = {
+        strategy_version_id(item) for finalist in plan.finalists for item in finalist.neighbors
+    }
+    assert not any(
+        key.removeprefix("permanente/estrategias/")
+        in {v.removeprefix("sha256:") for v in neighbors}
+        for key in harness.bucket.objects
+    )
+    validations = [
+        item.backtest_id
+        for item in backtests
+        if item.window == "validation" and item.variant is None
+    ]
+    assert list(done.filters) == validations
+    first, second = (done.filters[item] for item in validations)
+    assert first is not None and second is not None
+    assert first["failed"] == [] and second["failed"] == []
+    assert [item["validation_net_result_cents"] for item in second["neighbors"]] == [-5, 100, 100]
+    assert rp.ReplayPlan.of(json.loads(harness.saved[-1])) == done
+    # Hecho todo, no se repite.
+    harness.backtest.jobs.clear()
+    harness.replay(done)
+    assert harness.backtest.jobs == []
+
+
+def test_unos_filtros_que_no_salen_de_sus_cifras_no_se_usan(harness: Harness) -> None:
+    plan = _filtered(2, 1)
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    validations = [
+        item.backtest_id
+        for item in backtests
+        if item.window == "validation" and item.variant is None
+    ]
+
+    def lies(entry: dict[str, Any]) -> None:
+        entry["failed"] = []
+        entry["sample"] = {"schedule_days": 3, "trades": 3}
+
+    harness.backtest.filter_edits[validations[0]] = lies
+    done = harness.replay(plan)
+    assert done.filters[validations[0]] is None
+    assert done.filters[validations[1]] is not None
+    assert "internal" in harness.codes
+
+
+def test_un_fallo_de_systemd_deja_las_finalistas_fallidas_y_sin_filtros(harness: Harness) -> None:
+    plan = _filtered(1, 2)
+    harness.backtest.failures = ["out_of_memory"]
+    done = harness.replay(plan)
+    assert [call["parity"] for call in harness.api.calls] == ["not_compared"] * 6
+    assert list(done.filters.values()) == [None]
+    harness.backtest.jobs.clear()
+    harness.replay(done)
+    assert harness.backtest.jobs == []
+
+
+def test_sin_la_familia_no_hay_filtros() -> None:
+    plan = _filtered(1, 1)
+    plan.family = None
+    with pytest.raises(ValueError, match="familia"):
+        rp.filter_chunks(plan, rp.finalist_backtests(_search_spec(), _registration(), plan))
