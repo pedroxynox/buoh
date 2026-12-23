@@ -6,6 +6,7 @@ falso: corre cada encargo al dormir el motor y deja un `BacktestResult` por back
 contratos como plantilla."""
 
 import copy
+import dataclasses
 import gzip
 import hashlib
 import json
@@ -39,6 +40,11 @@ ENVIRONMENT: Final = {
 }
 #: El hash lógico de las decisiones de la plantilla, el que da Python cuando coinciden.
 TEMPLATE_SHA: Final = dec.result_decisions_logical_sha256(TEMPLATE)
+#: Una familia de la serie del mercado, como la da la API.
+FAMILY: Final = {
+    "n": 120,
+    "statistics": {"count": 100, "sum_micros": "5000000", "sum_squares_micros": "900000000000"},
+}
 
 
 def _sha(data: bytes) -> str:
@@ -372,8 +378,24 @@ def test_el_plan_se_guarda_y_se_lee_igual() -> None:
     again = rp.ReplayPlan.of(document)
     assert again == plan
     assert again.document() == plan.document()
+    # Con las vecinas, la familia y los filtros (PR 6b de ADR-0025 §15).
+    filtered = _plan(("a" * 64, "b" * 64))
+    filtered.finalists = (
+        dataclasses.replace(filtered.finalists[0], neighbors=(DEFINITIONS[5], DEFINITIONS[6])),
+    )
+    filtered.family_state = "ready"
+    filtered.family = FAMILY
+    filtered.filters = {"sha256:" + "2" * 64: {"failed": []}, "sha256:" + "3" * 64: None}
+    assert rp.ReplayPlan.of(json.loads(filtered.document())) == filtered
     for broken in (
-        {**document, "format_version": 2},
+        {**document, "format_version": 1},
+        {**document, "family_state": "ready"},
+        {**document, "family": FAMILY},
+        {**document, "filters": {"1": None}},
+        {
+            **document,
+            "finalists": [{**document["finalists"][0], "neighbors": [{"strategy_id": "x"}]}],
+        },
         {**document, "done": {"sha256:" + "1" * 64: "maybe"}},
         {
             **document,

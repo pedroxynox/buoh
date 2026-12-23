@@ -333,6 +333,44 @@ class ApiClient:
             raise ApiUnavailableError("response_invalid")
         return document, status == 201
 
+    def family(self, search_id: str) -> Mapping[str, Any]:
+        """`GET /api/v1/investigacion/familias/{busqueda}`: los estadísticos de la familia de cada
+        serie de la búsqueda (`ResearchFamilyStats`; ADR-0025 §3). Solo comprueba su JSON Schema
+        y que es la de la búsqueda."""
+        _, document = self._call(
+            "GET",
+            f"{API_PREFIX}familias/{_check_search_id(search_id)}",
+            None,
+            frozenset({200}),
+            "research-family-stats",
+        )
+        if document["search_id"] != search_id:
+            raise ApiUnavailableError("response_invalid")
+        return document  # type: ignore[no-any-return]
+
+    def freeze(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
+        """`POST /api/v1/investigacion/congelaciones`: el registro de la congelación de una
+        finalista (`ResearchCandidateFreezeRegistration`; ADR-0025 §5) y si es nueva (201) o ya
+        estaba (200). Un rechazo es `ApiRejectedError` con `freeze_rejected` y su motivo."""
+        if _validator("research-candidate-freeze").errors(body):
+            raise ValueError("La congelación no cumple su contrato.")
+        status, document = self._call(
+            "POST",
+            f"{API_PREFIX}congelaciones",
+            body,
+            frozenset({200, 201}),
+            "research-candidate-freeze-registration",
+        )
+        if (
+            document["search_id"] != body["search_id"]
+            or document["candidate_number"] != body["candidate_number"]
+            or document["version_id"] != body["strategy_version_id"]
+            or document["freeze_id"] != _sha256_id(body)
+            or document["demonstration"] != body["demonstration"]
+        ):
+            raise ApiUnavailableError("response_invalid")
+        return document, status == 201
+
 
 def _check_search_id(search_id: str) -> str:
     if not isinstance(search_id, str) or _SEARCH_ID.match(search_id) is None:

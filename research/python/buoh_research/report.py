@@ -10,7 +10,8 @@ después de la hora:
   evaluadas, sus finalistas y el resultado de sus controles, como su resumen; una en curso, las
   evaluadas hasta entonces, sin resumen ni finalistas, y sus controles como `not_computed`;
 - los últimos 20 controles calculados de la versión del motor, de todas sus búsquedas del registro
-  (ADR-0025 §4): `not_computed` no cuenta, y hasta el PR 6 de ADR-0025 ninguno está calculado;
+  (ADR-0025 §4; `journal.recent_controls`): `not_computed` no cuenta, y los calcula el motor desde
+  el PR 6b de ADR-0025;
 - los patrones del último estudio de cada mercado en la semana;
 - `not_found`: los mercados con alguna búsqueda terminada en la semana y ninguna búsqueda de la
   semana con finalistas;
@@ -19,9 +20,9 @@ después de la hora:
   `apps/backtest` que no dio las decisiones de Python. Sus congelaciones quedan detenidas, y la
   marca no vence con sus búsquedas.
 
-Las propuestas y los hallazgos de los mercados que no se capturan en vivo necesitan los filtros de
-ADR-0025 §4, que llegan con su PR 6: hasta entonces van vacíos, porque ninguna finalista se puede
-congelar. Las búsquedas inconsistentes llegan con el PR 4 de ADR-0025: también van vacías. Un
+Las propuestas y los hallazgos de los mercados que no se capturan en vivo van vacíos: desde el PR
+6b de ADR-0025, el motor pide a la API las congelaciones (`buoh_research.freeze`), y el registro
+no las guarda. Las búsquedas inconsistentes llegan con el PR 4 de ADR-0025: también van vacías. Un
 resultado negativo se muestra entero.
 
 Un motor que estuvo parado escribe al volver los informes de las semanas que faltan, también vacíos.
@@ -32,13 +33,12 @@ import itertools
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
-from buoh_research.journal import Journal, SearchEntry
+from buoh_research.journal import Journal, SearchEntry, recent_controls
 from buoh_research.service import utc_text
 from buoh_research.view import instant_ms
 
 DAY_MS: Final = 86_400_000
 WEEK_MS: Final = 7 * DAY_MS
-LAST_CONTROLS: Final = 20
 FAILING_CONTROLS: Final = 4
 MAX_SEARCHES: Final = 500
 MAX_PATTERNS: Final = 2000
@@ -79,23 +79,10 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
 
 
 def _controls(journal: Journal, engine_version: str) -> dict[str, Any]:
-    finished = sorted(
-        (
-            entry
-            for entry in journal.searches.values()
-            if entry.engine_version == engine_version
-            and entry.status in {"completed", "interrupted"}
-            and entry.finished_ms is not None
-        ),
-        key=lambda entry: (entry.finished_ms or 0, entry.search_id),
-    )
-    results = [
-        result for entry in finished for _role, result in entry.controls if result != "not_computed"
-    ][-LAST_CONTROLS:]
-    approved = results.count("approved")
+    considered, approved = recent_controls(journal.searches.values(), engine_version)
     return {
         "approved": approved,
-        "considered": len(results),
+        "considered": considered,
         "engine_version": engine_version,
         "failing": approved >= FAILING_CONTROLS,
     }

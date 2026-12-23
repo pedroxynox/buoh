@@ -181,6 +181,7 @@ def build_engine(
         current_version=current_version,
         last_update=lambda: last_update(versions_dir),
         notes_dir=config.state_dir / NOTES_DIR,
+        evaluation=clients.api,
     )
     return Engine(load_agenda(agenda_path), context)
 

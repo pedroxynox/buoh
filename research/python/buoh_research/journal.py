@@ -32,7 +32,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
@@ -111,6 +111,30 @@ class SearchEntry:
     @property
     def done(self) -> bool:
         return self.status != "running"
+
+
+#: Los últimos controles calculados que cuenta la regla de ADR-0025 §4.
+LAST_CONTROLS: Final = 20
+
+
+def recent_controls(searches: Iterable[SearchEntry], engine_version: str) -> tuple[int, int]:
+    """Los últimos 20 controles calculados de la versión del motor, o los que haya, de sus
+    búsquedas terminadas, en el orden en que terminaron, y cuántos aprobaron alguna: con 4 o más,
+    los controles fallan y el motor no congela nada (ADR-0025 §4). `not_computed` no cuenta."""
+    finished = sorted(
+        (
+            entry
+            for entry in searches
+            if entry.engine_version == engine_version
+            and entry.status in {"completed", "interrupted"}
+            and entry.finished_ms is not None
+        ),
+        key=lambda entry: (entry.finished_ms or 0, entry.search_id),
+    )
+    results = [
+        result for entry in finished for _role, result in entry.controls if result != "not_computed"
+    ][-LAST_CONTROLS:]
+    return len(results), results.count("approved")
 
 
 @dataclass(frozen=True, slots=True)

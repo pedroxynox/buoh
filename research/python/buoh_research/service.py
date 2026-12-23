@@ -24,9 +24,16 @@
    su tope, o un plan que falta, lo arma de nuevo con su último punto de control y sus datos. Los
    puntos de control se borran al terminar la repetición.
 
-Las listas van a `temporal/` hasta que el motor calcule los filtros de ADR-0025 §4 (su PR 6): sin
-ellos ninguna finalista se puede congelar, y solo las listas de las búsquedas con finalistas que se
-pueden congelar van a `permanente/` (ADR-0023 §6).
+Con la API de la evaluación (`ServiceContext.evaluation`; PR 6b de ADR-0025 §15), antes del
+resumen calcula los filtros de ADR-0025 §4 de cada control con la familia de la API
+(`buoh_research.freeze`), y su resultado va en el resumen. Después del resumen, en una búsqueda
+sobre ticks de R_100 o del oro, espera a que la API tenga los estadísticos de su familia, repite
+sus finalistas con sus vecinas y los filtros, y pide la congelación de las que los pasan, o de la
+de demostración. Las listas de una búsqueda con finalistas que se pueden congelar van a
+`permanente/`, y las demás a `temporal/` (ADR-0023 §6). El resumen, que dice dónde están, se
+registra antes de la repetición, así que van a `permanente/` las de una búsqueda que puede
+congelar con lo que se sabe entonces (`_location`): sobre ticks en vivo, con finalistas, con la
+PBO hasta 0,5 y con todos sus controles calculados.
 
 El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
 real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
@@ -40,11 +47,12 @@ import functools
 import importlib.metadata
 import platform
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
+from buoh_research import freeze as fz
 from buoh_research import grammar as gr
 from buoh_research import lists as ls
 from buoh_research import replay as rp
@@ -69,7 +77,6 @@ ENVIRONMENT_PACKAGES: Final = (
     "urllib3",
 )
 _EPOCH: Final = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
-_LOCATION: Final[ls.Location] = "temporal"
 
 type Outcome = Literal["completed", "interrupted"]
 
@@ -181,6 +188,9 @@ class ServiceContext:
     observer: SearchObserver | None = None
     #: Quien repite las finalistas en `apps/backtest`; sin él, como fuera del VPS, no se repiten.
     replayer: rp.Replayer | None = None
+    #: La familia, los controles y la congelación (`buoh_research.freeze`; PR 6b de ADR-0025
+    #: §15); sin ella, los controles van sin calcular y el motor no congela nada.
+    evaluation: fz.Evaluation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,9 +377,72 @@ def _make_plan(
         responsible=context.responsible,
         processes=context.processes,
         work_dir=context.work_dir,
+        filters=context.evaluation is not None and fz.filters_apply(spec),
     )
     _save_plan(context, plan)
     return plan
+
+
+def _controls(
+    spec: Mapping[str, Any],
+    data: Mapping[str, se.SeriesData],
+    result: se.SearchResult,
+    context: ServiceContext,
+) -> tuple[se.ControlFilters, ...]:
+    """Los filtros de cada control con sus finalistas medidas, antes del resumen, con la familia
+    de la API (ADR-0025 §3 y §4): sin ella, o sin nada medido en un control, ese control va sin
+    calcular."""
+    evaluation = context.evaluation
+    if evaluation is None:
+        return ()
+    family = evaluation.family(result.search_id)
+    if family is None:
+        return ()
+    families = fz.control_families(family, spec, result)
+    if not families:
+        return ()
+    return se.control_filters(
+        spec,
+        data,
+        result,
+        families,
+        responsible=context.responsible,
+        processes=context.processes,
+        work_dir=context.work_dir,
+    )
+
+
+def _location(
+    spec: Mapping[str, Any],
+    result: se.SearchResult,
+    controls: Sequence[se.ControlFilters],
+    context: ServiceContext,
+) -> ls.Location:
+    """Dónde van las listas de la búsqueda: `permanente/` si puede congelar alguna finalista, con
+    lo que se sabe antes de repetirlas, y si no, `temporal/` (ADR-0023 §6)."""
+    if (
+        context.evaluation is not None
+        and fz.filters_apply(spec)
+        and result.finalists
+        and (result.pbo_micros is None or result.pbo_micros <= 500_000)
+        and len(controls) == len(spec["series"]) - 1
+    ):
+        return "permanente"
+    return "temporal"
+
+
+def _await_family(plan: rp.ReplayPlan, context: ServiceContext) -> None:
+    """Con el resumen registrado, la familia de la serie del mercado para los filtros, sin nada
+    pendiente: la de esta búsqueda tiene que pasar antes por la cola de la API (ADR-0025 §3). Sin
+    ella, o con una búsqueda de la familia inconsistente, la repetición va sin filtros."""
+    evaluation = context.evaluation
+    found = None
+    if evaluation is not None:
+        family = evaluation.family(plan.search_id)
+        found = None if family is None else fz.market_family(family)
+    plan.family_state = "off" if found is None else "ready"
+    plan.family = None if found is None else found.document()
+    _save_plan(context, plan)
 
 
 def _saved_plan(search_id: str, context: ServiceContext) -> rp.ReplayPlan | None:
@@ -427,7 +500,13 @@ def _replay(
             context.retrying.on_error("internal")
             context.checkpoints.discard(search_id)
             return outcome
+        if plan.family_state == "waiting":
+            _await_family(plan, context)
         replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+        if context.evaluation is not None and plan.family_state == "ready":
+            context.evaluation.freeze(
+                spec, outcome.summary, plan, rp.finalist_backtests(spec, registration, plan)
+            )
     except rp.DataUnavailableError:
         # Ya contado por quien lee los datos. La búsqueda está resumida: se da por hecha, y lo que
         # no se repitió queda sin repetición, así que esas finalistas no se pueden congelar.
@@ -482,6 +561,7 @@ def run_registered_search(
 
     outcome: Outcome
     plan: rp.ReplayPlan | None = None
+    controls: tuple[se.ControlFilters, ...] = ()
     if record is not None and loaded is not None and now > tracker.deadline_ms:
         # Volvió después del tope: resume lo que guardó su último punto de control, a su hora,
         # como terminada si tenía todas sus series terminadas. Sus datos, si hay finalistas que
@@ -496,6 +576,7 @@ def run_registered_search(
         result, outcome, finished_ms = _run(spec, data, record, tracker)
         if context.observer is not None:
             context.observer.summarizing()
+        controls = _controls(spec, data, result, context)
         if context.replayer is not None:
             # Antes del resumen: con él guardado, al volver no hay datos ni resultado en memoria.
             plan = _make_plan(spec, data, result, context)
@@ -507,18 +588,20 @@ def run_registered_search(
     for index, listed in enumerate(lists):
         if tracker.written.get(index) != listed.manifest_sha256:
             retry(functools.partial(ls.write_parts, context.bucket, listed), context.retrying)
+    location = _location(spec, result, controls, context)
     retry(
-        lambda: ls.write_candidate_lists(context.bucket, lists, _LOCATION, parts_written=True),
+        lambda: ls.write_candidate_lists(context.bucket, lists, location, parts_written=True),
         context.retrying,
     )
     summary = se.summary_document(
         result,
         lists,
-        location=_LOCATION,
+        location=location,
         started_at_utc=utc_text(started_ms),
         finished_at_utc=utc_text(finished_ms),
         environment=context.environment,
         outcome=outcome,
+        controls=controls,
     )
     context.checkpoints.save_summary(search_id, canonical_json(summary))
     registered = _register_summary(search_id, summary, context)

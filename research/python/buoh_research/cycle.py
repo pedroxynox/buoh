@@ -67,6 +67,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from buoh_research import freeze as fz
 from buoh_research import grammar as gr
 from buoh_research import search as se
 from buoh_research.agenda import Agenda, AgendaEntry, compose_spec, search_id_of
@@ -80,7 +81,13 @@ from buoh_research.datasets import (
     dataset_refs,
     fetch_datasets,
 )
-from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
+from buoh_research.journal import (
+    Journal,
+    JournalStore,
+    SearchEntry,
+    StudyEntry,
+    recent_controls,
+)
 from buoh_research.note import (
     GRACE_MS,
     LONG_MS,
@@ -186,6 +193,9 @@ class CycleContext:
     #: La carpeta del parte y del aviso de la nota de cada minuto (`buoh_research.note`); sin
     #: ella, el ciclo no los deja.
     notes_dir: Path | None = None
+    #: Las rutas de la familia y de la congelación (PR 6b de ADR-0025 §15): con ellas, el ciclo
+    #: calcula los controles y congela lo que pasa los filtros (`buoh_research.freeze`).
+    evaluation: fz.EvaluationApi | None = None
 
 
 class VersionChangedError(Exception):
@@ -619,6 +629,22 @@ class Engine:
             on_mismatch=self._mismatch,
         )
 
+    def _evaluation(self) -> fz.Evaluation | None:
+        """Lo que necesitan los filtros y la congelación, con los últimos controles de la versión
+        del motor y sus diferencias de paridad en el registro."""
+        api = self.context.evaluation
+        if api is None:
+            return None
+        return fz.Evaluation(
+            api=api,
+            retrying=self.retrying,
+            clock=self.context.clock,
+            recent_controls=lambda version: recent_controls(
+                self.journal.searches.values(), version
+            ),
+            mismatch=lambda version: version in self.journal.parity_mismatches,
+        )
+
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
         """Corre la búsqueda de `spec`. Dice si terminó con su resumen."""
         context = ServiceContext(
@@ -633,6 +659,7 @@ class Engine:
             work_dir=self.context.work_dir,
             observer=self,
             replayer=self._replayer(),
+            evaluation=self._evaluation(),
         )
         self._spec, self._created = spec, False
         self._attempted.add(search_id)
