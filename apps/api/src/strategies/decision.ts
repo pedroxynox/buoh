@@ -261,8 +261,8 @@ export interface DecisionDeps {
  *   informe.
  * - Rechazar pasa la versión congelada a `retired`, de la cuenta, con el motivo `rejected`, y deja
  *   `strategy_rejected`, con su texto y como objetos la cuenta, la versión y el informe. Retirada,
- *   deja de contar en los topes de la congelación: una de demostración ya no impide congelar otra
- *   (`demonstration_pending`), ni ocupa uno de los 10 sitios de su símbolo (`too_many_open`).
+ *   una de demostración ya no impide que el motor congele otra (`demonstration_pending`). En
+ *   `too_many_open` ya no contaba: su ventana fuera de muestra cerró antes de su informe.
  */
 export async function decideStrategy(
   deps: DecisionDeps,

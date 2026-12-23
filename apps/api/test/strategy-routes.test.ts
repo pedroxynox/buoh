@@ -481,8 +481,8 @@ describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
     expect(strategyDecisionSchema.parse(response.json())).toEqual(APPROVED);
     expect(calls).toEqual([
       'authenticate',
-      `decide:${ACCOUNT}:${FROZEN.version_id}:approve:null:${testRequestId(1)}`,
       'renewActivity',
+      `decide:${ACCOUNT}:${FROZEN.version_id}:approve:null:${testRequestId(1)}`,
     ]);
   });
 
@@ -517,7 +517,7 @@ describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
     }
   });
 
-  it('una decisión que no se aplica es decision_rejected, con su motivo, sin renovar', async () => {
+  it('una decisión que no se aplica es decision_rejected, con su motivo, y también renueva', async () => {
     for (const reason of [
       'already_decided',
       'evidence_pending',
@@ -525,7 +525,7 @@ describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
       'shadow_limit',
     ] as const) {
       const calls: string[] = [];
-      const { app } = appWith({
+      const { app, calls: sessionCalls } = appWith({
         strategies: fakeRegistry(calls, {
           decide: () => Promise.reject(new StrategyDecisionRejectedError(reason)),
         }),
@@ -533,7 +533,7 @@ describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
       const response = await app.inject(post({ decision: 'approve', text: null }));
       expectError(response, 422, 'decision_rejected');
       expect(apiErrorSchema.parse(response.json()).error).toMatchObject({ reason });
-      expect(calls).not.toContain('renewActivity');
+      expect(sessionCalls).toContain('renewActivity');
     }
   });
 

@@ -1914,7 +1914,14 @@ describe('la aprobación y el rechazo del propietario, contra PostgreSQL (ADR-00
     await expect(
       rejection(frozen(irene, nextSeed(), { entries: 63, demonstration: true })),
     ).resolves.toBe('demonstration_pending');
-    // Retirada su versión de shadow (F2.9), deja de contar en el tope de shadow.
+    // En pausa sigue contando en el tope; retirada (F2.9), deja de contar.
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'paused', 'account', 'owner_pause', $4, $5)`,
+      [newId(), irene.accountId, shadowId, new Date(now).toISOString(), decided.audit_event_id],
+    );
+    await expect(openShadowVersions(ready(api), irene.accountId)).resolves.toBe(1);
     await ready(admin).query(
       `INSERT INTO buoh_api.strategy_lifecycle_events
          (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)

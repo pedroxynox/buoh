@@ -1261,6 +1261,9 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
         requireReady(deps.readiness);
         const session = await requireSession(request, deps);
         requireCsrf(request, session, deps);
+        // Decidir es una acción del propietario: con el token CSRF válido, renueva la inactividad,
+        // también si la decisión no se aplica (ADR-0019 §2).
+        await deps.sessions.renewActivity(session);
         const { id } = request.params as StrategyVersionParams;
         try {
           const decision = await strategies().decide({
@@ -1272,8 +1275,6 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           if (decision === null) {
             throw new ApiRequestError({ status: 404, code: 'not_found' });
           }
-          // Decidir es una acción del propietario: renueva la inactividad (ADR-0019 §2).
-          await deps.sessions.renewActivity(session);
           return { status: 200, body: decision };
         } catch (error) {
           if (error instanceof StrategyDecisionRejectedError) {

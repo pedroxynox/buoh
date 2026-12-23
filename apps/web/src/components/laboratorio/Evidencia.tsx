@@ -269,6 +269,11 @@ function Report({
         value={netResultText(report.validation.metrics)}
         context={windowContext(report, report.validation, periods.validation)}
       />
+      <MetricWithContext
+        label="Resultado neto en entrenamiento, después de costos"
+        value={netResultText(report.train.metrics)}
+        context={windowContext(report, report.train, periods.train)}
+      />
       <DataMeta
         items={[
           ['Sharpe deflactado en validación', deflatedText(report.deflated_sharpe.validation)],
@@ -456,6 +461,11 @@ export function EvidenciaView({
           </p>
         ) : (
           <div className="w-stack">
+            {version !== null && version.definition.execution_mode === 'shadow' ? (
+              <p className="b-secondary">
+                {`Esta versión de shadow viene de la versión congelada ${shortId(state.data.version_id)}, con sus mismas reglas: su evidencia es el informe de esa versión.`}
+              </p>
+            ) : null}
             <Report
               report={state.data.evidence.report}
               reportId={state.data.evidence.report_id}

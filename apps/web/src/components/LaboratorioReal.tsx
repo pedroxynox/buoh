@@ -249,12 +249,16 @@ export function LaboratorioReal() {
     'No se pudo cargar la versión.',
   );
   const [evidence, selectEvidence] = useSelected(loadEvidence, 'No se pudo cargar el informe.');
+  // La evidencia de una versión de shadow es el informe de la congelada de la que viene, que dice
+  // también si era una candidata de demostración (ADR-0025 §11).
+  const listedVersions = versions.kind === 'ready' ? versions.data.versions : null;
   const chooseVersion = useCallback(
     (id: string) => {
+      const listed = listedVersions?.find((item) => item.version_id === id);
       selectVersion(id);
-      selectEvidence(id);
+      selectEvidence(listed?.definition.promoted_from?.version_id ?? id);
     },
-    [selectVersion, selectEvidence],
+    [listedVersions, selectVersion, selectEvidence],
   );
   // La decisión que se está confirmando, en la ventana flotante.
   const [draft, setDraft] = useState<DecisionDraft | null>(null);
@@ -330,7 +334,11 @@ export function LaboratorioReal() {
     evidence.kind === 'loading' || evidence.kind === 'error'
       ? { ...evidence, versionId: evidence.id }
       : evidence;
-  const shownVersion = version.kind === 'ready' && version.id === evidenceId ? version.data : null;
+  const shownVersion =
+    version.kind === 'ready' &&
+    (version.id === evidenceId || version.data.definition.promoted_from?.version_id === evidenceId)
+      ? version.data
+      : null;
   const draftReport =
     draft !== null &&
     evidence.kind === 'ready' &&

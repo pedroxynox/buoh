@@ -173,7 +173,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
   });
 
   it('el resumen del ejemplo en frases: cada serie, la finalista, los filtros, los controles y la PBO', () => {
-    expect(summarySentences(FIXTURE.summary)).toEqual([
+    expect(summarySentences(FIXTURE.summary, FIXTURE.spec.market)).toEqual([
       'Terminó el 24 nov 2026, 20:30:00 UTC, después de 43 h 30 min.',
       'En la serie del mercado, Oro (frxXAUUSD), evaluó 50002 candidatas: 50000 al azar, 2 evolutivas y 0 de Optuna; otra salió repetida y no se evaluó otra vez. Midió 2 en validación.',
       'En el control con la serie barajada, evaluó 50002 candidatas: 50000 al azar, 2 evolutivas y 0 de Optuna; otra salió repetida y no se evaluó otra vez. Midió 2 en validación.',
@@ -205,7 +205,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     shuffled.control = 'approved';
     r100.control = 'not_computed';
     expect(researchSearchSummarySchema.safeParse(interrupted).success).toBe(true);
-    const sentences = summarySentences(interrupted);
+    const sentences = summarySentences(interrupted, FIXTURE.spec.market);
     expect(sentences[0]).toBe(
       'Se interrumpió por el tope de 48 horas: el resumen cuenta lo que llegó a evaluar hasta el 25 nov 2026, 01:00:00 UTC, después de 48 h.',
     );
@@ -229,7 +229,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     cutMarket.statistics.validation = { count: 0, sum_micros: '0', sum_squares_micros: '0' };
     cutMarket.filters = [];
     expect(researchSearchSummarySchema.safeParse(cut).success).toBe(true);
-    expect(summarySentences(cut)).toContain(
+    expect(summarySentences(cut, FIXTURE.spec.market)).toContain(
       'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.',
     );
 
@@ -237,13 +237,26 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     const noneMarket = none.series[0];
     if (noneMarket === undefined) throw new Error('El ejemplo tiene la serie del mercado.');
     noneMarket.filters = [{ filter: 'min_sample', passed: 0 }];
-    expect(summarySentences(none)).toContain(
+    expect(summarySentences(none, FIXTURE.spec.market)).toContain(
       'Ninguna pasó todos los filtros: no encontró nada que proponer.',
     );
     noneMarket.filters = [];
-    expect(summarySentences(none)).toContain(
-      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, y no los guarda. Los de una versión congelada los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+    // Sin filtros: en una búsqueda que puede congelar, sobre ticks de R_100 o del oro, el motor los
+    // calcula después del resumen; en las demás, nunca (ADR-0023 §14, precisión del PR 6b de ADR-0025).
+    const freezable = summarySentences(none, { symbol: 'R_100', data: 'ticks' });
+    expect(freezable).toContain(
+      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
+    expect(summarySentences(none, { symbol: 'frxXAUUSD', data: 'ticks' })).toEqual(freezable);
+    for (const market of [
+      { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+      { symbol: 'R_100', data: 'deriv_candles' },
+      { symbol: 'cryBTCUSD', data: 'ticks' },
+    ] as const) {
+      expect(summarySentences(none, market)).toContain(
+        'Los filtros no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
+      );
+    }
   });
 
   it('la lista dice el resultado de cada fila, y el detalle, el resumen en palabras', () => {

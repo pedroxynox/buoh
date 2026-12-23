@@ -462,7 +462,9 @@ describe('la tarjeta del informe', () => {
     expect(html).toContain('Superó su criterio de promoción');
     expect(html).toContain('Resultado neto fuera de muestra, después de costos');
     expect(html).toContain('112,77 USD');
-    // El bloque de contexto de cada cifra (concepto de interfaz §4).
+    // El bloque de contexto de cada cifra (concepto de interfaz §4), en las tres ventanas.
+    expect(html.match(/<dt>Origen<\/dt>/gu)?.length).toBe(3);
+    expect(html).toContain('Resultado neto en entrenamiento, después de costos');
     for (const term of [
       'Origen',
       'Período',
@@ -508,6 +510,32 @@ describe('la tarjeta del informe', () => {
     ).toBeGreaterThanOrEqual(3);
     expect(demo).toContain('Aprobar para shadow, como demostración…');
     expect(demo).toContain('Ninguno: una candidata de demostración no tiene criterio de ventaja.');
+  });
+
+  it('una versión de shadow muestra el informe de la congelada, con su marca de demostración y su aprobación', () => {
+    const shadow: StrategyVersion = {
+      version_id: SHADOW.version_id,
+      registered_at_utc: '2027-02-17T10:00:00.000Z',
+      definition: SHADOW.definition,
+      lifecycle: [
+        {
+          event_id: '01934f3a-7b2c-7d4e-8f60-00000000e702',
+          state: 'active',
+          actor: 'account',
+          reason: 'approved',
+          recorded_at_utc: '2027-02-17T10:00:00.000Z',
+          audit_event_id: AUDIT,
+        },
+      ],
+      truncated: false,
+    };
+    const html = render(ready({ ...DEMONSTRATION, decision: APPROVED }), shadow);
+    expect(html).toContain(
+      `Esta versión de shadow viene de la versión congelada ${FROZEN.version_id.slice(0, 19)}…, con sus mismas reglas`,
+    );
+    expect(html).toContain('Candidata de demostración, sin ventaja demostrada');
+    expect(html).toContain('Aprobada para shadow');
+    expect(html).not.toMatch(/<button/u);
   });
 
   it('con la decisión tomada, o fuera de reviewed, no hay botones', () => {
