@@ -5452,6 +5452,78 @@
     "approved": 4,
     "failing": true
    }
+  },
+  {
+   "name": "oro-en-el-corte",
+   "description": "La búsqueda más vieja es del oro, con la barajada sin aprobar y R_100 aprobado: de 21 controles sale la barajada, que corre antes, y R_100 cuenta con otros 3.",
+   "searches": [
+    [
+     "not_approved",
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 4,
+    "failing": true
+   }
   }
  ],
  "parity": {
