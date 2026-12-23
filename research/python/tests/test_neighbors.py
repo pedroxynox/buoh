@@ -233,7 +233,6 @@ def test_como_mucho_24_las_primeras(monkeypatch: pytest.MonkeyPatch) -> None:
     every = _neighbors(choices)
     monkeypatch.setattr(nb, "MAX_NEIGHBORS", 2)
     assert _neighbors(choices) == every[:2]
-    assert nb.MAX_NEIGHBORS == 2
 
 
 def test_el_tope_es_el_del_contrato() -> None:

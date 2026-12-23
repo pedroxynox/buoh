@@ -15,6 +15,7 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import cycle as cy
+from buoh_research import freeze as fz
 from buoh_research import journal as jn
 from buoh_research import note as nt
 from buoh_research import report as rp
@@ -1216,3 +1217,31 @@ def test_tras_morir_de_golpe_la_nota_sigue_valiendo_con_la_busqueda_y_su_entrada
         assert note["search"]["started_at_utc"] == before["search"]["started_at_utc"]
         assert note["search"]["phases"] == before["search"]["phases"]
         assert phases[-1] == ("random", "shuffled")
+
+
+def test_con_las_rutas_de_la_evaluacion_los_filtros_ven_el_registro(harness: Harness) -> None:
+    """Los últimos controles de la versión y sus diferencias de paridad salen del registro del
+    motor (ADR-0025 §4; ADR-0024 §9; PR 6b de ADR-0025 §15)."""
+    assert harness.engine(_agenda("primera"))._evaluation() is None
+    wired = cy.Engine(
+        _agenda("primera"),
+        dataclasses.replace(harness.engine(_agenda("primera")).context, evaluation=object()),  # type: ignore[arg-type]
+    )
+    evaluation = wired._evaluation()
+    assert evaluation is not None
+    for index, result in enumerate(["approved", "not_approved", "approved", "not_computed"]):
+        wired.journal.searches[f"sha256:{index:064x}"] = jn.SearchEntry(
+            search_id=f"sha256:{index:064x}",
+            engine_version="1.0.0",
+            symbol="R_100",
+            data="ticks",
+            started_ms=index,
+            last_ms=index + 1,
+            status="completed",
+            finished_ms=index + 1,
+            controls=(("shuffled", result),),  # type: ignore[arg-type]
+        )
+    assert evaluation.gate("1.0.0") == fz.Gate(considered=3, approved=2, mismatch=False)
+    wired.journal.parity_mismatches["1.0.0"] = 1
+    assert evaluation.gate("1.0.0").mismatch
+    assert evaluation.gate("0.9.0") == fz.Gate(0, 0, False)

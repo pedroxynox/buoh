@@ -27,7 +27,7 @@ SPEC: Final = {
     "market": {"data": "ticks", "symbol": "R_100"},
     "versions": {"engine": "1.0.0"},
 }
-SUMMARY: Final = {
+SUMMARY: Final[dict[str, Any]] = {
     "pbo": "0.312500",
     "series": [
         {"control": None, "role": "market"},
@@ -143,7 +143,7 @@ def _retrying(clock: Clock, codes: list[str]) -> Retrying:
 
 
 def test_espera_a_la_familia_mientras_esta_pendiente() -> None:
-    api, clock, codes = Api(), Clock(), []
+    api, clock, codes = Api(), Clock(), list[str]()
     api.families = [_family(pending=True), ApiUnavailableError("network"), _family()]
     found = fz.wait_family(api, SEARCH_ID, clock=clock, retrying=_retrying(clock, codes))
     assert found == _family()
@@ -153,7 +153,7 @@ def test_espera_a_la_familia_mientras_esta_pendiente() -> None:
 
 
 def test_sin_familia_en_su_plazo_o_con_la_ruta_rechazada() -> None:
-    api, clock, codes = Api(), Clock(), []
+    api, clock, codes = Api(), Clock(), list[str]()
     api.families = [_family(pending=True)] * 4
     found = fz.wait_family(
         api, SEARCH_ID, clock=clock, retrying=_retrying(clock, codes), wait_ms=3 * fz.FAMILY_POLL_MS
@@ -368,7 +368,7 @@ def test_pide_cada_congelacion_y_sigue_con_un_rechazo_o_con_el_tope_de_la_semana
     plan, backtests = _plan()
     for number in range(3):
         _filters(plan, backtests, number, failed=[])
-    api, clock, codes = Api(), Clock(), []
+    api, clock, codes = Api(), Clock(), list[str]()
     api.failures = [
         ApiRejectedError(422, "freeze_rejected", reason="already_frozen"),
         ApiRejectedError(429, "limit_reached", retry_after_seconds=3600),

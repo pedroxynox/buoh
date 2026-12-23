@@ -12,7 +12,7 @@ import pytest
 
 from buoh_research import api_client as ac
 from buoh_research.contracts import canonical_json
-from tests.vectors import REPO_ROOT
+from tests.vectors import REPO_ROOT, read_json
 
 FIXTURES: Final = REPO_ROOT / "packages" / "contracts" / "test" / "fixtures"
 with (FIXTURES / "research-contracts.json").open("rb") as _file:
@@ -267,6 +267,69 @@ def test_registra_un_backtest_y_comprueba_la_respuesta() -> None:
     with pytest.raises(ValueError, match="contrato"):
         client.register_backtest({**body, "parity": "igual"})
     assert len(api.requests) == 3
+
+
+FREEZES: Final = read_json("evaluation-freeze/v1", "freeze.json")
+
+
+def test_pide_la_familia_y_comprueba_que_es_la_de_su_busqueda() -> None:
+    """`GET /api/v1/investigacion/familias/{busqueda}` (ADR-0025 §3; PR 6b de su §15)."""
+    family = FREEZES["cases"][0]["context"]["family"]
+    search_id = family["search_id"]
+    api = FakeApi((200, family), (200, {**family, "search_id": "sha256:" + "0" * 64}), (200, {}))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.family(search_id) == family
+    assert api.requests[0][:2] == ("GET", f"/api/v1/investigacion/familias/{search_id}")
+    for _broken in range(2):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.family(search_id)
+    with pytest.raises(ValueError, match="identidad"):
+        client.family("1" * 64)
+
+
+def test_pide_la_congelacion_y_comprueba_la_respuesta() -> None:
+    """`POST /api/v1/investigacion/congelaciones` (ADR-0025 §5; PR 6b de su §15)."""
+    case = FREEZES["cases"][0]
+    body = {**case["freeze"], "definition": FREEZES["definitions"][case["freeze"]["definition"]]}
+    answer = {
+        "search_id": body["search_id"],
+        "candidate_number": body["candidate_number"],
+        "freeze_id": case["freeze_id"],
+        "version_id": body["strategy_version_id"],
+        "evaluation_id": "01934f3a-7b2c-7d4e-8f60-000000000001",
+        "pre_registration_id": "sha256:" + "4" * 64,
+        "frozen_at_utc": "2026-12-23T12:00:00.000Z",
+        "out_of_sample": {
+            "from_utc": "2026-12-23T12:00:00.000Z",
+            "to_utc": "2027-02-16T12:00:00.000Z",
+            "days": 55,
+        },
+        "demonstration": False,
+    }
+    rejected = _error("freeze_rejected", reason="already_frozen")
+    api = FakeApi(
+        (201, answer),
+        (200, answer),
+        (201, {**answer, "freeze_id": "sha256:" + "0" * 64}),
+        (422, rejected),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    assert client.freeze(body) == (answer, True)
+    assert client.freeze(body) == (answer, False)
+    assert api.requests[0][:2] == ("POST", "/api/v1/investigacion/congelaciones")
+    assert api.requests[0][3] == canonical_json(body)
+    with pytest.raises(ac.ApiUnavailableError):
+        client.freeze(body)
+    with pytest.raises(ac.ApiRejectedError) as raised:
+        client.freeze(body)
+    assert (raised.value.status, raised.value.error, raised.value.reason) == (
+        422,
+        "freeze_rejected",
+        "already_frozen",
+    )
+    with pytest.raises(ValueError, match="contrato"):
+        client.freeze({**body, "mechanism": "intuicion"})
+    assert len(api.requests) == 4
 
 
 def test_da_los_tramos_de_los_datasets() -> None:

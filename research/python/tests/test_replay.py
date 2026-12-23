@@ -774,9 +774,9 @@ def test_un_fallo_pasajero_de_la_api_se_espera(harness: Harness) -> None:
 # -- Con los filtros (PR 6b de ADR-0025 §15)
 
 
-def _filtered(count: int, neighbors: int, latency_sha: str = TEMPLATE_SHA) -> rp.ReplayPlan:
+def _filtered(count: int, neighbors: int) -> rp.ReplayPlan:
     """Un plan de `count` finalistas, cada una con `neighbors` vecinas, con la familia."""
-    plan = _plan(*[(TEMPLATE_SHA, latency_sha)] * count)
+    plan = _plan(*[(TEMPLATE_SHA, TEMPLATE_SHA)] * count)
     others = [copy.deepcopy(_VALID) for _ in range(count * neighbors)]
     for index, definition in enumerate(others):
         definition["origin"]["candidate_number"] = 1000 + index
