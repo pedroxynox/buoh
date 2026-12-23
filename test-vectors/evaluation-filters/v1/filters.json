@@ -1,0 +1,6246 @@
+{
+ "cases": [
+  {
+   "name": "pasa-todos",
+   "description": "40 días con horario y 40 operaciones, sin selección (N_val = 1): pasa los cinco filtros.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "muestra-29-dias",
+   "description": "29 días con horario, uno menos que la muestra mínima.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 29,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 29,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "min_sample"
+    ]
+   }
+  },
+  {
+   "name": "muestra-29-operaciones",
+   "description": "29 operaciones, una menos que la muestra mínima.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 29,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 29
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "min_sample"
+    ]
+   }
+  },
+  {
+   "name": "muestra-justa",
+   "description": "30 días con horario y 30 operaciones: la muestra mínima justa.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 30,
+     "trades": 30,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768435200000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768435200000,
+       "to_ms": 1769299200000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769299200000,
+       "to_ms": 1770163200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 30,
+     "kurtosis": "1.740577",
+     "sharpe": "0.699178",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999732",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 30,
+     "trades": 30
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-15T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-15T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-25T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-25T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-04T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "costos-en-0",
+   "description": "La variante de cost_scale 1,5 da 0 centavos: no es positiva.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 0,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "costs_and_latency"
+    ]
+   }
+  },
+  {
+   "name": "latencia-en-1",
+   "description": "La variante de 2000 ms da +1 centavo: positiva, la más pequeña.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 1
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "variante-fallida",
+   "description": "La variante de 2000 ms falló, sin resultado: no pasa costos y latencia.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": null
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "costs_and_latency"
+    ]
+   }
+  },
+  {
+   "name": "vecinas-2-de-3",
+   "description": "Dos de tres vecinas positivas: justo dos de cada tres.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     1,
+     1,
+     0
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "vecinas-1-de-3",
+   "description": "Una de tres vecinas positiva: menos de dos de cada tres.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     5,
+     0,
+     -5
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "neighbors"
+    ]
+   }
+  },
+  {
+   "name": "vecina-fallida",
+   "description": "Una vecina sin resultado cuenta como no positiva: una de dos.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     5,
+     null
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "neighbors"
+    ]
+   }
+  },
+  {
+   "name": "sin-vecinas",
+   "description": "Sin ninguna vecina, el filtro no se pasa.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": []
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "neighbors"
+    ]
+   }
+  },
+  {
+   "name": "tramos-2-de-3",
+   "description": "Dos de los tres tramos con resultado positivo.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 5
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": -5
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 1
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 5,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": -5,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 1,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "tramos-1-de-3",
+   "description": "Un solo tramo positivo, y otro en 0.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 5
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 0
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": -1
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.999972",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 5,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 0,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": -1,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "subwindows"
+    ]
+   }
+  },
+  {
+   "name": "validacion-de-2-dias",
+   "description": "Una validación de 2 días no tiene tramos ni la muestra mínima, aunque su Sharpe deflactado pase.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      100,
+      50
+     ],
+     "schedule_days": 2,
+     "trades": 2,
+     "subwindows": null
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 2,
+     "kurtosis": "1.000000",
+     "sharpe": "2.121320",
+     "skewness": "0.000000"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.983053",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 2,
+     "trades": 2
+    },
+    "subwindows": null,
+    "failed": [
+     "min_sample",
+     "subwindows"
+    ]
+   }
+  },
+  {
+   "name": "validacion-fallida",
+   "description": "La validación falló: sin muestra, sin Sharpe, sin deflactado y sin tramos.",
+   "input": {
+    "validation": null,
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": null,
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": null,
+     "variance": null
+    },
+    "sample": null,
+    "subwindows": null,
+    "failed": [
+     "deflated_sharpe",
+     "min_sample",
+     "subwindows"
+    ]
+   }
+  },
+  {
+   "name": "sharpe-indefinido",
+   "description": "Todos los días iguales: el Sharpe no está definido, ni el deflactado.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50,
+      50
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": null,
+     "sharpe": null,
+     "skewness": null
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": null,
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "deflated_sharpe"
+    ]
+   }
+  },
+  {
+   "name": "familia-sin-varianza",
+   "description": "N_val de 60 con una sola medición: V_val no está definida, ni SR₀, ni el deflactado.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 60,
+     "statistics": {
+      "count": 1,
+      "sum_micros": "250000",
+      "sum_squares_micros": "62500000000"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": null,
+     "n": 60,
+     "value": null,
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "deflated_sharpe"
+    ]
+   }
+  },
+  {
+   "name": "familia-de-50",
+   "description": "N_val de 60 con 50 mediciones: SR₀ sale de V_val, y el deflactado pasa.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 60,
+     "statistics": {
+      "count": 50,
+      "sum_micros": "4000",
+      "sum_squares_micros": "701744000000"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.280670",
+     "n": 60,
+     "value": "0.992220",
+     "variance": "0.014321"
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "familia-dispersa",
+   "description": "N_val de 600 con 50 mediciones más dispersas: SR₀ sube, y el deflactado no llega a 0,95.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110,
+      120,
+      -40,
+      90,
+      30,
+      -60,
+      150,
+      20,
+      70,
+      -10,
+      110
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 600,
+     "statistics": {
+      "count": 50,
+      "sum_micros": "20000",
+      "sum_squares_micros": "17543600000000"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "1.740577",
+     "sharpe": "0.702185",
+     "skewness": "-0.132205"
+    },
+    "deflated_sharpe": {
+     "expected_max": "1.859052",
+     "n": 600,
+     "value": "0.000000",
+     "variance": "0.358032"
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "deflated_sharpe"
+    ]
+   }
+  },
+  {
+   "name": "todos-fallan",
+   "description": "Ningún filtro se pasa.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      -30,
+      10,
+      -20,
+      5,
+      -40,
+      0
+     ],
+     "schedule_days": 6,
+     "trades": 4,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1767744000000,
+       "net_result_cents": -1
+      },
+      {
+       "from_ms": 1767744000000,
+       "to_ms": 1767916800000,
+       "net_result_cents": -2
+      },
+      {
+       "from_ms": 1767916800000,
+       "to_ms": 1768089600000,
+       "net_result_cents": -3
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": -10,
+     "latency_2000": -20
+    },
+    "neighbors": [
+     -1
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 6,
+     "kurtosis": "1.436588",
+     "sharpe": "-0.611761",
+     "skewness": "-0.202249"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.076587",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 6,
+     "trades": 4
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": -1,
+      "to_utc": "2026-01-07T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-07T00:00:00.000Z",
+      "net_result_cents": -2,
+      "to_utc": "2026-01-09T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-09T00:00:00.000Z",
+      "net_result_cents": -3,
+      "to_utc": "2026-01-11T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "costs_and_latency",
+     "deflated_sharpe",
+     "min_sample",
+     "neighbors",
+     "subwindows"
+    ]
+   }
+  },
+  {
+   "name": "deflactado-en-el-borde",
+   "description": "El último día con -74059 centavos: el Sharpe deflactado da 0,950000 o más, y pasa.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      -74059
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "4.974707",
+     "sharpe": "0.310733",
+     "skewness": "-0.952191"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.950000",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": []
+   }
+  },
+  {
+   "name": "deflactado-debajo-del-borde",
+   "description": "El último día con -74060 centavos, uno menos: el Sharpe deflactado no llega a 0,950000.",
+   "input": {
+    "validation": {
+     "daily_cents": [
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      0,
+      30000,
+      -20000,
+      25000,
+      5000,
+      -15000,
+      40000,
+      10000,
+      -5000,
+      20000,
+      -74060
+     ],
+     "schedule_days": 40,
+     "trades": 40,
+     "subwindows": [
+      {
+       "from_ms": 1767571200000,
+       "to_ms": 1768694400000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1768694400000,
+       "to_ms": 1769817600000,
+       "net_result_cents": 10
+      },
+      {
+       "from_ms": 1769817600000,
+       "to_ms": 1771027200000,
+       "net_result_cents": 10
+      }
+     ]
+    },
+    "family": {
+     "n": 1,
+     "statistics": {
+      "count": 0,
+      "sum_micros": "0",
+      "sum_squares_micros": "0"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 200,
+     "latency_2000": 150
+    },
+    "neighbors": [
+     120,
+     15,
+     -40
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 40,
+     "kurtosis": "4.974825",
+     "sharpe": "0.310730",
+     "skewness": "-0.952218"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.000000",
+     "n": 1,
+     "value": "0.949998",
+     "variance": null
+    },
+    "sample": {
+     "schedule_days": 40,
+     "trades": 40
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-18T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-18T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-01-31T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-31T00:00:00.000Z",
+      "net_result_cents": 10,
+      "to_utc": "2026-02-14T00:00:00.000Z"
+     }
+    ],
+    "failed": [
+     "deflated_sharpe"
+    ]
+   }
+  },
+  {
+   "name": "varios-dias",
+   "description": "34 días de validación, de un lunes a las 00:00 al sábado de cinco semanas después a las 00:00:04,6: tres domingos cerrados, uno de ellos con un horario abierto que llegó antes y uno cerrado que lo corrige; un domingo abierto sin ticks, con 0; 30 operaciones, una al día, de +64, +14, −86 y +164 centavos en ciclo; y la última, abierta al cerrar la ventana, liquidada con −56 al último precio, que cuenta el último día y el último tramo. La variante de 2000 ms pierde 15 centavos: no pasa costos y latencia; tres de cuatro vecinas ganan, y pasa; y con N_val de 40, el Sharpe deflactado no llega a 0,95.",
+   "definition": {
+    "contract": {
+     "contract_type": "MULTUP",
+     "max_duration_ms": 60000,
+     "multiplier": 100,
+     "stop_loss": null,
+     "take_profit": null
+    },
+    "data_policy": {
+     "max_data_age_ms": 5000
+    },
+    "description": "Vector sintético de los filtros: entra si el precio sube y sale si baja, una vez al día.",
+    "entry": {
+     "groups": [
+      [
+       {
+        "left": 0,
+        "operator": "gt",
+        "right": {
+         "kind": "constant",
+         "value": "0"
+        }
+       }
+      ]
+     ],
+     "hours_utc": null,
+     "weekdays_utc": null
+    },
+    "execution_mode": "disabled",
+    "exit": {
+     "conditions": [
+      {
+       "left": 0,
+       "operator": "lt",
+       "right": {
+        "kind": "constant",
+        "value": "0"
+       }
+      }
+     ]
+    },
+    "indicator_library_version": "1.0.0",
+    "indicators": [
+     {
+      "indicator": "return",
+      "n": 1
+     }
+    ],
+    "market": {
+     "data": "ticks",
+     "quality_profile_id": "deriv_options-publication-v1-R_100",
+     "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "source": "deriv_options",
+     "symbol": "R_100",
+     "timeframe": "tick"
+    },
+    "origin": {
+     "candidate_number": 0,
+     "kind": "research_engine",
+     "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+    },
+    "position": {
+     "currency": "USD",
+     "initial_capital": "1000",
+     "max_drawdown_percent": "50",
+     "stake": "10"
+    },
+    "promoted_from": null,
+    "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+    "semantic_version": "1.0.0",
+    "side": "up",
+    "signals": {
+     "max_entries_per_day": 1,
+     "min_seconds_between_entries": 0,
+     "signal_expiry_ms": 5000
+    },
+    "strategy_id": "vector-filtros",
+    "strategy_schema_version": "1.0.0"
+   },
+   "config": {
+    "cost_scale": "1",
+    "history_profile": false,
+    "indicators_from_ms": 1767571200000,
+    "latency_ms": 1000,
+    "window_from_ms": 1767571200000,
+    "window_to_ms": 1770422404600
+   },
+   "sources": [
+    [
+     {
+      "instant_ms": 1767571200000,
+      "kind": "health",
+      "open_condition_types": [],
+      "pending_continuity": false,
+      "service_health": "healthy"
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000002",
+      "instant_ms": 1767571201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1767571201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000003",
+      "instant_ms": 1767571202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767571202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000004",
+      "instant_ms": 1767571203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1767571203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000005",
+      "instant_ms": 1767571204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1767571204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000006",
+      "instant_ms": 1767571204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1767571204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000007",
+      "instant_ms": 1767571205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1767571205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000008",
+      "instant_ms": 1767657601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1767657601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000009",
+      "instant_ms": 1767657602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767657602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000010",
+      "instant_ms": 1767657603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1767657603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000011",
+      "instant_ms": 1767657604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1767657604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000012",
+      "instant_ms": 1767657604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1767657604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000013",
+      "instant_ms": 1767657605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1767657605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000014",
+      "instant_ms": 1767744001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1767744001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000015",
+      "instant_ms": 1767744002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767744002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000016",
+      "instant_ms": 1767744003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1767744003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000017",
+      "instant_ms": 1767744004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1767744004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000018",
+      "instant_ms": 1767744004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1767744004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000019",
+      "instant_ms": 1767744005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767744005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000020",
+      "instant_ms": 1767830401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1767830401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000021",
+      "instant_ms": 1767830402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767830402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000022",
+      "instant_ms": 1767830403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1767830403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000023",
+      "instant_ms": 1767830404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1767830404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000024",
+      "instant_ms": 1767830404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1767830404500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000025",
+      "instant_ms": 1767830405000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1767830405000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000026",
+      "instant_ms": 1767916801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1767916801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000027",
+      "instant_ms": 1767916802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1767916802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000028",
+      "instant_ms": 1767916803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1767916803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000029",
+      "instant_ms": 1767916804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1767916804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000030",
+      "instant_ms": 1767916804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1767916804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000031",
+      "instant_ms": 1767916805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1767916805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000032",
+      "instant_ms": 1768003201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768003201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000033",
+      "instant_ms": 1768003202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768003202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000034",
+      "instant_ms": 1768003203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768003203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000035",
+      "instant_ms": 1768003204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768003204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000036",
+      "instant_ms": 1768003204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768003204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000037",
+      "instant_ms": 1768003205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1768003205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000038",
+      "instant_ms": 1768176001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768176001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000039",
+      "instant_ms": 1768176002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768176002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000040",
+      "instant_ms": 1768176003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768176003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000041",
+      "instant_ms": 1768176004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768176004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000042",
+      "instant_ms": 1768176004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768176004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000043",
+      "instant_ms": 1768176005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768176005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000044",
+      "instant_ms": 1768262401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768262401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000045",
+      "instant_ms": 1768262402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768262402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000046",
+      "instant_ms": 1768262403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768262403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000047",
+      "instant_ms": 1768262404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768262404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000048",
+      "instant_ms": 1768262404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768262404500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000049",
+      "instant_ms": 1768262405000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1768262405000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000050",
+      "instant_ms": 1768348801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768348801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000051",
+      "instant_ms": 1768348802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768348802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000052",
+      "instant_ms": 1768348803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768348803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000053",
+      "instant_ms": 1768348804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768348804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000054",
+      "instant_ms": 1768348804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768348804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000055",
+      "instant_ms": 1768348805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1768348805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000056",
+      "instant_ms": 1768435201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768435201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000057",
+      "instant_ms": 1768435202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768435202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000058",
+      "instant_ms": 1768435203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768435203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000059",
+      "instant_ms": 1768435204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768435204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000060",
+      "instant_ms": 1768435204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768435204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000061",
+      "instant_ms": 1768435205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1768435205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000062",
+      "instant_ms": 1768521601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768521601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000063",
+      "instant_ms": 1768521602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768521602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000064",
+      "instant_ms": 1768521603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768521603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000065",
+      "instant_ms": 1768521604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768521604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000066",
+      "instant_ms": 1768521604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768521604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000067",
+      "instant_ms": 1768521605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768521605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000068",
+      "instant_ms": 1768608001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768608001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000069",
+      "instant_ms": 1768608002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768608002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000070",
+      "instant_ms": 1768608003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768608003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000071",
+      "instant_ms": 1768608004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768608004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000072",
+      "instant_ms": 1768608004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768608004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000073",
+      "instant_ms": 1768608005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1768608005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000074",
+      "instant_ms": 1768780801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768780801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000075",
+      "instant_ms": 1768780802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768780802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000076",
+      "instant_ms": 1768780803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768780803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000077",
+      "instant_ms": 1768780804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768780804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000078",
+      "instant_ms": 1768780804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768780804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000079",
+      "instant_ms": 1768780805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1768780805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000080",
+      "instant_ms": 1768867201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768867201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000081",
+      "instant_ms": 1768867202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768867202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000082",
+      "instant_ms": 1768867203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768867203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000083",
+      "instant_ms": 1768867204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768867204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000084",
+      "instant_ms": 1768867204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768867204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000085",
+      "instant_ms": 1768867205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1768867205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000086",
+      "instant_ms": 1768953601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1768953601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000087",
+      "instant_ms": 1768953602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768953602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000088",
+      "instant_ms": 1768953603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1768953603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000089",
+      "instant_ms": 1768953604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1768953604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000090",
+      "instant_ms": 1768953604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1768953604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000091",
+      "instant_ms": 1768953605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1768953605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000092",
+      "instant_ms": 1769040001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769040001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000093",
+      "instant_ms": 1769040002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769040002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000094",
+      "instant_ms": 1769040003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769040003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000095",
+      "instant_ms": 1769040004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769040004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000096",
+      "instant_ms": 1769040004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769040004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000097",
+      "instant_ms": 1769040005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1769040005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000098",
+      "instant_ms": 1769126401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769126401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000099",
+      "instant_ms": 1769126402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769126402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000100",
+      "instant_ms": 1769126403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769126403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000101",
+      "instant_ms": 1769126404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769126404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000102",
+      "instant_ms": 1769126404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769126404500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000103",
+      "instant_ms": 1769126405000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1769126405000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000104",
+      "instant_ms": 1769212801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769212801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000105",
+      "instant_ms": 1769212802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769212802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000106",
+      "instant_ms": 1769212803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769212803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000107",
+      "instant_ms": 1769212804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769212804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000108",
+      "instant_ms": 1769212804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769212804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000109",
+      "instant_ms": 1769212805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1769212805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000110",
+      "instant_ms": 1769385601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769385601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000111",
+      "instant_ms": 1769385602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769385602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000112",
+      "instant_ms": 1769385603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769385603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000113",
+      "instant_ms": 1769385604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769385604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000114",
+      "instant_ms": 1769385604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769385604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000115",
+      "instant_ms": 1769385605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769385605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000116",
+      "instant_ms": 1769472001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769472001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000117",
+      "instant_ms": 1769472002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769472002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000118",
+      "instant_ms": 1769472003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769472003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000119",
+      "instant_ms": 1769472004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769472004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000120",
+      "instant_ms": 1769472004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769472004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000121",
+      "instant_ms": 1769472005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1769472005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000122",
+      "instant_ms": 1769558401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769558401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000123",
+      "instant_ms": 1769558402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769558402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000124",
+      "instant_ms": 1769558403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769558403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000125",
+      "instant_ms": 1769558404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769558404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000126",
+      "instant_ms": 1769558404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769558404500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000127",
+      "instant_ms": 1769558405000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1769558405000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000128",
+      "instant_ms": 1769644801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769644801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000129",
+      "instant_ms": 1769644802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769644802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000130",
+      "instant_ms": 1769644803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769644803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000131",
+      "instant_ms": 1769644804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769644804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000132",
+      "instant_ms": 1769644804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769644804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000133",
+      "instant_ms": 1769644805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1769644805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000134",
+      "instant_ms": 1769731201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769731201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000135",
+      "instant_ms": 1769731202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769731202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000136",
+      "instant_ms": 1769731203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769731203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000137",
+      "instant_ms": 1769731204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769731204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000138",
+      "instant_ms": 1769731204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769731204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000139",
+      "instant_ms": 1769731205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769731205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000140",
+      "instant_ms": 1769817601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769817601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000141",
+      "instant_ms": 1769817602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769817602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000142",
+      "instant_ms": 1769817603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769817603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000143",
+      "instant_ms": 1769817604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769817604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000144",
+      "instant_ms": 1769817604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769817604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000145",
+      "instant_ms": 1769817605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1769817605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000146",
+      "instant_ms": 1769990401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1769990401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000147",
+      "instant_ms": 1769990402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1769990402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000148",
+      "instant_ms": 1769990403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1769990403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000149",
+      "instant_ms": 1769990404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1769990404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000150",
+      "instant_ms": 1769990404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1769990404500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000151",
+      "instant_ms": 1769990405000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1769990405000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000152",
+      "instant_ms": 1770076801000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1770076801000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000153",
+      "instant_ms": 1770076802000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770076802000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000154",
+      "instant_ms": 1770076803000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1770076803000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000155",
+      "instant_ms": 1770076804000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1770076804000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000156",
+      "instant_ms": 1770076804500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1770076804500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000157",
+      "instant_ms": 1770076805000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000.5",
+      "profile": "declared",
+      "source_time_ms": 1770076805000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000158",
+      "instant_ms": 1770163201000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1770163201000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000159",
+      "instant_ms": 1770163202000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770163202000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000160",
+      "instant_ms": 1770163203000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1770163203000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000161",
+      "instant_ms": 1770163204000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1770163204000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000162",
+      "instant_ms": 1770163204500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1770163204500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000163",
+      "instant_ms": 1770163205000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770163205000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000164",
+      "instant_ms": 1770249601000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1770249601000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000165",
+      "instant_ms": 1770249602000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770249602000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000166",
+      "instant_ms": 1770249603000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1770249603000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000167",
+      "instant_ms": 1770249604000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1770249604000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000168",
+      "instant_ms": 1770249604500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1770249604500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000169",
+      "instant_ms": 1770249605000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1002",
+      "profile": "declared",
+      "source_time_ms": 1770249605000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000170",
+      "instant_ms": 1770336001000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1770336001000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000171",
+      "instant_ms": 1770336002000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770336002000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000172",
+      "instant_ms": 1770336003000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1770336003000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000173",
+      "instant_ms": 1770336004000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1770336004000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000174",
+      "instant_ms": 1770336004500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1770336004500
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000175",
+      "instant_ms": 1770336005000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1001",
+      "profile": "declared",
+      "source_time_ms": 1770336005000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000176",
+      "instant_ms": 1770422401000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999",
+      "profile": "declared",
+      "source_time_ms": 1770422401000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000177",
+      "instant_ms": 1770422402000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.5",
+      "profile": "declared",
+      "source_time_ms": 1770422402000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000178",
+      "instant_ms": 1770422403000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "1000",
+      "profile": "declared",
+      "source_time_ms": 1770422403000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000179",
+      "instant_ms": 1770422404000,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.9",
+      "profile": "declared",
+      "source_time_ms": 1770422404000
+     },
+     {
+      "after_unrecorded": false,
+      "id": "019b8b00-0000-7000-8000-000000000180",
+      "instant_ms": 1770422404500,
+      "kind": "view_tick",
+      "log": 1,
+      "origin": "stream",
+      "price": "999.8",
+      "profile": "declared",
+      "source_time_ms": 1770422404500
+     }
+    ],
+    [
+     {
+      "kind": "offer",
+      "offers": [
+       {
+        "contract_category": "multiplier",
+        "contract_type": "MULTUP",
+        "expiry_type": "no_expiry"
+       }
+      ],
+      "received_ms": 1767567600000
+     },
+     {
+      "date": "2026-01-05",
+      "intervals": [
+       [
+        1767571200000,
+        1767657600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767567600000
+     },
+     {
+      "date": "2026-01-06",
+      "intervals": [
+       [
+        1767657600000,
+        1767744000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767654000000
+     },
+     {
+      "date": "2026-01-07",
+      "intervals": [
+       [
+        1767744000000,
+        1767830400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767740400000
+     },
+     {
+      "date": "2026-01-08",
+      "intervals": [
+       [
+        1767830400000,
+        1767916800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767826800000
+     },
+     {
+      "date": "2026-01-09",
+      "intervals": [
+       [
+        1767916800000,
+        1768003200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767913200000
+     },
+     {
+      "date": "2026-01-10",
+      "intervals": [
+       [
+        1768003200000,
+        1768089600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1767999600000
+     },
+     {
+      "date": "2026-01-11",
+      "intervals": [
+       [
+        1768089600000,
+        1768176000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768086000000
+     },
+     {
+      "date": "2026-01-12",
+      "intervals": [
+       [
+        1768176000000,
+        1768262400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768172400000
+     },
+     {
+      "date": "2026-01-13",
+      "intervals": [
+       [
+        1768262400000,
+        1768348800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768258800000
+     },
+     {
+      "date": "2026-01-14",
+      "intervals": [
+       [
+        1768348800000,
+        1768435200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768345200000
+     },
+     {
+      "date": "2026-01-15",
+      "intervals": [
+       [
+        1768435200000,
+        1768521600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768431600000
+     },
+     {
+      "date": "2026-01-16",
+      "intervals": [
+       [
+        1768521600000,
+        1768608000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768518000000
+     },
+     {
+      "date": "2026-01-17",
+      "intervals": [
+       [
+        1768608000000,
+        1768694400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768604400000
+     },
+     {
+      "date": "2026-01-18",
+      "intervals": [],
+      "kind": "session",
+      "received_ms": 1768690800000
+     },
+     {
+      "date": "2026-01-19",
+      "intervals": [
+       [
+        1768780800000,
+        1768867200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768777200000
+     },
+     {
+      "date": "2026-01-20",
+      "intervals": [
+       [
+        1768867200000,
+        1768953600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768863600000
+     },
+     {
+      "date": "2026-01-21",
+      "intervals": [
+       [
+        1768953600000,
+        1769040000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1768950000000
+     },
+     {
+      "date": "2026-01-22",
+      "intervals": [
+       [
+        1769040000000,
+        1769126400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769036400000
+     },
+     {
+      "date": "2026-01-23",
+      "intervals": [
+       [
+        1769126400000,
+        1769212800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769122800000
+     },
+     {
+      "date": "2026-01-24",
+      "intervals": [
+       [
+        1769212800000,
+        1769299200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769209200000
+     },
+     {
+      "date": "2026-01-25",
+      "intervals": [],
+      "kind": "session",
+      "received_ms": 1769295600000
+     },
+     {
+      "date": "2026-01-26",
+      "intervals": [
+       [
+        1769385600000,
+        1769472000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769382000000
+     },
+     {
+      "date": "2026-01-27",
+      "intervals": [
+       [
+        1769472000000,
+        1769558400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769468400000
+     },
+     {
+      "date": "2026-01-28",
+      "intervals": [
+       [
+        1769558400000,
+        1769644800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769554800000
+     },
+     {
+      "date": "2026-01-29",
+      "intervals": [
+       [
+        1769644800000,
+        1769731200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769641200000
+     },
+     {
+      "date": "2026-01-30",
+      "intervals": [
+       [
+        1769731200000,
+        1769817600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769727600000
+     },
+     {
+      "date": "2026-01-31",
+      "intervals": [
+       [
+        1769817600000,
+        1769904000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769814000000
+     },
+     {
+      "date": "2026-02-01",
+      "intervals": [
+       [
+        1769904000000,
+        1769990400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769900400000
+     },
+     {
+      "date": "2026-02-01",
+      "intervals": [],
+      "kind": "session",
+      "received_ms": 1769902200000
+     },
+     {
+      "date": "2026-02-02",
+      "intervals": [
+       [
+        1769990400000,
+        1770076800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1769986800000
+     },
+     {
+      "date": "2026-02-03",
+      "intervals": [
+       [
+        1770076800000,
+        1770163200000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1770073200000
+     },
+     {
+      "date": "2026-02-04",
+      "intervals": [
+       [
+        1770163200000,
+        1770249600000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1770159600000
+     },
+     {
+      "date": "2026-02-05",
+      "intervals": [
+       [
+        1770249600000,
+        1770336000000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1770246000000
+     },
+     {
+      "date": "2026-02-06",
+      "intervals": [
+       [
+        1770336000000,
+        1770422400000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1770332400000
+     },
+     {
+      "date": "2026-02-07",
+      "intervals": [
+       [
+        1770422400000,
+        1770508800000
+       ]
+      ],
+      "kind": "session",
+      "received_ms": 1770418800000
+     }
+    ],
+    [
+     {
+      "amount": "0.36",
+      "contract": {
+       "category": "multiplier",
+       "contract_type": "MULTUP",
+       "multiplier": "100"
+      },
+      "id": "019b8b00-0000-7000-8000-000000000001",
+      "kind": "quote",
+      "received_ms": 1767571199000,
+      "stake": "10"
+     }
+    ]
+   ],
+   "input": {
+    "family": {
+     "n": 40,
+     "statistics": {
+      "count": 30,
+      "sum_micros": "3843000",
+      "sum_squares_micros": "2417931000000"
+     }
+    },
+    "variants": {
+     "cost_scale_1.5": 310,
+     "latency_2000": -15
+    },
+    "neighbors": [
+     400,
+     120,
+     -60,
+     35
+    ]
+   },
+   "expected": {
+    "daily_sharpe": {
+     "days": 31,
+     "kurtosis": "1.917733",
+     "sharpe": "0.398145",
+     "skewness": "0.077248"
+    },
+    "deflated_sharpe": {
+     "expected_max": "0.564196",
+     "n": 40,
+     "value": "0.182214",
+     "variance": "0.066401"
+    },
+    "sample": {
+     "schedule_days": 31,
+     "trades": 30
+    },
+    "subwindows": [
+     {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "net_result_cents": 390,
+      "to_utc": "2026-01-16T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-16T00:00:00.000Z",
+      "net_result_cents": 226,
+      "to_utc": "2026-01-27T00:00:00.000Z"
+     },
+     {
+      "from_utc": "2026-01-27T00:00:00.000Z",
+      "net_result_cents": 484,
+      "to_utc": "2026-02-07T00:00:04.600Z"
+     }
+    ],
+    "failed": [
+     "costs_and_latency",
+     "deflated_sharpe"
+    ],
+    "daily_cents": [
+     64,
+     14,
+     -86,
+     164,
+     64,
+     14,
+     0,
+     -86,
+     164,
+     64,
+     14,
+     -86,
+     164,
+     64,
+     14,
+     -86,
+     164,
+     64,
+     14,
+     -86,
+     164,
+     64,
+     14,
+     -86,
+     164,
+     64,
+     14,
+     -86,
+     164,
+     64,
+     -56
+    ]
+   }
+  }
+ ],
+ "controls": [
+  {
+   "name": "sin-controles",
+   "description": "Ninguna búsqueda terminada: 0 considerados.",
+   "searches": [],
+   "expected": {
+    "considered": 0,
+    "approved": 0,
+    "failing": false
+   }
+  },
+  {
+   "name": "tres-de-veinte",
+   "description": "3 aprobados de 20: no fallan.",
+   "searches": [
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 3,
+    "failing": false
+   }
+  },
+  {
+   "name": "cuatro-de-veinte",
+   "description": "4 aprobados de los últimos 20: fallan.",
+   "searches": [
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 4,
+    "failing": true
+   }
+  },
+  {
+   "name": "cuatro-de-cinco",
+   "description": "Con solo 5 controles, 4 aprobados: fallan.",
+   "searches": [
+    [
+     "approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ]
+   ],
+   "expected": {
+    "considered": 5,
+    "approved": 4,
+    "failing": true
+   }
+  },
+  {
+   "name": "el-viejo-sale",
+   "description": "21 controles: el aprobado más viejo ya no cuenta, y quedan 3.",
+   "searches": [
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ],
+    [
+     "not_approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 3,
+    "failing": false
+   }
+  },
+  {
+   "name": "sin-calcular-no-cuenta",
+   "description": "Los controles sin calcular no cuentan, ni ocupan sitio: 4 aprobados de 20 calculados.",
+   "searches": [
+    [
+     "approved",
+     "not_computed"
+    ],
+    [
+     "approved",
+     "not_computed"
+    ],
+    [
+     "approved",
+     "not_computed"
+    ],
+    [
+     "approved",
+     "not_computed"
+    ],
+    [
+     "not_computed"
+    ],
+    [
+     "not_computed"
+    ],
+    [
+     "not_computed"
+    ],
+    [
+     "not_computed"
+    ],
+    [
+     "not_computed"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 4,
+    "failing": true
+   }
+  },
+  {
+   "name": "dos-por-busqueda",
+   "description": "Una búsqueda del oro en ticks da dos controles: 2 búsquedas con los dos aprobados son 4.",
+   "searches": [
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "not_approved",
+     "not_approved"
+    ],
+    [
+     "approved",
+     "approved"
+    ],
+    [
+     "approved",
+     "approved"
+    ]
+   ],
+   "expected": {
+    "considered": 20,
+    "approved": 4,
+    "failing": true
+   }
+  }
+ ],
+ "parity": {
+  "exp": [
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    2.7182818284590455
+   ],
+   [
+    -1,
+    0.36787944117144233
+   ],
+   [
+    0.25,
+    1.2840254166877414
+   ],
+   [
+    0.34657359027997264,
+    1.414213562373095
+   ],
+   [
+    1.0397207708399179,
+    2.82842712474619
+   ],
+   [
+    1e-09,
+    1.000000001
+   ],
+   [
+    -1e-12,
+    0.999999999999
+   ],
+   [
+    700,
+    1.0142320547350045e+304
+   ],
+   [
+    -700,
+    9.85967654375977e-305
+   ],
+   [
+    -744,
+    1e-323
+   ],
+   [
+    23.467206700933,
+    15548137615.904366
+   ],
+   [
+    25.756323385578,
+    153401328403.4914
+   ],
+   [
+    -1.197229765524,
+    0.30202974728211807
+   ],
+   [
+    -19.070281364427,
+    5.222543127952972e-09
+   ],
+   [
+    -39.963862809194,
+    4.404685517619872e-18
+   ],
+   [
+    13.025485030701,
+    453833.21001465205
+   ],
+   [
+    -2.379659434844,
+    0.09258210238004236
+   ],
+   [
+    20.778450807831,
+    1056736062.0030699
+   ],
+   [
+    -10.147170234093,
+    3.918681443942119e-05
+   ],
+   [
+    21.611186875039,
+    2430072368.276104
+   ],
+   [
+    -18.184153146242,
+    1.2668425170905687e-08
+   ],
+   [
+    24.153238653008,
+    30875803412.33048
+   ],
+   [
+    18.385986609761,
+    96590080.71117118
+   ],
+   [
+    -6.879484706776,
+    0.0010286739773580098
+   ],
+   [
+    3.064417564422,
+    21.42198142883843
+   ],
+   [
+    14.564139303094,
+    2114099.059459903
+   ],
+   [
+    -24.561209938873,
+    2.153783545351471e-11
+   ],
+   [
+    4.289213239863,
+    72.90908396777073
+   ],
+   [
+    24.409923987918,
+    39911246485.03078
+   ],
+   [
+    -18.75831564492,
+    7.134557223470714e-09
+   ]
+  ],
+  "log": [
+   [
+    1,
+    0
+   ],
+   [
+    2,
+    0.6931471805599453
+   ],
+   [
+    0.5,
+    -0.6931471805599453
+   ],
+   [
+    1e-300,
+    -690.7755278982137
+   ],
+   [
+    5e-324,
+    -744.4400719213812
+   ],
+   [
+    1e+300,
+    690.7755278982137
+   ],
+   [
+    1.0000001,
+    9.999999505838704e-08
+   ],
+   [
+    0.9999999,
+    -1.0000000494736474e-07
+   ],
+   [
+    2.718281828459045,
+    1
+   ],
+   [
+    40.168462115256,
+    3.693082163228466
+   ],
+   [
+    34.28480841514,
+    3.534702352712548
+   ],
+   [
+    42.214271957483,
+    3.742758361910519
+   ],
+   [
+    16.779765309273,
+    2.820173714604719
+   ],
+   [
+    4.657636474979,
+    1.5385081252605481
+   ],
+   [
+    40.014335707551,
+    3.689237782595392
+   ],
+   [
+    40.239270883099,
+    3.6948434064200475
+   ],
+   [
+    22.261175493228,
+    3.1028441518757774
+   ],
+   [
+    4.689924929423,
+    1.545416575810466
+   ],
+   [
+    9.858905077902,
+    2.288375115582461
+   ],
+   [
+    31.746307687333,
+    3.457776425263763
+   ],
+   [
+    14.559886907111,
+    2.678270275369624
+   ],
+   [
+    47.568698815175,
+    3.862174957015117
+   ],
+   [
+    29.428901272754,
+    3.3819772279689215
+   ],
+   [
+    10.044515119704,
+    2.307026726290874
+   ],
+   [
+    32.770544264666,
+    3.4895300711985566
+   ],
+   [
+    18.019617890839,
+    2.891461047229453
+   ],
+   [
+    46.63692801814,
+    3.842392674052663
+   ],
+   [
+    45.475650615148,
+    3.817177031396904
+   ],
+   [
+    25.733043411468,
+    3.247775901905424
+   ]
+  ],
+  "normal_cdf": [
+   [
+    0,
+    0.5
+   ],
+   [
+    0.5,
+    0.691462461274013
+   ],
+   [
+    -0.5,
+    0.30853753872598694
+   ],
+   [
+    0.67448975,
+    0.7499999999376897
+   ],
+   [
+    0.67448976,
+    0.7500000031154556
+   ],
+   [
+    -2,
+    0.022750131948179212
+   ],
+   [
+    3.5,
+    0.9997673709209645
+   ],
+   [
+    5.65685424949238,
+    0.999999992291371
+   ],
+   [
+    5.656854249492381,
+    0.999999992291371
+   ],
+   [
+    8,
+    0.9999999999999993
+   ],
+   [
+    -8,
+    6.220960574271785e-16
+   ],
+   [
+    -20,
+    2.7536241186062337e-89
+   ],
+   [
+    -37,
+    5.725571222524577e-300
+   ],
+   [
+    1e-17,
+    0.5
+   ],
+   [
+    2.89143621475,
+    0.9980825728557328
+   ],
+   [
+    3.958207054795,
+    0.9999622427581957
+   ],
+   [
+    6.110098437025,
+    0.9999999995021515
+   ],
+   [
+    9.527500110312,
+    1
+   ],
+   [
+    -9.431560392159,
+    2.0201648657753405e-21
+   ],
+   [
+    -2.772471570239,
+    0.0027816189348926525
+   ],
+   [
+    2.034944806947,
+    0.9790717865902848
+   ],
+   [
+    -3.913511878642,
+    4.548171177444382e-05
+   ],
+   [
+    1.783134806094,
+    0.9627178191043703
+   ],
+   [
+    -8.206250742054,
+    1.141012924278024e-16
+   ],
+   [
+    7.601576846632,
+    0.9999999999999853
+   ],
+   [
+    0.50526368605,
+    0.6933131776057561
+   ],
+   [
+    -7.663512139289,
+    9.045808024328693e-15
+   ],
+   [
+    3.254823426587,
+    0.9994326855728324
+   ],
+   [
+    -3.754386794716,
+    8.688317825930287e-05
+   ],
+   [
+    -6.075517329602,
+    6.179431578661384e-10
+   ],
+   [
+    -0.325114395806,
+    0.3725472470098449
+   ],
+   [
+    -7.237889081636,
+    2.278609461118975e-13
+   ],
+   [
+    -5.802294487655,
+    3.2706772162829057e-09
+   ],
+   [
+    7.3107839936,
+    0.9999999999998672
+   ]
+  ],
+  "normal_quantile": [
+   [
+    0.5,
+    0
+   ],
+   [
+    0.075,
+    -1.4395314709384557
+   ],
+   [
+    0.925,
+    1.439531470938456
+   ],
+   [
+    0.07,
+    -1.4757910281791702
+   ],
+   [
+    0.93,
+    1.4757910281791708
+   ],
+   [
+    1e-10,
+    -6.361340902404056
+   ],
+   [
+    0.9999999999,
+    6.361340889697421
+   ],
+   [
+    1e-300,
+    -37.0470962993612
+   ],
+   [
+    0.999,
+    3.090232306167813
+   ],
+   [
+    0.001,
+    -3.090232306167813
+   ],
+   [
+    0.9833333333333333,
+    2.128045234184984
+   ],
+   [
+    0.993868675980476,
+    2.504494590629754
+   ],
+   [
+    0.698223743753,
+    0.5192986244091394
+   ],
+   [
+    0.012522698855,
+    -2.2407017958324835
+   ],
+   [
+    0.778057509431,
+    0.7656493347635477
+   ],
+   [
+    0.017058749854,
+    -2.1186802362526365
+   ],
+   [
+    0.332912061794,
+    -0.4318862020644365
+   ],
+   [
+    0.904437852437,
+    1.3072603802389102
+   ],
+   [
+    0.620265257497,
+    0.3061775232325844
+   ],
+   [
+    0.306124526073,
+    -0.5068657023831648
+   ],
+   [
+    0.377404798026,
+    -0.31230387414988564
+   ],
+   [
+    0.389165582427,
+    -0.2814944753854698
+   ],
+   [
+    0.12683472543,
+    -1.1414818737016523
+   ],
+   [
+    0.999878596431,
+    3.669729633374027
+   ],
+   [
+    0.053822138796,
+    -1.6088722539797793
+   ],
+   [
+    0.422888655915,
+    -0.1945090478897919
+   ],
+   [
+    0.746313035476,
+    0.6629322763152572
+   ],
+   [
+    0.397764296055,
+    -0.2591382255865566
+   ],
+   [
+    0.980973530123,
+    2.074284033682858
+   ],
+   [
+    0.245311042709,
+    -0.6893197286664168
+   ],
+   [
+    0.979256034561,
+    2.038620367501926
+   ],
+   [
+    0.892256994569,
+    1.2386206666285053
+   ]
+  ],
+  "sharpe": [
+   {
+    "cents": [
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110
+    ],
+    "trials": 1,
+    "variance": 0,
+    "moments": {
+     "days": 40,
+     "sharpe": 0.7021852257831728,
+     "skewness": -0.13220536349900702,
+     "kurtosis": 1.7405769273757214
+    },
+    "benchmark": 0,
+    "deflated": 0.9999720906177988
+   },
+   {
+    "cents": [
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110,
+     120,
+     -40,
+     90,
+     30,
+     -60,
+     150,
+     20,
+     70,
+     -10,
+     110
+    ],
+    "trials": 60,
+    "variance": 0.0143,
+    "moments": {
+     "days": 40,
+     "sharpe": 0.7021852257831728,
+     "skewness": -0.13220536349900702,
+     "kurtosis": 1.7405769273757214
+    },
+    "benchmark": 0.2804615974443952,
+    "deflated": 0.9922453220187482
+   },
+   {
+    "cents": [
+     2309,
+     2326,
+     1226,
+     -3748,
+     3465,
+     1986,
+     2715,
+     -29,
+     1702,
+     -3593,
+     -1852,
+     -645,
+     2395,
+     2989,
+     -2180,
+     -4697,
+     -4642,
+     3813,
+     -2977,
+     -886,
+     4656,
+     915,
+     -1928,
+     -801,
+     3236,
+     2397,
+     397,
+     3468,
+     -826,
+     1726,
+     1909,
+     2952,
+     -611,
+     4871,
+     2777,
+     2840,
+     3061,
+     -2671,
+     1184,
+     3137,
+     8,
+     2655,
+     298,
+     1004,
+     -2329,
+     1161,
+     4880,
+     -646,
+     244,
+     1525,
+     2995,
+     -2409,
+     -236,
+     4172,
+     -4899,
+     2362,
+     -4065,
+     -2009,
+     -4507,
+     4993,
+     4335,
+     -3163,
+     1076,
+     931,
+     3150,
+     4662,
+     -3980,
+     -1844,
+     -2471,
+     -589,
+     -4758,
+     1915,
+     3599,
+     3055,
+     -3758,
+     2682,
+     -1198,
+     -3360,
+     1077,
+     930,
+     -2625,
+     -1013,
+     4938,
+     215,
+     -2637,
+     -4383,
+     -3406,
+     -3273,
+     -4259,
+     2829
+    ],
+    "trials": 5000,
+    "variance": 0.004,
+    "moments": {
+     "days": 90,
+     "sharpe": 0.10133743990307124,
+     "skewness": -0.2061085407796552,
+     "kurtosis": 1.8500263674699469
+    },
+    "benchmark": 0.23323082179831167,
+    "deflated": 0.10931648425757487
+   },
+   {
+    "cents": [
+     647,
+     -159,
+     -237,
+     829,
+     -40,
+     -129,
+     29,
+     243,
+     625,
+     723,
+     -259,
+     -20,
+     86,
+     602,
+     681,
+     600,
+     615,
+     843,
+     266,
+     677,
+     886,
+     -170,
+     297,
+     444,
+     285,
+     437,
+     -231,
+     -129,
+     728,
+     264,
+     273
+    ],
+    "trials": 2,
+    "variance": 0.25,
+    "moments": {
+     "days": 31,
+     "sharpe": 0.8433870918764557,
+     "skewness": -0.10759176486182515,
+     "kurtosis": 1.631315961618621
+    },
+    "benchmark": 0.25987767214029694,
+    "deflated": 0.9982152804063239
+   },
+   {
+    "cents": [
+     7,
+     7,
+     7
+    ],
+    "trials": 3,
+    "variance": 0.1,
+    "moments": null,
+    "benchmark": 0.26968046066684925,
+    "deflated": null
+   }
+  ]
+ }
+}
