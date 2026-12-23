@@ -35,6 +35,7 @@ import {
 } from '../src/research/oos-plan.js';
 import { runOutOfSample } from '../src/research/oos-run.js';
 import { outOfSampleTrades, type OutOfSampleTrade } from '../src/research/result-parts.js';
+import { listSymbolFreezes } from '../src/queue/oos-store.js';
 import { useDeterminismGuards } from './support.js';
 
 // La prueba fuera de muestra sin PostgreSQL (ADR-0025 §7, §10 y §11; PR 5b de su §15): qué datasets
@@ -717,5 +718,62 @@ describe('el Sharpe deflactado del informe con menos de 2 mediciones', () => {
     const single = deflated(1);
     expect(single).toMatchObject({ n: 1, variance: '0.000000', expected_max: '0.000000' });
     expect(single.value).not.toBeNull();
+  });
+});
+
+// --- Las demás versiones del símbolo en el informe (ADR-0025 §3 y §11) ---
+
+describe('las demás versiones congeladas del símbolo', () => {
+  it('cada una con cómo terminó, y de su familia con su clase de datos y la validación solapada', async () => {
+    const validation = { from_utc: '2026-09-01T00:00:00.000Z', to_utc: '2026-12-01T00:00:00.000Z' };
+    const row = (overrides: Record<string, unknown>) => ({
+      version_id: `sha256:${'1'.repeat(64)}`,
+      frozen_at_utc: '2026-12-05T00:00:00.000Z',
+      validation_from: '2026-10-01T00:00:00.000Z',
+      validation_to: '2026-12-20T00:00:00.000Z',
+      data: 'ticks',
+      review_outcome: 'passed',
+      review_code: null,
+      oos_outcome: null,
+      oos_code: null,
+      ...overrides,
+    });
+    const rows = [
+      row({ review_outcome: 'failed', review_code: 'hash_mismatch' }),
+      row({ oos_outcome: 'not_validated', oos_code: 'data_unavailable' }),
+      row({ oos_outcome: 'passed' }),
+      row({ review_outcome: null }),
+      row({ data: 'deriv_candles' }),
+      // Termina justo cuando empieza la validación: no se solapa.
+      row({
+        validation_from: '2026-06-01T00:00:00.000Z',
+        validation_to: '2026-09-01T00:00:00.000Z',
+      }),
+    ];
+    const queries: unknown[][] = [];
+    const client = {
+      query: (_text: string, values: unknown[]) => {
+        queries.push(values);
+        return Promise.resolve({ rows });
+      },
+    };
+    const versions = await listSymbolFreezes(client as never, {
+      accountId: '01900000-0000-7000-8000-00000000a001',
+      symbol: 'R_100',
+      versionId: `sha256:${'2'.repeat(64)}`,
+      data: 'ticks',
+      validation,
+    });
+    expect(queries).toEqual([
+      ['01900000-0000-7000-8000-00000000a001', 'R_100', `sha256:${'2'.repeat(64)}`],
+    ]);
+    expect(versions.map((item) => [item.outcome, item.code, item.same_family])).toEqual([
+      ['not_validated', 'hash_mismatch', true],
+      ['not_validated', 'data_unavailable', true],
+      ['passed', null, true],
+      [null, null, true],
+      [null, null, false],
+      [null, null, false],
+    ]);
   });
 });

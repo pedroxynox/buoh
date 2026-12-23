@@ -293,11 +293,11 @@ function decimalLess(left: string, right: string): boolean {
 
 /**
  * Cómo terminó la evaluación (ADR-0025 §7 y §11; `oos_test_completed`): sin resultado, «no
- * validada» con su código; con él, una de demostración termina `demonstration`, salvo sin línea
- * base; las demás, `betting_invalid` con una prueba que no vale, `insufficient_sample` con menos de
- * 30 operaciones y `baseline_unavailable` sin línea base, y si no, `passed` con la riqueza en 200 o
- * más, como se muestra, el resultado neto positivo y la caída máxima por debajo de su tope, y
- * `failed` si no.
+ * validada» con su código; con él, una de demostración termina `demonstration`; las demás,
+ * `betting_invalid` con una prueba que no vale e `insufficient_sample` con menos de 30 operaciones,
+ * y si no, `passed` con la riqueza en 200 o más, como se muestra, el resultado neto positivo y la
+ * caída máxima por debajo de su tope, y `failed` si no. La línea base no falta nunca con
+ * `BacktestPosition` 1.0.0 (§11, precisión del PR 5b), así que no da `baseline_unavailable`.
  */
 export function outcomeOf(
   preRegistration: StrategyPreRegistration,
