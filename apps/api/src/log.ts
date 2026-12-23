@@ -27,12 +27,21 @@ export type ApiLogLine =
   /**
    * Un trabajo de la cola del proceso hijo terminó (ADR-0019 §12; ADR-0025 §10): los estadísticos
    * de una búsqueda, con su resultado y su código (`RESEARCH_FAMILY_FAILURES`), o `retry` con el
-   * motivo por el que se repite (`interrupted`, `crashed` o `storage_unavailable`).
+   * motivo por el que se repite (`interrupted`, `crashed` o `storage_unavailable`); y, desde el PR
+   * 5a de ADR-0025, la réplica y la revisión técnica de una versión congelada, `passed` o `failed`
+   * con su código (`REVIEW_FAILURE_CODES`), o `retry` con el suyo.
    */
   | {
       readonly event: 'api_queue_job';
       readonly job: 'statistics';
       readonly outcome: 'asserted' | 'consistent' | 'failed' | 'inconsistent' | 'retry';
+      readonly code: string | null;
+      readonly duration_ms: number;
+    }
+  | {
+      readonly event: 'api_queue_job';
+      readonly job: 'review';
+      readonly outcome: 'passed' | 'failed' | 'retry';
       readonly code: string | null;
       readonly duration_ms: number;
     }

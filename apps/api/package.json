@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@buoh/backtest": "workspace:*",
     "@buoh/contracts": "workspace:*",
     "@buoh/market-data-worker": "workspace:*",
     "@fastify/static": "10.1.8",

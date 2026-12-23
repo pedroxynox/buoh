@@ -1,4 +1,4 @@
-import type { ResearchBacktestVariant } from '@buoh/contracts';
+import { REFREEZE_CODES, type ResearchBacktestVariant } from '@buoh/contracts';
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from '../accounts/store.js';
@@ -8,9 +8,10 @@ import type { FrozenVersion } from './freezes.js';
  * Las consultas de la credencial del motor, de sus búsquedas, de sus resúmenes, de las
  * repeticiones de sus finalistas y de sus congelaciones sobre las tablas de las migraciones
  * `0005_investigacion.sql`, `0006_resumenes.sql`, `0008_repeticiones.sql` y
- * `0010_congelaciones.sql`, y sobre el registro de estrategias de `0007_estrategias.sql`, donde la
- * congelación deja su versión en `draft` (ADR-0023 §5 y §6; ADR-0024 §10; ADR-0025 §5). Solo leen e
- * insertan: anular una credencial es una fila nueva.
+ * `0010_congelaciones.sql`, con las revisiones de `0011_revisiones.sql`, y sobre el registro de
+ * estrategias de `0007_estrategias.sql`, donde la congelación deja su versión en `draft` (ADR-0023
+ * §5 y §6; ADR-0024 §10; ADR-0025 §5). Solo leen e insertan: anular una credencial es una fila
+ * nueva.
  */
 
 /**
@@ -572,8 +573,9 @@ export async function findResearchFreeze(
 /**
  * Las congelaciones anteriores de la cuenta que pueden decidir un rechazo (ADR-0025 §5): las de
  * las mismas reglas, las del símbolo con la ventana fuera de muestra abierta en `nowUtc` y las de
- * demostración, cada una con si su versión congelada está en `retired` y si lo está alguna versión
- * de `shadow` que sale de ella (su último evento, por `write_order`).
+ * demostración, cada una con si su versión congelada está en `retired`, si lo está alguna versión
+ * de `shadow` que sale de ella (su último evento, por `write_order`) y si su revisión técnica falló
+ * con un código de `REFREEZE_CODES` (`strategy_reviews`, desde el PR 5a de ADR-0025).
  */
 export async function listRelatedFreezes(
   client: Queryable,
@@ -591,6 +593,7 @@ export async function listRelatedFreezes(
     out_of_sample_to_utc: string;
     retired: boolean;
     shadow_retired: boolean;
+    refreezable: boolean;
   }>(
     `SELECT f.rules_id, f.symbol, f.demonstration, f.out_of_sample_to_utc,
             COALESCE((SELECT e.state FROM buoh_api.strategy_lifecycle_events e
@@ -601,13 +604,16 @@ export async function listRelatedFreezes(
                        AND s.promoted_from_version_id = f.version_id
                        AND (SELECT e.state FROM buoh_api.strategy_lifecycle_events e
                              WHERE e.account_id = s.account_id AND e.version_id = s.version_id
-                             ORDER BY e.write_order DESC LIMIT 1) = 'retired') AS shadow_retired
+                             ORDER BY e.write_order DESC LIMIT 1) = 'retired') AS shadow_retired,
+            EXISTS (SELECT 1 FROM buoh_api.strategy_reviews r
+                     WHERE r.account_id = f.account_id AND r.version_id = f.version_id
+                       AND r.outcome = 'failed' AND r.code = ANY($5::text[])) AS refreezable
        FROM buoh_api.research_freezes f
       WHERE f.account_id = $1
         AND (f.rules_id = $2
              OR (f.symbol = $3 AND f.out_of_sample_to_utc COLLATE "C" > $4 COLLATE "C")
              OR f.demonstration)`,
-    [input.accountId, input.rulesId, input.symbol, input.nowUtc],
+    [input.accountId, input.rulesId, input.symbol, input.nowUtc, [...REFREEZE_CODES]],
   );
   return rows.map((row) => ({
     rulesId: row.rules_id,
@@ -616,6 +622,7 @@ export async function listRelatedFreezes(
     outOfSampleToUtc: row.out_of_sample_to_utc,
     retired: row.retired,
     shadowRetired: row.shadow_retired,
+    refreezable: row.refreezable,
   }));
 }
 

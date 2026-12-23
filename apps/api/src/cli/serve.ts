@@ -19,11 +19,14 @@ import { createUuidV7Generator } from '../ids.js';
 import { errorName, jsonLines } from '../log.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../postgres/pool.js';
 import { migrationState } from '../postgres/readiness.js';
-import { startChild, STATISTICS_CHILD_LIMITS } from '../queue/child.js';
+import { REPLICA_CHILD_LIMITS, startChild, STATISTICS_CHILD_LIMITS } from '../queue/child.js';
 import { createEvaluationQueue } from '../queue/queue.js';
 import { createReadiness } from '../readiness.js';
+import { readResearchDatasets } from '../research/datasets-reader.js';
 import { createResearchLaboratory } from '../research/laboratory.js';
 import { createResearchRejectionBuffer } from '../research/rejections.js';
+import { REPLICA_CHILD_VARIABLES } from '../research/replica.js';
+import { prepareReplica } from '../research/replica-plan.js';
 import { createResearchService } from '../research/service.js';
 import { STATISTICS_CHILD_VARIABLES } from '../research/statistics.js';
 import { apiRoutes } from '../routes.js';
@@ -153,6 +156,7 @@ if (config !== undefined) {
   // solo el token api-investigacion, de solo lectura, y dónde está buoh-investigacion: sin él, los
   // estadísticos esperan en la cola.
   const researchStorage = config.researchStorage;
+  const environment = config.environment;
   const queue = createEvaluationQueue({
     pool,
     clock,
@@ -178,6 +182,35 @@ if (config !== undefined) {
                 log({ event: 'api_queue_oom_score_adj_failed' });
               },
             }),
+    // La réplica (ADR-0025 §6): el padre lee los BacktestSpec de permanente/ con el token
+    // api-investigacion y los datasets con buoh_api_lectura, y el hijo recibe solo el token api, de
+    // solo lectura sobre buoh-captura, y dónde está. Sin alguno de los tres, las réplicas esperan.
+    reviews:
+      storage === null || readerPool === null || researchObjects === null
+        ? null
+        : {
+            prepare: (ready) =>
+              prepareReplica(ready, {
+                objects: researchObjects,
+                datasets: (ids) => readResearchDatasets(readerPool, environment, ids),
+              }),
+            start: (job) =>
+              startChild({
+                script: fileURLToPath(new URL('./replica.js', import.meta.url)),
+                env: {
+                  [REPLICA_CHILD_VARIABLES.endpoint]: storage.endpoint,
+                  [REPLICA_CHILD_VARIABLES.region]: storage.region,
+                  [REPLICA_CHILD_VARIABLES.bucket]: storage.bucket,
+                  [REPLICA_CHILD_VARIABLES.accessKeyId]: storage.accessKeyId,
+                  [REPLICA_CHILD_VARIABLES.secretAccessKey]: storage.secretAccessKey,
+                },
+                limits: REPLICA_CHILD_LIMITS,
+                message: job,
+                onOomScoreAdjFailed: () => {
+                  log({ event: 'api_queue_oom_score_adj_failed' });
+                },
+              }),
+          },
     schedule,
   });
   const research = createResearchService({

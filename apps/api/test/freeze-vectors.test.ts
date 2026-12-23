@@ -121,6 +121,9 @@ function contextOf(vector: VectorContext): FreezeContext {
       outOfSampleToUtc: item.out_of_sample_to_utc,
       retired: item.retired,
       shadowRetired: item.shadow_retired,
+      // Los vectores son del PR 4b, cuando ninguna evaluación terminaba: ninguna vuelve a admitir
+      // sus reglas. La excepción la prueban test/reviews.test.ts e integration/reviews.test.ts.
+      refreezable: false,
     })),
   };
 }
@@ -173,5 +176,41 @@ describe('vectores evaluation-freeze/v1 (ADR-0025 §14)', () => {
     });
     expect(record).toEqual(vector.expected.pre_registration);
     expect(deriveStrategyPreRegistrationId(record)).toBe(vector.expected.pre_registration_id);
+  });
+});
+
+describe('la excepción de already_frozen (ADR-0025 §5; PR 5a de su §15)', () => {
+  const vector = vectors.cases.find((item) => item.name === 'las-mismas-reglas-otra-vez');
+  if (vector === undefined) {
+    throw new TypeError('Falta el caso de las mismas reglas.');
+  }
+  const freeze = researchCandidateFreezeSchema.parse({
+    ...vector.freeze,
+    definition: vectors.definitions[vector.freeze.definition],
+  });
+  const context = contextOf(vector.context);
+  // La versión anterior, retirada en su revisión técnica: con un código de REFREEZE_CODES vuelve a
+  // admitir sus reglas, y con otro, no.
+  const retired = (refreezable: boolean) => ({
+    ...context,
+    frozen: context.frozen.map((item) => ({ ...item, retired: true, refreezable })),
+  });
+
+  it('una revisión técnica que falló con un código de REFREEZE_CODES vuelve a admitir las reglas', () => {
+    expect(freezeRejection(freeze, retired(false))).toBe('already_frozen');
+    expect(freezeRejection(freeze, retired(true))).toBeNull();
+  });
+
+  it('basta otra congelación de las mismas reglas que no las vuelve a admitir para rechazarlas', () => {
+    const [first] = retired(true).frozen;
+    if (first === undefined) {
+      throw new TypeError('Falta la congelación anterior.');
+    }
+    expect(
+      freezeRejection(freeze, {
+        ...context,
+        frozen: [first, { ...first, retired: false, refreezable: false }],
+      }),
+    ).toBe('already_frozen');
   });
 });

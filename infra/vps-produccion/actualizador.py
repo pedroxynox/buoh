@@ -98,8 +98,10 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         (
             "apps/market-data-worker/",
             "apps/api/",
+            "apps/backtest/",
             "packages/contracts/",
             "packages/domain/",
+            "packages/strategy-sdk/",
             *_ROOT_FILES,
         ),
         (
@@ -107,8 +109,10 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "apps/market-data-worker/integration/",
             "apps/api/test/",
             "apps/api/integration/",
+            "apps/backtest/test/",
             "packages/contracts/test/",
             "packages/domain/test/",
+            "packages/strategy-sdk/test/",
         ),
     ),
     "api": (
@@ -116,10 +120,12 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "apps/api/",
             "apps/web/",
             "apps/market-data-worker/",
+            "apps/backtest/",
             "packages/contracts/",
             "packages/design-system/",
             "packages/domain/",
             "packages/prototype-data/",
+            "packages/strategy-sdk/",
             *_ROOT_FILES,
         ),
         (
@@ -128,10 +134,12 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "apps/web/test/",
             "apps/market-data-worker/test/",
             "apps/market-data-worker/integration/",
+            "apps/backtest/test/",
             "packages/contracts/test/",
             "packages/design-system/test/",
             "packages/domain/test/",
             "packages/prototype-data/test/",
+            "packages/strategy-sdk/test/",
         ),
     ),
 }

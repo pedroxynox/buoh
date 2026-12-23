@@ -521,6 +521,12 @@ class PiecesTest(unittest.TestCase):
         )
         self.assertEqual(a.changed_services({"apps/api/src/x.ts"}), {"operaciones", "api"})
         self.assertEqual(a.changed_services({"apps/web/src/x.tsx"}), {"api"})
+        # La réplica de la API usa el backtest (ADR-0025 §6): sus cambios la vuelven a desplegar.
+        self.assertEqual(
+            a.changed_services({"apps/backtest/src/x.ts", "packages/strategy-sdk/src/y.ts"}),
+            {"operaciones", "api"},
+        )
+        self.assertEqual(a.changed_services({"apps/backtest/test/x.ts"}), frozenset())
         self.assertEqual(a.changed_services({"pnpm-lock.yaml"}), frozenset(a.SERVICES))
         self.assertEqual(
             a.changed_services({"apps/api/test/x.ts", "packages/domain/README.md", "infra/x"}),

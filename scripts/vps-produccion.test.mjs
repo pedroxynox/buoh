@@ -965,7 +965,9 @@ test('la entrada por PAM solo avisa con la sesión que abre el agente', () => {
 
 /**
  * El `buildFilter` de cada servicio en `render-datos.yaml` hasta el PR 6 de ADR-0028 §15: sus rutas,
- * las que ignoraba y sus filtros de pnpm. El actualizador arma y despliega con lo mismo.
+ * las que ignoraba y sus filtros de pnpm. El actualizador arma y despliega con lo mismo. Desde el PR
+ * 5a de ADR-0025, `buoh-operaciones` y `buoh-api` suman `apps/backtest` y `packages/strategy-sdk`,
+ * sin sus pruebas, porque la API depende de ellos para la réplica (ADR-0028 §11).
  */
 const RENDER_BUILD_FILTERS = {
   'buoh-ingesta': {
@@ -994,8 +996,10 @@ const RENDER_BUILD_FILTERS = {
     paths: [
       'apps/market-data-worker/**',
       'apps/api/**',
+      'apps/backtest/**',
       'packages/contracts/**',
       'packages/domain/**',
+      'packages/strategy-sdk/**',
       'package.json',
       'pnpm-lock.yaml',
       'pnpm-workspace.yaml',
@@ -1008,8 +1012,10 @@ const RENDER_BUILD_FILTERS = {
       'apps/market-data-worker/integration/**',
       'apps/api/test/**',
       'apps/api/integration/**',
+      'apps/backtest/test/**',
       'packages/contracts/test/**',
       'packages/domain/test/**',
+      'packages/strategy-sdk/test/**',
       '**/*.md',
     ],
   },
@@ -1019,10 +1025,12 @@ const RENDER_BUILD_FILTERS = {
       'apps/api/**',
       'apps/web/**',
       'apps/market-data-worker/**',
+      'apps/backtest/**',
       'packages/contracts/**',
       'packages/design-system/**',
       'packages/domain/**',
       'packages/prototype-data/**',
+      'packages/strategy-sdk/**',
       'package.json',
       'pnpm-lock.yaml',
       'pnpm-workspace.yaml',
@@ -1036,10 +1044,12 @@ const RENDER_BUILD_FILTERS = {
       'apps/web/test/**',
       'apps/market-data-worker/test/**',
       'apps/market-data-worker/integration/**',
+      'apps/backtest/test/**',
       'packages/contracts/test/**',
       'packages/design-system/test/**',
       'packages/domain/test/**',
       'packages/prototype-data/test/**',
+      'packages/strategy-sdk/test/**',
       '**/*.md',
     ],
   },
@@ -1405,8 +1415,8 @@ function depsOf(dirs, kind) {
 /** Las apps que arma cada servicio del actualizador, en el orden de sus rutas. */
 const SERVICE_APPS = {
   ingesta: ['apps/market-data-worker'],
-  operaciones: ['apps/market-data-worker', 'apps/api'],
-  api: ['apps/api', 'apps/web', 'apps/market-data-worker'],
+  operaciones: ['apps/market-data-worker', 'apps/api', 'apps/backtest'],
+  api: ['apps/api', 'apps/web', 'apps/market-data-worker', 'apps/backtest'],
 };
 
 test('las unidades arrancan con los tamaños de V8 de node-flags.ts y los símbolos de LOG_SEQUENCES', () => {
