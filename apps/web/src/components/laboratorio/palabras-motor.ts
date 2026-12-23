@@ -108,16 +108,21 @@ function controlSentence(series: SummarySeries): string | null {
  * Sin los filtros de la serie del mercado, en una búsqueda que puede congelar, sobre ticks de R_100
  * o del oro: desde el PR 6b de ADR-0025, el motor los calcula después del resumen, con la
  * repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda
- * (ADR-0023 §14, precisión de ese PR).
+ * (ADR-0023 §14, precisión de ese PR). Un motor anterior tampoco los calculaba, y la web no puede
+ * distinguirlos: su versión (`ENGINE_VERSION`) no cambió, así que la frase dice los dos casos.
  */
 export const FILTERS_AFTER_SUMMARY =
-  'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+  'El resumen no trae los filtros de la serie del mercado. Desde el PR 6b de ADR-0025, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; en una búsqueda que resumió antes, no los calculó. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
 
 /** Sin los filtros de la serie del mercado, en una búsqueda que no puede congelar. */
 export const FILTERS_NOT_COMPUTED =
-  'Los filtros no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.';
+  'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.';
 
-/** Si una búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo (ADR-0023 §6). */
+/**
+ * Si una búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo (ADR-0023 §6;
+ * `EVALUATION_LIVE_SYMBOLS`, que la web no importa porque la entrada de `@buoh/contracts` carga
+ * módulos de Node).
+ */
 function canFreeze(market: Pick<ResearchSearchSpec['market'], 'symbol' | 'data'>): boolean {
   return market.data === 'ticks' && (market.symbol === 'R_100' || market.symbol === 'frxXAUUSD');
 }

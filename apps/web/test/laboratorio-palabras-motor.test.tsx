@@ -245,7 +245,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     // calcula después del resumen; en las demás, nunca (ADR-0023 §14, precisión del PR 6b de ADR-0025).
     const freezable = summarySentences(none, { symbol: 'R_100', data: 'ticks' });
     expect(freezable).toContain(
-      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+      'El resumen no trae los filtros de la serie del mercado. Desde el PR 6b de ADR-0025, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; en una búsqueda que resumió antes, no los calculó. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
     expect(summarySentences(none, { symbol: 'frxXAUUSD', data: 'ticks' })).toEqual(freezable);
     for (const market of [
@@ -254,7 +254,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       { symbol: 'cryBTCUSD', data: 'ticks' },
     ] as const) {
       expect(summarySentences(none, market)).toContain(
-        'Los filtros no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
+        'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
       );
     }
   });
