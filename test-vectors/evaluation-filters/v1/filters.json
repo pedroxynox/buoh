@@ -2516,7 +2516,7 @@
   },
   {
    "name": "varios-dias",
-   "description": "34 días de validación, de un lunes a las 00:00 al sábado de cinco semanas después a las 00:00:04,6: tres domingos cerrados, uno de ellos con un horario abierto que llegó antes y uno cerrado que lo corrige; un domingo abierto sin ticks, con 0; 30 operaciones, una al día, de +64, +14, −86 y +164 centavos en ciclo; y la última, abierta al cerrar la ventana, liquidada con −56 al último precio, que cuenta el último día y el último tramo. La variante de 2000 ms pierde 15 centavos: no pasa costos y latencia; tres de cuatro vecinas ganan, y pasa; y con N_val de 40, el Sharpe deflactado no llega a 0,95.",
+   "description": "34 días de validación, del lunes 2026-01-05 a las 00:00 al sábado 2026-02-07 a las 00:00:04,6: tres domingos cerrados, uno de ellos con un horario abierto que llegó antes y uno cerrado que lo corrige; un domingo abierto sin ticks, con 0; 30 operaciones, una al día, de +64, +14, −86 y +164 centavos en ciclo; y la última, abierta al cerrar la ventana, liquidada con −56 al último precio, que cuenta el último día y el último tramo. La variante de 2000 ms pierde 15 centavos: no pasa costos y latencia; tres de cuatro vecinas ganan, y pasa; y con N_val de 40, el Sharpe deflactado no llega a 0,95.",
    "definition": {
     "contract": {
      "contract_type": "MULTUP",
