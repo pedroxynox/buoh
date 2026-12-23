@@ -29,7 +29,8 @@ export const REPLICA_BACKTESTS_MAX = 6;
 /** Como mucho, los datasets de un grupo: los del conjunto de una búsqueda (ADR-0023 §5). */
 const REPLICA_DATASETS_MAX = 10_000;
 
-const seriesDatasetSchema = z.strictObject({
+/** Un dataset de la serie, con su lugar en `dataset_log_ranges` y su manifiesto. */
+export const seriesDatasetSchema = z.strictObject({
   dataset_id: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
   sequence: z.string().min(1).max(64),
   log_number: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -45,7 +46,8 @@ const seriesDatasetSchema = z.strictObject({
 
 /**
  * El trabajo del hijo: los backtests de la réplica, en grupos de la misma serie, cada uno con los
- * datasets de su serie y, de cada backtest, su `BacktestSpec` y la definición que nombra.
+ * datasets de su serie y, de cada backtest, su `BacktestSpec`, la definición que nombra y si
+ * devuelve el resultado de cada operación (`trades`, solo en la validación; PR 5b de ADR-0025).
  */
 export const replicaJobSchema = z.strictObject({
   groups: z
@@ -53,7 +55,13 @@ export const replicaJobSchema = z.strictObject({
       z.strictObject({
         datasets: z.array(seriesDatasetSchema).min(1).max(REPLICA_DATASETS_MAX),
         backtests: z
-          .array(z.strictObject({ spec: backtestSpecSchema, definition: z.unknown() }))
+          .array(
+            z.strictObject({
+              spec: backtestSpecSchema,
+              definition: z.unknown(),
+              trades: z.boolean(),
+            }),
+          )
           .min(1)
           .max(REPLICA_BACKTESTS_MAX),
       }),
@@ -64,11 +72,15 @@ export const replicaJobSchema = z.strictObject({
 
 export type ReplicaJob = z.infer<typeof replicaJobSchema>;
 
-const safeCents = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
-const safeMs = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const safeCents = z
+  .number()
+  .int()
+  .min(-Number.MAX_SAFE_INTEGER)
+  .max(Number.MAX_SAFE_INTEGER);
+export const safeMs = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 /** Los resultados diarios y por tramo de una ventana (`DailyResults`), para los filtros. */
-const dailySchema = z.strictObject({
+export const dailySchema = z.strictObject({
   daily_cents: z.array(safeCents).max(100_000),
   schedule_days: z.number().int().min(0).max(100_000),
   trades: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -78,15 +90,25 @@ const dailySchema = z.strictObject({
     .nullable(),
 });
 
+/** Como mucho, las operaciones de un backtest (`BACKTEST_MAX_ROWS`). */
+export const TRADES_MAX = 1_000_000;
+
 /**
- * Lo que devuelve el hijo: de cada backtest, en el orden del trabajo, su `BacktestResult` y sus
- * resultados diarios si terminó; o `storage_unavailable` si R2 no respondió, que se repite.
+ * Lo que devuelve el hijo: de cada backtest, en el orden del trabajo, su `BacktestResult`, sus
+ * resultados diarios si terminó y, si el trabajo los pidió y terminó, el resultado en centavos de
+ * cada operación, en su orden; o `storage_unavailable` si R2 no respondió, que se repite.
  */
 export const replicaOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('completed'),
     backtests: z
-      .array(z.strictObject({ result: backtestResultSchema, daily: dailySchema.nullable() }))
+      .array(
+        z.strictObject({
+          result: backtestResultSchema,
+          daily: dailySchema.nullable(),
+          trade_cents: z.array(safeCents).max(TRADES_MAX).nullable(),
+        }),
+      )
       .min(1)
       .max(REPLICA_BACKTESTS_MAX),
   }),

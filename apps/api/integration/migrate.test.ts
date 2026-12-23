@@ -200,6 +200,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
         '0009_familias.sql',
         '0010_congelaciones.sql',
         '0011_revisiones.sql',
+        '0012_pruebas.sql',
       ],
     ]);
     expect(first.parsed).toMatchObject({
@@ -215,6 +216,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
         '0009_familias.sql',
         '0010_congelaciones.sql',
         '0011_revisiones.sql',
+        '0012_pruebas.sql',
       ],
       status: 'migrated',
     });
@@ -251,6 +253,9 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       { owner: OWNER, table: 'session_closures' },
       { owner: OWNER, table: 'sessions' },
       { owner: OWNER, table: 'strategy_lifecycle_events' },
+      { owner: OWNER, table: 'strategy_oos_attempts' },
+      { owner: OWNER, table: 'strategy_oos_parts' },
+      { owner: OWNER, table: 'strategy_oos_tests' },
       { owner: OWNER, table: 'strategy_replica_attempts' },
       { owner: OWNER, table: 'strategy_replica_results' },
       { owner: OWNER, table: 'strategy_reviews' },
@@ -303,7 +308,7 @@ describe('db:migrate de la API (ADR-0019 §7)', () => {
       status: 0,
       stderr: '',
       stdout:
-        '{"applied":[],"current":["0001_auditoria.sql","0002_cuentas.sql","0003_sesiones.sql","0004_preferencias.sql","0005_investigacion.sql","0006_resumenes.sql","0007_estrategias.sql","0008_repeticiones.sql","0009_familias.sql","0010_congelaciones.sql","0011_revisiones.sql"],"status":"migrated"}\n',
+        '{"applied":[],"current":["0001_auditoria.sql","0002_cuentas.sql","0003_sesiones.sql","0004_preferencias.sql","0005_investigacion.sql","0006_resumenes.sql","0007_estrategias.sql","0008_repeticiones.sql","0009_familias.sql","0010_congelaciones.sql","0011_revisiones.sql","0012_pruebas.sql"],"status":"migrated"}\n',
     });
     expect(runCli(migrateEnvironment(RENDER_USER, secret()))).toEqual({
       status: 1,

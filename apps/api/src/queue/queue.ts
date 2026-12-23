@@ -2,7 +2,10 @@ import {
   canonicalJson,
   deriveResearchSearchStatisticsId,
   researchSearchSummarySchema,
+  sha256Hex,
+  type BacktestResult,
   type JsonValue,
+  type NotValidatedCode,
   type ResearchSearchSummary,
 } from '@buoh/contracts';
 import type { Pool } from 'pg';
@@ -12,6 +15,20 @@ import { insertAuditEvent } from '../audit.js';
 import { StorageUnavailableError } from '../errors.js';
 import { errorName, type ApiLog } from '../log.js';
 import { withTransaction } from '../postgres/transaction.js';
+import type { ResearchStoredDataset } from '../research/datasets.js';
+import { composeEvidenceReport, type OutOfSampleStatistics } from '../research/evidence.js';
+import {
+  OUT_OF_SAMPLE_PARTS_MAX_BYTES,
+  outOfSampleOutcomeSchema,
+  type OutOfSampleJob,
+} from '../research/oos.js';
+import {
+  checkOutOfSampleInput,
+  dataDeadlineMs,
+  evidenceInputOf,
+  prepareOutOfSample,
+  type OutOfSampleReady,
+} from '../research/oos-plan.js';
 import {
   replicaOutcomeSchema,
   type ReplicaBacktestOutput,
@@ -46,6 +63,14 @@ import {
   type StatisticsOutcomeColumn,
 } from './store.js';
 import {
+  insertOutOfSample,
+  insertOutOfSampleAttempt,
+  listPendingOutOfSample,
+  listSymbolFreezes,
+  readOutOfSampleInput,
+  type PendingOutOfSampleRow,
+} from './oos-store.js';
+import {
   insertReplicaAttempt,
   insertReview,
   listPendingReviews,
@@ -57,8 +82,10 @@ import {
  * La cola del proceso hijo de la API (ADR-0019 §12; ADR-0025 §10): corre de uno en uno, en el
  * hijo, los trabajos registrados en PostgreSQL que no tienen resultado, así que un despliegue no la
  * pierde. Desde el PR 4a de ADR-0025 tiene los estadísticos de cada búsqueda con resumen, por la
- * hora de su resumen, y desde el PR 5a, detrás de ellos, la réplica y la revisión técnica de cada
- * versión congelada, por la hora de su congelación; las pruebas fuera de muestra llegan con el 5b.
+ * hora de su resumen; desde el PR 5a, detrás de ellos, la réplica y la revisión técnica de cada
+ * versión congelada, por la hora de su congelación; y desde el 5b, detrás de las réplicas, la prueba
+ * fuera de muestra de cada versión que pasó su revisión, también por la hora de su congelación,
+ * cuando su ventana terminó y los datasets publicados y verificados la cubren, con su informe.
  *
  * Un corte (`interrupted`: un despliegue, un reinicio o una señal), un hijo que termina sin un
  * mensaje válido (`crashed`) o R2 sin responder (`storage_unavailable`) no dejan resultado: el
@@ -71,6 +98,11 @@ import {
 
 /** Cada cuánto mira la cola si hay trabajo, además de cuando se le avisa. */
 export const QUEUE_INTERVAL_MS = 60_000;
+/**
+ * Cada cuánto mira, como mucho, si los datasets cubren la ventana de una prueba fuera de muestra:
+ * leerlos todos cuesta a la base, y se publican cada semana (ADR-0020 §8).
+ */
+export const OOS_COVERAGE_INTERVAL_MS = 60 * 60 * 1000;
 /** Los intentos seguidos antes de esperar, y la espera. */
 export const QUEUE_ATTEMPTS_PER_ROUND = 3;
 export const QUEUE_ROUNDS = 2;
@@ -105,7 +137,20 @@ export interface EvaluationQueueDeps {
    * `api-investigacion`: entonces la cola no corre ninguna, y esperan.
    */
   readonly reviews: ReviewQueueDeps | null;
+  /**
+   * Lo que usa la prueba fuera de muestra, o `null` sin el token `api` o sin `buoh_api_lectura`:
+   * entonces la cola no corre ninguna, y esperan.
+   */
+  readonly outOfSample: OutOfSampleQueueDeps | null;
   readonly schedule: (run: () => void, ms: number) => () => void;
+}
+
+/** Lo que usa la prueba fuera de muestra de una versión revisada (ADR-0025 §7). */
+export interface OutOfSampleQueueDeps {
+  /** Los datasets publicados que puede usar el motor (`readResearchDatasets`). */
+  readonly datasets: () => Promise<readonly ResearchStoredDataset[]>;
+  /** Arranca el hijo de la prueba con su trabajo. */
+  readonly start: (job: OutOfSampleJob) => RunningChild;
 }
 
 /** Lo que usa la réplica de una versión congelada (ADR-0025 §6). */
@@ -467,13 +512,259 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     logReview('failed', review.code, deps.clock());
   };
 
+  const logOutOfSample = (
+    outcome: 'passed' | 'failed' | 'not_validated' | 'demonstration' | 'retry',
+    code: string | null,
+    startedAt: number,
+  ): void => {
+    deps.log({
+      event: 'api_queue_job',
+      job: 'oos',
+      outcome,
+      code,
+      duration_ms: deps.clock() - startedAt,
+    });
+  };
+
+  /** Cuándo vuelve a mirar si los datasets cubren la ventana de cada versión. */
+  const coverageChecks = new Map<string, number>();
+
+  /**
+   * Guarda la prueba fuera de muestra de una versión, con su informe y su entrada
+   * `oos_test_completed` (ADR-0025 §11 y §12): con su resultado, sus partes y lo que calculó el
+   * hijo; o sin él, «no validada» con su código.
+   */
+  const storeOutOfSample = async (
+    row: PendingOutOfSampleRow,
+    ready: OutOfSampleReady,
+    finished:
+      | {
+          readonly result: BacktestResult;
+          readonly resultJcs: string;
+          readonly statistics: OutOfSampleStatistics;
+          readonly parts: readonly { readonly objectSha256: string; readonly bytes: Uint8Array }[];
+        }
+      | { readonly code: NotValidatedCode },
+    startedAt: number,
+  ): Promise<void> => {
+    const nowUtc = iso(deps.clock());
+    const others = await listSymbolFreezes(deps.pool, {
+      accountId: row.accountId,
+      symbol: ready.preRegistration.universe.symbol,
+      versionId: row.versionId,
+      validation: ready.preRegistration.windows.validation,
+    });
+    const { report, jcs, reportId } = composeEvidenceReport(
+      evidenceInputOf(
+        ready,
+        nowUtc,
+        'code' in finished
+          ? { code: finished.code }
+          : { result: finished.result, statistics: finished.statistics },
+        others,
+      ),
+    );
+    const resultSha256 = 'code' in finished ? null : sha256Hex(finished.resultJcs);
+    await withTransaction(deps.pool, async (client) => {
+      await insertOutOfSample(client, {
+        accountId: row.accountId,
+        versionId: row.versionId,
+        outcome: report.outcome,
+        code: report.code,
+        resultSha256,
+        resultJcs: 'code' in finished ? null : finished.resultJcs,
+        reportId,
+        reportJcs: jcs,
+        parts: 'code' in finished ? [] : finished.parts,
+        audit: {
+          schema_version: '1.3.0',
+          audit_event_id: deps.newId(),
+          occurred_at_utc: nowUtc,
+          account_id: row.accountId,
+          actor: 'system',
+          action: 'oos_test_completed',
+          reason: report.outcome,
+          code: report.code,
+          objects: auditObjects(
+            { kind: 'account', id: row.accountId },
+            ...(resultSha256 === null
+              ? []
+              : [{ kind: 'strategy_oos_result' as const, id: `sha256:${resultSha256}` }]),
+            { kind: 'strategy_version', id: row.versionId },
+          ),
+          request_id: null,
+        },
+      });
+    });
+    logOutOfSample(report.outcome, report.code, startedAt);
+  };
+
+  /**
+   * Lo que dejó el hijo de la prueba, ya comprobado: el resultado de su backtest, de la API, con sus
+   * partes, que son las que cita, y lo que calculó con sus operaciones, una por cada una; o su código
+   * si el backtest falló o sus partes pasan de 8 MiB (`result_too_large`). `null` si el mensaje no lo
+   * cumple, como un hijo que terminó sin un mensaje válido; `storage_unavailable` si R2 no respondió.
+   */
+  const outOfSampleOf = (
+    message: unknown,
+    backtestId: string,
+  ): Parameters<typeof storeOutOfSample>[2] | 'storage_unavailable' | null => {
+    const parsed = outOfSampleOutcomeSchema.safeParse(message);
+    if (!parsed.success) {
+      return null;
+    }
+    if (parsed.data.kind === 'storage_unavailable') {
+      return 'storage_unavailable';
+    }
+    const { result, parts, statistics } = parsed.data;
+    if (result.backtest_id !== backtestId || result.environment.runner !== 'api') {
+      return null;
+    }
+    if (result.status === 'failed') {
+      return { code: (result.error_code ?? 'interrupted') as NotValidatedCode };
+    }
+    if (parsed.data.parts_too_large) {
+      return { code: 'result_too_large' };
+    }
+    const objects = new Map(
+      parts.map((part) => [part.object_sha256, Buffer.from(part.base64, 'base64')]),
+    );
+    const cited = new Set(result.parts.map((part) => part.object_sha256));
+    let bytes = 0;
+    for (const part of result.parts) {
+      const object = objects.get(part.object_sha256);
+      if (object?.byteLength !== part.object_bytes || sha256Hex(object) !== part.object_sha256) {
+        return null;
+      }
+      bytes += object.byteLength;
+    }
+    if (
+      statistics === null ||
+      objects.size !== cited.size ||
+      statistics.betting.trades !== result.metrics?.trade_count ||
+      bytes > OUT_OF_SAMPLE_PARTS_MAX_BYTES
+    ) {
+      return null;
+    }
+    return {
+      result,
+      resultJcs: canonicalJson(result),
+      statistics,
+      parts: [...objects].map(([objectSha256, object]) => ({ objectSha256, bytes: object })),
+    };
+  };
+
+  /**
+   * La prueba fuera de muestra de una versión revisada cuya ventana terminó (ADR-0025 §7):
+   * comprueba lo registrado y, como mucho una vez por hora, si los datasets publicados y
+   * verificados cubren la ventana; si no la cubren 7 días después de su fin, termina con
+   * `data_unavailable`. Si la cubren, guarda su intento, corre el hijo y guarda lo que sale. Un corte,
+   * un hijo sin un mensaje válido o R2 sin responder no dejan resultado, y se repiten; la memoria y el
+   * plazo del hijo, un backtest fallido y unas partes de más de 8 MiB la terminan con su código.
+   * `false` si todavía no se puede correr.
+   */
+  const runOutOfSample = async (
+    row: PendingOutOfSampleRow,
+    oos: OutOfSampleQueueDeps,
+    key: string,
+  ): Promise<boolean> => {
+    const startedAt = deps.clock();
+    const input = await readOutOfSampleInput(deps.pool, row.accountId, row.versionId);
+    if (input === null) {
+      throw new TypeError('La revisión de la prueba no está.');
+    }
+    const ready = checkOutOfSampleInput(input);
+    const deadline = dataDeadlineMs(ready);
+    if (startedAt < deadline && startedAt < (coverageChecks.get(key) ?? 0)) {
+      return false;
+    }
+    const prepared = prepareOutOfSample(ready, await oos.datasets());
+    if (prepared === null) {
+      if (startedAt >= deadline) {
+        coverageChecks.delete(key);
+        await storeOutOfSample(row, ready, { code: 'data_unavailable' }, startedAt);
+        return true;
+      }
+      coverageChecks.set(key, startedAt + OOS_COVERAGE_INTERVAL_MS);
+      return false;
+    }
+    coverageChecks.delete(key);
+    await insertOutOfSampleAttempt(deps.pool, {
+      attemptId: deps.newId(),
+      accountId: row.accountId,
+      versionId: row.versionId,
+      startedAtUtc: iso(startedAt),
+    });
+    if (isStopped()) {
+      return true;
+    }
+    const child = oos.start(prepared.job);
+    current = child;
+    let outcome: ChildOutcome;
+    try {
+      outcome = await child.result;
+    } finally {
+      current = null;
+    }
+    if (stopped || outcome.kind === 'interrupted' || outcome.kind === 'crashed') {
+      logOutOfSample('retry', stopped ? 'interrupted' : outcome.kind, startedAt);
+      return true;
+    }
+    if (outcome.kind === 'out_of_memory' || outcome.kind === 'timeout') {
+      await storeOutOfSample(row, ready, { code: outcome.kind }, startedAt);
+      return true;
+    }
+    const finished = outOfSampleOf(outcome.message, prepared.backtestId);
+    if (finished === null || finished === 'storage_unavailable') {
+      logOutOfSample('retry', finished ?? 'crashed', startedAt);
+      return true;
+    }
+    await storeOutOfSample(row, ready, finished, startedAt);
+    return true;
+  };
+
   /**
    * El siguiente trabajo que se puede correr ahora; `false` si no hay ninguno. Primero los
-   * estadísticos y después las réplicas (ADR-0025 §10). Un trabajo que no se puede leer o guardar
-   * queda en `skipped` hasta la vuelta siguiente, para que no detenga la cola.
+   * estadísticos, después las réplicas y después las pruebas fuera de muestra (ADR-0025 §10). Un
+   * trabajo que no se puede leer o guardar queda en `skipped` hasta la vuelta siguiente, para que no
+   * detenga la cola.
    */
   const runNext = async (skipped: Set<string>): Promise<boolean> =>
-    (await runNextStatistics(skipped)) || (await runNextReview(skipped));
+    (await runNextStatistics(skipped)) ||
+    (await runNextReview(skipped)) ||
+    (await runNextOutOfSample(skipped));
+
+  const runNextOutOfSample = async (skipped: Set<string>): Promise<boolean> => {
+    const oos = deps.outOfSample;
+    if (oos === null) {
+      return false;
+    }
+    const now = deps.clock();
+    for (const row of await listPendingOutOfSample(deps.pool)) {
+      const key = `oos ${row.accountId} ${row.versionId}`;
+      if (skipped.has(key) || waiting(row, now) || now < Date.parse(row.outOfSampleToUtc)) {
+        continue;
+      }
+      try {
+        if (row.attempts >= QUEUE_ATTEMPTS_PER_ROUND * QUEUE_ROUNDS) {
+          const input = await readOutOfSampleInput(deps.pool, row.accountId, row.versionId);
+          if (input === null) {
+            throw new TypeError('La revisión de la prueba no está.');
+          }
+          await storeOutOfSample(row, checkOutOfSampleInput(input), { code: 'interrupted' }, now);
+          return true;
+        }
+        if (await runOutOfSample(row, oos, key)) {
+          return true;
+        }
+      } catch (error) {
+        skipped.add(key);
+        deps.log({ event: 'api_queue_failed', error: errorName(error) });
+        return true;
+      }
+    }
+    return false;
+  };
 
   const runNextStatistics = async (skipped: Set<string>): Promise<boolean> => {
     const startStatistics = deps.startStatistics;

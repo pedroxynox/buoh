@@ -437,3 +437,83 @@ export function selectResearchDatasets(
   }
   return { set: { schema_version: '1.0.0', series }, manifests };
 }
+
+/** Los datasets de la serie de una prueba fuera de muestra, por secuencia, en su orden. */
+export interface OutOfSampleSelection {
+  readonly series: readonly { readonly sequence: string; readonly dataset_ids: string[] }[];
+  readonly datasets: readonly ResearchStoredDataset[];
+}
+
+/**
+ * La serie de la prueba fuera de muestra de una versión (ADR-0025 §7; PR 5b de su §15), o `null`
+ * si los datasets publicados y verificados todavía no cubren su ventana: de las secuencias de la
+ * serie del mercado de su búsqueda, por su nombre, los registros de los lotes como en una búsqueda
+ * (`recordsSelection`, con el último publicado en el final de la ventana o después), y de las de
+ * datos, las que tienen algún tramo verificado que toca `[desde, hasta]`, que suele ser solo la
+ * captura en vivo, con `dataSelection`. Los datos tienen que cubrir el período, del arranque de los
+ * indicadores al final de la ventana, sin huecos entre sus secuencias (`seriesJoins`), y la serie no
+ * pasa de 10 000 datasets. `data` es la clase de los datos de la estrategia.
+ */
+export function selectOutOfSampleDatasets(
+  sequences: readonly string[],
+  data: 'ticks' | 'candles',
+  datasets: readonly ResearchStoredDataset[],
+  period: { readonly from_utc: string; readonly to_utc: string },
+): OutOfSampleSelection | null {
+  const { from_utc: from, to_utc: to } = period;
+  const names = [...new Set(sequences)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const groups = bySequence(datasets);
+  const selected = new Map<string, ResearchStoredDataset[]>();
+  const own: string[] = [];
+  try {
+    for (const name of names) {
+      const kind = RESEARCH_SEQUENCES[name];
+      if (kind === undefined) {
+        return null;
+      }
+      const group = groups.get(name) ?? [];
+      if (kind.data === 'records') {
+        selected.set(name, recordsSelection(group, to, CLOSED_RECORD_SEQUENCES.get(name) ?? null));
+        continue;
+      }
+      if (kind.data !== data) {
+        return null;
+      }
+      const touches = intervalsOf(group).some((interval) => {
+        const bounds = boundsOf(interval.datasets, data);
+        return bounds !== null && bounds.to_utc >= from && bounds.from_utc <= to;
+      });
+      if (touches) {
+        selected.set(name, dataSelection(group, data, from, to));
+        own.push(name);
+      }
+    }
+  } catch (error) {
+    if (error instanceof ResearchSearchRejectedError) {
+      return null;
+    }
+    throw error;
+  }
+  const bounds = boundsOf(
+    own.flatMap((name) => selected.get(name) ?? []),
+    data,
+  );
+  if (
+    bounds === null ||
+    bounds.from_utc > from ||
+    bounds.to_utc < to ||
+    !seriesJoins(own, groups, selected, data)
+  ) {
+    return null;
+  }
+  const chosen = [...selected.keys()];
+  const series = chosen.map((name) => ({
+    sequence: name,
+    dataset_ids: (selected.get(name) ?? []).map((dataset) => dataset.dataset_id),
+  }));
+  const all = chosen.flatMap((name) => selected.get(name) ?? []);
+  if (all.length > RESEARCH_DATASET_SET_MAX) {
+    return null;
+  }
+  return { series, datasets: all };
+}

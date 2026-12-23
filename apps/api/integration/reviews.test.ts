@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   auditEventSchema,
+  deriveEvidenceReportId,
+  evidenceReportSchema,
   backtestResultSchema,
   backtestSpecSchema,
   canonicalJson,
@@ -63,6 +65,13 @@ import {
   type ReplicaJob,
 } from '../src/research/replica.js';
 import { prepareReplica } from '../src/research/replica-plan.js';
+import {
+  OUT_OF_SAMPLE_PARTS_MAX_BYTES,
+  outOfSampleOutcomeSchema,
+  type OutOfSampleJob,
+  type OutOfSampleOutcome,
+} from '../src/research/oos.js';
+import { runOutOfSample } from '../src/research/oos-run.js';
 import { createResearchCommandService, createResearchService } from '../src/research/service.js';
 import { listStrategyVersions } from '../src/strategies/registry.js';
 import { freezeOf, R100_DEFINITION } from '../test/freeze-fixture.js';
@@ -74,7 +83,10 @@ import { freezeOf, R100_DEFINITION } from '../test/freeze-fixture.js';
  * de `already_frozen` y las tablas append-only. Las congelaciones se registran con el servicio, como
  * en integration/freezes.test.ts; el hijo es uno de mentira, que da los resultados que se le piden,
  * salvo en la última prueba, que arranca el de verdad, `dist/cli/replica.js`, con los datasets
- * sintéticos de apps/backtest y su entorno de solo lectura.
+ * sintéticos de apps/backtest y su entorno de solo lectura. Desde el PR 5b prueba también la prueba
+ * fuera de muestra de cada versión revisada, con su informe y su entrada `oos_test_completed`, la
+ * excepción de `already_frozen` que deja y sus tablas, con un hijo de mentira que da el resultado de
+ * los datasets sintéticos y con el de verdad, `dist/cli/fuera-de-muestra.js`.
  *
  * Los objetos de la investigación van en un prefijo aleatorio del bucket de las pruebas, y los de
  * los datasets sintéticos, por su nombre, como en `buoh-captura`. Los roles son de todo el
@@ -264,17 +276,21 @@ function handResult(backtestId: string, cents: number, runner: 'api' | 'vps'): B
   });
 }
 
-/** Una validación de 60 días con horario y 60 operaciones que gana, en tres tramos que ganan. */
+/**
+ * Una validación de 60 días con horario y 60 operaciones que gana, en tres tramos que ganan: los de
+ * la ventana de validación de las búsquedas de la prueba, como los parte la réplica (ADR-0025 §4).
+ */
 function winningDaily(fromUtc: string) {
   const from = Date.parse(fromUtc);
-  const third = 20 * 86_400_000;
+  const to = Date.parse(RESEARCH.spec.windows.validation.to_utc);
+  const third = Math.floor((to - from) / (3 * 86_400_000)) * 86_400_000;
   return {
     daily_cents: Array.from({ length: 60 }, (_, day) => (day % 3 === 0 ? 40 : 100)),
     schedule_days: 60,
     trades: 60,
     subwindows: [0, 1, 2].map((index) => ({
       from_ms: from + index * third,
-      to_ms: from + (index + 1) * third,
+      to_ms: index === 2 ? to : from + (index + 1) * third,
       net_result_cents: 1600,
     })),
   };
@@ -531,9 +547,11 @@ function matching(from: string, cents: Partial<Record<string, number>> = {}) {
     kind: 'message',
     message: {
       kind: 'completed',
+      // El entrenamiento y la validación dan sus días, y la validación, sus operaciones (PR 5b).
       backtests: orderOf(job).map((id, index) => ({
         result: handResult(id, cents[id] ?? 4800, 'api'),
-        daily: index === 1 ? winningDaily(from) : null,
+        daily: index <= 1 ? winningDaily(from) : null,
+        trade_cents: index === 1 ? [(cents[id] ?? 4800) + 500, -500] : null,
       })),
     },
   });
@@ -557,6 +575,7 @@ function queueWith(
       start === null
         ? null
         : { prepare: (item) => prepareReplica(item, { objects, datasets }), start },
+    outOfSample: null,
     schedule: () => () => undefined,
   });
   return { queue, lines };
@@ -880,6 +899,7 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
               backtests: orderOf(job).map((id) => ({
                 result: handResult(id, 4800, 'vps'),
                 daily: null,
+                trade_cents: null,
               })),
             },
           };
@@ -906,7 +926,9 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
               kind: 'message',
               message: {
                 kind: 'completed',
-                backtests: [{ result: handResult(other.ids.train, 1, 'api'), daily: null }],
+                backtests: [
+                  { result: handResult(other.ids.train, 1, 'api'), daily: null, trade_cents: null },
+                ],
               },
             }
           : matching(other.validationFromUtc)(job);
@@ -1125,7 +1147,12 @@ describe('el hijo de verdad (dist/cli/replica.js)', { timeout: 120_000 }, () => 
       store: new MemoryResultStore(),
     });
     const job: ReplicaJob = {
-      groups: [{ datasets, backtests: specs.map((spec) => ({ spec, definition })) }],
+      groups: [
+        {
+          datasets,
+          backtests: specs.map((spec, index) => ({ spec, definition, trades: index === 1 })),
+        },
+      ],
     };
     const running = startChild({
       script: CHILD,
@@ -1157,6 +1184,704 @@ describe('el hijo de verdad (dist/cli/replica.js)', { timeout: 120_000 }, () => 
     // Sin el token, no arranca.
     const without = await startChild({
       script: CHILD,
+      env: {},
+      limits: REPLICA_CHILD_LIMITS,
+      message: job,
+    }).result;
+    expect(without.kind).toBe('crashed');
+  });
+});
+
+// --- La prueba fuera de muestra (ADR-0025 §7, §10, §11 y §12; PR 5b de su §15) ---
+
+const OOS_CHILD = fileURLToPath(new URL('../dist/cli/fuera-de-muestra.js', import.meta.url));
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** Un dataset publicado y verificado de una secuencia, con sus ticks si es de datos. */
+function liveDataset(
+  sequence: string,
+  ticks: { readonly from_utc: string; readonly to_utc: string } | null,
+  publishedAtUtc: string,
+): ResearchStoredDataset {
+  const id = `sha256:${sha256Hex(`${sequence} ${publishedAtUtc}`)}`;
+  return {
+    dataset_id: id,
+    sequence,
+    log: 1,
+    first_segment: 0,
+    last_segment: 0,
+    published_at_utc: publishedAtUtc,
+    verified: true,
+    ticks,
+    candles: null,
+    manifest: {
+      dataset_id: id,
+      sequence,
+      log_number: 1,
+      first_segment: 0,
+      last_segment: 0,
+      manifest_key: `manifests/${id}/0190/${'c'.repeat(64)}.json`,
+      manifest_document_sha256: 'c'.repeat(64),
+      manifest_object_bytes_sha256: 'd'.repeat(64),
+    },
+  };
+}
+
+/**
+ * Los datasets de la captura en vivo de R_100 y de los lotes que cubren `[desde, hasta]`, con los
+ * horarios publicados después de su fin; sin `covering`, la captura termina una hora antes.
+ */
+function liveDatasets(fromUtc: string, toUtc: string, covering = true): ResearchStoredDataset[] {
+  const published = new Date(Date.parse(toUtc) + HOUR_MS).toISOString();
+  const end = new Date(Date.parse(toUtc) + (covering ? 1 : -1) * HOUR_MS).toISOString();
+  return [
+    liveDataset(
+      'R_100',
+      { from_utc: new Date(Date.parse(fromUtc) - DAY_MS).toISOString(), to_utc: end },
+      published,
+    ),
+    liveDataset('lotes_cotizaciones', null, published),
+    liveDataset('lotes_horarios', null, published),
+  ];
+}
+
+/** El resultado de la prueba con los datasets sintéticos de apps/backtest, como lo da el hijo. */
+let template: Extract<OutOfSampleOutcome, { kind: 'completed' }> | undefined;
+async function templateOutcome(): Promise<Extract<OutOfSampleOutcome, { kind: 'completed' }>> {
+  if (template === undefined) {
+    const { datasets, reader, series } = scenario();
+    const definition = definitionWith();
+    const outcome = await runOutOfSample(
+      {
+        spec: scenarioSpec(definition, series),
+        definition,
+        datasets,
+        validation_trade_cents: [5300, -500],
+      },
+      reader,
+    );
+    if (outcome.kind !== 'completed' || outcome.result.status !== 'completed') {
+      throw new TypeError('La prueba sintética no terminó.');
+    }
+    template = outcomeOf(outcome);
+  }
+  return template;
+}
+
+const outcomeOf = (value: OutOfSampleOutcome) => {
+  const parsed = outOfSampleOutcomeSchema.parse(JSON.parse(JSON.stringify(value)));
+  if (parsed.kind !== 'completed') {
+    throw new TypeError('Falta el resultado.');
+  }
+  return parsed;
+};
+
+/** Lo que da el hijo de mentira de la prueba: el resultado sintético, para el backtest del trabajo. */
+function asJob(
+  job: OutOfSampleJob,
+  base: Extract<OutOfSampleOutcome, { kind: 'completed' }>,
+  overrides: Partial<Extract<OutOfSampleOutcome, { kind: 'completed' }>> = {},
+): ChildOutcome {
+  return {
+    kind: 'message',
+    message: {
+      ...base,
+      result: { ...base.result, backtest_id: deriveBacktestId(job.spec) },
+      ...overrides,
+    },
+  };
+}
+
+function oosChild(
+  respond: (job: OutOfSampleJob) => ChildOutcome | Promise<ChildOutcome>,
+  jobs: OutOfSampleJob[] = [],
+): (job: OutOfSampleJob) => RunningChild {
+  return (job) => {
+    jobs.push(job);
+    return { result: Promise.resolve(respond(job)), stop: () => undefined };
+  };
+}
+
+/** Una cola con las réplicas, que coinciden, y la prueba fuera de muestra. */
+function oosQueueWith(
+  start: ((job: OutOfSampleJob) => RunningChild) | null,
+  datasets: () => Promise<readonly ResearchStoredDataset[]>,
+  review: (job: ReplicaJob) => RunningChild = (job) => child(matching(VALIDATION_FROM))(job),
+) {
+  const lines: ApiLogLine[] = [];
+  const queue = createEvaluationQueue({
+    pool: ready(api),
+    clock,
+    newId,
+    log: (line) => lines.push(line),
+    isReady: () => true,
+    startStatistics: null,
+    reviews: {
+      prepare: (item) =>
+        prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
+      start: review,
+    },
+    outOfSample: start === null ? null : { datasets, start },
+    schedule: () => () => undefined,
+  });
+  return { queue, lines };
+}
+
+const VALIDATION_FROM = RESEARCH.spec.windows.validation.from_utc;
+
+interface Revised extends Frozen {
+  readonly windows: {
+    readonly indicators: string;
+    readonly from: string;
+    readonly to: string;
+  };
+}
+
+/** Una versión congelada y revisada (`reviewed`), con su ventana fuera de muestra. */
+async function revised(owner: Account, entries: number, demonstration = false): Promise<Revised> {
+  const item = await frozen(owner, nextSeed(), { entries, demonstration });
+  await queueWith(child(matching(item.validationFromUtc))).queue.drain();
+  expect(await lastState(owner, item.versionId)).toBe('reviewed');
+  const { rows } = await ready(admin).query<{ pre_registration_jcs: string }>(
+    `SELECT pre_registration_jcs FROM buoh_api.research_freezes
+      WHERE account_id = $1 AND version_id = $2`,
+    [owner.accountId, item.versionId],
+  );
+  const pre = JSON.parse(rows[0]?.pre_registration_jcs ?? '{}') as {
+    windows: {
+      out_of_sample: { from_utc: string; to_utc: string };
+      out_of_sample_indicators_from_utc: string;
+    };
+  };
+  return {
+    ...item,
+    windows: {
+      indicators: pre.windows.out_of_sample_indicators_from_utc,
+      from: pre.windows.out_of_sample.from_utc,
+      to: pre.windows.out_of_sample.to_utc,
+    },
+  };
+}
+
+async function oosRow(owner: Account, versionId: string) {
+  const { rows } = await ready(admin).query<{
+    outcome: string;
+    code: string | null;
+    result_sha256: string | null;
+    result_jcs: string | null;
+    report_id: string;
+    report_jcs: string;
+    audit_event_id: string;
+  }>(
+    `SELECT outcome, code, result_sha256, result_jcs, report_id, report_jcs, audit_event_id
+       FROM buoh_api.strategy_oos_tests WHERE account_id = $1 AND version_id = $2`,
+    [owner.accountId, versionId],
+  );
+  return rows[0] ?? null;
+}
+
+async function oosAttempts(owner: Account, versionId: string): Promise<number> {
+  const { rows } = await ready(admin).query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM buoh_api.strategy_oos_attempts
+      WHERE account_id = $1 AND version_id = $2`,
+    [owner.accountId, versionId],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+async function oosAudit(owner: Account): Promise<AuditEvent[]> {
+  const { rows } = await ready(admin).query<{ event_jcs: string }>(
+    `SELECT event_jcs FROM buoh_api.audit_events
+      WHERE account_id = $1 AND action = 'oos_test_completed' ORDER BY audit_event_id`,
+    [owner.accountId],
+  );
+  return rows.map((row) => auditEventSchema.parse(JSON.parse(row.event_jcs)));
+}
+
+const ownJobs = (jobs: readonly OutOfSampleJob[], versionId: string) =>
+  jobs.filter((job) => job.spec.strategy_version_id === versionId);
+
+describe('la prueba fuera de muestra en la cola, contra PostgreSQL (ADR-0025 §7, §10 y §11; PR 5b)', () => {
+  let olga: Account;
+  let pablo: Account;
+  let rosa: Account;
+
+  beforeAll(async () => {
+    olga = await account('olga');
+    pablo = await account('pablo');
+    rosa = await account('rosa');
+  });
+
+  it('espera al fin de su ventana y a los datasets que la cubren, y guarda su resultado, sus partes, su informe y oos_test_completed', async () => {
+    const item = await revised(olga, 53);
+    const base = await templateOutcome();
+    let covering = false;
+    const jobs: OutOfSampleJob[] = [];
+    const { queue, lines } = oosQueueWith(
+      oosChild((job) => asJob(job, base), jobs),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to, covering)),
+    );
+    // Sin el token api o buoh_api_lectura, las pruebas esperan.
+    now = Date.parse(item.windows.to);
+    await oosQueueWith(null, () => Promise.resolve([])).queue.drain();
+    expect(await oosAttempts(olga, item.versionId)).toBe(0);
+    // Con la ventana abierta, no corre.
+    now = Date.parse(item.windows.to) - 1;
+    await queue.drain();
+    expect(ownJobs(jobs, item.versionId)).toEqual([]);
+    // Cerrada, sin datasets que la cubran: espera, y no los vuelve a mirar hasta una hora después.
+    now = Date.parse(item.windows.to);
+    await queue.drain();
+    covering = true;
+    now += HOUR_MS - 1;
+    await queue.drain();
+    expect(await oosAttempts(olga, item.versionId)).toBe(0);
+    now += 1;
+    await queue.drain();
+    expect(await oosAttempts(olga, item.versionId)).toBe(1);
+    const job = must(ownJobs(jobs, item.versionId)[0]);
+    expect(ownJobs(jobs, item.versionId)).toHaveLength(1);
+    // El trabajo: la ventana del registro previo, sobre la captura en vivo y los lotes, con las
+    // operaciones de la validación de la réplica.
+    expect(job.spec).toMatchObject({
+      strategy_version_id: item.versionId,
+      indicators_from_utc: item.windows.indicators,
+      window_from_utc: item.windows.from,
+      window_to_utc: item.windows.to,
+      execution: { cost_scale: '1' },
+    });
+    expect(job.spec.series.map((serie) => serie.sequence)).toEqual([
+      'R_100',
+      'lotes_cotizaciones',
+      'lotes_horarios',
+    ]);
+    expect(job.validation_trade_cents).toEqual([5300, -500]);
+    expect(job.datasets).toHaveLength(3);
+    // Lo que guarda: menos de 30 operaciones, «no validada» por muestra, con su resultado.
+    const row = must(await oosRow(olga, item.versionId));
+    expect(row).toMatchObject({ outcome: 'not_validated', code: 'insufficient_sample' });
+    const result = backtestResultSchema.parse(JSON.parse(must(row.result_jcs)));
+    expect(result.backtest_id).toBe(deriveBacktestId(job.spec));
+    expect(row.result_sha256).toBe(sha256Hex(must(row.result_jcs)));
+    const report = evidenceReportSchema.parse(JSON.parse(row.report_jcs));
+    expect(deriveEvidenceReportId(report)).toBe(row.report_id);
+    expect(canonicalJson(report)).toBe(row.report_jcs);
+    expect(report).toMatchObject({
+      version_id: item.versionId,
+      outcome: 'not_validated',
+      code: 'insufficient_sample',
+      out_of_sample: { backtest_id: result.backtest_id },
+      betting: { trades: must(result.metrics).trade_count, threshold: '200' },
+    });
+    expect(
+      report.frozen_versions.filter((version) => version.version_id === item.versionId),
+    ).toEqual([expect.objectContaining({ outcome: 'not_validated', code: 'insufficient_sample' })]);
+    const { rows: parts } = await ready(admin).query<{
+      object_sha256: string;
+      object_bytes: Buffer;
+    }>(
+      `SELECT object_sha256, object_bytes FROM buoh_api.strategy_oos_parts
+        WHERE account_id = $1 AND version_id = $2 ORDER BY object_sha256`,
+      [olga.accountId, item.versionId],
+    );
+    expect(parts.map((part) => part.object_sha256)).toEqual(
+      [...new Set(result.parts.map((part) => part.object_sha256))].sort(),
+    );
+    for (const part of parts) {
+      expect(sha256Hex(part.object_bytes)).toBe(part.object_sha256);
+    }
+    const [entry] = await oosAudit(olga);
+    expect(entry).toMatchObject({
+      actor: 'system',
+      action: 'oos_test_completed',
+      reason: 'not_validated',
+      code: 'insufficient_sample',
+      request_id: null,
+    });
+    expect(entry?.audit_event_id).toBe(row.audit_event_id);
+    expect(entry?.objects.map((object) => [object.kind, object.id])).toEqual([
+      ['account', olga.accountId],
+      ['strategy_oos_result', `sha256:${must(row.result_sha256)}`],
+      ['strategy_version', item.versionId],
+    ]);
+    // Sigue en reviewed: la decide el propietario (ADR-0025 §11).
+    expect(await lastState(olga, item.versionId)).toBe('reviewed');
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        event: 'api_queue_job',
+        job: 'oos',
+        outcome: 'not_validated',
+        code: 'insufficient_sample',
+      }),
+    );
+    // Una sola vez: no la vuelve a correr.
+    now += DAY_MS;
+    await queue.drain();
+    expect(ownJobs(jobs, item.versionId)).toHaveLength(1);
+    // Con su resultado fuera de muestra, las mismas reglas siguen siendo un segundo intento.
+    await expect(rejection(frozen(olga, nextSeed(), { entries: 53 }))).resolves.toBe(
+      'already_frozen',
+    );
+  });
+
+  it('una de demostración termina demonstration, y el informe lo dice', async () => {
+    const item = await revised(pablo, 59, true);
+    const base = await templateOutcome();
+    now = Date.parse(item.windows.to);
+    const { queue } = oosQueueWith(
+      oosChild((job) => asJob(job, base)),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to)),
+    );
+    await queue.drain();
+    const row = must(await oosRow(pablo, item.versionId));
+    expect(row).toMatchObject({ outcome: 'demonstration', code: null });
+    const report = evidenceReportSchema.parse(JSON.parse(row.report_jcs));
+    expect(report.limitations).toEqual(
+      expect.arrayContaining(['demonstration_no_edge', 'no_neighbors', 'vps_asserted']),
+    );
+    expect(report.pre_registration.demonstration).toBe(true);
+  });
+
+  it('sin datasets que cubran la ventana 7 días después de su fin termina data_unavailable, y las mismas reglas se vuelven a admitir', async () => {
+    const item = await revised(rosa, 61);
+    const jobs: OutOfSampleJob[] = [];
+    const { queue } = oosQueueWith(
+      oosChild(() => ({ kind: 'crashed' }), jobs),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to, false)),
+    );
+    await expect(rejection(frozen(rosa, nextSeed(), { entries: 61 }))).resolves.toBe(
+      'already_frozen',
+    );
+    now = Date.parse(item.windows.to) + 7 * DAY_MS - 1;
+    await queue.drain();
+    expect(await oosRow(rosa, item.versionId)).toBeNull();
+    now += 1;
+    await queue.drain();
+    const row = must(await oosRow(rosa, item.versionId));
+    expect(row).toMatchObject({
+      outcome: 'not_validated',
+      code: 'data_unavailable',
+      result_jcs: null,
+      result_sha256: null,
+    });
+    expect(ownJobs(jobs, item.versionId)).toEqual([]);
+    expect(await oosAttempts(rosa, item.versionId)).toBe(0);
+    const report = evidenceReportSchema.parse(JSON.parse(row.report_jcs));
+    expect(report).toMatchObject({ out_of_sample: null, betting: null, baseline: null });
+    const [entry] = await oosAudit(rosa);
+    expect(entry?.objects.map((object) => object.kind)).toEqual(['account', 'strategy_version']);
+    // data_unavailable es de REFREEZE_CODES: otra búsqueda puede congelar las mismas reglas.
+    const second = await frozen(rosa, nextSeed(), { entries: 61 });
+    expect(second.freeze.rules_id).toBe(item.freeze.rules_id);
+    expect(await lastState(rosa, second.versionId)).toBe('draft');
+  });
+
+  it('un backtest fallido, la memoria del hijo y unas partes de más de 8 MiB la terminan con su código, sin resultado', async () => {
+    const base = await templateOutcome();
+    const failed = await revised(olga, 67);
+    const memory = await revised(olga, 71);
+    const large = await revised(olga, 73);
+    now = Math.max(...[failed, memory, large].map((item) => Date.parse(item.windows.to)));
+    const coverage = [failed, memory, large].flatMap((item) =>
+      liveDatasets(item.windows.indicators, item.windows.to),
+    );
+    const { queue } = oosQueueWith(
+      oosChild((job): ChildOutcome => {
+        if (job.spec.strategy_version_id === memory.versionId) {
+          return { kind: 'out_of_memory' };
+        }
+        if (job.spec.strategy_version_id === large.versionId) {
+          return asJob(job, base, { parts: [], parts_too_large: true, statistics: null });
+        }
+        const id = deriveBacktestId(job.spec);
+        return asJob(job, base, {
+          result: {
+            ...base.result,
+            backtest_id: id,
+            status: 'failed',
+            error_code: 'series_not_contiguous',
+            metrics: null,
+            assumptions: null,
+            parts: [],
+          },
+          parts: [],
+          statistics: null,
+        });
+      }),
+      () =>
+        Promise.resolve(
+          coverage.filter(
+            (dataset, index, all) =>
+              all.findIndex((other) => other.dataset_id === dataset.dataset_id) === index,
+          ),
+        ),
+    );
+    await queue.drain();
+    expect(await oosRow(olga, failed.versionId)).toMatchObject({
+      outcome: 'not_validated',
+      code: 'series_not_contiguous',
+      result_jcs: null,
+    });
+    expect(await oosRow(olga, memory.versionId)).toMatchObject({
+      outcome: 'not_validated',
+      code: 'out_of_memory',
+    });
+    expect(await oosRow(olga, large.versionId)).toMatchObject({
+      outcome: 'not_validated',
+      code: 'result_too_large',
+    });
+    expect(OUT_OF_SAMPLE_PARTS_MAX_BYTES).toBe(8 * 1024 * 1024);
+    for (const item of [failed, memory, large]) {
+      expect(await oosAttempts(olga, item.versionId)).toBe(1);
+    }
+  });
+
+  it('un corte se repite tres veces seguidas; después espera 24 horas, otras tres, y falla con interrupted', async () => {
+    const item = await revised(pablo, 79);
+    now = Date.parse(item.windows.to);
+    const jobs: OutOfSampleJob[] = [];
+    const { queue } = oosQueueWith(
+      oosChild(
+        (job) =>
+          job.spec.strategy_version_id === item.versionId
+            ? { kind: 'interrupted' }
+            : { kind: 'crashed' },
+        jobs,
+      ),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to)),
+    );
+    await queue.drain();
+    expect(await oosAttempts(pablo, item.versionId)).toBe(3);
+    now += QUEUE_ROUND_WAIT_MS - 1;
+    await queue.drain();
+    expect(await oosAttempts(pablo, item.versionId)).toBe(3);
+    now += 1;
+    await queue.drain();
+    expect(await oosAttempts(pablo, item.versionId)).toBe(6);
+    expect(await oosRow(pablo, item.versionId)).toMatchObject({
+      outcome: 'not_validated',
+      code: 'interrupted',
+      result_jcs: null,
+    });
+  });
+
+  it('un mensaje con partes que no son las que cita, o con R2 sin responder, no deja prueba, y se repite', async () => {
+    const item = await revised(rosa, 83);
+    const base = await templateOutcome();
+    now = Date.parse(item.windows.to);
+    let calls = 0;
+    const { queue, lines } = oosQueueWith(
+      oosChild((job): ChildOutcome => {
+        if (job.spec.strategy_version_id !== item.versionId) {
+          return { kind: 'crashed' };
+        }
+        calls += 1;
+        if (calls === 1) {
+          return { kind: 'message', message: { kind: 'storage_unavailable' } };
+        }
+        if (calls === 2) {
+          return asJob(job, base, {
+            parts: base.parts.map((part) => ({
+              ...part,
+              base64: Buffer.from('otro').toString('base64'),
+            })),
+          });
+        }
+        if (calls === 3) {
+          // El resultado de otro backtest.
+          return { kind: 'message', message: { ...base } };
+        }
+        return asJob(job, base);
+      }),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to)),
+    );
+    // Tres intentos sin resultado: espera 24 horas desde el tercero, y el cuarto la guarda.
+    await queue.drain();
+    expect(await oosAttempts(rosa, item.versionId)).toBe(3);
+    expect(await oosRow(rosa, item.versionId)).toBeNull();
+    now += QUEUE_ROUND_WAIT_MS;
+    await queue.drain();
+    expect(await oosAttempts(rosa, item.versionId)).toBe(4);
+    expect(
+      lines
+        .filter((line) => line.event === 'api_queue_job' && line.job === 'oos')
+        .map((line) => [line.outcome, line.code]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['retry', 'storage_unavailable'],
+        ['retry', 'crashed'],
+        ['not_validated', 'insufficient_sample'],
+      ]),
+    );
+    expect(await oosRow(rosa, item.versionId)).toMatchObject({ code: 'insufficient_sample' });
+  });
+
+  it('las pruebas van detrás de las réplicas (ADR-0025 §10)', async () => {
+    const tested = await revised(pablo, 89);
+    // La pendiente se congela un milisegundo después: su ventana sigue abierta al probar la otra.
+    now += 1;
+    const pending = await frozen(pablo, nextSeed(), { entries: 97 });
+    now = Date.parse(tested.windows.to);
+    const started: string[] = [];
+    const base = await templateOutcome();
+    const { queue } = oosQueueWith(
+      oosChild((job) => {
+        started.push(`oos ${job.spec.strategy_version_id}`);
+        return asJob(job, base);
+      }),
+      () => Promise.resolve(liveDatasets(tested.windows.indicators, tested.windows.to)),
+      (job) => {
+        started.push(`review ${job.groups[0]?.backtests[0]?.spec.strategy_version_id ?? ''}`);
+        return child(matching(VALIDATION_FROM))(job);
+      },
+    );
+    await queue.drain();
+    const own = started.filter(
+      (item) => item.endsWith(tested.versionId) || item.endsWith(pending.versionId),
+    );
+    // La réplica de la pendiente va antes que la prueba de la revisada, aunque se congeló después.
+    expect(own).toEqual([`review ${pending.versionId}`, `oos ${tested.versionId}`]);
+  });
+});
+
+describe('las tablas de la prueba fuera de muestra son append-only y comprueban sus documentos (ADR-0019 §7)', () => {
+  it('con el rol de la API, UPDATE, DELETE y TRUNCATE fallan con 42501; como su dueño, 23001', async () => {
+    const state = (pool: Pool, text: string) =>
+      pool.query(text).then(
+        () => null,
+        (error: unknown) => String((error as { code?: unknown }).code),
+      );
+    for (const table of ['strategy_oos_tests', 'strategy_oos_parts', 'strategy_oos_attempts']) {
+      const { rows } = await ready(admin).query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM buoh_api.${table}`,
+      );
+      expect(rows[0]?.n, table).toBeGreaterThan(0);
+      for (const text of [
+        `UPDATE buoh_api.${table} SET account_id = account_id`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table}`,
+      ]) {
+        expect(await state(ready(api), text), text).toBe('42501');
+      }
+      for (const text of [
+        `UPDATE buoh_api.${table} SET account_id = account_id`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table} CASCADE`,
+      ]) {
+        expect(await state(ready(admin), text), text).toBe('23001');
+      }
+    }
+  });
+
+  it('la base no deja una prueba cuyas columnas no son las de su informe o de su resultado', async () => {
+    const owner = await account('sonia');
+    const first = await revised(owner, 101);
+    now = Date.parse(first.windows.to);
+    const base = await templateOutcome();
+    await oosQueueWith(
+      oosChild((job) => asJob(job, base)),
+      () => Promise.resolve(liveDatasets(first.windows.indicators, first.windows.to)),
+    ).queue.drain();
+    // Otra versión revisada de la cuenta, con su ventana abierta, sin prueba.
+    await revised(owner, 103);
+    const { rows } = await ready(admin).query<Record<string, unknown>>(
+      `SELECT t.account_id, t.version_id, t.outcome, t.code, t.result_sha256, t.result_jcs,
+              t.report_id, t.report_jcs, t.completed_at_utc, t.audit_event_id
+         FROM buoh_api.strategy_oos_tests t
+        WHERE t.result_jcs IS NOT NULL AND t.account_id = $1 LIMIT 1`,
+      [owner.accountId],
+    );
+    const row = must(rows[0]);
+    // Otra versión revisada de la misma cuenta, sin prueba.
+    const { rows: others } = await ready(admin).query<{ version_id: string }>(
+      `SELECT r.version_id FROM buoh_api.strategy_reviews r
+        WHERE r.account_id = $1 AND r.outcome = 'passed'
+          AND NOT EXISTS (SELECT 1 FROM buoh_api.strategy_oos_tests t
+                           WHERE t.account_id = r.account_id AND t.version_id = r.version_id)
+        LIMIT 1`,
+      [row['account_id']],
+    );
+    const versionId = must(others[0]).version_id;
+    const report = JSON.parse(String(row['report_jcs'])) as Record<string, unknown>;
+    const ownJcs = canonicalJson({ ...report, version_id: versionId });
+    const own = {
+      version_id: versionId,
+      report_jcs: ownJcs,
+      report_id: `sha256:${sha256Hex(ownJcs)}`,
+    };
+    const insert = (changes: Record<string, unknown>) => {
+      const values = { ...row, ...changes };
+      const columns = Object.keys(values);
+      return ready(admin)
+        .query(
+          `INSERT INTO buoh_api.strategy_oos_tests (${columns.join(', ')})
+           VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+          Object.values(values),
+        )
+        .then(
+          () => null,
+          (error: unknown) => String((error as { code?: unknown }).code),
+        );
+    };
+    for (const changes of [
+      // El informe de otra versión.
+      { version_id: versionId },
+      { ...own, report_id: `sha256:${'0'.repeat(64)}` },
+      { ...own, outcome: 'passed' },
+      { ...own, code: 'betting_invalid' },
+      { ...own, code: 'otro_codigo' },
+      { ...own, result_sha256: '0'.repeat(64) },
+      { ...own, result_jcs: null, result_sha256: null },
+      { ...own, code: 'data_unavailable' },
+    ]) {
+      expect(await insert(changes), JSON.stringify(Object.keys(changes))).toBe('23514');
+    }
+  });
+});
+
+describe('el hijo de verdad (dist/cli/fuera-de-muestra.js)', { timeout: 120_000 }, () => {
+  it('con el token api y los datasets del padre, da el resultado, las partes y la estadística de la prueba', async () => {
+    const { datasets, reader, series } = scenario();
+    for (const [key, bytes] of reader.objects) {
+      await capture.putIfAbsent(key, bytes, 'application/octet-stream');
+    }
+    const definition = definitionWith();
+    const job: OutOfSampleJob = {
+      spec: scenarioSpec(definition, series),
+      definition,
+      datasets,
+      validation_trade_cents: [5300, -500],
+    };
+    const running = startChild({
+      script: OOS_CHILD,
+      env: {
+        [REPLICA_CHILD_VARIABLES.endpoint]: worker.s3.endpoint,
+        [REPLICA_CHILD_VARIABLES.region]: worker.s3.region,
+        [REPLICA_CHILD_VARIABLES.bucket]: worker.s3.bucket,
+        [REPLICA_CHILD_VARIABLES.accessKeyId]: worker.s3.accessKeyId,
+        [REPLICA_CHILD_VARIABLES.secretAccessKey]: worker.s3.secretAccessKey,
+      },
+      limits: REPLICA_CHILD_LIMITS,
+      message: job,
+    });
+    const outcome = await running.result;
+    expect(outcome.kind).toBe('message');
+    const parsed = outcomeOf(
+      outOfSampleOutcomeSchema.parse(outcome.kind === 'message' ? outcome.message : null),
+    );
+    // Lo mismo que la prueba en este proceso, con los mismos datasets de la memoria.
+    const expected = outcomeOf(await runOutOfSample(job, reader));
+    expect(parsed.result.environment.runner).toBe('api');
+    expect(deriveBacktestResultLogicalSha256(parsed.result)).toBe(
+      deriveBacktestResultLogicalSha256(expected.result),
+    );
+    expect(parsed.statistics).toEqual(expected.statistics);
+    expect(parsed.parts.map((part) => part.object_sha256)).toEqual(
+      expected.parts.map((part) => part.object_sha256),
+    );
+    const without = await startChild({
+      script: OOS_CHILD,
       env: {},
       limits: REPLICA_CHILD_LIMITS,
       message: job,

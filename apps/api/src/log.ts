@@ -29,7 +29,9 @@ export type ApiLogLine =
    * de una búsqueda, con su resultado y su código (`RESEARCH_FAMILY_FAILURES`), o `retry` con el
    * motivo por el que se repite (`interrupted`, `crashed` o `storage_unavailable`); y, desde el PR
    * 5a de ADR-0025, la réplica y la revisión técnica de una versión congelada, `passed` o `failed`
-   * con su código (`REVIEW_FAILURE_CODES`), o `retry` con el suyo.
+   * con su código (`REVIEW_FAILURE_CODES`), o `retry` con el suyo; y, desde el 5b, la prueba fuera
+   * de muestra de una versión revisada, con cómo terminó su evaluación y su código
+   * (`NOT_VALIDATED_CODES`), o `retry` con el suyo.
    */
   | {
       readonly event: 'api_queue_job';
@@ -42,6 +44,13 @@ export type ApiLogLine =
       readonly event: 'api_queue_job';
       readonly job: 'review';
       readonly outcome: 'passed' | 'failed' | 'retry';
+      readonly code: string | null;
+      readonly duration_ms: number;
+    }
+  | {
+      readonly event: 'api_queue_job';
+      readonly job: 'oos';
+      readonly outcome: 'passed' | 'failed' | 'not_validated' | 'demonstration' | 'retry';
       readonly code: string | null;
       readonly duration_ms: number;
     }

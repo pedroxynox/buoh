@@ -162,18 +162,57 @@ export interface ReplicaBacktestRecord {
 }
 
 /**
+ * Lo que la réplica guarda para el informe y la prueba fuera de muestra (ADR-0025 §7 y §11; PR 5b de
+ * su §15): los centavos de cada día de su entrenamiento y de su validación, para su Sharpe diario y
+ * su Sharpe deflactado, y el resultado de cada operación de la validación, en su orden, que
+ * remuestrea la comparación con la validación.
+ */
+export interface ReplicaSeries {
+  readonly train_daily_cents: readonly number[];
+  readonly validation_daily_cents: readonly number[];
+  readonly validation_trade_cents: readonly number[];
+}
+
+/**
  * La réplica de una versión, como la guarda la API en `strategy_reviews` (ADR-0025 §10), en JCS: su
  * versión, su congelación y su registro previo; cada repetición que cita la congelación, en el
- * orden de sus claves, con la réplica y la repetición del VPS; y los filtros de §4 calculados con la
- * réplica, `null` si algún backtest falló.
+ * orden de sus claves, con la réplica y la repetición del VPS; los filtros de §4 calculados con la
+ * réplica; y, desde la versión 1.1.0 (PR 5b de ADR-0025), sus series (`ReplicaSeries`). Los filtros
+ * y las series son `null` si algún backtest falló. La 1.0.0, del PR 5a, no tiene series.
  */
 export interface ReplicaRecord {
-  readonly schema_version: '1.0.0';
+  readonly schema_version: '1.1.0';
   readonly version_id: string;
   readonly freeze_id: string;
   readonly pre_registration_id: string;
   readonly backtests: readonly ReplicaBacktestRecord[];
   readonly filters: ResearchCandidateFilters | null;
+  readonly series: ReplicaSeries | null;
+}
+
+/** Las series de una réplica sin backtests fallidos, de lo que devolvió el hijo. */
+function seriesOf(
+  ready: ReviewReady,
+  outputs: ReadonlyMap<string, ReplicaBacktestOutput>,
+): ReplicaSeries {
+  const train = outputs.get(ready.freeze.backtests.train);
+  const validation = outputs.get(ready.freeze.backtests.validation);
+  const trades = validation?.trade_cents ?? null;
+  if (
+    train?.daily === null ||
+    train?.daily === undefined ||
+    validation?.daily === null ||
+    validation?.daily === undefined ||
+    trades === null ||
+    trades.length !== validation.result.metrics?.trade_count
+  ) {
+    throw new TypeError('La réplica no dio las series de su entrenamiento y su validación.');
+  }
+  return {
+    train_daily_cents: train.daily.daily_cents,
+    validation_daily_cents: validation.daily.daily_cents,
+    validation_trade_cents: trades,
+  };
 }
 
 /** Cómo sale una revisión técnica, con lo que guarda la API. */
@@ -303,12 +342,13 @@ export function reviewOf(
   const failedBacktest = backtests.find((item) => item.status === 'failed');
   const filters = failedBacktest === undefined ? filtersOf(ready, outputs) : null;
   const replica: ReplicaRecord = {
-    schema_version: '1.0.0',
+    schema_version: '1.1.0',
     version_id: ready.versionId,
     freeze_id: ready.freezeId,
     pre_registration_id: ready.preRegistrationId,
     backtests,
     filters,
+    series: failedBacktest === undefined ? seriesOf(ready, outputs) : null,
   };
   const sortedResults = [...results]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
@@ -372,12 +412,13 @@ export function failedReview(
     outcome: 'failed',
     code,
     replica: {
-      schema_version: '1.0.0',
+      schema_version: '1.1.0',
       version_id: ready.versionId,
       freeze_id: ready.freezeId,
       pre_registration_id: ready.preRegistrationId,
       backtests,
       filters: null,
+      series: null,
     },
     results: [],
   };

@@ -38,7 +38,8 @@ export type ReplicaPreparation =
 
 /**
  * Prepara la réplica: lee los `BacktestSpec` (cinco o seis, ADR-0024 §12, precisión del PR 5a) y
- * los agrupa por su serie, en el orden de sus claves, con los datasets de cada serie en su orden.
+ * los agrupa por su serie, en el orden de sus claves, con los datasets de cada serie en su orden. La
+ * validación pide el resultado de cada operación (PR 5b de ADR-0025).
  */
 export async function prepareReplica(
   ready: ReviewReady,
@@ -111,7 +112,12 @@ export async function prepareReplica(
   const job: ReplicaJob = {
     groups: [...groups.values()].map((group) => ({
       datasets: group.datasets,
-      backtests: group.specs.map((spec) => ({ spec, definition: ready.definition })),
+      // Solo la validación devuelve sus operaciones: las remuestrea la prueba fuera de muestra.
+      backtests: group.specs.map((spec) => ({
+        spec,
+        definition: ready.definition,
+        trades: deriveBacktestId(spec) === ready.freeze.backtests.validation,
+      })),
     })),
   };
   return {
