@@ -136,7 +136,7 @@ export function BusquedasView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda. Una finalista es una candidata medida en validación, no una estrategia que funcione: desde el PR 6b de ADR-0025, en una búsqueda sobre ticks de R_100 o del oro, sus filtros los calcula el motor con su repetición, y los de una versión congelada los dice su informe de evidencia.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
+        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda. Una finalista es una candidata medida en validación, no una estrategia que funcione: desde el 23 de diciembre de 2026, en una búsqueda sobre ticks de R_100 o del oro, sus filtros los calcula el motor con su repetición, si los estadísticos de su familia llegan a tiempo, y los de una versión congelada los dice su informe de evidencia.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );

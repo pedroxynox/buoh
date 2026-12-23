@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 
 import {
+  EVALUATION_LIVE_SYMBOLS,
   laboratoryEngineSchema,
   researchDocumentSha256,
   researchSearchSummarySchema,
@@ -31,11 +32,13 @@ import { BusquedasView, BusquedaView } from '../src/components/laboratorio/Busqu
 import { InformeView } from '../src/components/laboratorio/Informes';
 import { MotorView } from '../src/components/laboratorio/Motor';
 import {
+  canFreeze,
   elapsedText,
   reportSentences,
   searchResultText,
   summarySentences,
 } from '../src/components/laboratorio/palabras-motor';
+import { SYMBOL_NAMES } from '../src/components/laboratorio/reglas';
 import { knownSearchId, type EngineReadState } from '../src/components/laboratorio/store-motor';
 import {
   FILTER_NAMES,
@@ -242,12 +245,20 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     );
     noneMarket.filters = [];
     // Sin filtros: en una búsqueda que puede congelar, sobre ticks de R_100 o del oro, el motor los
-    // calcula después del resumen; en las demás, nunca (ADR-0023 §14, precisión del PR 6b de ADR-0025).
+    // calcula después del resumen desde el PR 6b de ADR-0025, que se sabe si algún control salió
+    // calculado; en las demás, nunca (ADR-0023 §14, precisión de ese PR).
     const freezable = summarySentences(none, { symbol: 'R_100', data: 'ticks' });
     expect(freezable).toContain(
-      'El resumen no trae los filtros de la serie del mercado. Desde el PR 6b de ADR-0025, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; en una búsqueda que resumió antes, no los calculó. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
     expect(summarySentences(none, { symbol: 'frxXAUUSD', data: 'ticks' })).toEqual(freezable);
+    const unknown = clone(none);
+    for (const series of unknown.series) {
+      if (series.role !== 'market') series.control = 'not_computed';
+    }
+    expect(summarySentences(unknown, { symbol: 'R_100', data: 'ticks' })).toContain(
+      'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+    );
     for (const market of [
       { symbol: 'frxXAUUSD', data: 'deriv_candles' },
       { symbol: 'R_100', data: 'deriv_candles' },
@@ -256,6 +267,16 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       expect(summarySentences(none, market)).toContain(
         'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
       );
+    }
+  });
+
+  it('una búsqueda puede congelar solo sobre ticks de los mercados de EVALUATION_LIVE_SYMBOLS', () => {
+    for (const symbol of Object.keys(SYMBOL_NAMES) as (keyof typeof SYMBOL_NAMES)[]) {
+      for (const data of ['ticks', 'deriv_candles'] as const) {
+        expect(canFreeze({ symbol, data }), `${symbol} ${data}`).toBe(
+          data === 'ticks' && (EVALUATION_LIVE_SYMBOLS as readonly string[]).includes(symbol),
+        );
+      }
     }
   });
 
@@ -287,6 +308,10 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
         }}
         currentSearchId={OTHER_ID}
       />,
+    );
+    // La nota de la lista: desde cuándo y en qué búsquedas calcula el motor los filtros.
+    expect(list).toContain(
+      'desde el 23 de diciembre de 2026, en una búsqueda sobre ticks de R_100 o del oro, sus filtros los calcula el motor con su repetición, si los estadísticos de su familia llegan a tiempo, y los de una versión congelada los dice su informe de evidencia.',
     );
     expect(list).toContain('<th scope="col">Resultado</th>');
     expect(list).toContain('En curso: el resultado llega con su resumen, al terminar.');
