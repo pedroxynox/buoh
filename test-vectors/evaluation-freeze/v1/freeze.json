@@ -9445,8 +9445,8 @@
       }
     },
     {
-      "name": "orden-sin-resumen-antes-que-las-repeticiones",
-      "description": "Sin resumen y sin repeticiones: primero el resumen.",
+      "name": "orden-sin-resumen-antes-que-las-mismas-reglas",
+      "description": "Sin resumen y con las mismas reglas congeladas: primero el resumen. Sin él no pueden fallar la finalista ni la PBO, así que las mismas reglas son la comprobación siguiente que puede fallar.",
       "freeze": {
         "schema_version": "1.0.0",
         "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
@@ -9508,7 +9508,62 @@
           "dataset_set_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "summary": null,
-        "backtests": [],
+        "backtests": [
+          {
+            "backtest_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "train",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": null,
+            "status": "completed",
+            "parity": "match"
+          },
+          {
+            "backtest_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_1.5",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "cost_scale_2",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_0",
+            "status": "completed",
+            "parity": "not_compared"
+          },
+          {
+            "backtest_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "search_id": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+            "strategy_version_id": "sha256:1fc4dea6f5fbf559a9efee69254d5db55dff59a1743513fcdeee551d15a770f8",
+            "window": "validation",
+            "variant": "latency_2000",
+            "status": "completed",
+            "parity": "not_compared"
+          }
+        ],
         "validation": {
           "window_from_utc": "2026-09-01T00:00:00.000Z",
           "window_to_utc": "2026-12-01T00:00:00.000Z",
@@ -9624,7 +9679,16 @@
           "pending": false,
           "blocked": false
         },
-        "frozen": []
+        "frozen": [
+          {
+            "rules_id": "sha256:38470152dba38e9636ba964ed21f7a3d8c4b9a57d666eca53dead3dfaabe541e",
+            "symbol": "R_100",
+            "demonstration": false,
+            "out_of_sample_to_utc": "2027-01-10T00:00:00.000Z",
+            "retired": false,
+            "shadow_retired": false
+          }
+        ]
       },
       "expected": {
         "rejection": "search_not_summarized"

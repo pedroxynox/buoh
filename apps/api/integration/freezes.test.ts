@@ -25,6 +25,7 @@ import {
   type ResearchSearchSpec,
   type ResearchSearchSummary,
   type StrategyDefinition,
+  type StrategyPreRegistration,
 } from '@buoh/contracts';
 import { loadConfig } from '@buoh/market-data-worker';
 import { createS3Client, S3ObjectStore } from '@buoh/market-data-worker/lectura';
@@ -747,6 +748,37 @@ describe('la congelación contra PostgreSQL y el S3 local (ADR-0025 §5 y §7; P
 });
 
 describe('los topes de la congelación (ADR-0025 §4, §5 y §7; ADR-0023 §5)', () => {
+  it('comprueba y registra con el bloqueo de la investigación de la cuenta, así que dos no se cruzan en sus topes', async () => {
+    const owner = await account('bloqueo');
+    now = NOW;
+    const prepared = await prepare(owner, 'R_100', nextSeed());
+    // Otra transacción con el bloqueo de la cuenta (lockAccountResearch): la congelación espera.
+    const holder = await ready(admin).connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
+        4_100_023,
+        owner.accountId,
+      ]);
+      let settled = false;
+      const pending = service()
+        .freeze({
+          principal: owner,
+          freeze: prepared.freeze,
+          requestId: '00000000-0000-4000-8000-000000000430',
+        })
+        .finally(() => {
+          settled = true;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(settled).toBe(false);
+      await holder.query('COMMIT');
+      expect(await reason(pending)).toBe('aceptado');
+    } finally {
+      holder.release();
+    }
+  });
+
   it('una de demostración a la vez; 10 versiones abiertas por símbolo; 20 congelaciones por semana UTC', async () => {
     const owner = await account('topes');
     now = NOW;
@@ -937,6 +969,23 @@ describe('la tabla de las congelaciones es append-only y comprueba sus documento
     // La misma congelación otra vez: su clave.
     expect(await insert({})).toBe('23505');
     const fresh = { evaluation_id: newId() };
+    /** Otro registro previo, con su identidad y la evaluación nueva, para una sola CHECK. */
+    const preRegistrationWith = (
+      change: (record: StrategyPreRegistration) => void,
+      evaluation: string,
+    ) => {
+      const record = strategyPreRegistrationSchema.parse(
+        JSON.parse(String(row['pre_registration_jcs'])),
+      );
+      record.evaluation_id = evaluation;
+      change(record);
+      const jcs = canonicalJson(record);
+      return { pre_registration_jcs: jcs, pre_registration_id: `sha256:${sha256Hex(jcs)}` };
+    };
+    // Con otra evaluación y su identidad, el registro previo pasa sus CHECK: solo la clave lo frena.
+    expect(
+      await insert({ ...fresh, ...preRegistrationWith(() => undefined, fresh.evaluation_id) }),
+    ).toBe('23505');
     for (const changes of [
       { freeze_id: `sha256:${'0'.repeat(64)}` },
       { pre_registration_id: `sha256:${'0'.repeat(64)}` },
@@ -945,6 +994,9 @@ describe('la tabla de las congelaciones es append-only y comprueba sus documento
       { demonstration: row['demonstration'] !== true },
       { out_of_sample_to_utc: '2030-01-01T00:00:00.000Z' },
       { frozen_at_utc: '2026-12-23T12:00:00.001Z' },
+      preRegistrationWith((record) => {
+        record.origin.candidate_number += 1;
+      }, fresh.evaluation_id),
     ]) {
       expect(await insert({ ...changes, ...fresh }), JSON.stringify(changes)).toBe('23514');
     }

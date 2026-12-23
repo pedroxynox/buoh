@@ -24,8 +24,8 @@ import { useDeterminismGuards } from './support.js';
 
 // Vectores de la congelación (ADR-0025 §5, §7 y §14; PR 4b de su §15): cada caso da la congelación
 // que envía el motor y lo que la API lee al registrarla, y espera su rechazo o su registro previo,
-// con su identidad. Los rechazos se escribieron a mano desde la ADR, y los casos que fallan dos
-// comprobaciones seguidas fijan su orden; los registros previos y las huellas los calculó un
+// con su identidad. Los rechazos se escribieron a mano desde la ADR, y los casos `orden-…`, que
+// fallan dos comprobaciones seguidas de las que pueden fallar juntas, fijan su orden; los registros previos y las huellas los calculó un
 // programa aparte, en Python (`test-vectors/evaluation-freeze/v1/README.md`), no este paquete.
 useDeterminismGuards();
 
