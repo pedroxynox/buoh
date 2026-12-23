@@ -68,6 +68,8 @@ UPLOAD_INTERVAL_MS: Final = DAY_MS
 _FILE: Final = "registro.json"
 _STATUSES: Final[tuple[EntryStatus, ...]] = ("running", "completed", "interrupted", "elsewhere")
 _RESULTS: Final[tuple[ControlResult, ...]] = ("approved", "not_approved", "not_computed")
+#: Los controles, en el orden de sus series.
+_CONTROL_ROLES: Final = ("shuffled", "r_100")
 _SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
 _SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 _COMMIT: Final = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
@@ -148,8 +150,8 @@ class Journal:
     #: búsquedas, aunque los aprobados salgan después de los últimos 20.
     failing_controls: dict[str, int] = field(default_factory=dict)
     #: Los últimos 20 controles calculados de cada versión del motor, en el orden en que terminaron
-    #: sus búsquedas: la hora de su fin, la búsqueda, el papel y el resultado. No vencen con sus
-    #: búsquedas, que salen del registro a los 90 días.
+    #: sus búsquedas y, dentro de una, en el de sus series: la hora de su fin, la búsqueda, el papel
+    #: y el resultado. No vencen con sus búsquedas, que salen del registro a los 90 días.
     control_history: dict[str, list[tuple[int, str, str, str]]] = field(default_factory=dict)
 
     def recent(self, engine_version: str, extra: Iterable[str] = ()) -> tuple[int, int]:
@@ -173,7 +175,7 @@ class Journal:
                 for role, result in entry.controls
                 if result != "not_computed"
             )
-            history.sort()
+            history.sort(key=_history_order)
             del history[:-LAST_CONTROLS]
         if not history:
             del self.control_history[entry.engine_version]
@@ -474,6 +476,12 @@ def parse_journal(data: bytes) -> Journal:
     return journal
 
 
+def _history_order(item: tuple[int, str, str, str]) -> tuple[int, str, int]:
+    """El orden del historial: por el fin de su búsqueda y, dentro de una búsqueda, en el de sus
+    series, que corren una tras otra, la barajada antes que R_100 (ADR-0023 §6)."""
+    return item[0], item[1], _CONTROL_ROLES.index(item[2])
+
+
 def _parse_history(value: Any, journal: Journal) -> None:
     """El historial de los controles de cada versión, en orden y con 20 como mucho."""
     if not isinstance(value, list):
@@ -488,10 +496,15 @@ def _parse_history(value: Any, journal: Journal) -> None:
         for found in pair[1]:
             if not isinstance(found, list) or len(found) != 4:
                 raise JournalError("Un control del historial no es válido.")
-            role = _choice(found[2], ("shuffled", "r_100"))
+            role = _choice(found[2], _CONTROL_ROLES)
             result = _choice(found[3], ("approved", "not_approved"))
             items.append((_int(found[0]), _text(found[1], _SEARCH_ID), role, result))
-        if not items or len(items) > LAST_CONTROLS or items != sorted(set(items)):
+        if (
+            not items
+            or len(items) > LAST_CONTROLS
+            or len(set(items)) != len(items)
+            or items != sorted(items, key=_history_order)
+        ):
             raise JournalError("El historial de los controles no va en orden.")
         journal.control_history[engine] = items
 

@@ -2,12 +2,14 @@
 que se lee comprobado entero, y un VPS reconstruido que toma la copia más nueva."""
 
 import dataclasses
+import json
 from pathlib import Path
 from typing import Final
 
 import pytest
 
 from buoh_research import journal as jn
+from buoh_research.contracts import canonical_json
 from buoh_research.storage import ListedObject, ObjectReadError, StorageUnavailableError
 from buoh_research.study import Pattern
 
@@ -195,6 +197,59 @@ def test_una_version_con_los_controles_fallando_queda_marcada() -> None:
     again = jn.parse_journal(jn.journal_document(journal, NOW + 200 * DAY))
     assert again.control_history == journal.control_history
     assert again.failing_controls == journal.failing_controls
+
+
+def test_dentro_de_una_busqueda_del_oro_los_controles_van_en_el_orden_de_sus_series() -> None:
+    """La barajada corre antes que R_100: de 21 controles, el que sale de los 20 es la barajada
+    de la búsqueda más vieja, y el de R_100, aprobado, cuenta con otros 3 (ADR-0025 §4)."""
+    journal = jn.Journal(LAST_MONDAY, LAST_MONDAY)
+    gold = jn.SearchEntry(
+        "sha256:" + "f" * 64,
+        "1.0.0",
+        "frxXAUUSD",
+        "ticks",
+        NOW,
+        NOW + 1,
+        "completed",
+        NOW + 1,
+        summary_sha256="2" * 64,
+        controls=(("shuffled", "not_approved"), ("r_100", "approved")),
+    )
+    journal.searches[gold.search_id] = gold
+    journal.record_controls(gold, NOW)
+    for index in range(19):
+        entry = jn.SearchEntry(
+            f"sha256:{index:064x}",
+            "1.0.0",
+            "R_100",
+            "ticks",
+            NOW + 2 + index,
+            NOW + 3 + index,
+            "completed",
+            NOW + 3 + index,
+            summary_sha256="2" * 64,
+            controls=(("shuffled", "approved" if index < 3 else "not_approved"),),
+        )
+        journal.searches[entry.search_id] = entry
+        journal.record_controls(entry, NOW)
+    assert journal.recent("1.0.0") == (20, 4)
+    assert journal.failing_controls == {"1.0.0": NOW}
+    history = journal.control_history["1.0.0"]
+    assert history[0] == (NOW + 1, gold.search_id, "r_100", "approved")
+    assert jn.parse_journal(jn.journal_document(journal, NOW)).control_history == {"1.0.0": history}
+    # Un historial con R_100 antes que la barajada de la misma búsqueda no vale.
+    document = json.loads(jn.journal_document(journal, NOW))
+    document["control_history"] = [
+        [
+            "1.0.0",
+            [
+                [NOW + 1, gold.search_id, "r_100", "approved"],
+                [NOW + 1, gold.search_id, "shuffled", "not_approved"],
+            ],
+        ]
+    ]
+    with pytest.raises(jn.JournalError, match="orden"):
+        jn.parse_journal(canonical_json(document))
 
 
 def test_el_historial_de_un_registro_de_la_version_3_sale_de_sus_busquedas() -> None:
