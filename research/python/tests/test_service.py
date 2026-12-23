@@ -16,6 +16,8 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import checkpoint as ck
+from buoh_research import evidence as ef
+from buoh_research import freeze as fz
 from buoh_research import replay as rp
 from buoh_research import search as se
 from buoh_research import service as sv
@@ -862,3 +864,190 @@ def test_el_estado_sigue_la_busqueda_al_repetir_desde_su_resumen_guardado(
     )
     assert again.calls == [f"started:{START_MS}", "summarizing", "replaying"]
     assert again.phases == []
+
+
+# -- Con la evaluación (PR 6b de ADR-0025 §15)
+
+
+class EvaluationApi:
+    """Las rutas de la familia y de la congelación. La familia de cada serie es solo la búsqueda:
+    en curso hasta su resumen, después pendiente una vez y, al final, con los estadísticos de su
+    resumen, como los recalcula la API."""
+
+    def __init__(self, spec: dict[str, Any], summaries: dict[str, dict[str, Any]]) -> None:
+        self.spec = spec
+        self.summaries = summaries
+        self.states: list[str] = []
+        self.frozen: list[dict[str, Any]] = []
+        self.pending = 1
+
+    def family(self, search_id: str) -> dict[str, Any]:
+        summary = self.summaries.get(search_id)
+        state = "running"
+        if summary is not None:
+            state = "pending" if self.pending > 0 else "consistent"
+            self.pending -= 1
+        self.states.append(state)
+        series = []
+        for index, item in enumerate(self.spec["series"]):
+            statistics = None
+            if state == "consistent" and summary is not None:
+                own = summary["series"][index]["statistics"]
+                statistics = {"train": own["train"], "validation": own["validation"]}
+            empty = {"count": 0, "sum_micros": "0", "sum_squares_micros": "0"}
+            validation = empty if statistics is None else statistics["validation"]
+            series.append(
+                {
+                    "role": item["role"],
+                    "symbol": item["symbol"],
+                    "searches": [
+                        {
+                            "search_id": search_id,
+                            "state": state,
+                            "statistics": statistics,
+                            "validation_finalists": item["validation_finalists"],
+                        }
+                    ],
+                    "validation": {
+                        "n": max(item["validation_finalists"], validation["count"]),
+                        "statistics": validation,
+                    },
+                    "train": {
+                        "n": 0 if statistics is None else statistics["train"]["count"],
+                        "statistics": empty if statistics is None else statistics["train"],
+                    },
+                }
+            )
+        document = {
+            "blocked": False,
+            "data": self.spec["market"]["data"],
+            "pending": state == "pending",
+            "schema_version": "1.0.0",
+            "search_id": search_id,
+            "series": series,
+        }
+        assert load_validator("research-family-stats").errors(document) == []
+        return document
+
+    def freeze(self, body: Any) -> tuple[dict[str, Any], bool]:
+        assert load_validator("research-candidate-freeze").errors(body) == []
+        self.frozen.append(dict(body))
+        return {"candidate_number": body["candidate_number"]}, True
+
+
+def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # La plantilla de `buoh-backtest` no da las decisiones de Python: aquí coinciden.
+    monkeypatch.setattr(
+        rp,
+        "parity_of",
+        lambda backtest, result: (
+            "not_compared"
+            if backtest.variant is not None or result["status"] != "completed"
+            else "match"
+        ),
+    )
+    harness = ReplayHarness(tmp_path, spec)
+    api = EvaluationApi(spec, harness.replay_api.summaries)
+    context = harness.context(Clock(START_MS, 20 * MINUTE))
+    evaluation = fz.Evaluation(
+        api=api,
+        retrying=context.retrying,
+        clock=context.clock,
+        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
+        mismatch=lambda _version: False,
+    )
+    outcome = sv.run_registered_search(
+        spec, _loader(market), dataclasses.replace(context, evaluation=evaluation)
+    )
+    summary = outcome.summary
+    # Antes del resumen, la familia con la búsqueda en curso; después, pendiente una vez.
+    assert api.states == ["running", "pending", "consistent"]
+    assert fz.FAMILY_POLL_MS / 1000 in harness.sleeps
+    market_series, shuffled = summary["series"]
+    assert market_series["filters"] == [] and market_series["control"] is None
+    assert [item["filter"] for item in shuffled["filters"]] == list(ef.FILTERS)
+    assert shuffled["control"] in {"approved", "not_approved"}
+    # Los controles, con la familia de la barajada y la búsqueda contada con lo que midió.
+    families = {
+        "shuffled": ef.Family(
+            max(spec["series"][1]["validation_finalists"], len(reference.series[1].finalists)),
+            reference.series[1].statistics("validation"),
+        )
+    }
+    controls = se.control_filters(
+        spec, {"market": market}, reference, families, responsible=RESPONSIBLE
+    )
+    assert shuffled["filters"] == controls[0].counts()
+    # Cada encargo lleva los filtros, con la familia del mercado que dio la API.
+    jobs = harness.backtest.jobs
+    assert {job["schema_version"] for job in jobs} == {"1.1.0"}
+    validation = summary["series"][0]["statistics"]["validation"]
+    assert jobs[0]["filters"]["family"] == {
+        "n": max(spec["series"][0]["validation_finalists"], validation["count"]),
+        "statistics": validation,
+    }
+    # Solo se registran las repeticiones de las finalistas.
+    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    freezable = reference.pbo_micros is None or reference.pbo_micros <= 500_000
+    assert {item["list"]["location"] for item in summary["series"]} == {
+        "permanente" if freezable else "temporal"
+    }
+    # Las finalistas pasan los filtros de `buoh-backtest` falso: se congelan todas.
+    expected = [number for number, _version in reference.finalists] if freezable else []
+    assert [body["candidate_number"] for body in api.frozen] == expected
+    for body in api.frozen:
+        assert body["recent_controls"] == {"approved": 3, "considered": 20}
+        assert body["controls"] == [{"result": shuffled["control"], "role": "shuffled"}]
+        assert body["pbo"] == summary["pbo"]
+        assert body["demonstration"] is False
+    assert not _checkpoint_dir(harness, spec).exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, "permanente"),
+        ({"blocked": True}, "temporal"),
+        ({"mismatch": True}, "temporal"),
+        ({"failing": True}, "temporal"),
+        ({"approved": 3}, "temporal"),
+        ({"approved": 2}, "permanente"),
+        ({"pbo": 500_001}, "temporal"),
+        ({"pbo": 500_000}, "permanente"),
+        ({"controls": 0}, "temporal"),
+        ({"evaluation": None}, "temporal"),
+    ],
+)
+def test_las_listas_van_a_permanente_si_la_busqueda_puede_congelar(
+    spec: dict[str, Any], reference: se.SearchResult, change: dict[str, Any], expected: str
+) -> None:
+    """ADR-0023 §6: con lo que se sabe al resumirla. Con 3 aprobados en los últimos 20 y este
+    control aprobado, los controles fallan."""
+    harness = Harness(Path("/nonexistent"))
+    approved = change.get("approved", 0)
+    evaluation = fz.Evaluation(
+        api=EvaluationApi(spec, {}),
+        retrying=Retrying(sleep=lambda _s: None, on_error=lambda _c: None),
+        clock=Clock(START_MS, MINUTE),
+        recent_controls=lambda _version, extra=(): (20, approved + list(extra).count("approved")),
+        mismatch=lambda _version: change.get("mismatch", False),
+        failing=lambda _version: change.get("failing", False),
+    )
+    context = dataclasses.replace(
+        harness.context(Clock(START_MS, MINUTE)),
+        evaluation=change.get("evaluation", evaluation),
+    )
+    control = se.ControlFilters(
+        "shuffled",
+        (ef.CandidateFilters(None, None, ef.Deflated(1, None, 0.0, None), (1, 1), (), ()),),
+    )
+    result = dataclasses.replace(reference, pbo_micros=change.get("pbo", reference.pbo_micros))
+    controls = (control,) * change.get("controls", 1)
+    location = sv._location(spec, result, controls, change.get("blocked", False), context)
+    assert location == expected

@@ -15,10 +15,12 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import cycle as cy
+from buoh_research import freeze as fz
 from buoh_research import journal as jn
 from buoh_research import note as nt
 from buoh_research import report as rp
 from buoh_research import search as se
+from buoh_research import service as sv
 from buoh_research import status as stt
 from buoh_research.agenda import AGENDA_PATH, Agenda, load_agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
@@ -1216,3 +1218,79 @@ def test_tras_morir_de_golpe_la_nota_sigue_valiendo_con_la_busqueda_y_su_entrada
         assert note["search"]["started_at_utc"] == before["search"]["started_at_utc"]
         assert note["search"]["phases"] == before["search"]["phases"]
         assert phases[-1] == ("random", "shuffled")
+
+
+def test_con_las_rutas_de_la_evaluacion_los_filtros_ven_el_registro(harness: Harness) -> None:
+    """Los últimos controles de la versión y sus diferencias de paridad salen del registro del
+    motor (ADR-0025 §4; ADR-0024 §9; PR 6b de ADR-0025 §15)."""
+    assert harness.engine(_agenda("primera"))._evaluation() is None
+    wired = cy.Engine(
+        _agenda("primera"),
+        dataclasses.replace(harness.engine(_agenda("primera")).context, evaluation=object()),  # type: ignore[arg-type]
+    )
+    evaluation = wired._evaluation()
+    assert evaluation is not None
+    for index, result in enumerate(["approved", "not_approved", "approved", "not_computed"]):
+        wired.journal.searches[f"sha256:{index:064x}"] = entry = jn.SearchEntry(
+            search_id=f"sha256:{index:064x}",
+            engine_version="1.0.0",
+            symbol="R_100",
+            data="ticks",
+            started_ms=index,
+            last_ms=index + 1,
+            status="completed",
+            finished_ms=index + 1,
+            controls=(("shuffled", result),),  # type: ignore[arg-type]
+        )
+        wired.journal.record_controls(entry, index)
+    assert evaluation.gate("1.0.0") == fz.Gate(considered=3, approved=2, mismatch=False)
+    assert evaluation.gate("1.0.0", ["approved"]) == fz.Gate(4, 3, mismatch=False)
+    wired.journal.parity_mismatches["1.0.0"] = 1
+    assert evaluation.gate("1.0.0").mismatch
+    wired.journal.failing_controls["0.9.0"] = 1
+    assert evaluation.gate("0.9.0") == fz.Gate(0, 0, False, failing=True)
+
+
+def test_al_registrar_los_controles_de_una_busqueda_la_version_queda_marcada_si_fallan(
+    harness: Harness,
+) -> None:
+    """Con 3 aprobados en el registro, el control aprobado de la búsqueda que empieza a repetir
+    sus finalistas hace fallar los controles: la versión queda marcada (ADR-0025 §4)."""
+    engine = harness.engine(_agenda("primera"))
+    for index in range(3):
+        engine.journal.searches[f"sha256:{index:064x}"] = entry = jn.SearchEntry(
+            f"sha256:{index:064x}",
+            "1.0.0",
+            "R_100",
+            "ticks",
+            index,
+            index + 1,
+            "completed",
+            index + 1,
+            controls=(("shuffled", "approved"),),
+        )
+        engine.journal.record_controls(entry, index)
+    search_id = "sha256:" + "a" * 64
+    spec = {"market": {"data": "ticks", "symbol": "R_100"}, "versions": {"engine": "1.0.0"}}
+    engine._spec, engine._search_id = spec, search_id
+    summary = {
+        "finalists": [],
+        "finished_at_utc": "2026-12-20T10:00:00.000Z",
+        "outcome": "completed",
+        "series": [
+            {
+                "control": None,
+                "evaluated": {"evolutionary": 0, "optuna": 0, "random": 1},
+                "role": "market",
+            },
+            {
+                "control": "approved",
+                "evaluated": {"evolutionary": 0, "optuna": 0, "random": 1},
+                "role": "shuffled",
+            },
+        ],
+        "started_at_utc": "2026-12-20T09:00:00.000Z",
+    }
+    assert engine.journal.failing_controls == {}
+    engine.replaying(sv.SearchOutcome(summary, {"search_id": search_id}))
+    assert list(engine.journal.failing_controls) == ["1.0.0"]

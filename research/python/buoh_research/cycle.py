@@ -67,6 +67,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from buoh_research import freeze as fz
 from buoh_research import grammar as gr
 from buoh_research import search as se
 from buoh_research.agenda import Agenda, AgendaEntry, compose_spec, search_id_of
@@ -186,6 +187,9 @@ class CycleContext:
     #: La carpeta del parte y del aviso de la nota de cada minuto (`buoh_research.note`); sin
     #: ella, el ciclo no los deja.
     notes_dir: Path | None = None
+    #: Las rutas de la familia y de la congelación (PR 6b de ADR-0025 §15): con ellas, el ciclo
+    #: calcula los controles y congela lo que pasa los filtros (`buoh_research.freeze`).
+    evaluation: fz.EvaluationApi | None = None
 
 
 class VersionChangedError(Exception):
@@ -482,7 +486,9 @@ class Engine:
             # Al seguirla, conserva la última vez que avanzó su repetición.
             entry = replace(entry, last_ms=previous.last_ms)
         self.journal.searches[search_id] = entry
-        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+        now = self.context.clock.now_ms()
+        self.journal.record_controls(entry, now)
+        self.journals.save(self.journal, now, upload=True)
 
     def _mismatch(self) -> None:
         """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
@@ -548,10 +554,11 @@ class Engine:
         self.journal.studies[(week, symbol)] = StudyEntry(week, symbol, now, result.patterns)
 
     def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: SearchOutcome) -> None:
-        self.journal.searches[search_id] = self._finished_entry(
-            spec, search_id, outcome, replaying=False
-        )
-        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+        entry = self._finished_entry(spec, search_id, outcome, replaying=False)
+        self.journal.searches[search_id] = entry
+        now = self.context.clock.now_ms()
+        self.journal.record_controls(entry, now)
+        self.journals.save(self.journal, now, upload=True)
 
     def _finished_entry(
         self,
@@ -619,6 +626,21 @@ class Engine:
             on_mismatch=self._mismatch,
         )
 
+    def _evaluation(self) -> fz.Evaluation | None:
+        """Lo que necesitan los filtros y la congelación, con los últimos controles de la versión
+        del motor y sus diferencias de paridad en el registro."""
+        api = self.context.evaluation
+        if api is None:
+            return None
+        return fz.Evaluation(
+            api=api,
+            retrying=self.retrying,
+            clock=self.context.clock,
+            recent_controls=lambda version, extra=(): self.journal.recent(version, extra),
+            mismatch=lambda version: version in self.journal.parity_mismatches,
+            failing=lambda version: version in self.journal.failing_controls,
+        )
+
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:
         """Corre la búsqueda de `spec`. Dice si terminó con su resumen."""
         context = ServiceContext(
@@ -633,6 +655,7 @@ class Engine:
             work_dir=self.context.work_dir,
             observer=self,
             replayer=self._replayer(),
+            evaluation=self._evaluation(),
         )
         self._spec, self._created = spec, False
         self._attempted.add(search_id)
