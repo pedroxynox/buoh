@@ -22,9 +22,9 @@ después de la hora:
 
 Las propuestas y los hallazgos de los mercados que no se capturan en vivo van vacíos: desde el PR
 6b de ADR-0025, el motor pide a la API las congelaciones (`buoh_research.freeze`), y el registro
-no las guarda; y no calcula los filtros de los mercados que no congela (`freeze.filters_apply`), así
-que no tiene hallazgos que dar. Las búsquedas inconsistentes llegan con el PR 4 de ADR-0025: también van vacías. Un
-resultado negativo se muestra entero.
+no las guarda; y no calcula los filtros de los mercados que no congela
+(`freeze.filters_apply`), así que no tiene hallazgos que dar. Las búsquedas inconsistentes llegan
+con el PR 4 de ADR-0025: también van vacías. Un resultado negativo se muestra entero.
 
 Un motor que estuvo parado escribe al volver los informes de las semanas que faltan, también vacíos.
 El primer informe es el de la semana en que arrancó el motor por primera vez.
