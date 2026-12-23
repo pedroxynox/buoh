@@ -456,12 +456,14 @@ def test_el_plan_se_guarda_y_se_lee_igual() -> None:
     filtered.family_state = "ready"
     filtered.family = FAMILY
     filtered.filters = {"sha256:" + "2" * 64: {"failed": []}, "sha256:" + "3" * 64: None}
+    filtered.unusable = {"sha256:" + "4" * 64}
     assert rp.ReplayPlan.of(json.loads(filtered.document())) == filtered
     for broken in (
         {**document, "format_version": 1},
         {**document, "family_state": "ready"},
         {**document, "family": FAMILY},
         {**document, "filters": {"1": None}},
+        {**document, "unusable": ["1"]},
         {
             **document,
             "finalists": [{**document["finalists"][0], "neighbors": [{"strategy_id": "x"}]}],
@@ -907,3 +909,25 @@ def test_sin_la_familia_no_hay_filtros() -> None:
     plan.family = None
     with pytest.raises(ValueError, match="familia"):
         rp.filter_chunks(plan, rp.finalist_backtests(_search_spec(), _registration(), plan))
+
+
+def test_lo_fallido_y_lo_que_la_api_no_registra_no_se_puede_citar(harness: Harness) -> None:
+    def failed(result: dict[str, Any]) -> None:
+        result.update(_BACKTEST["failed"], backtest_id=result["backtest_id"])
+        result["error_code"] = "result_too_large"
+
+    plan = _plan((TEMPLATE_SHA, TEMPLATE_SHA), (TEMPLATE_SHA, TEMPLATE_SHA))
+    harness.backtest.results[strategy_version_id(DEFINITIONS[0])] = failed
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    rejected = backtests[7].backtest_id
+    register = harness.api.register_backtest
+
+    def rejecting(body: Any) -> tuple[dict[str, Any], bool]:
+        if body["backtest_id"] == rejected:
+            raise ApiRejectedError(422, "backtest_rejected", reason="result_mismatch")
+        return register(body)
+
+    harness.api.register_backtest = rejecting  # type: ignore[method-assign]
+    done = harness.replay(plan)
+    assert done.unusable == {item.backtest_id for item in backtests[:6]} | {rejected}
+    assert set(done.done) == {item.backtest_id for item in backtests}

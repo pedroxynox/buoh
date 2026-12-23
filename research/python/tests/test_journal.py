@@ -77,6 +77,7 @@ def _journal() -> jn.Journal:
         engine_commit="c" * 40,
     )
     journal.parity_mismatches["0.9.0"] = NOW - 200 * DAY
+    journal.failing_controls["0.8.0"] = NOW - 300 * DAY
     pattern = Pattern("autocorrelation", "R_100", None, 1, NOW - 9 * DAY, NOW - 2 * DAY, -51, 900)
     journal.studies[(LAST_MONDAY, "R_100")] = jn.StudyEntry(
         LAST_MONDAY, "R_100", NOW - DAY, (pattern,)
@@ -97,7 +98,11 @@ def test_el_registro_sale_igual_de_su_jcs() -> None:
     "change",
     [
         # La versión 1 no llevaba el commit de cada búsqueda, y la 2, su paridad.
-        lambda text: text.replace(b'"format_version":3', b'"format_version":2'),
+        lambda text: text.replace(b'"format_version":4', b'"format_version":2'),
+        # La 3 no lleva los controles que fallan, y la 4 sí.
+        lambda text: text.replace(b'"format_version":4', b'"format_version":3'),
+        lambda text: text.replace(b'"failing_controls":[["0.8.0",', b'"failing_controls":[["0.8",'),
+        lambda text: text.replace(b'"failing_controls":[', b'"failing_controls":[["0.8.0",1],'),
         lambda text: text.replace(b'"parity_mismatches":[["0.9.0"', b'"parity_mismatches":[["0.9"'),
         lambda text: text.replace(
             b'"parity_mismatches":[["0.9.0",', b'"parity_mismatches":[["0.9.0","1",'
@@ -121,6 +126,53 @@ def test_un_registro_que_no_es_el_del_motor_no_se_usa(change: object) -> None:
     assert changed != data
     with pytest.raises(jn.JournalError):
         jn.parse_journal(changed)
+
+
+def test_un_registro_de_la_version_3_se_lee_sin_controles_que_fallan() -> None:
+    """La versión del motor que trae la 4 lee el registro de la anterior, para no volver a correr
+    las búsquedas que ya resumió (PR 6b de ADR-0025 §15)."""
+    journal = _journal()
+    journal.failing_controls.clear()
+    data = jn.journal_document(journal, NOW)
+    old = data.replace(b'"failing_controls":[],', b"").replace(
+        b'"format_version":4', b'"format_version":3'
+    )
+    assert old != data
+    assert jn.parse_journal(old) == journal
+
+
+def test_una_version_con_los_controles_fallando_queda_marcada() -> None:
+    """Con 4 aprobados en los últimos 20, la versión queda marcada aunque después salgan de los 20
+    (ADR-0025 §4: hasta una versión nueva)."""
+    journal = jn.Journal(LAST_MONDAY, LAST_MONDAY)
+
+    def finish(index: int, result: jn.ControlResult) -> None:
+        journal.searches[f"sha256:{index:064x}"] = jn.SearchEntry(
+            f"sha256:{index:064x}",
+            "1.0.0",
+            "R_100",
+            "ticks",
+            index,
+            index + 1,
+            "completed",
+            index + 1,
+            controls=(("shuffled", result),),
+        )
+        journal.note_controls("1.0.0", NOW + index)
+
+    for index in range(3):
+        finish(index, "approved")
+    assert journal.failing_controls == {}
+    finish(3, "approved")
+    assert journal.failing_controls == {"1.0.0": NOW + 3}
+    for index in range(4, 30):
+        finish(index, "not_approved")
+    assert jn.recent_controls(journal.searches.values(), "1.0.0") == (20, 0)
+    assert journal.failing_controls == {"1.0.0": NOW + 3}
+    assert jn.recent_controls(journal.searches.values(), "1.0.0", ["approved", "not_computed"]) == (
+        20,
+        1,
+    )
 
 
 def test_un_vps_reconstruido_toma_la_copia_mas_nueva_de_estado(tmp_path: Path) -> None:

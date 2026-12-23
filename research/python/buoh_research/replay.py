@@ -213,6 +213,9 @@ class ReplayPlan:
     family_state: FamilyState = "off"
     family: Mapping[str, Any] | None = None
     filters: dict[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    #: Los backtests registrados que no se pueden citar en una congelación: los fallidos y los que
+    #: la API no registró (ADR-0025 §5).
+    unusable: set[str] = field(default_factory=set)
 
     def document(self) -> bytes:
         """El JCS que guarda el servicio junto al punto de control."""
@@ -236,6 +239,7 @@ class ReplayPlan:
                 "format": FORMAT,
                 "format_version": FORMAT_VERSION,
                 "search_id": self.search_id,
+                "unusable": sorted(self.unusable),
             }
         )
 
@@ -255,6 +259,7 @@ class ReplayPlan:
                     "format",
                     "format_version",
                     "search_id",
+                    "unusable",
                 }
                 or document["format"] != FORMAT
                 or document["format_version"] != FORMAT_VERSION
@@ -304,9 +309,14 @@ class ReplayPlan:
                 for key, value in filters.items()
             ):
                 raise ValueError("Los filtros del plan no son válidos.")
+            unusable = set(document["unusable"])
+            if not isinstance(document["unusable"], list) or any(
+                not _SHA256_ID.match(key) for key in unusable
+            ):
+                raise ValueError("Los backtests que no valen del plan no son válidos.")
         except KeyError, TypeError, AttributeError:
             raise ValueError("El plan de la repetición no es del motor.") from None
-        return cls(document["search_id"], tuple(finalists), done, state, family, filters)
+        return cls(document["search_id"], tuple(finalists), done, state, family, filters, unusable)
 
     @property
     def mismatch(self) -> bool:
@@ -781,7 +791,13 @@ class Replayer:
                 self._not_replayed(plan, backtests[index:])
                 return
             self._put(entry["result_sha256"], raw)
-            self._register(plan, item, entry["result_sha256"], parity_of(item, document))
+            self._register(
+                plan,
+                item,
+                entry["result_sha256"],
+                parity_of(item, document),
+                completed=document["status"] == "completed",
+            )
 
     def _result(
         self, item: Backtest, entry: Mapping[str, Any], files: list[Path]
@@ -836,7 +852,7 @@ class Replayer:
         raw = canonical_json(document)
         sha256 = _sha256(raw)
         self._put(sha256, raw)
-        self._register(plan, item, sha256, "not_compared")
+        self._register(plan, item, sha256, "not_compared", completed=False)
 
     def _put(self, sha256: str, data: bytes) -> None:
         retry(lambda: self.bucket.put_if_absent(PERMANENT + sha256, data), self.retrying)
@@ -852,7 +868,13 @@ class Replayer:
         self._strategies.add(sha256)
 
     def _register(
-        self, plan: ReplayPlan, item: Backtest, result_sha256: str, parity: Parity
+        self,
+        plan: ReplayPlan,
+        item: Backtest,
+        result_sha256: str,
+        parity: Parity,
+        *,
+        completed: bool,
     ) -> None:
         """Sube la definición de la finalista, si esta repetición no la subió ya, y el
         `BacktestSpec`, y registra el backtest. Un rechazo de la API con un 422, como
@@ -868,9 +890,12 @@ class Replayer:
             "result_sha256": result_sha256,
             "search_id": plan.search_id,
         }
+        if not completed:
+            plan.unusable.add(item.backtest_id)
         try:
             retry(lambda: self.api.register_backtest(body), self.retrying)
         except ApiRejectedError as error:
             if error.status != 422:
                 raise
+            plan.unusable.add(item.backtest_id)
         plan.done[item.backtest_id] = parity

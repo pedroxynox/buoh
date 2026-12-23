@@ -959,7 +959,7 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
         api=api,
         retrying=context.retrying,
         clock=context.clock,
-        recent_controls=lambda version: (20, 3) if version == "1.0.0" else (0, 0),
+        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
         mismatch=lambda _version: False,
     )
     outcome = sv.run_registered_search(
@@ -1007,3 +1007,47 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
         assert body["pbo"] == summary["pbo"]
         assert body["demonstration"] is False
     assert not _checkpoint_dir(harness, spec).exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, "permanente"),
+        ({"blocked": True}, "temporal"),
+        ({"mismatch": True}, "temporal"),
+        ({"failing": True}, "temporal"),
+        ({"approved": 3}, "temporal"),
+        ({"approved": 2}, "permanente"),
+        ({"pbo": 500_001}, "temporal"),
+        ({"pbo": 500_000}, "permanente"),
+        ({"controls": 0}, "temporal"),
+        ({"evaluation": None}, "temporal"),
+    ],
+)
+def test_las_listas_van_a_permanente_si_la_busqueda_puede_congelar(
+    spec: dict[str, Any], reference: se.SearchResult, change: dict[str, Any], expected: str
+) -> None:
+    """ADR-0023 §6: con lo que se sabe al resumirla. Con 3 aprobados en los últimos 20 y este
+    control aprobado, los controles fallan."""
+    harness = Harness(Path("/nonexistent"))
+    approved = change.get("approved", 0)
+    evaluation = fz.Evaluation(
+        api=EvaluationApi(spec, {}),
+        retrying=Retrying(sleep=lambda _s: None, on_error=lambda _c: None),
+        clock=Clock(START_MS, MINUTE),
+        recent_controls=lambda _version, extra=(): (20, approved + list(extra).count("approved")),
+        mismatch=lambda _version: change.get("mismatch", False),
+        failing=lambda _version: change.get("failing", False),
+    )
+    context = dataclasses.replace(
+        harness.context(Clock(START_MS, MINUTE)),
+        evaluation=change.get("evaluation", evaluation),
+    )
+    control = se.ControlFilters(
+        "shuffled",
+        (ef.CandidateFilters(None, None, ef.Deflated(1, None, 0.0, None), (1, 1), (), ()),),
+    )
+    result = dataclasses.replace(reference, pbo_micros=change.get("pbo", reference.pbo_micros))
+    controls = (control,) * change.get("controls", 1)
+    location = sv._location(spec, result, controls, change.get("blocked", False), context)
+    assert location == expected

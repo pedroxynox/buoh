@@ -492,7 +492,9 @@ class Engine:
             # Al seguirla, conserva la última vez que avanzó su repetición.
             entry = replace(entry, last_ms=previous.last_ms)
         self.journal.searches[search_id] = entry
-        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+        now = self.context.clock.now_ms()
+        self.journal.note_controls(entry.engine_version, now)
+        self.journals.save(self.journal, now, upload=True)
 
     def _mismatch(self) -> None:
         """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
@@ -558,10 +560,11 @@ class Engine:
         self.journal.studies[(week, symbol)] = StudyEntry(week, symbol, now, result.patterns)
 
     def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: SearchOutcome) -> None:
-        self.journal.searches[search_id] = self._finished_entry(
-            spec, search_id, outcome, replaying=False
-        )
-        self.journals.save(self.journal, self.context.clock.now_ms(), upload=True)
+        entry = self._finished_entry(spec, search_id, outcome, replaying=False)
+        self.journal.searches[search_id] = entry
+        now = self.context.clock.now_ms()
+        self.journal.note_controls(entry.engine_version, now)
+        self.journals.save(self.journal, now, upload=True)
 
     def _finished_entry(
         self,
@@ -639,10 +642,11 @@ class Engine:
             api=api,
             retrying=self.retrying,
             clock=self.context.clock,
-            recent_controls=lambda version: recent_controls(
-                self.journal.searches.values(), version
+            recent_controls=lambda version, extra=(): recent_controls(
+                self.journal.searches.values(), version, extra
             ),
             mismatch=lambda version: version in self.journal.parity_mismatches,
+            failing=lambda version: version in self.journal.failing_controls,
         )
 
     def _run_spec(self, spec: Mapping[str, Any], search_id: str) -> bool:

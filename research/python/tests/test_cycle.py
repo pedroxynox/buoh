@@ -20,6 +20,7 @@ from buoh_research import journal as jn
 from buoh_research import note as nt
 from buoh_research import report as rp
 from buoh_research import search as se
+from buoh_research import service as sv
 from buoh_research import status as stt
 from buoh_research.agenda import AGENDA_PATH, Agenda, load_agenda, parse_agenda
 from buoh_research.api_client import ApiRejectedError
@@ -1242,6 +1243,52 @@ def test_con_las_rutas_de_la_evaluacion_los_filtros_ven_el_registro(harness: Har
             controls=(("shuffled", result),),  # type: ignore[arg-type]
         )
     assert evaluation.gate("1.0.0") == fz.Gate(considered=3, approved=2, mismatch=False)
+    assert evaluation.gate("1.0.0", ["approved"]) == fz.Gate(4, 3, mismatch=False)
     wired.journal.parity_mismatches["1.0.0"] = 1
     assert evaluation.gate("1.0.0").mismatch
-    assert evaluation.gate("0.9.0") == fz.Gate(0, 0, False)
+    wired.journal.failing_controls["0.9.0"] = 1
+    assert evaluation.gate("0.9.0") == fz.Gate(0, 0, False, failing=True)
+
+
+def test_al_registrar_los_controles_de_una_busqueda_la_version_queda_marcada_si_fallan(
+    harness: Harness,
+) -> None:
+    """Con 3 aprobados en el registro, el control aprobado de la búsqueda que empieza a repetir
+    sus finalistas hace fallar los controles: la versión queda marcada (ADR-0025 §4)."""
+    engine = harness.engine(_agenda("primera"))
+    for index in range(3):
+        engine.journal.searches[f"sha256:{index:064x}"] = jn.SearchEntry(
+            f"sha256:{index:064x}",
+            "1.0.0",
+            "R_100",
+            "ticks",
+            index,
+            index + 1,
+            "completed",
+            index + 1,
+            controls=(("shuffled", "approved"),),
+        )
+    search_id = "sha256:" + "a" * 64
+    spec = {"market": {"data": "ticks", "symbol": "R_100"}, "versions": {"engine": "1.0.0"}}
+    engine._spec, engine._search_id = spec, search_id
+    summary = {
+        "finalists": [],
+        "finished_at_utc": "2026-12-20T10:00:00.000Z",
+        "outcome": "completed",
+        "series": [
+            {
+                "control": None,
+                "evaluated": {"evolutionary": 0, "optuna": 0, "random": 1},
+                "role": "market",
+            },
+            {
+                "control": "approved",
+                "evaluated": {"evolutionary": 0, "optuna": 0, "random": 1},
+                "role": "shuffled",
+            },
+        ],
+        "started_at_utc": "2026-12-20T09:00:00.000Z",
+    }
+    assert engine.journal.failing_controls == {}
+    engine.replaying(sv.SearchOutcome(summary, {"search_id": search_id}))
+    assert list(engine.journal.failing_controls) == ["1.0.0"]

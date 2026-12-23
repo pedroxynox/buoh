@@ -33,7 +33,8 @@ de demostración. Las listas de una búsqueda con finalistas que se pueden conge
 `permanente/`, y las demás a `temporal/` (ADR-0023 §6). El resumen, que dice dónde están, se
 registra antes de la repetición, así que van a `permanente/` las de una búsqueda que puede
 congelar con lo que se sabe entonces (`_location`): sobre ticks en vivo, con finalistas, con la
-PBO hasta 0,5 y con todos sus controles calculados.
+PBO hasta 0,5, con todos sus controles calculados y sin nada que detenga su familia o la versión
+del motor.
 
 El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
 real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
@@ -388,19 +389,19 @@ def _controls(
     data: Mapping[str, se.SeriesData],
     result: se.SearchResult,
     context: ServiceContext,
-) -> tuple[se.ControlFilters, ...]:
+) -> tuple[tuple[se.ControlFilters, ...], bool]:
     """Los filtros de cada control con sus finalistas medidas, antes del resumen, con la familia
-    de la API (ADR-0025 §3 y §4): sin ella, o sin nada medido en un control, ese control va sin
-    calcular."""
+    de la API (ADR-0025 §3 y §4), y si alguna búsqueda de la familia es inconsistente o falló: sin
+    la familia, o sin nada medido en un control, ese control va sin calcular."""
     evaluation = context.evaluation
     if evaluation is None:
-        return ()
+        return (), False
     family = evaluation.family(result.search_id)
     if family is None:
-        return ()
+        return (), False
     families = fz.control_families(family, spec, result)
     if not families:
-        return ()
+        return (), bool(family["blocked"])
     return se.control_filters(
         spec,
         data,
@@ -409,26 +410,33 @@ def _controls(
         responsible=context.responsible,
         processes=context.processes,
         work_dir=context.work_dir,
-    )
+    ), bool(family["blocked"])
 
 
 def _location(
     spec: Mapping[str, Any],
     result: se.SearchResult,
     controls: Sequence[se.ControlFilters],
+    blocked: bool,
     context: ServiceContext,
 ) -> ls.Location:
     """Dónde van las listas de la búsqueda: `permanente/` si puede congelar alguna finalista, con
-    lo que se sabe antes de repetirlas, y si no, `temporal/` (ADR-0023 §6)."""
+    lo que se sabe antes de repetirlas, y si no, `temporal/` (ADR-0023 §6): sobre ticks en vivo,
+    con finalistas, la PBO hasta 0,5, todos sus controles calculados, la familia sin búsquedas
+    inconsistentes o fallidas y la versión del motor sin nada que la detenga, con estos controles
+    como los últimos."""
+    evaluation = context.evaluation
     if (
-        context.evaluation is not None
-        and fz.filters_apply(spec)
-        and result.finalists
-        and (result.pbo_micros is None or result.pbo_micros <= 500_000)
-        and len(controls) == len(spec["series"]) - 1
+        evaluation is None
+        or not fz.filters_apply(spec)
+        or not result.finalists
+        or (result.pbo_micros is not None and result.pbo_micros > 500_000)
+        or len(controls) != len(spec["series"]) - 1
+        or blocked
     ):
-        return "permanente"
-    return "temporal"
+        return "temporal"
+    own = ["approved" if item.approved else "not_approved" for item in controls]
+    return "temporal" if evaluation.gate(spec["versions"]["engine"], own).closed else "permanente"
 
 
 def _await_family(plan: rp.ReplayPlan, context: ServiceContext) -> None:
@@ -562,6 +570,7 @@ def run_registered_search(
     outcome: Outcome
     plan: rp.ReplayPlan | None = None
     controls: tuple[se.ControlFilters, ...] = ()
+    blocked = False
     if record is not None and loaded is not None and now > tracker.deadline_ms:
         # Volvió después del tope: resume lo que guardó su último punto de control, a su hora,
         # como terminada si tenía todas sus series terminadas. Sus datos, si hay finalistas que
@@ -576,7 +585,7 @@ def run_registered_search(
         result, outcome, finished_ms = _run(spec, data, record, tracker)
         if context.observer is not None:
             context.observer.summarizing()
-        controls = _controls(spec, data, result, context)
+        controls, blocked = _controls(spec, data, result, context)
         if context.replayer is not None:
             # Antes del resumen: con él guardado, al volver no hay datos ni resultado en memoria.
             plan = _make_plan(spec, data, result, context)
@@ -588,7 +597,7 @@ def run_registered_search(
     for index, listed in enumerate(lists):
         if tracker.written.get(index) != listed.manifest_sha256:
             retry(functools.partial(ls.write_parts, context.bucket, listed), context.retrying)
-    location = _location(spec, result, controls, context)
+    location = _location(spec, result, controls, blocked, context)
     retry(
         lambda: ls.write_candidate_lists(context.bucket, lists, location, parts_written=True),
         context.retrying,

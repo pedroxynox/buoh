@@ -342,11 +342,21 @@ def test_no_congela_una_finalista_sin_sus_repeticiones_o_con_una_vecina_sin_resu
         ({}, fz.Gate(20, 4, False)),
         ({}, fz.Gate(5, 4, False)),
         ({}, fz.Gate(20, 0, True)),
+        ({}, fz.Gate(20, 0, False, failing=True)),
         ({"pbo": "0.500001"}, OPEN),
         ({"control": "not_computed"}, OPEN),
         ({"state": "off"}, OPEN),
     ],
-    ids=["velas", "4-de-20", "4-de-5", "paridad", "pbo", "control-sin-calcular", "sin-familia"],
+    ids=[
+        "velas",
+        "4-de-20",
+        "4-de-5",
+        "paridad",
+        "fallaron-antes",
+        "pbo",
+        "control-sin-calcular",
+        "sin-familia",
+    ],
 )
 def test_lo_que_impide_congelar_nada(change: dict[str, Any], gate: fz.Gate) -> None:
     plan, backtests = _plan()
@@ -380,7 +390,7 @@ def test_pide_cada_congelacion_y_sigue_con_un_rechazo_o_con_el_tope_de_la_semana
         api=api,
         retrying=_retrying(clock, codes),
         clock=clock,
-        recent_controls=lambda version: (20, 3) if version == "1.0.0" else (0, 0),
+        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
         mismatch=lambda _version: False,
     )
     registered = evaluation.freeze(SPEC, SUMMARY, plan, backtests)
@@ -393,3 +403,53 @@ def test_pide_cada_congelacion_y_sigue_con_un_rechazo_o_con_el_tope_de_la_semana
         "approved": 3,
         "considered": 20,
     }
+
+
+def test_sin_de_demostracion_si_alguna_paso_aunque_no_se_pueda_citar() -> None:
+    """ADR-0025 §4: la de demostración solo si no pasa ninguna. La 0 pasa, pero una de sus vecinas
+    no tiene resultado; la 1 no pasa: no se congela nada."""
+    plan, backtests = _plan(2)
+    _filters(plan, backtests, 0, failed=[], neighbors=(100, None, 100))
+    _filters(plan, backtests, 1, failed=["deflated_sharpe"], sharpe="0.900000")
+    assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
+    # Igual si la que pasa tiene una repetición fallida.
+    _filters(plan, backtests, 0, failed=[])
+    variant = next(
+        item for item in backtests if item.candidate_number == 0 and item.variant == "latency_0"
+    )
+    plan.unusable.add(variant.backtest_id)
+    assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
+
+
+def test_una_repeticion_fallida_o_que_la_api_no_registro_no_se_cita() -> None:
+    plan, backtests = _plan(2)
+    _filters(plan, backtests, 0, failed=["min_sample"], sharpe="0.500000")
+    _filters(plan, backtests, 1, failed=["min_sample"], sharpe="0.400000")
+    variant = next(
+        item for item in backtests if item.candidate_number == 0 and item.variant == "cost_scale_2"
+    )
+    plan.unusable.add(variant.backtest_id)
+    # La de mayor Sharpe no se puede citar: la de demostración es la otra.
+    [body] = fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN)
+    assert (body["candidate_number"], body["demonstration"]) == (1, True)
+
+
+def test_el_paso_de_la_version_mira_tambien_los_controles_que_fallaron() -> None:
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def recent(version: str, extra: Any = ()) -> tuple[int, int]:
+        calls.append((version, tuple(extra)))
+        return 20, 1
+
+    evaluation = fz.Evaluation(
+        api=Api(),
+        retrying=_retrying(Clock(), []),
+        clock=Clock(),
+        recent_controls=recent,
+        mismatch=lambda _version: False,
+        failing=lambda version: version == "1.0.0",
+    )
+    assert evaluation.gate("1.0.0", ["approved"]) == fz.Gate(20, 1, False, failing=True)
+    assert evaluation.gate("1.0.0").closed
+    assert not evaluation.gate("1.1.0").closed
+    assert calls == [("1.0.0", ("approved",)), ("1.0.0", ()), ("1.1.0", ())]

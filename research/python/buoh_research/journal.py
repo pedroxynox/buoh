@@ -47,9 +47,12 @@ type EntryStatus = Literal["running", "completed", "interrupted", "elsewhere"]
 type ControlResult = Literal["approved", "not_approved", "not_computed"]
 
 FORMAT: Final = "buoh-research-journal"
-#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14), y la 3, las versiones
-#: del motor con una diferencia de paridad (PR 5d de ADR-0024 §12).
-FORMAT_VERSION: Final = 3
+#: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14); la 3, las versiones
+#: del motor con una diferencia de paridad (PR 5d de ADR-0024 §12); y la 4, las versiones con los
+#: controles fallando (PR 6b de ADR-0025 §15). Se lee también la 3, sin esas versiones, para que la
+#: versión del motor que llega con la 4 no pierda el registro.
+FORMAT_VERSION: Final = 4
+_READABLE_VERSIONS: Final = (3, 4)
 PREFIX: Final = "estado/"
 DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
 #: Los objetos más nuevos de `estado/` en los que busca el registro un VPS reconstruido.
@@ -113,14 +116,18 @@ class SearchEntry:
         return self.status != "running"
 
 
-#: Los últimos controles calculados que cuenta la regla de ADR-0025 §4.
+#: Los últimos controles calculados que cuenta la regla de ADR-0025 §4, y los aprobados con los que
+#: fallan.
 LAST_CONTROLS: Final = 20
+FAILING_CONTROLS: Final = 4
 
 
-def recent_controls(searches: Iterable[SearchEntry], engine_version: str) -> tuple[int, int]:
+def recent_controls(
+    searches: Iterable[SearchEntry], engine_version: str, extra: Iterable[str] = ()
+) -> tuple[int, int]:
     """Los últimos 20 controles calculados de la versión del motor, o los que haya, de sus
-    búsquedas terminadas, en el orden en que terminaron, y cuántos aprobaron alguna: con 4 o más,
-    los controles fallan y el motor no congela nada (ADR-0025 §4). `not_computed` no cuenta."""
+    búsquedas terminadas, en el orden en que terminaron, con `extra` después, y cuántos aprobaron
+    alguna: con 4 o más, los controles fallan (ADR-0025 §4). `not_computed` no cuenta."""
     finished = sorted(
         (
             entry
@@ -131,9 +138,8 @@ def recent_controls(searches: Iterable[SearchEntry], engine_version: str) -> tup
         ),
         key=lambda entry: (entry.finished_ms or 0, entry.search_id),
     )
-    results = [
-        result for entry in finished for _role, result in entry.controls if result != "not_computed"
-    ][-LAST_CONTROLS:]
+    every = [result for entry in finished for _role, result in entry.controls]
+    results = [result for result in [*every, *extra] if result != "not_computed"][-LAST_CONTROLS:]
     return len(results), results.count("approved")
 
 
@@ -158,6 +164,16 @@ class Journal:
     #: las decisiones de Python, con la hora en que se supo la primera: sus congelaciones quedan
     #: detenidas (ADR-0024 §9). No vencen con sus búsquedas.
     parity_mismatches: dict[str, int] = field(default_factory=dict)
+    #: Las versiones del motor cuyos controles fallaron alguna vez, con la hora en que se supo: no
+    #: congelan nada hasta una versión nueva (ADR-0025 §4; ADR-0023 §6). No vencen con sus
+    #: búsquedas, aunque los aprobados salgan después de los últimos 20.
+    failing_controls: dict[str, int] = field(default_factory=dict)
+
+    def note_controls(self, engine_version: str, now_ms: int) -> None:
+        """Marca la versión si sus últimos 20 controles fallan ahora."""
+        _considered, approved = recent_controls(self.searches.values(), engine_version)
+        if approved >= FAILING_CONTROLS:
+            self.failing_controls.setdefault(engine_version, now_ms)
 
     def done(self, search_id: str) -> bool:
         entry = self.searches.get(search_id)
@@ -222,6 +238,9 @@ def journal_document(journal: Journal, now_ms: int) -> bytes:
         {
             "first_week_ms": journal.first_week_ms,
             "format": FORMAT,
+            "failing_controls": [
+                [version, found] for version, found in sorted(journal.failing_controls.items())
+            ],
             "format_version": FORMAT_VERSION,
             "parity_mismatches": [
                 [version, found] for version, found in sorted(journal.parity_mismatches.items())
@@ -371,20 +390,21 @@ def parse_journal(data: bytes) -> Journal:
         raise JournalError("El registro no es JSON.") from None
     if canonical_json(document) != data:
         raise JournalError("El registro no está en JCS.")
-    item = _object(
-        document,
-        {
-            "first_week_ms",
-            "format",
-            "format_version",
-            "parity_mismatches",
-            "reported_until_ms",
-            "searches",
-            "studies",
-            "written_at_utc",
-        },
-    )
-    if item["format"] != FORMAT or item["format_version"] != FORMAT_VERSION:
+    keys = {
+        "first_week_ms",
+        "format",
+        "format_version",
+        "parity_mismatches",
+        "reported_until_ms",
+        "searches",
+        "studies",
+        "written_at_utc",
+    }
+    version = document.get("format_version") if isinstance(document, dict) else None
+    if version == FORMAT_VERSION:
+        keys.add("failing_controls")
+    item = _object(document, keys)
+    if item["format"] != FORMAT or item["format_version"] not in _READABLE_VERSIONS:
         raise JournalError("El registro no es de este formato.")
     try:
         instant_ms(item["written_at_utc"])
@@ -401,13 +421,20 @@ def parse_journal(data: bytes) -> Journal:
         or journal.reported_until_ms < journal.first_week_ms
     ):
         raise JournalError("Las semanas del registro empiezan un lunes a las 00:00 UTC.")
-    for value in mismatches:
-        if not isinstance(value, list) or len(value) != 2:
-            raise JournalError("Una diferencia de paridad del registro no es válida.")
-        version = _text(value[0], _SEMVER)
-        if version in journal.parity_mismatches:
-            raise JournalError("Una versión se repite en las diferencias de paridad.")
-        journal.parity_mismatches[version] = _int(value[1])
+    for name, found, what in (
+        ("parity_mismatches", journal.parity_mismatches, "las diferencias de paridad"),
+        ("failing_controls", journal.failing_controls, "los controles que fallan"),
+    ):
+        listed = item.get(name, [])
+        if not isinstance(listed, list):
+            raise JournalError("El registro no tiene sus listas.")
+        for value in listed:
+            if not isinstance(value, list) or len(value) != 2:
+                raise JournalError(f"Una versión de {what} del registro no es válida.")
+            engine = _text(value[0], _SEMVER)
+            if engine in found:
+                raise JournalError(f"Una versión se repite en {what}.")
+            found[engine] = _int(value[1])
     for value in searches:
         entry = _parse_search(value)
         if entry.search_id in journal.searches:

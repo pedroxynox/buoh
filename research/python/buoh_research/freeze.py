@@ -12,13 +12,15 @@
 - **La congelación** (`freeze_bodies` y `Evaluation.freeze`), después de la repetición con los
   filtros. Solo de una búsqueda sobre ticks de R_100 o del oro (ADR-0023 §6), con todos sus
   controles calculados, sin la PBO por encima de 0,5, sin una diferencia de paridad en la versión
-  del motor y con menos de 4 aprobados en los últimos 20 controles de esa versión (§4). Congela
+  del motor y con menos de 4 aprobados en los últimos 20 controles de esa versión, ni antes ni
+  ahora: una versión cuyos controles fallaron no congela hasta una versión nueva (§4). Congela
   cada finalista que pasa todos los filtros de su repetición, con sus repeticiones registradas en
-  `match` o, en sus variantes, `not_compared`, y todas sus vecinas con resultado. Si no pasa
-  ninguna, congela como candidata de demostración la de mayor Sharpe diario en validación, con un
-  empate la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va
-  siempre como `not_identified`: el motor no sabe por qué funciona una regla que encontró.
-  La API comprueba todo otra vez y puede rechazarla; el motor sigue con la siguiente.
+  `match` o, en sus variantes, `not_compared`, ninguna fallida, y todas sus vecinas con
+  resultado. Si no pasa ninguna, tampoco entre las que no puede citar, congela como candidata de
+  demostración la de mayor Sharpe diario en validación, con un empate la de menor número, con lo
+  mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va siempre como `not_identified`: el
+  motor no sabe por qué funciona una regla que encontró. La API comprueba todo otra vez y puede
+  rechazarla; el motor sigue con la siguiente.
 """
 
 import functools
@@ -153,12 +155,19 @@ def market_family(family: Mapping[str, Any]) -> ef.Family | None:
 @dataclass(frozen=True, slots=True)
 class Gate:
     """Lo que decide si una búsqueda congela algo, además de sus filtros: los últimos controles de
-    la versión del motor (considerados y aprobados) y si esa versión tiene una diferencia de
-    paridad (ADR-0024 §9)."""
+    la versión del motor (considerados y aprobados), si esa versión tiene una diferencia de
+    paridad (ADR-0024 §9) y si sus controles fallaron alguna vez, que la detiene hasta una versión
+    nueva (ADR-0025 §4)."""
 
     considered: int
     approved: int
     mismatch: bool
+    failing: bool = False
+
+    @property
+    def closed(self) -> bool:
+        """Si la versión no congela nada."""
+        return self.mismatch or self.failing or self.approved >= FAILING_CONTROLS
 
 
 def _backtests(
@@ -166,7 +175,8 @@ def _backtests(
 ) -> dict[str, str] | None:
     """Las repeticiones de una finalista que cita la congelación, si están registradas como pide
     la API: el entrenamiento y la validación en `match`, las variantes `not_compared`, y la
-    variante de la latencia de la búsqueda, la validación misma."""
+    variante de la latencia de la búsqueda, la validación misma; ninguna fallida ni rechazada por
+    la API (`ReplayPlan.unusable`)."""
     own = [item for item in backtests if item.candidate_number == number and not item.neighbor]
     cited: dict[str, str] = {}
     for item in own:
@@ -174,6 +184,8 @@ def _backtests(
         if plan.done.get(item.backtest_id) != expected:
             return None
         cited[item.window if item.variant is None else item.variant] = item.backtest_id
+        if item.backtest_id in plan.unusable:
+            return None
     validation = cited.get("validation")
     if validation is None or "train" not in cited:
         return None
@@ -199,8 +211,7 @@ def freeze_bodies(
     if (
         not filters_apply(spec)
         or plan.family_state != "ready"
-        or gate.mismatch
-        or gate.approved >= FAILING_CONTROLS
+        or gate.closed
         or (pbo is not None and Fraction(pbo) > _PBO_MAX)
         or any(item["result"] == "not_computed" for item in controls)
     ):
@@ -253,9 +264,15 @@ def freeze_bodies(
             raise ValueError("El motor armó una congelación que no cumple su contrato.")
         return document
 
-    passing = [body(*item, False) for item in ready if not item[2]["failed"]]
-    if passing:
-        return passing
+    # «Si ninguna pasa» mira todas las finalistas con sus filtros, también las que no se pueden
+    # citar: si alguna pasa, no hay de demostración.
+    if any(
+        found is not None and not found["failed"]
+        for found in (
+            plan.filters.get(validations.get(item.candidate_number, "")) for item in plan.finalists
+        )
+    ):
+        return [body(*item, False) for item in ready if not item[2]["failed"]]
     ranked = [
         (Fraction(item[2]["daily_sharpe"]["sharpe"]), -item[0].candidate_number, item)
         for item in ready
@@ -280,8 +297,9 @@ class Evaluation:
     api: EvaluationApi
     retrying: Retrying
     clock: Clock
-    recent_controls: Callable[[str], tuple[int, int]]
+    recent_controls: Callable[..., tuple[int, int]]
     mismatch: Callable[[str], bool]
+    failing: Callable[[str], bool] = lambda _version: False
     wait_ms: int = FAMILY_WAIT_MS
 
     def family(self, search_id: str) -> Mapping[str, Any] | None:
@@ -289,9 +307,13 @@ class Evaluation:
             self.api, search_id, clock=self.clock, retrying=self.retrying, wait_ms=self.wait_ms
         )
 
-    def gate(self, engine_version: str) -> Gate:
-        considered, approved = self.recent_controls(engine_version)
-        return Gate(considered, approved, self.mismatch(engine_version))
+    def gate(self, engine_version: str, extra: Sequence[str] = ()) -> Gate:
+        """Lo que decide si la versión congela, con los controles de `extra` como los últimos,
+        para una búsqueda que todavía no está en el registro."""
+        considered, approved = self.recent_controls(engine_version, extra)
+        return Gate(
+            considered, approved, self.mismatch(engine_version), self.failing(engine_version)
+        )
 
     def freeze(
         self,
