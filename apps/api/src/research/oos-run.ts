@@ -31,6 +31,8 @@ import { outOfSampleTrades } from './result-parts.js';
 export async function runOutOfSample(
   job: OutOfSampleJob,
   source: ObjectReader,
+  /** El techo de las partes; otro solo en las pruebas. */
+  partsMaxBytes = OUT_OF_SAMPLE_PARTS_MAX_BYTES,
 ): Promise<OutOfSampleOutcome> {
   const store = new MemoryResultStore();
   let outputs;
@@ -57,7 +59,7 @@ export async function runOutOfSample(
     return { kind: 'completed', result, parts: [], parts_too_large: false, statistics: null };
   }
   const bytes = result.parts.reduce((sum, part) => sum + part.object_bytes, 0);
-  if (bytes > OUT_OF_SAMPLE_PARTS_MAX_BYTES) {
+  if (bytes > partsMaxBytes) {
     return { kind: 'completed', result, parts: [], parts_too_large: true, statistics: null };
   }
   const statistics = outOfSampleStatistics({

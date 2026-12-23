@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import {
   backtestPositionSchema,
@@ -18,7 +18,13 @@ import { at } from '../../backtest/test/support/datasets.js';
 import { definitionWith, scenario, specOf } from '../../backtest/test/support/scenario.js';
 import type { ResearchStoredDataset } from '../src/research/datasets.js';
 import { selectOutOfSampleDatasets } from '../src/research/datasets.js';
-import { baselineOf } from '../src/research/evidence.js';
+import {
+  baselineOf,
+  composeEvidenceReport,
+  dailySharpeOf,
+  outcomeOf,
+  outOfSampleStatistics,
+} from '../src/research/evidence.js';
 import { outOfSampleJobSchema, outOfSampleOutcomeSchema } from '../src/research/oos.js';
 import {
   checkOutOfSampleInput,
@@ -28,7 +34,7 @@ import {
   type OutOfSampleInput,
 } from '../src/research/oos-plan.js';
 import { runOutOfSample } from '../src/research/oos-run.js';
-import type { OutOfSampleTrade } from '../src/research/result-parts.js';
+import { outOfSampleTrades, type OutOfSampleTrade } from '../src/research/result-parts.js';
 import { useDeterminismGuards } from './support.js';
 
 // La prueba fuera de muestra sin PostgreSQL (ADR-0025 §7, §10 y §11; PR 5b de su §15): qué datasets
@@ -375,6 +381,31 @@ describe(
       });
     });
 
+    it('con partes de más de su techo no las devuelve, ni lo que calcula', async () => {
+      const { datasets, reader, series } = scenario();
+      const definition = definitionWith();
+      const job = outOfSampleJobSchema.parse(
+        overIpc({
+          spec: specOf(definition, series),
+          definition,
+          datasets,
+          validation_trade_cents: [],
+        }),
+      );
+      const done = await runOutOfSample(job, reader);
+      if (done.kind !== 'completed') {
+        throw new TypeError('La prueba no terminó.');
+      }
+      const bytes = done.result.parts.reduce((sum, part) => sum + part.object_bytes, 0);
+      expect(await runOutOfSample(job, reader, bytes)).toMatchObject({ parts_too_large: false });
+      expect(await runOutOfSample(job, reader, bytes - 1)).toMatchObject({
+        kind: 'completed',
+        parts: [],
+        parts_too_large: true,
+        statistics: null,
+      });
+    });
+
     it('un lector que no responde es storage_unavailable, que se repite', async () => {
       const { datasets, series } = scenario();
       const definition = definitionWith();
@@ -426,5 +457,265 @@ describe('la línea base (ADR-0025 §11)', () => {
     const trades = [payout(true), payout(false), payout(false)];
     // e = 1/3: (2/3) · 19,5 / 2 − 10 = −3,5 USD por operación, −1050 centavos en total.
     expect(baselineOf(trades)).toEqual({ no_edge_cents: -1050, tie_fraction: '0.333333' });
+  });
+});
+
+// --- El criterio de promoción en sus bordes (ADR-0025 §7) ---
+
+describe('el criterio de promoción en sus bordes (ADR-0025 §7)', () => {
+  const pre = checkOutOfSampleInput(registered()).preRegistration;
+  const base = (fixture('backtest-contracts') as { result: BacktestResult }).result;
+  const outcome = (
+    wealth: string,
+    metrics: { trades?: number; net?: number; drawdown?: string } = {},
+    invalid: 'overlapping_trades' | null = null,
+    demonstration = false,
+  ) =>
+    outcomeOf(
+      { ...pre, demonstration, promotion: demonstration ? null : pre.promotion },
+      {
+        window: {
+          backtestId: `sha256:${'c'.repeat(64)}`,
+          logicalSha256: 'c'.repeat(64),
+          metrics: {
+            ...must(base.metrics),
+            trade_count: metrics.trades ?? 30,
+            net_result_cents: metrics.net ?? 1,
+            max_drawdown: {
+              ...must(base.metrics).max_drawdown,
+              percent: metrics.drawdown ?? '49.999999',
+            },
+          },
+          assumptions: [],
+          dailySharpe: { days: 0, sharpe: null, skewness: null, kurtosis: null },
+        },
+        statistics: {
+          betting: { trades: metrics.trades ?? 30, wealth, invalid },
+          context: { probabilistic_sharpe: null, validation_comparison: '0.500000' },
+          baseline: { no_edge_cents: 0, tie_fraction: null },
+          daily_sharpe: { days: 0, sharpe: null, skewness: null, kurtosis: null },
+        },
+      },
+    );
+
+  it('pasa con la riqueza en 200, 30 operaciones, un centavo y la caída por debajo de su tope', () => {
+    expect(outcome('200.000000')).toEqual({ outcome: 'passed', code: null });
+    expect(outcome('199.999999')).toEqual({ outcome: 'failed', code: null });
+    expect(outcome('200.000000', { net: 0 })).toEqual({ outcome: 'failed', code: null });
+    expect(outcome('200.000000', { drawdown: '50.000000' })).toEqual({
+      outcome: 'failed',
+      code: null,
+    });
+    expect(outcome('200.000000', { trades: 29 })).toEqual({
+      outcome: 'not_validated',
+      code: 'insufficient_sample',
+    });
+  });
+
+  it('una prueba que no vale va antes que la muestra, y una de demostración no tiene criterio', () => {
+    expect(outcome('900.000000', { trades: 29 }, 'overlapping_trades')).toEqual({
+      outcome: 'not_validated',
+      code: 'betting_invalid',
+    });
+    expect(outcome('0.100000', { trades: 3, net: -500 }, 'overlapping_trades', true)).toEqual({
+      outcome: 'demonstration',
+      code: null,
+    });
+    expect(outcomeOf(pre, { code: 'data_unavailable' })).toEqual({
+      outcome: 'not_validated',
+      code: 'data_unavailable',
+    });
+  });
+
+  it('una prueba que no vale guarda la riqueza de las operaciones de antes de la que la invalida', () => {
+    const trades = [0, 1, 2, 3].map((index) =>
+      trade({ start_utc_ms: 10 * index, settled_utc_ms: 10 * index + 5, result_cents: 500 }),
+    );
+    const valid = outOfSampleStatistics({
+      versionId: pre.strategy.version_id,
+      trades: trades.slice(0, 3),
+      dailyCents: [],
+      validationTradeCents: [],
+    }).betting;
+    // La cuarta empieza antes de liquidarse la tercera.
+    const overlapping = [...trades.slice(0, 3), { ...must(trades[3]), start_utc_ms: 24 }];
+    const invalid = outOfSampleStatistics({
+      versionId: pre.strategy.version_id,
+      trades: overlapping,
+      dailyCents: [],
+      validationTradeCents: [],
+    }).betting;
+    expect(Number(valid.wealth)).toBeGreaterThan(1);
+    expect(invalid).toEqual({ trades: 4, wealth: valid.wealth, invalid: 'overlapping_trades' });
+  });
+
+  it('sin operaciones en la validación, una ventana que no pierde queda arriba de todos los remuestreos', () => {
+    const stats = (cents: readonly number[]) =>
+      outOfSampleStatistics({
+        versionId: pre.strategy.version_id,
+        trades: cents.map((result, index) =>
+          trade({ start_utc_ms: 2 * index, settled_utc_ms: 2 * index + 1, result_cents: result }),
+        ),
+        dailyCents: [],
+        validationTradeCents: [],
+      }).context.validation_comparison;
+    expect(stats([])).toBe('1.000000');
+    expect(stats([0])).toBe('1.000000');
+    expect(stats([-1])).toBe('0.000000');
+  });
+});
+
+// --- Las operaciones de las partes (ADR-0024 §10; ADR-0025 §7 y §11) ---
+
+describe('las operaciones de las partes de la prueba', () => {
+  it('cada posición, en su orden, con la liquidación de su decisión y sus empates en un sube/baja', () => {
+    const rows = fixture('backtest-contracts') as {
+      decisions: Record<string, unknown>[];
+      positions: Record<string, unknown>[];
+    };
+    const [multiplier, call] = rows.positions;
+    const settle = must(rows.decisions[1]);
+    const liquidar = (number: number, instant: string, position: number, cents: number) => ({
+      ...settle,
+      decision_number: number,
+      instant_utc: instant,
+      contract: must(call)['contract'],
+      position_number: position,
+      result_cents: cents,
+    });
+    const tie = {
+      ...must(call),
+      position_number: 2,
+      close_decision_number: 8,
+      won: false,
+      result_cents: -1000,
+      exit: { ...(must(call)['exit'] as object), price: '1240.1' },
+    };
+    const decisions = [
+      ...rows.decisions,
+      liquidar(7, '2026-11-03T00:01:11.000Z', 1, 950),
+      liquidar(8, '2026-11-03T00:05:11.000Z', 2, -1000),
+    ];
+    const part = (partClass: 'decisions' | 'positions', items: unknown[]) => {
+      const bytes = gzipSync(
+        Buffer.from(items.map((item) => `${canonicalJson(item as never)}\n`).join('')),
+      );
+      return {
+        part_class: partClass,
+        row_count: items.length,
+        object_sha256: sha256Hex(bytes),
+        bytes,
+      };
+    };
+    const parts = [part('decisions', decisions), part('positions', [multiplier, call, tie])];
+    const result = { parts } as unknown as BacktestResult;
+    const trades = outOfSampleTrades(
+      result,
+      new Map(parts.map((item) => [item.object_sha256, item.bytes])),
+    );
+    expect(trades).toEqual([
+      {
+        start_utc_ms: Date.parse('2026-11-02T00:00:11.000Z'),
+        settled_utc_ms: Date.parse('2026-11-02T00:00:30.040Z'),
+        result_cents: -500,
+        stake_cents: 1000,
+        cost_kind: 'commission',
+        cost_applied: '0.36',
+        tie: null,
+      },
+      {
+        start_utc_ms: Date.parse('2026-11-03T00:00:11.000Z'),
+        settled_utc_ms: Date.parse('2026-11-03T00:01:11.000Z'),
+        result_cents: 950,
+        stake_cents: 1000,
+        cost_kind: 'payout',
+        cost_applied: '19.5',
+        tie: false,
+      },
+      expect.objectContaining({ result_cents: -1000, tie: true }),
+    ]);
+    // Una posición sin su decisión de liquidar no vale.
+    const lost = [part('decisions', rows.decisions), parts[1]];
+    expect(() =>
+      outOfSampleTrades(
+        { parts: lost } as unknown as BacktestResult,
+        new Map(lost.map((item) => [must(item).object_sha256, must(item).bytes])),
+      ),
+    ).toThrow(TypeError);
+  });
+});
+
+// --- El Sharpe deflactado del informe sin V (ADR-0025 §4 y §11, precisión del PR 5b) ---
+
+describe('el Sharpe deflactado del informe con menos de 2 mediciones', () => {
+  it('muestra V y SR₀ en 0, y el deflactado solo con N de 1', () => {
+    const vector = must(
+      (
+        JSON.parse(
+          readFileSync(
+            new URL('../../../test-vectors/evaluation-oos/v1/oos.json', import.meta.url),
+            'utf8',
+          ),
+        ) as { cases: { name: string; input: Record<string, unknown> }[] }
+      ).cases.find((item) => item.name === 'sin-datos'),
+    ).input as {
+      composed_at_utc: string;
+      freeze: unknown;
+      pre_registration: StrategyPreRegistration;
+      train: {
+        backtest_id: string;
+        logical_sha256: string;
+        metrics: never;
+        assumptions: [];
+        daily_cents: number[];
+      };
+      validation: {
+        backtest_id: string;
+        logical_sha256: string;
+        metrics: never;
+        assumptions: [];
+        daily_cents: number[];
+      };
+      variants: never;
+      subwindows: never;
+    };
+    const window = (item: typeof vector.train) => ({
+      backtestId: item.backtest_id,
+      logicalSha256: item.logical_sha256,
+      metrics: item.metrics,
+      assumptions: item.assumptions,
+      dailySharpe: dailySharpeOf(item.daily_cents),
+      dailyCents: item.daily_cents,
+    });
+    const deflated = (n: number) =>
+      composeEvidenceReport({
+        composedAtUtc: vector.composed_at_utc,
+        preRegistration: {
+          ...vector.pre_registration,
+          family: {
+            ...vector.pre_registration.family,
+            validation: {
+              n,
+              statistics: { count: 1, sum_micros: '500', sum_squares_micros: '250000' },
+            },
+          },
+        },
+        freeze: researchCandidateFreezeSchema.parse(vector.freeze),
+        train: window(vector.train),
+        validation: window(vector.validation),
+        variants: vector.variants,
+        subwindows: vector.subwindows,
+        outOfSample: { code: 'data_unavailable' },
+        others: [],
+      }).report.deflated_sharpe.validation;
+    expect(deflated(2)).toEqual({
+      n: 2,
+      variance: '0.000000',
+      expected_max: '0.000000',
+      value: null,
+    });
+    const single = deflated(1);
+    expect(single).toMatchObject({ n: 1, variance: '0.000000', expected_max: '0.000000' });
+    expect(single.value).not.toBeNull();
   });
 });

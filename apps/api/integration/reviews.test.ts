@@ -1519,6 +1519,8 @@ describe('la prueba fuera de muestra en la cola, contra PostgreSQL (ADR-0025 §7
     now += DAY_MS;
     await queue.drain();
     expect(ownJobs(jobs, item.versionId)).toHaveLength(1);
+    // Las versiones retiradas en su revisión técnica no se prueban, y ninguna deja api_queue_failed.
+    expect(lines.filter((line) => line.event === 'api_queue_failed')).toEqual([]);
     // Con su resultado fuera de muestra, las mismas reglas siguen siendo un segundo intento.
     await expect(rejection(frozen(olga, nextSeed(), { entries: 53 }))).resolves.toBe(
       'already_frozen',
@@ -1681,11 +1683,13 @@ describe('la prueba fuera de muestra en la cola, contra PostgreSQL (ADR-0025 §7
           return { kind: 'message', message: { kind: 'storage_unavailable' } };
         }
         if (calls === 2) {
+          // Unas partes del mismo tamaño, con un byte cambiado: no son las que cita.
           return asJob(job, base, {
-            parts: base.parts.map((part) => ({
-              ...part,
-              base64: Buffer.from('otro').toString('base64'),
-            })),
+            parts: base.parts.map((part) => {
+              const bytes = Buffer.from(part.base64, 'base64');
+              bytes[0] = (bytes[0] ?? 0) ^ 1;
+              return { ...part, base64: bytes.toString('base64') };
+            }),
           });
         }
         if (calls === 3) {

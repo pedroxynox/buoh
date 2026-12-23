@@ -704,6 +704,10 @@ describe('lo que lee el padre para la réplica (ADR-0024 §9; ADR-0025 §6)', ()
       ),
     );
     expect(group.backtests.map((item) => item.definition)).toEqual(all.map(() => definition));
+    // Solo la validación devuelve sus operaciones (PR 5b).
+    expect(group.backtests.map((item) => item.trades)).toEqual(
+      REVIEW_BACKTEST_KEYS.map((key) => key === 'validation'),
+    );
     expect(replicaJobSchema.safeParse(overIpc(preparation.job)).success).toBe(true);
   });
 

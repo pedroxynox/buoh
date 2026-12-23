@@ -79,9 +79,8 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-/** La réplica 1.1.0 de una revisión `passed`: con sus filtros, sus tramos y sus series. */
+/** La réplica de una revisión `passed`: desde la 1.1.0, con sus series (`review.ts`). */
 interface StoredReplica {
-  readonly schema_version: string;
   readonly version_id: string;
   readonly freeze_id: string;
   readonly backtests: readonly ReplicaBacktestRecord[];
@@ -92,10 +91,10 @@ interface StoredReplica {
 /**
  * Comprueba lo registrado de una versión que pasó su revisión técnica y lo reúne: la congelación, la
  * definición y el registro previo, como la revisión (`checkRegistered`); la especificación de su
- * búsqueda, con la serie del mercado; y su réplica, en su versión 1.1.0, con cada backtest
- * terminado, su `BacktestResult` de la API, sus filtros con sus tramos y sus series. Lanza un
- * `TypeError` si algo no está: una revisión `passed` lo tiene siempre, salvo una del PR 5a, cuya
- * réplica 1.0.0 no guarda las series.
+ * búsqueda, con la serie del mercado; y su réplica, con cada backtest terminado, su
+ * `BacktestResult` de la API, sus filtros con sus tramos y sus series. Lanza un `TypeError` si algo
+ * no está: una revisión `passed` lo tiene siempre, salvo una del PR 5a, cuya réplica 1.0.0 no guarda
+ * las series.
  */
 export function checkOutOfSampleInput(input: OutOfSampleInput): OutOfSampleReady {
   const ready = checkRegistered(input);
@@ -108,8 +107,7 @@ export function checkOutOfSampleInput(input: OutOfSampleInput): OutOfSampleReady
   const series = replica?.series ?? null;
   if (
     market === undefined ||
-    replica?.schema_version !== '1.1.0' ||
-    replica.version_id !== ready.versionId ||
+    replica?.version_id !== ready.versionId ||
     replica.freeze_id !== ready.freezeId ||
     replica.filters?.subwindows == null ||
     series === null
