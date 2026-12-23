@@ -39,6 +39,20 @@ export const STATISTICS_CHILD_LIMITS: ChildLimits = {
 };
 
 /**
+ * Los límites del hijo de la réplica (ADR-0019 §12; ADR-0024 §9; ADR-0025 §6): los de
+ * `REPLICA_CHILD_LIMITS` de `@buoh/backtest/ejecutar`, que fijó la medición del PR 4c de ADR-0024
+ * §12, con su plazo de 4 horas. Se copian aquí para que el proceso de la API no cargue ese módulo,
+ * con el backtest entero; `test/child.test.ts` comprueba que son los mismos.
+ */
+export const REPLICA_CHILD_LIMITS: ChildLimits = {
+  maxResidentBytes: 180 * MIB,
+  sampleIntervalMs: 100,
+  oomScoreAdj: 1000,
+  nodeFlags: ['--max-semi-space-size=1', '--max-old-space-size=96'],
+  timeoutMs: 4 * 60 * 60 * 1000,
+};
+
+/**
  * Cómo terminó un hijo: `message`, con lo que envió por IPC y saliendo con 0; `out_of_memory`, el
  * vigilante lo terminó, agotó su heap de V8 (`SIGABRT`) o el núcleo lo mató (`SIGKILL` que no envió
  * el padre); `timeout`, el plazo venció; `interrupted`, el padre lo paró, o recibió `SIGTERM`,

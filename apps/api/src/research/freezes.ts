@@ -98,6 +98,12 @@ export interface FrozenVersion {
   readonly retired: boolean;
   /** Alguna versión de `shadow` que sale de ella está en `retired`. */
   readonly shadowRetired: boolean;
+  /**
+   * Su evaluación terminó «no validada» sin ningún resultado fuera de muestra, con un código de
+   * error de `REFREEZE_CODES`: desde el PR 5a de ADR-0025, una revisión técnica que falló así.
+   * Entonces sus reglas se vuelven a admitir (ADR-0025 §5).
+   */
+  readonly refreezable: boolean;
 }
 
 /** Lo que comparan las comprobaciones de una congelación, leído al registrarla. */
@@ -212,8 +218,9 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * 1. la búsqueda tiene su resumen (`search_not_summarized`);
  * 2. la candidata es una finalista del resumen, con su número y su huella (`not_a_finalist`);
  * 3. la PBO y los controles son los del resumen (`summary_mismatch`);
- * 4. la cuenta no congeló antes la huella de sus reglas (`already_frozen`): ninguna evaluación
- *    termina antes del PR 5a, así que todavía no hay ninguna que las vuelva a admitir;
+ * 4. la cuenta no congeló antes la huella de sus reglas (`already_frozen`), salvo en versiones cuya
+ *    evaluación terminó sin resultado fuera de muestra con un código de `REFREEZE_CODES`
+ *    (`refreezable`): desde el PR 5a, las de una revisión técnica que falló así;
  * 5. las repeticiones que cita (`backtest_invalid`);
  * 6. ninguna búsqueda de la familia es inconsistente o falló (`family_blocked`);
  * 7. ninguna espera sus estadísticos en la cola (`family_pending`);
@@ -243,7 +250,7 @@ export function freezeRejection(
   if (!summaryMatches(freeze, summary)) {
     return 'summary_mismatch';
   }
-  if (context.frozen.some((item) => item.rulesId === freeze.rules_id)) {
+  if (context.frozen.some((item) => item.rulesId === freeze.rules_id && !item.refreezable)) {
     return 'already_frozen';
   }
   if (!backtestsValid(freeze, context)) {

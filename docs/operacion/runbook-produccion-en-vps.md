@@ -260,7 +260,7 @@ Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y 
 
 **La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
 
-**Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon.
+**Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon. Por ejemplo, desde el PR 5a de ADR-0025, el actualizador también vuelve a desplegar la API cuando cambia el backtest, que la API usa para repetir las estrategias congeladas (ADR-0028 §11): eso empieza la primera vez que repites `preparar.sh` después de fusionarlo.
 
 ## La historia de los horarios que faltan
 

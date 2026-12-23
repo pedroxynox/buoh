@@ -376,6 +376,7 @@ function queueWith(startStatistics: ((job: StatisticsJob) => RunningChild) | nul
     log: (line) => lines.push(line),
     isReady: () => true,
     startStatistics,
+    reviews: null,
     schedule: () => () => undefined,
   });
   return { queue, lines };

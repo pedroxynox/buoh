@@ -214,6 +214,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@buoh/backtest':
+        specifier: workspace:*
+        version: link:../backtest
       '@buoh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
