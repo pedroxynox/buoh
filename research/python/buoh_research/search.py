@@ -56,8 +56,10 @@ from numpy.typing import NDArray
 from buoh_research import compiled_loop as loop
 from buoh_research import decisions as dec
 from buoh_research import evaluator as ev
+from buoh_research import evidence as ef
 from buoh_research import grammar as gr
 from buoh_research import host as hs
+from buoh_research import neighbors as nb
 from buoh_research import statistics as st
 from buoh_research.contracts import canonical_json, load_validator, strategy_version_id
 from buoh_research.indicators import (
@@ -781,9 +783,13 @@ class _Task:
     genome: tuple[int, ...]
     # Con los centavos de cada día, para la PBO.
     daily: bool
+    # Con el instante y el resultado de cada liquidada y los días con horario, para los filtros de
+    # los controles (`control_filters`).
+    settlements: bool = False
 
 
-type _Answer = tuple[int, Measurement, tuple[tuple[int, int], ...] | None]
+type _Settled = tuple[tuple[tuple[int, int], ...], tuple[int, ...]]
+type _Answer = tuple[int, Measurement, tuple[tuple[int, int], ...] | None, _Settled | None]
 
 
 def _measure(task: _Task) -> _Answer:
@@ -814,7 +820,10 @@ def _measure(task: _Task) -> _Answer:
             day = min(instant, to_ms - 1) // st.DAY_MS
             totals[day] = totals.get(day, 0) + cents
         daily = tuple(sorted(totals.items()))
-    return task.number, measurement, daily
+    settled = None
+    if task.settlements:
+        settled = (tuple(settlements), tuple(sorted(group.days)))
+    return task.number, measurement, daily, settled
 
 
 def _measure_chunk(tasks: Sequence[_Task]) -> list[_Answer]:
@@ -1317,7 +1326,7 @@ class _SeriesSearch:
                 numbers.append(number)
             else:
                 numbers.append(earlier)
-        for number, measurement, _daily in self.runner.run(tasks).values():
+        for number, measurement, _daily, _settled in self.runner.run(tasks).values():
             self.train[number] = measurement
         self.measured += len(tasks)
         self._batch_done()
@@ -1462,7 +1471,7 @@ class _SeriesSearch:
                 _Task(self.role, "validation", number, self.genomes[number], daily=False)
                 for number in finalists
             ]
-            for number, measurement, _daily in self.runner.run(tasks).values():
+            for number, measurement, _daily, _settled in self.runner.run(tasks).values():
                 self.validation[number] = measurement
             self.measured += len(tasks)
         self.validated = True
@@ -1623,8 +1632,10 @@ def _new_context(
     series: Mapping[str, _Series],
     groups_dir: Path | None,
     work_bytes: int,
+    execution: ev.EvaluatorExecution | None = None,
 ) -> _Context:
-    """El contexto de una búsqueda: sus ventanas, sus supuestos y sus series."""
+    """El contexto de una búsqueda: sus ventanas, sus supuestos y sus series. Sin `execution`, los
+    de la búsqueda: su latencia y `cost_scale` 1."""
     windows = spec["windows"]
     return _Context(
         grammar=grammar,
@@ -1635,11 +1646,39 @@ def _new_context(
             name: (instant_ms(windows[name]["from_utc"]), instant_ms(windows[name]["to_utc"]))
             for name in ("train", "validation")
         },
-        execution=ev.EvaluatorExecution(latency_ms=spec["execution"]["latency_ms"], cost_scale="1"),
+        execution=execution
+        or ev.EvaluatorExecution(latency_ms=spec["execution"]["latency_ms"], cost_scale="1"),
         series=series,
         work_dir=groups_dir,
         work_bytes=work_bytes,
     )
+
+
+def _search_series(
+    spec: Mapping[str, Any], data: Mapping[str, SeriesData], grammar: gr.Grammar
+) -> dict[str, _Series]:
+    """Las series de la búsqueda, por su papel: la del mercado, la barajada con la semilla
+    registrada y, en una búsqueda del oro en ticks, la de R_100."""
+    sources = {
+        role: entry.items if not isinstance(entry.items, tuple) else ItemsSource(entry.items)
+        for role, entry in data.items()
+    }
+    market = data["market"]
+    seed = int(spec["seed"])
+    shuffled = ShuffledSource(sources["market"], market.symbol, _generator(seed, _STREAM_SHUFFLE))
+    series: dict[str, _Series] = {}
+    for item in spec["series"]:
+        role = item["role"]
+        name = "r_100" if role == "r_100" else "market"
+        source = data[name]
+        series[role] = _Series(
+            role=grammar.role(
+                role, source.symbol, source.quality_profile_id, source.quality_profile_sha256
+            ),
+            history_profile=source.history_profile,
+            source=shuffled if role == "shuffled" else sources[name],
+        )
+    return series
 
 
 def run_search(
@@ -1686,24 +1725,7 @@ def run_search(
     seed = int(spec["seed"])
     digest = hashlib.sha256(canonical_json(spec)).hexdigest()
     search_id = "sha256:" + digest
-    sources = {
-        role: entry.items if not isinstance(entry.items, tuple) else ItemsSource(entry.items)
-        for role, entry in data.items()
-    }
-    market = data["market"]
-    shuffled = ShuffledSource(sources["market"], market.symbol, _generator(seed, _STREAM_SHUFFLE))
-    series: dict[str, _Series] = {}
-    for item in spec["series"]:
-        role = item["role"]
-        name = "r_100" if role == "r_100" else "market"
-        source = data[name]
-        series[role] = _Series(
-            role=grammar.role(
-                role, source.symbol, source.quality_profile_id, source.quality_profile_sha256
-            ),
-            history_profile=source.history_profile,
-            source=shuffled if role == "shuffled" else sources[name],
-        )
+    series = _search_series(spec, data, grammar)
     groups_dir = None
     if work_dir is not None:
         groups_dir = _fresh_dir(work_dir, digest)
@@ -1982,6 +2004,195 @@ def finalist_definitions(
 
 
 # ---------------------------------------------------------------------------------------------
+# Los filtros de los controles (ADR-0025 §4; PR 6b de su §15)
+
+
+@dataclass(frozen=True, slots=True)
+class ControlFilters:
+    """Los filtros de ADR-0025 §4 de las finalistas de un control, en el orden de su número, con
+    el evaluador de Python sobre la serie del control y la familia de su control."""
+
+    role: str
+    candidates: tuple[ef.CandidateFilters, ...]
+
+    @property
+    def approved(self) -> bool:
+        """Si alguna finalista los pasa todos: el control aprueba."""
+        return any(not item.failed for item in self.candidates)
+
+    def counts(self) -> list[dict[str, Any]]:
+        """Cuántas finalistas pasa cada filtro, en el orden de `RESEARCH_FILTERS`, como en el
+        resumen."""
+        return [
+            {
+                "filter": name,
+                "passed": sum(1 for item in self.candidates if name not in item.failed),
+            }
+            for name in ef.FILTERS
+        ]
+
+
+def control_filters(
+    spec: Mapping[str, Any],
+    data: Mapping[str, SeriesData],
+    result: SearchResult,
+    families: Mapping[str, ef.Family],
+    *,
+    responsible: str,
+    processes: int = 1,
+    work_dir: Path | None = None,
+    work_bytes: int = WORK_BYTES,
+) -> tuple[ControlFilters, ...]:
+    """Los filtros de las finalistas de cada control de `families`, en el orden de la
+    especificación (ADR-0025 §4, «Controles negativos»): la serie barajada no es un dataset, así
+    que `apps/backtest` no la recorre, y los calcula Python, con su evaluador, que da las mismas
+    decisiones (ADR-0023 §3), en la ventana de validación de su serie. Cada finalista se mide con
+    la ejecución de la búsqueda, con `cost_scale` 1,5 y con 2000 ms (la validación misma si la
+    búsqueda ya tiene 2000 ms), y sus vecinas (`neighbors`), con la de la búsqueda. Cada ejecución
+    es una pasada aparte, con sus grupos, en `processes` procesos, como en `run_search`, y
+    `work_dir` se vacía al empezar cada una. `data` son los datos de `run_search`. No corre a la
+    vez que una búsqueda."""
+    _check_spec(spec, data)
+    if _STATE.context is not None:
+        raise RuntimeError("Hay una búsqueda en curso.")
+    if not isinstance(processes, int) or isinstance(processes, bool) or processes < 1:
+        raise ValueError("processes es un entero positivo.")
+    grammar = gr.Grammar(spec)
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    if result.search_id != "sha256:" + digest:
+        raise ValueError("El resultado no es de esta búsqueda.")
+    roles = [item["role"] for item in spec["series"]]
+    if (
+        any(role not in roles[1:] for role in families)
+        or [item.role for item in result.series] != roles[: len(result.series)]
+    ):
+        raise ValueError("Los filtros son de los controles de la búsqueda.")
+    series = _search_series(spec, data, grammar)
+    latency = int(spec["execution"]["latency_ms"])
+    base = ev.EvaluatorExecution(latency_ms=latency, cost_scale="1")
+    passes: list[tuple[str, ev.EvaluatorExecution]] = [
+        ("validation", base),
+        ("cost_scale_1.5", ev.EvaluatorExecution(latency_ms=latency, cost_scale="1.5")),
+    ]
+    if latency != 2000:
+        passes.append(("latency_2000", ev.EvaluatorExecution(latency_ms=2000, cost_scale="1")))
+    # Lo que mide cada pasada: por su clave, el papel, el genoma y si da sus liquidadas.
+    planned: dict[str, list[tuple[int, str, tuple[int, ...]]]] = {name: [] for name, _ in passes}
+    finalists: dict[str, list[tuple[int, list[int]]]] = {}
+    key = 0
+    for index, role in enumerate(roles):
+        if role not in families or index >= len(result.series):
+            continue
+        rows = result.series[index].rows
+        found: list[tuple[int, list[int]]] = []
+        for number in result.series[index].finalists:
+            choices = gr.from_genome(rows[number].genome)
+            own = key
+            for name, _execution in passes:
+                planned[name].append((own, role, rows[number].genome))
+            key += 1
+            neighbors = []
+            for neighbor in nb.neighbor_choices(
+                grammar, choices, series[role].role, responsible=responsible
+            ):
+                planned["validation"].append((key, role, gr.genome(neighbor)))
+                neighbors.append(key)
+                key += 1
+            found.append((own, neighbors))
+        finalists[role] = found
+    measured: dict[str, dict[int, _Settled]] = {}
+    for name, execution in passes:
+        measured[name] = _settled_pass(
+            spec,
+            grammar,
+            series,
+            execution,
+            planned[name],
+            responsible,
+            processes,
+            work_dir,
+            work_bytes,
+            digest,
+        )
+    from_ms, to_ms = (
+        instant_ms(spec["windows"]["validation"][edge]) for edge in ("from_utc", "to_utc")
+    )
+
+    def net(settled: _Settled) -> int:
+        return sum(cents for _instant, cents in settled[0])
+
+    out: list[ControlFilters] = []
+    for role in roles:
+        if role not in finalists:
+            continue
+        candidates = []
+        for own, neighbors in finalists[role]:
+            settled = measured["validation"][own]
+            validation = ef.daily_results(settled[0], settled[1], from_ms, to_ms)
+            latency_net = net(measured["latency_2000"][own]) if latency != 2000 else net(settled)
+            candidates.append(
+                ef.candidate_filters(
+                    validation,
+                    families[role],
+                    (net(measured["cost_scale_1.5"][own]), latency_net),
+                    [net(measured["validation"][item]) for item in neighbors],
+                )
+            )
+        out.append(ControlFilters(role, tuple(candidates)))
+    return tuple(out)
+
+
+def _settled_pass(  # noqa: PLR0917 - una función privada de `control_filters`.
+    spec: Mapping[str, Any],
+    grammar: gr.Grammar,
+    series: Mapping[str, _Series],
+    execution: ev.EvaluatorExecution,
+    planned: Sequence[tuple[int, str, tuple[int, ...]]],
+    responsible: str,
+    processes: int,
+    work_dir: Path | None,
+    work_bytes: int,
+    digest: str,
+) -> dict[int, _Settled]:
+    """Una pasada de `control_filters` con su ejecución: las liquidadas y los días con horario
+    de cada medición en la ventana de validación, por su clave."""
+    if not planned:
+        return {}
+    groups_dir = None if work_dir is None else _fresh_dir(work_dir, digest)
+    _STATE.context = _new_context(
+        spec,
+        grammar,
+        responsible=responsible,
+        series=series,
+        groups_dir=groups_dir,
+        work_bytes=work_bytes,
+        execution=execution,
+    )
+    _GROUPS.clear()
+    _RECENT.clear()
+    runner = _Runner(processes)
+    tasks = [
+        _Task(role, "validation", key, genome, daily=False, settlements=True)
+        for key, role, genome in planned
+    ]
+    try:
+        runner.start(tasks[0])
+        answers = runner.run(tasks)
+    finally:
+        runner.close()
+        _STATE.context = None
+        _GROUPS.clear()
+        _RECENT.clear()
+        if groups_dir is not None:
+            shutil.rmtree(groups_dir, ignore_errors=True)
+    out: dict[int, _Settled] = {}
+    for key, _measurement, _daily, settled in answers.values():
+        assert settled is not None
+        out[key] = settled
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
 # Las listas y el resumen (ADR-0023 §6 y §7)
 
 
@@ -2048,12 +2259,14 @@ def summary_document(
     finished_at_utc: str,
     environment: Mapping[str, Any],
     outcome: Literal["completed", "interrupted"] = "completed",
+    controls: Sequence[ControlFilters] = (),
 ) -> dict[str, Any]:
     """El `ResearchSearchSummary` de una búsqueda terminada, con sus listas ya escritas en
     `location`: `completed` si recorrió todas sus series, e `interrupted` si llegó a su tope de 48
-    horas. Las horas van en orden y a 48 horas como mucho, como comprueba el contrato. Los filtros y
-    el resultado de los controles llegan con el PR 6 de ADR-0025: hasta entonces `filters` va vacía
-    y `control`, `not_computed`."""
+    horas. Las horas van en orden y a 48 horas como mucho, como comprueba el contrato. Cada control
+    de `controls` lleva cuántas de sus finalistas pasan cada filtro y si aprobó alguna (ADR-0025
+    §4); los demás, `filters` vacía y `not_computed`. La serie del mercado lleva `filters` vacía:
+    sus filtros salen de la repetición en `apps/backtest`, después del resumen (ADR-0025 §1)."""
     if len(lists) != len(result.series):
         raise ValueError("Hay una lista por serie.")
     if outcome not in {"completed", "interrupted"}:
@@ -2061,16 +2274,28 @@ def summary_document(
     elapsed = instant_ms(finished_at_utc) - instant_ms(started_at_utc)
     if elapsed < 0 or elapsed > MAX_SEARCH_MS:
         raise ValueError("Una búsqueda termina después de empezar y dura 48 horas como mucho.")
+    computed = {item.role: item for item in controls}
+    if "market" in computed or len(computed) != len(controls):
+        raise ValueError("Los filtros son de los controles, uno por control.")
     series: list[dict[str, Any]] = []
     for item, listed in zip(result.series, lists, strict=True):
         if listed.manifest["role"] != item.role or listed.manifest["row_count"] != len(item.rows):
             raise ValueError("La lista no es la de su serie.")
+        control = computed.get(item.role)
+        if control is not None and len(control.candidates) != len(item.finalists):
+            raise ValueError("Los filtros de un control son los de sus finalistas.")
         series.append(
             {
-                "control": None if item.role == "market" else "not_computed",
+                "control": None
+                if item.role == "market"
+                else "not_computed"
+                if control is None
+                else "approved"
+                if control.approved
+                else "not_approved",
                 "duplicates": item.duplicates(),
                 "evaluated": item.evaluated(),
-                "filters": [],
+                "filters": [] if control is None else control.counts(),
                 "list": {
                     "location": location,
                     "manifest_sha256": listed.manifest_sha256,

@@ -50,9 +50,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
+from buoh_research import evidence as ef
+from buoh_research import grammar as gr
+from buoh_research import neighbors as nb
 from buoh_research import search as se
 from buoh_research.api_client import ApiRejectedError
-from buoh_research.contracts import SCHEMA_DIRECTORY, canonical_json, load_validator
+from buoh_research.contracts import (
+    SCHEMA_DIRECTORY,
+    canonical_json,
+    load_validator,
+    strategy_version_id,
+)
 from buoh_research.datasets import DatasetRef
 from buoh_research.decisions import result_decisions_logical_sha256
 from buoh_research.retry import Retrying, retry
@@ -68,6 +76,8 @@ from buoh_research.view_jobs import (
 )
 
 JOB_SCHEMA_VERSION: Final = "1.0.0"
+#: La versión del encargo con los filtros de ADR-0025 §4 (precisión del PR 6a en ADR-0024 §12).
+FILTERS_JOB_SCHEMA_VERSION: Final = "1.1.0"
 #: Los backtests de un encargo, como mucho (`RESEARCH_BACKTEST_JOB_MAX_BACKTESTS`).
 MAX_BACKTESTS: Final = 50
 #: Un encargo en JCS, como mucho (`RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES`).
@@ -99,14 +109,19 @@ BACKTEST_PACKAGES: Final = (
 REPO_ROOT: Final = SCHEMA_DIRECTORY.parents[3]
 
 FORMAT: Final = "buoh-research-replay"
-FORMAT_VERSION: Final = 1
+#: La 2, con las vecinas, la familia y los filtros (PR 6b de ADR-0025 §15).
+FORMAT_VERSION: Final = 2
 
 type Window = Literal["train", "validation"]
 type Parity = Literal["match", "mismatch", "not_compared"]
 #: Lo hecho con cada backtest: su paridad, se registrara o no, o que no se repitió.
 type Done = Literal["match", "mismatch", "not_compared", "not_replayed"]
+#: Si la repetición lleva los filtros: no (`off`), esperando a la familia (`waiting`) o con ella
+#: (`ready`).
+type FamilyState = Literal["off", "waiting", "ready"]
 
 _DONE: Final = frozenset({"match", "mismatch", "not_compared", "not_replayed"})
+_FAMILY_STATES: Final = frozenset({"off", "waiting", "ready"})
 _SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 _SHA256_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
 
@@ -174,33 +189,47 @@ def backtest_environment(
 @dataclass(frozen=True, slots=True)
 class FinalistPlan:
     """Una finalista del mercado: su definición y el hash lógico de sus decisiones en Python, en
-    el entrenamiento y en la validación, o `None` si pasaron de sus límites."""
+    el entrenamiento y en la validación, o `None` si pasaron de sus límites; y, si la repetición
+    lleva los filtros, sus vecinas (`buoh_research.neighbors`)."""
 
     candidate_number: int
     strategy_version_id: str
     definition: Mapping[str, Any]
     train: str | None
     validation: str | None
+    neighbors: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(slots=True)
 class ReplayPlan:
     """Lo que repite el motor de una búsqueda y lo que ya hizo, por la identidad de cada
-    `BacktestSpec`."""
+    `BacktestSpec`; con los filtros, la familia de la serie del mercado que dio la API y lo que
+    calculó `buoh-backtest` de cada finalista, por la identidad de su validación, o `None` si su
+    encargo no los dio."""
 
     search_id: str
     finalists: tuple[FinalistPlan, ...]
     done: dict[str, Done] = field(default_factory=dict)
+    family_state: FamilyState = "off"
+    family: Mapping[str, Any] | None = None
+    filters: dict[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    #: Los backtests registrados que no se pueden citar en una congelación: los fallidos y los que
+    #: la API no registró (ADR-0025 §5).
+    unusable: set[str] = field(default_factory=set)
 
     def document(self) -> bytes:
         """El JCS que guarda el servicio junto al punto de control."""
         return canonical_json(
             {
                 "done": dict(sorted(self.done.items())),
+                "family": self.family,
+                "family_state": self.family_state,
+                "filters": dict(sorted(self.filters.items())),
                 "finalists": [
                     {
                         "candidate_number": item.candidate_number,
                         "definition": item.definition,
+                        "neighbors": list(item.neighbors),
                         "strategy_version_id": item.strategy_version_id,
                         "train": item.train,
                         "validation": item.validation,
@@ -210,6 +239,7 @@ class ReplayPlan:
                 "format": FORMAT,
                 "format_version": FORMAT_VERSION,
                 "search_id": self.search_id,
+                "unusable": sorted(self.unusable),
             }
         )
 
@@ -219,7 +249,18 @@ class ReplayPlan:
         validator = load_validator("strategy-definition")
         try:
             if (
-                set(document) != {"done", "finalists", "format", "format_version", "search_id"}
+                set(document)
+                != {
+                    "done",
+                    "family",
+                    "family_state",
+                    "filters",
+                    "finalists",
+                    "format",
+                    "format_version",
+                    "search_id",
+                    "unusable",
+                }
                 or document["format"] != FORMAT
                 or document["format_version"] != FORMAT_VERSION
                 or not _SHA256_ID.match(document["search_id"])
@@ -229,8 +270,14 @@ class ReplayPlan:
             for item in document["finalists"]:
                 definition = item["definition"]
                 hashes = (item["train"], item["validation"])
+                neighbors = item["neighbors"]
                 if (
                     not isinstance(definition, dict)
+                    or not isinstance(neighbors, list)
+                    or any(
+                        not isinstance(neighbor, dict) or validator.errors(neighbor)
+                        for neighbor in neighbors
+                    )
                     or validator.errors(definition)
                     or item["strategy_version_id"]
                     != "sha256:" + _sha256(canonical_json(definition))
@@ -245,14 +292,31 @@ class ReplayPlan:
                         definition,
                         item["train"],
                         item["validation"],
+                        tuple(neighbors),
                     )
                 )
             done = dict(document["done"])
             if any(not _SHA256_ID.match(key) or value not in _DONE for key, value in done.items()):
                 raise ValueError("Lo hecho del plan no es válido.")
+            state, family = document["family_state"], document["family"]
+            if state not in _FAMILY_STATES or (family is None) == (state == "ready"):
+                raise ValueError("La familia del plan no es válida.")
+            if family is not None:
+                ef.Family.of(family)
+            filters = dict(document["filters"])
+            if any(
+                not _SHA256_ID.match(key) or not (value is None or isinstance(value, dict))
+                for key, value in filters.items()
+            ):
+                raise ValueError("Los filtros del plan no son válidos.")
+            unusable = set(document["unusable"])
+            if not isinstance(document["unusable"], list) or any(
+                not _SHA256_ID.match(key) for key in unusable
+            ):
+                raise ValueError("Los backtests que no valen del plan no son válidos.")
         except KeyError, TypeError, AttributeError:
             raise ValueError("El plan de la repetición no es del motor.") from None
-        return cls(document["search_id"], tuple(finalists), done)
+        return cls(document["search_id"], tuple(finalists), done, state, family, filters, unusable)
 
     @property
     def mismatch(self) -> bool:
@@ -269,13 +333,36 @@ def replay_plan(
     responsible: str,
     processes: int = 1,
     work_dir: Path | None = None,
+    filters: bool = False,
 ) -> ReplayPlan:
     """Las finalistas del mercado de `result`, con su definición y el hash lógico de sus
     decisiones en Python, con los datos de la búsqueda (`search.finalist_decisions`), en
-    `processes` procesos."""
+    `processes` procesos. Con `filters`, también sus vecinas, y la repetición espera a la familia
+    para pedir los filtros (ADR-0025 §4)."""
     if not result.finalists:
         return ReplayPlan(result.search_id, ())
     definitions = se.finalist_definitions(spec, result, responsible=responsible)
+    neighbors: list[tuple[Mapping[str, Any], ...]] = [() for _ in definitions]
+    if filters:
+        grammar = gr.Grammar(spec)
+        market = spec["market"]
+        role = grammar.role(
+            "market",
+            market["symbol"],
+            market["quality_profile_id"],
+            market["quality_profile_sha256"],
+        )
+        neighbors = [
+            nb.neighbor_definitions(
+                grammar,
+                gr.from_genome(result.series[0].rows[number].genome),
+                role,
+                search_id=result.search_id,
+                candidate_number=number,
+                responsible=responsible,
+            )
+            for number, _version in result.finalists
+        ]
     decisions = se.finalist_decisions(
         spec, data, result, responsible=responsible, processes=processes, work_dir=work_dir
     )
@@ -289,16 +376,21 @@ def replay_plan(
                 definition,
                 hashes[number, "train"],
                 hashes[number, "validation"],
+                found,
             )
-            for (number, version), definition in zip(result.finalists, definitions, strict=True)
+            for (number, version), definition, found in zip(
+                result.finalists, definitions, neighbors, strict=True
+            )
         ),
+        family_state="waiting" if filters else "off",
     )
 
 
 @dataclass(frozen=True, slots=True)
 class Backtest:
     """Un `BacktestSpec` de una finalista, con su identidad, su ventana, su variante y, en el
-    entrenamiento y la validación, el hash lógico de las decisiones de Python."""
+    entrenamiento y la validación, el hash lógico de las decisiones de Python. Una vecina es la
+    validación con su definición: va en el encargo de su finalista, sin subirse ni registrarse."""
 
     spec: Mapping[str, Any]
     definition: Mapping[str, Any]
@@ -306,6 +398,8 @@ class Backtest:
     window: Window
     variant: str | None
     python_sha256: str | None
+    candidate_number: int = 0
+    neighbor: bool = False
 
 
 def _market_series(spec: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -378,8 +472,29 @@ def finalist_backtests(
                     window=window,
                     variant=variant,
                     python_sha256=python,
+                    candidate_number=finalist.candidate_number,
                 )
             )
+    return tuple(out)
+
+
+def neighbor_backtests(finalist: FinalistPlan, validation: Backtest) -> tuple[Backtest, ...]:
+    """Las vecinas de una finalista, cada una como su validación con su definición."""
+    out = []
+    for definition in finalist.neighbors:
+        spec = {**validation.spec, "strategy_version_id": strategy_version_id(definition)}
+        out.append(
+            Backtest(
+                spec=spec,
+                definition=definition,
+                backtest_id="sha256:" + _sha256(canonical_json(spec)),
+                window="validation",
+                variant=None,
+                python_sha256=None,
+                candidate_number=finalist.candidate_number,
+                neighbor=True,
+            )
+        )
     return tuple(out)
 
 
@@ -395,10 +510,14 @@ def parity_of(backtest: Backtest, result: Mapping[str, Any]) -> Parity:
 
 
 def job_document(
-    version: str, datasets: Sequence[DatasetRef], backtests: Sequence[Backtest]
+    version: str,
+    datasets: Sequence[DatasetRef],
+    backtests: Sequence[Backtest],
+    filters: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """El encargo de unos backtests de la misma serie (`ResearchBacktestJob`)."""
-    return {
+    """El encargo de unos backtests de la misma serie (`ResearchBacktestJob`): 1.0.0 sin
+    filtros, y 1.1.0 con ellos."""
+    document: dict[str, Any] = {
         "backtests": [
             {
                 "definition": item.definition,
@@ -410,6 +529,81 @@ def job_document(
         "schema_version": JOB_SCHEMA_VERSION,
         "version": version,
     }
+    if filters is not None:
+        document["schema_version"] = FILTERS_JOB_SCHEMA_VERSION
+        document["filters"] = dict(filters)
+    return document
+
+
+type Chunk = tuple[tuple[Backtest, ...], Mapping[str, Any] | None, tuple[str, ...]]
+
+
+def filter_chunks(plan: ReplayPlan, backtests: Sequence[Backtest]) -> list[Chunk]:
+    """Los encargos de una repetición con los filtros: cada finalista entera, con sus backtests y
+    sus vecinas, en el mismo encargo (ADR-0025 §4, «en el mismo recorrido»), y tantas finalistas
+    por encargo como quepan en sus 50 backtests. Cada uno lleva sus filtros, con la familia del
+    plan, y la identidad de la validación de cada finalista."""
+    if plan.family is None:
+        raise ValueError("Los filtros necesitan la familia.")
+    groups: list[tuple[Backtest, ...]] = []
+    for finalist in plan.finalists:
+        own = [item for item in backtests if item.candidate_number == finalist.candidate_number]
+        validation = next(item for item in own if item.window == "validation" and not item.variant)
+        groups.append((*own, *neighbor_backtests(finalist, validation)))
+    packed: list[list[tuple[Backtest, ...]]] = []
+    for group in groups:
+        if packed and sum(len(item) for item in packed[-1]) + len(group) <= MAX_BACKTESTS:
+            packed[-1].append(group)
+        else:
+            packed.append([group])
+    out: list[Chunk] = []
+    for chunk_groups in packed:
+        chunk = tuple(item for group in chunk_groups for item in group)
+        index = {item.backtest_id: position for position, item in enumerate(chunk)}
+        if len(index) != len(chunk):
+            raise ValueError("Un backtest va una sola vez en su encargo.")
+        candidates = []
+        validations = []
+        for group in chunk_groups:
+            by_variant = {item.variant: item for item in group if not item.neighbor}
+            validation = next(
+                item for item in group if item.window == "validation" and item.variant is None
+            )
+            latency = by_variant.get("latency_2000", validation)
+            candidates.append(
+                {
+                    "cost_scale_1.5": index[by_variant["cost_scale_1.5"].backtest_id],
+                    "latency_2000": index[latency.backtest_id],
+                    "neighbors": [index[item.backtest_id] for item in group if item.neighbor],
+                    "validation": index[validation.backtest_id],
+                }
+            )
+            validations.append(validation.backtest_id)
+        out.append(
+            (chunk, {"candidates": candidates, "family": dict(plan.family)}, tuple(validations))
+        )
+    return out
+
+
+def filter_entries(
+    result: Mapping[str, Any], filters: Mapping[str, Any], chunk: Sequence[Backtest]
+) -> list[Mapping[str, Any] | None]:
+    """Los filtros de cada finalista del resultado de un encargo 1.1.0, en orden, si son los de
+    sus backtests y sus `failed` salen de sus cifras; si no, `None`."""
+    found = result.get("filters")
+    candidates = filters["candidates"]
+    if not isinstance(found, list) or len(found) != len(candidates):
+        return [None] * len(candidates)
+    out: list[Mapping[str, Any] | None] = []
+    for entry, candidate in zip(found, candidates, strict=True):
+        neighbors = [chunk[index].spec["strategy_version_id"] for index in candidate["neighbors"]]
+        ok = (
+            entry["backtest_id"] == chunk[candidate["validation"]].backtest_id
+            and [item["strategy_version_id"] for item in entry["neighbors"]] == neighbors
+            and entry["failed"] == ef.failed_of(entry)
+        )
+        out.append(entry if ok else None)
+    return out
 
 
 def job_result_rule_errors(result: Mapping[str, Any]) -> list[str]:
@@ -474,33 +668,58 @@ class Replayer:
         de cada uno. Da el plan con lo hecho."""
         backtests = finalist_backtests(spec, registration, plan)
         datasets = job_datasets(spec, registration)
+        chunks: list[Chunk]
+        if plan.family_state == "ready":
+            chunks = filter_chunks(plan, backtests)
+        else:
+            chunks = [
+                (tuple(backtests[start : start + MAX_BACKTESTS]), None, ())
+                for start in range(0, len(backtests), MAX_BACKTESTS)
+            ]
         prepared = False
-        for start in range(0, len(backtests), MAX_BACKTESTS):
-            chunk = backtests[start : start + MAX_BACKTESTS]
-            if all(item.backtest_id in plan.done for item in chunk):
+        for chunk, filters, validations in chunks:
+            if all(item.backtest_id in plan.done for item in chunk if not item.neighbor) and all(
+                item in plan.filters for item in validations
+            ):
                 continue
             if not prepared and self.prepare is not None:
                 self.prepare(datasets)
                 prepared = True
-            self._run(plan, job_document(self.version, datasets, chunk), chunk)
+            self._run(plan, job_document(self.version, datasets, chunk, filters), chunk, filters)
             save(plan)
         return plan
 
-    def _run(self, plan: ReplayPlan, job: Mapping[str, Any], backtests: Sequence[Backtest]) -> None:
+    def _run(
+        self,
+        plan: ReplayPlan,
+        job: Mapping[str, Any],
+        backtests: Sequence[Backtest],
+        filters: Mapping[str, Any] | None = None,
+    ) -> None:
         data = canonical_json(job)
         if self._job_validator.errors(job) or len(data) > JOB_MAX_BYTES:
             raise ValueError("El motor armó un encargo que no cumple su contrato.")
         sha256 = _sha256(data)
         files = [self.folder / RESULTS / f"{sha256}.json"]
         code = self._wait(sha256, data)
+        entries: list[Mapping[str, Any] | None] = (
+            [] if filters is None else [None] * len(filters["candidates"])
+        )
         if isinstance(code, dict):
             self._completed(plan, backtests, code, files)
+            if filters is not None:
+                entries = filter_entries(code, filters, backtests)
+                if None in entries:
+                    self.retrying.on_error("internal")
         elif code in SYSTEMD_FAILURES:
             for item in backtests:
-                if item.backtest_id not in plan.done:
+                if item.backtest_id not in plan.done and not item.neighbor:
                     self._failed(plan, item, code)
         else:
             self._not_replayed(plan, backtests)
+        if filters is not None:
+            for candidate, entry in zip(filters["candidates"], entries, strict=True):
+                plan.filters[backtests[candidate["validation"]].backtest_id] = entry
         # Hecho el encargo, se borra lo que dejó, también lo que no se pudo usar: el motor deja un
         # encargo a la vez, así que todo `resultados/` es suyo si no hay ninguno en curso. Con un
         # fallo de R2 o de la API que sale de aquí, se queda: al volver, el mismo encargo usa su
@@ -546,7 +765,8 @@ class Replayer:
     def _not_replayed(self, plan: ReplayPlan, backtests: Sequence[Backtest]) -> None:
         self.retrying.on_error("internal")
         for item in backtests:
-            plan.done.setdefault(item.backtest_id, "not_replayed")
+            if not item.neighbor:
+                plan.done.setdefault(item.backtest_id, "not_replayed")
 
     def _completed(
         self,
@@ -561,7 +781,7 @@ class Replayer:
             self._not_replayed(plan, backtests)
             return
         for index, (item, entry) in enumerate(zip(backtests, result["backtests"], strict=True)):
-            if item.backtest_id in plan.done:
+            if item.backtest_id in plan.done or item.neighbor:
                 continue
             try:
                 raw, document = self._result(item, entry, files)
@@ -571,7 +791,13 @@ class Replayer:
                 self._not_replayed(plan, backtests[index:])
                 return
             self._put(entry["result_sha256"], raw)
-            self._register(plan, item, entry["result_sha256"], parity_of(item, document))
+            self._register(
+                plan,
+                item,
+                entry["result_sha256"],
+                parity_of(item, document),
+                completed=document["status"] == "completed",
+            )
 
     def _result(
         self, item: Backtest, entry: Mapping[str, Any], files: list[Path]
@@ -626,7 +852,7 @@ class Replayer:
         raw = canonical_json(document)
         sha256 = _sha256(raw)
         self._put(sha256, raw)
-        self._register(plan, item, sha256, "not_compared")
+        self._register(plan, item, sha256, "not_compared", completed=False)
 
     def _put(self, sha256: str, data: bytes) -> None:
         retry(lambda: self.bucket.put_if_absent(PERMANENT + sha256, data), self.retrying)
@@ -642,7 +868,13 @@ class Replayer:
         self._strategies.add(sha256)
 
     def _register(
-        self, plan: ReplayPlan, item: Backtest, result_sha256: str, parity: Parity
+        self,
+        plan: ReplayPlan,
+        item: Backtest,
+        result_sha256: str,
+        parity: Parity,
+        *,
+        completed: bool,
     ) -> None:
         """Sube la definición de la finalista, si esta repetición no la subió ya, y el
         `BacktestSpec`, y registra el backtest. Un rechazo de la API con un 422, como
@@ -658,9 +890,12 @@ class Replayer:
             "result_sha256": result_sha256,
             "search_id": plan.search_id,
         }
+        if not completed:
+            plan.unusable.add(item.backtest_id)
         try:
             retry(lambda: self.api.register_backtest(body), self.retrying)
         except ApiRejectedError as error:
             if error.status != 422:
                 raise
+            plan.unusable.add(item.backtest_id)
         plan.done[item.backtest_id] = parity

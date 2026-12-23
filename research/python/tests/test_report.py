@@ -38,9 +38,13 @@ def _entry(number: int, **changes: Any) -> jn.SearchEntry:
 
 
 def _journal(*entries: jn.SearchEntry) -> jn.Journal:
+    """El registro con sus búsquedas y, como las va guardando el ciclo al terminar cada una, el
+    historial de sus controles."""
     journal = jn.Journal(MONDAY, MONDAY)
     for entry in entries:
         journal.searches[entry.search_id] = entry
+    for entry in sorted(entries, key=lambda item: (item.finished_ms or 0, item.search_id)):
+        journal.record_controls(entry, MONDAY)
     return journal
 
 

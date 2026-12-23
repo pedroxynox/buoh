@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "bytes": 124020,
+      "path": "filters.json",
+      "sha256": "15b21fa9b7c6e4ad5e560b428d95c82bb1543ee912ce2fbe2fd25263312df93d"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "vector_id": "evaluation-filters-v1"
+}
