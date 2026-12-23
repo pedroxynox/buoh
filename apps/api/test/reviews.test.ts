@@ -263,7 +263,16 @@ describe(
       expect(vps.every((output) => output.result.status === 'completed')).toBe(true);
       const job: ReplicaJob = replicaJobSchema.parse(
         overIpc({
-          groups: [{ datasets, backtests: keys.map((key) => ({ spec: specs[key], definition })) }],
+          groups: [
+            {
+              datasets,
+              backtests: keys.map((key) => ({
+                spec: specs[key],
+                definition,
+                trades: key === 'validation',
+              })),
+            },
+          ],
         }),
       );
       const outcome = replicaOutcomeSchema.parse(overIpc(await runReplica(job, reader)));
@@ -289,6 +298,19 @@ describe(
       for (const result of demonstration.results) {
         expect(sha256Hex(result.jcs)).toBe(result.sha256);
       }
+      // Las series de la réplica (PR 5b): los días del entrenamiento y de la validación, como los del
+      // VPS, y el resultado de cada operación de la validación, como sus filas de posiciones.
+      const kept = must(demonstration.replica?.series);
+      expect(kept.train_daily_cents).toEqual(vps[0]?.daily?.daily_cents);
+      expect(kept.validation_daily_cents).toEqual(vps[1]?.daily?.daily_cents);
+      expect(kept.validation_trade_cents).toHaveLength(must(vps[1]?.result.metrics).trade_count);
+      expect(kept.validation_trade_cents.reduce((sum, cents) => sum + cents, 0)).toBe(
+        must(vps[1]?.result.metrics).net_result_cents,
+      );
+      expect(kept.validation_trade_cents.length).toBeGreaterThan(0);
+      expect(outcome.backtests.map((item) => item.trade_cents === null)).toEqual(
+        keys.map((key) => key !== 'validation'),
+      );
       // Una de verdad tiene que pasar los filtros, y diez minutos no son 30 días.
       const real = reviewOf(readyFor(definition, ids, false), repetitions, outputs);
       expect(real.code).toBe('filters_mismatch');
@@ -319,7 +341,11 @@ describe(
               datasets: datasets.map((item, index) =>
                 index === 0 ? { ...item, verified: false } : item,
               ),
-              backtests: keys.map((key) => ({ spec: specs[key], definition })),
+              backtests: keys.map((key) => ({
+                spec: specs[key],
+                definition,
+                trades: key === 'validation',
+              })),
             },
           ],
         }),
@@ -335,6 +361,8 @@ describe(
       const review = reviewOf(readyFor(definition, ids, true), new Map(), outputs);
       expect(review.code).toBe('dataset_not_verified');
       expect(review.replica?.filters).toBeNull();
+      expect(review.replica?.series).toBeNull();
+      expect(outcome.backtests.every((item) => item.trade_cents === null)).toBe(true);
       expect(REFREEZE_CODES).toContain(review.code);
     });
   },
@@ -395,7 +423,16 @@ function handOutputs(
         wins: { count: 1, sum_cents: win, mean_cents: win, median_cents: win, largest_cents: win },
       },
     });
-    outputs.set(id, { result, daily: key === 'validation' ? daily : null });
+    // Los días del entrenamiento y de la validación, y las operaciones de la validación, que guarda
+    // la réplica para la prueba fuera de muestra (PR 5b).
+    outputs.set(id, {
+      result,
+      daily: key === 'validation' || key === 'train' ? daily : null,
+      trade_cents:
+        key === 'validation'
+          ? Array.from({ length: must(result.metrics).trade_count }, () => 80)
+          : null,
+    });
   }
   return outputs;
 }
@@ -527,6 +564,7 @@ describe('cómo sale la revisión con lo que da la réplica (ADR-0025 §4 y §6)
     const base = must(failed.get(latency));
     failed.set(latency, {
       daily: null,
+      trade_cents: null,
       result: backtestResultSchema.parse({
         ...base.result,
         status: 'failed',
@@ -666,6 +704,10 @@ describe('lo que lee el padre para la réplica (ADR-0024 §9; ADR-0025 §6)', ()
       ),
     );
     expect(group.backtests.map((item) => item.definition)).toEqual(all.map(() => definition));
+    // Solo la validación devuelve sus operaciones (PR 5b).
+    expect(group.backtests.map((item) => item.trades)).toEqual(
+      REVIEW_BACKTEST_KEYS.map((key) => key === 'validation'),
+    );
     expect(replicaJobSchema.safeParse(overIpc(preparation.job)).success).toBe(true);
   });
 
@@ -720,7 +762,12 @@ describe('los fallos del lector en el hijo (ADR-0025 §7, «Si falla»)', { time
     const definition = definitionWith();
     const job = replicaJobSchema.parse(
       overIpc({
-        groups: [{ datasets, backtests: [{ spec: specOf(definition, series), definition }] }],
+        groups: [
+          {
+            datasets,
+            backtests: [{ spec: specOf(definition, series), definition, trades: false }],
+          },
+        ],
       }),
     );
     const failing = { get: () => Promise.reject(new Error('sin respuesta')) };

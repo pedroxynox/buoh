@@ -100,8 +100,9 @@ export interface FrozenVersion {
   readonly shadowRetired: boolean;
   /**
    * Su evaluación terminó «no validada» sin ningún resultado fuera de muestra, con un código de
-   * error de `REFREEZE_CODES`: desde el PR 5a de ADR-0025, una revisión técnica que falló así.
-   * Entonces sus reglas se vuelven a admitir (ADR-0025 §5).
+   * error de `REFREEZE_CODES`: desde el PR 5a de ADR-0025, una revisión técnica que falló así, y
+   * desde el 5b, también una prueba fuera de muestra. Entonces sus reglas se vuelven a admitir
+   * (ADR-0025 §5).
    */
   readonly refreezable: boolean;
 }
@@ -220,7 +221,8 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * 3. la PBO y los controles son los del resumen (`summary_mismatch`);
  * 4. la cuenta no congeló antes la huella de sus reglas (`already_frozen`), salvo en versiones cuya
  *    evaluación terminó sin resultado fuera de muestra con un código de `REFREEZE_CODES`
- *    (`refreezable`): desde el PR 5a, las de una revisión técnica que falló así;
+ *    (`refreezable`): desde el PR 5a, las de una revisión técnica que falló así, y desde el 5b, las
+ *    de una prueba fuera de muestra;
  * 5. las repeticiones que cita (`backtest_invalid`);
  * 6. ninguna búsqueda de la familia es inconsistente o falló (`family_blocked`);
  * 7. ninguna espera sus estadísticos en la cola (`family_pending`);

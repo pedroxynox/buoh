@@ -8,7 +8,8 @@ import type { FrozenVersion } from './freezes.js';
  * Las consultas de la credencial del motor, de sus búsquedas, de sus resúmenes, de las
  * repeticiones de sus finalistas y de sus congelaciones sobre las tablas de las migraciones
  * `0005_investigacion.sql`, `0006_resumenes.sql`, `0008_repeticiones.sql` y
- * `0010_congelaciones.sql`, con las revisiones de `0011_revisiones.sql`, y sobre el registro de
+ * `0010_congelaciones.sql`, con las revisiones de `0011_revisiones.sql` y las pruebas fuera de
+ * muestra de `0012_pruebas.sql`, y sobre el registro de
  * estrategias de `0007_estrategias.sql`, donde la congelación deja su versión en `draft` (ADR-0023
  * §5 y §6; ADR-0024 §10; ADR-0025 §5). Solo leen e insertan: anular una credencial es una fila
  * nueva.
@@ -574,8 +575,10 @@ export async function findResearchFreeze(
  * Las congelaciones anteriores de la cuenta que pueden decidir un rechazo (ADR-0025 §5): las de
  * las mismas reglas, las del símbolo con la ventana fuera de muestra abierta en `nowUtc` y las de
  * demostración, cada una con si su versión congelada está en `retired`, si lo está alguna versión
- * de `shadow` que sale de ella (su último evento, por `write_order`) y si su revisión técnica falló
- * con un código de `REFREEZE_CODES` (`strategy_reviews`, desde el PR 5a de ADR-0025).
+ * de `shadow` que sale de ella (su último evento, por `write_order`) y si su evaluación terminó sin
+ * resultado fuera de muestra con un código de `REFREEZE_CODES`: su revisión técnica falló así
+ * (`strategy_reviews`, desde el PR 5a de ADR-0025) o su prueba fuera de muestra
+ * (`strategy_oos_tests`, desde el 5b).
  */
 export async function listRelatedFreezes(
   client: Queryable,
@@ -605,9 +608,12 @@ export async function listRelatedFreezes(
                        AND (SELECT e.state FROM buoh_api.strategy_lifecycle_events e
                              WHERE e.account_id = s.account_id AND e.version_id = s.version_id
                              ORDER BY e.write_order DESC LIMIT 1) = 'retired') AS shadow_retired,
-            EXISTS (SELECT 1 FROM buoh_api.strategy_reviews r
-                     WHERE r.account_id = f.account_id AND r.version_id = f.version_id
-                       AND r.outcome = 'failed' AND r.code = ANY($5::text[])) AS refreezable
+            (EXISTS (SELECT 1 FROM buoh_api.strategy_reviews r
+                      WHERE r.account_id = f.account_id AND r.version_id = f.version_id
+                        AND r.outcome = 'failed' AND r.code = ANY($5::text[]))
+             OR EXISTS (SELECT 1 FROM buoh_api.strategy_oos_tests t
+                         WHERE t.account_id = f.account_id AND t.version_id = f.version_id
+                           AND t.result_jcs IS NULL AND t.code = ANY($5::text[]))) AS refreezable
        FROM buoh_api.research_freezes f
       WHERE f.account_id = $1
         AND (f.rules_id = $2

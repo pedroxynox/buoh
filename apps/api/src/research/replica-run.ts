@@ -1,30 +1,13 @@
-import {
-  backtestEnvironment,
-  runBacktests,
-  type ObjectReader,
-  type ResultStore,
-} from '@buoh/backtest/ejecutar';
+import { backtestEnvironment, runBacktests, type ObjectReader } from '@buoh/backtest/ejecutar';
 
 import type { ReplicaBacktestOutput, ReplicaJob, ReplicaOutcome } from './replica.js';
+import { TradeCentsStore } from './result-parts.js';
 
 /**
  * Lo que corre el hijo de la réplica (ADR-0025 §6; ADR-0024 §9), con el mismo código que la
  * repetición del VPS, por la ruta `@buoh/backtest/ejecutar`. Solo lo carga el hijo
  * (`cli/replica.ts`) y sus pruebas.
  */
-
-/**
- * El almacén de las partes de la réplica: no las guarda. La réplica solo compara el hash lógico de
- * su resultado, que cita el SHA-256 de cada parte (ADR-0024 §7), con el de la repetición del VPS,
- * cuyas partes ya están en `permanente/` (precisión de ADR-0024 §9).
- */
-export const DISCARDING_RESULT_STORE: ResultStore = {
-  openPart: () => ({
-    write: () => undefined,
-    close: () => undefined,
-    abort: () => undefined,
-  }),
-};
 
 /** El lector no respondió: R2 caído o fuera de plazo, no un objeto que falta o que pasa del tope. */
 class ReaderUnavailableError extends Error {}
@@ -36,7 +19,7 @@ function isMissingOrTooLarge(error: unknown): boolean {
 }
 
 /** El lector, con sus fallos que no son de los datos marcados como `ReaderUnavailableError`. */
-function guarded(reader: ObjectReader): ObjectReader {
+export function guarded(reader: ObjectReader): ObjectReader {
   return {
     get: async (key, maxBytes) => {
       try {
@@ -54,7 +37,7 @@ function guarded(reader: ObjectReader): ObjectReader {
 }
 
 /** Si el error, o uno de sus `cause`, es del lector. */
-function fromReader(error: unknown): boolean {
+export function fromReader(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 8; depth += 1) {
     if (current instanceof ReaderUnavailableError) {
       return true;
@@ -69,21 +52,23 @@ function fromReader(error: unknown): boolean {
  * el orden del trabajo, con el entorno de la API. Un fallo de los datos queda en el `BacktestResult`
  * de cada backtest, con su código; un fallo del lector que no es de los datos, como R2 sin
  * responder, sale como `storage_unavailable`, que se repite; y cualquier otro error sale tal cual, y
- * el hijo termina sin mensaje (`crashed`).
+ * el hijo termina sin mensaje (`crashed`). De los backtests que lo piden (`trades`), devuelve el
+ * resultado de cada operación (PR 5b de ADR-0025).
  */
 export async function runReplica(job: ReplicaJob, source: ObjectReader): Promise<ReplicaOutcome> {
   const environment = backtestEnvironment('api');
   const reader = guarded(source);
   const backtests: ReplicaBacktestOutput[] = [];
   for (const group of job.groups) {
+    const store = new TradeCentsStore();
     let outputs;
     try {
       outputs = await runBacktests({
-        backtests: group.backtests,
+        backtests: group.backtests.map(({ definition, spec }) => ({ definition, spec })),
         datasets: group.datasets,
         environment,
         reader,
-        store: DISCARDING_RESULT_STORE,
+        store,
       });
     } catch (error) {
       if (fromReader(error)) {
@@ -91,10 +76,12 @@ export async function runReplica(job: ReplicaJob, source: ObjectReader): Promise
       }
       throw error;
     }
-    for (const output of outputs) {
+    for (const [index, output] of outputs.entries()) {
       const daily = output.daily;
       backtests.push({
         result: output.result,
+        trade_cents:
+          group.backtests[index]?.trades === true ? store.tradeCents(output.result) : null,
         daily:
           daily === null
             ? null

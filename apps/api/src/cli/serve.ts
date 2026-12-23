@@ -211,6 +211,31 @@ if (config !== undefined) {
                 },
               }),
           },
+    // La prueba fuera de muestra (ADR-0025 §7): el padre lee los datasets con buoh_api_lectura, y
+    // el hijo recibe, como el de la réplica, solo el token api y dónde está buoh-captura. Sin
+    // alguno de los dos, las pruebas esperan.
+    outOfSample:
+      storage === null || readerPool === null
+        ? null
+        : {
+            datasets: () => readResearchDatasets(readerPool, environment),
+            start: (job) =>
+              startChild({
+                script: fileURLToPath(new URL('./fuera-de-muestra.js', import.meta.url)),
+                env: {
+                  [REPLICA_CHILD_VARIABLES.endpoint]: storage.endpoint,
+                  [REPLICA_CHILD_VARIABLES.region]: storage.region,
+                  [REPLICA_CHILD_VARIABLES.bucket]: storage.bucket,
+                  [REPLICA_CHILD_VARIABLES.accessKeyId]: storage.accessKeyId,
+                  [REPLICA_CHILD_VARIABLES.secretAccessKey]: storage.secretAccessKey,
+                },
+                limits: REPLICA_CHILD_LIMITS,
+                message: job,
+                onOomScoreAdjFailed: () => {
+                  log({ event: 'api_queue_oom_score_adj_failed' });
+                },
+              }),
+          },
     schedule,
   });
   const research = createResearchService({
