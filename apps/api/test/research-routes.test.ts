@@ -7,6 +7,7 @@ import {
   deriveResearchSearchId,
   type ResearchBacktest,
   type ResearchBacktestRegistration,
+  type ResearchCandidateFreezeRegistration,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -18,10 +19,12 @@ import { describe, expect, it } from 'vitest';
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
 import { composeFamily } from '../src/research/family.js';
+import { ResearchFreezeRejectedError } from '../src/research/freezes.js';
 import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
 import { ApiRequestError } from '../src/errors.js';
 import { apiRoutes } from '../src/routes.js';
+import { freezeOf, R100_DEFINITION } from './freeze-fixture.js';
 import {
   EXPECTED_JSON_HEADERS,
   routeDeps,
@@ -111,11 +114,30 @@ const BACKTEST_REGISTRATION: ResearchBacktestRegistration = {
   registered_at_utc: '2026-12-04T12:00:00.000Z',
 };
 
+const FREEZE = freezeOf(R100_DEFINITION);
+
+const FREEZE_REGISTRATION: ResearchCandidateFreezeRegistration = {
+  search_id: FREEZE.search_id,
+  candidate_number: FREEZE.candidate_number,
+  freeze_id: `sha256:${'a'.repeat(64)}`,
+  version_id: FREEZE.strategy_version_id,
+  evaluation_id: '01900000-0000-7000-8000-000000000009',
+  pre_registration_id: `sha256:${'b'.repeat(64)}`,
+  frozen_at_utc: '2026-12-23T12:00:00.000Z',
+  out_of_sample: {
+    from_utc: '2026-12-23T12:00:00.000Z',
+    to_utc: '2027-01-06T12:00:00.000Z',
+    days: 14,
+  },
+  demonstration: false,
+};
+
 function fakeResearch(
   behavior: {
     readonly register?: ResearchService['register'];
     readonly summarize?: ResearchService['summarize'];
     readonly registerBacktest?: ResearchService['registerBacktest'];
+    readonly freeze?: ResearchService['freeze'];
   } = {},
 ) {
   const calls: unknown[] = [];
@@ -162,6 +184,17 @@ function fakeResearch(
     family: (input) => {
       calls.push({ family: input });
       return Promise.resolve(input.searchId === SEARCH_ID ? FAMILY : null);
+    },
+    freeze: (input) => {
+      calls.push({ freeze: input });
+      return (
+        behavior.freeze?.(input) ??
+        Promise.resolve(
+          input.freeze.search_id === FREEZE.search_id
+            ? { created: true, registration: FREEZE_REGISTRATION }
+            : null,
+        )
+      );
     },
     flushPendingRejections: () => Promise.resolve(),
   };
@@ -234,12 +267,18 @@ describe('las rutas del motor de investigación', () => {
         ['GET', `/api/v1/investigacion/busquedas/${SEARCH_ID}`],
         ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],
         ['GET', `/api/v1/investigacion/familias/${SEARCH_ID}`],
+        ['POST', '/api/v1/investigacion/congelaciones'],
       ] as const) {
+        const payload = url.endsWith('/resumen')
+          ? SUMMARY
+          : url.endsWith('/congelaciones')
+            ? FREEZE
+            : SPEC;
         const response = await app.inject({
           method,
           url,
           headers: { ...JSON_BODY, origin },
-          ...(method === 'POST' ? { payload: url.endsWith('/resumen') ? SUMMARY : SPEC } : {}),
+          ...(method === 'POST' ? { payload } : {}),
         });
         expectError(response, 403, 'csrf_rejected');
       }
@@ -633,6 +672,130 @@ describe('las rutas del motor de investigación', () => {
           url: '/api/v1/investigacion/backtests',
           headers: JSON_BODY,
           payload: BACKTEST,
+        }),
+        status,
+        code,
+      );
+    }
+  });
+
+  it('POST congelaciones: 201 la primera vez y 200 si ya la tenía, sin Origin ni CSRF (PR 4b de ADR-0025)', async () => {
+    const created = appWith();
+    const first = await created.app.inject({
+      method: 'POST',
+      url: '/api/v1/investigacion/congelaciones',
+      headers: JSON_BODY,
+      payload: FREEZE,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual(FREEZE_REGISTRATION);
+    expect(created.calls[1]).toEqual({
+      freeze: { principal: PRINCIPAL, freeze: FREEZE, requestId: expect.any(String) as string },
+    });
+    const again = appWith({
+      freeze: () => Promise.resolve({ created: false, registration: FREEZE_REGISTRATION }),
+    });
+    const second = await again.app.inject({
+      method: 'POST',
+      url: '/api/v1/investigacion/congelaciones',
+      headers: JSON_BODY,
+      payload: FREEZE,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual(FREEZE_REGISTRATION);
+  });
+
+  it('una congelación de una búsqueda que la cuenta no tiene es 404, y una que no cumple su contrato, 400', async () => {
+    const { app, calls } = appWith();
+    const other = {
+      ...FREEZE,
+      search_id: `sha256:${'0'.repeat(64)}`,
+      definition: {
+        ...FREEZE.definition,
+        origin: { ...FREEZE.definition.origin, search_id: `sha256:${'0'.repeat(64)}` },
+      },
+    };
+    // Con otra búsqueda, las huellas ya no son las de la definición: el contrato la rechaza.
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/congelaciones',
+        headers: JSON_BODY,
+        payload: other,
+      }),
+      400,
+      'invalid_request',
+    );
+    const missing = appWith({ freeze: () => Promise.resolve(null) });
+    expectError(
+      await missing.app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/congelaciones',
+        headers: JSON_BODY,
+        payload: FREEZE,
+      }),
+      404,
+      'not_found',
+    );
+    for (const payload of [
+      { ...FREEZE, extra: 1 },
+      { ...FREEZE, pbo: '0.500001' },
+      { ...FREEZE, recent_controls: { considered: 20, approved: 4 } },
+      { ...FREEZE, neighbors: [] },
+    ]) {
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/investigacion/congelaciones',
+          headers: JSON_BODY,
+          payload,
+        }),
+        400,
+        'invalid_request',
+      );
+    }
+    expect(calls.filter((call) => 'freeze' in (call as object))).toEqual([]);
+  });
+
+  it('freeze_rejected lleva su motivo; tras 20 en la semana, limit_reached; sin el token api-investigacion, not_ready', async () => {
+    for (const reason of [
+      'already_frozen',
+      'backtest_invalid',
+      'demonstration_pending',
+      'family_blocked',
+      'family_pending',
+      'not_a_finalist',
+      'search_not_summarized',
+      'summary_mismatch',
+      'too_many_open',
+      'window_overlap',
+    ] as const) {
+      const { app } = appWith({
+        freeze: () => Promise.reject(new ResearchFreezeRejectedError(reason)),
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/congelaciones',
+        headers: JSON_BODY,
+        payload: FREEZE,
+      });
+      expectError(response, 422, 'freeze_rejected');
+      expect(apiErrorSchema.parse(response.json()).error).toMatchObject({ reason });
+    }
+    for (const [status, code] of [
+      [429, 'limit_reached'],
+      [503, 'not_ready'],
+      [400, 'invalid_request'],
+    ] as const) {
+      const { app } = appWith({
+        freeze: () => Promise.reject(new ApiRequestError({ status, code })),
+      });
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/investigacion/congelaciones',
+          headers: JSON_BODY,
+          payload: FREEZE,
         }),
         status,
         code,

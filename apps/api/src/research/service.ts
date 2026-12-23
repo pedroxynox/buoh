@@ -1,19 +1,31 @@
 import { BlockList, isIP } from 'node:net';
 
 import {
+  BACKTEST_RESULT_MAX_BYTES,
+  backtestResultSchema,
+  backtestSpecSchema,
   canonicalJson,
   deriveResearchDatasetSetId,
+  deriveResearchFreezeId,
   deriveResearchSearchId,
+  deriveStrategyPreRegistrationId,
+  RESEARCH_DOCUMENT_MAX_BYTES,
   researchDatasetSetSchema,
   researchDocumentSha256,
   researchSearchSchema,
   researchSearchSummarySchema,
   researchSummaryMismatches,
+  strategyPreRegistrationSchema,
+  type BacktestResult,
+  type BacktestSpec,
   type DeploymentEnvironment,
   type ResearchBacktest,
   type ResearchBacktestRegistration,
+  type ResearchCandidateFreeze,
+  type ResearchCandidateFreezeRegistration,
   type ResearchDatasets,
   type ResearchFamilyStats,
+  type ResearchFreezeRejection,
   type ResearchSearch,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
@@ -26,15 +38,24 @@ import type { Pool } from 'pg';
 import { auditEvent, auditObjects, type AuditFields } from '../accounts/audit-helpers.js';
 import { AccountCommandError } from '../accounts/errors.js';
 import type { RateLimiter } from '../accounts/limits.js';
-import { findAccount } from '../accounts/store.js';
+import { findAccount, type Queryable } from '../accounts/store.js';
 import { insertAuditEvent } from '../audit.js';
 import type { ApiKeys } from '../config.js';
 import { ApiRequestError, NOT_READY_FAILURE } from '../errors.js';
 import { withTransaction } from '../postgres/transaction.js';
-import { checkResearchBacktest, ResearchBacktestRejectedError } from './backtests.js';
+import { checkResearchBacktest, readDocument, ResearchBacktestRejectedError } from './backtests.js';
 import { researchDatasetsOf, selectResearchDatasets } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
 import { readFamily } from './family.js';
+import {
+  AUDITED_FREEZE_REJECTIONS,
+  composePreRegistration,
+  freezeRejection,
+  ResearchFreezeRejectedError,
+  summaryOfSearch,
+  type FreezeContext,
+  type FreezeValidation,
+} from './freezes.js';
 import type {
   ResearchRejectionBuffer,
   ResearchRejectionReason,
@@ -44,19 +65,26 @@ import type {
 import {
   activeResearchCredential,
   countResearchBacktestsSince,
+  countResearchFreezesSince,
   countResearchSearchesSince,
   findResearchBacktest,
+  findResearchBacktests,
+  findResearchFreeze,
   findResearchCredentialByDigest,
   findResearchSearch,
   findResearchSearchSummary,
+  hasStrategyFamily,
   insertResearchBacktest,
   insertResearchCredential,
   insertResearchCredentialRevocation,
   insertResearchDatasetSet,
+  insertResearchFreeze,
   insertResearchSearch,
   insertResearchSearchSummary,
+  listRelatedFreezes,
   lockAccountResearch,
   type ResearchBacktestRow,
+  type ResearchFreezeRow,
   type ResearchSearchRow,
   type ResearchSummaryRow,
 } from './store.js';
@@ -74,6 +102,8 @@ export const RESEARCH_REQUEST_WINDOW_MS = 60_000;
 export const RESEARCH_SEARCHES_PER_DAY = 20;
 /** Como mucho 500 repeticiones registradas por día UTC de cada cuenta (ADR-0024 §10). */
 export const RESEARCH_BACKTESTS_PER_DAY = 500;
+/** Como mucho 20 congelaciones por semana UTC de cada cuenta, de lunes a lunes (ADR-0023 §5). */
+export const RESEARCH_FREEZES_PER_WEEK = 20;
 /** Cuántas credenciales recuerda el límite por minuto: en uso propio hay una. */
 const MAX_COUNTED_CREDENTIALS = 1_000;
 
@@ -179,6 +209,25 @@ export interface ResearchService {
     readonly principal: ResearchPrincipal;
     readonly searchId: string;
   }): Promise<ResearchFamilyStats | null>;
+  /**
+   * Registra la congelación de una finalista de una búsqueda de la cuenta (ADR-0025 §5): su versión
+   * en `draft`, su registro previo con su ventana fuera de muestra (§7) y su entrada
+   * `research_candidate_frozen`, después de sus comprobaciones (`freezeRejection`); o devuelve la
+   * ya registrada, la misma congelación, sin otra entrada. `null` si la cuenta no tiene la búsqueda.
+   * Lanza `ResearchFreezeRejectedError`, con su entrada `research_freeze_rejected` en los cuatro
+   * motivos de §12; `ApiRequestError` con `invalid_request` si la definición no es de la cuenta o su
+   * `strategy_id` ya es de otra versión, `limit_reached` si pasa sus comprobaciones con 20 ya en la
+   * semana UTC, o `not_ready` sin el token `api-investigacion`; o `StorageUnavailableError` si R2
+   * no responde.
+   */
+  freeze(input: {
+    readonly principal: ResearchPrincipal;
+    readonly freeze: ResearchCandidateFreeze;
+    readonly requestId: string;
+  }): Promise<{
+    readonly created: boolean;
+    readonly registration: ResearchCandidateFreezeRegistration;
+  } | null>;
   /** Escribe las ventanas de rechazos pendientes, al parar la API. */
   flushPendingRejections(): Promise<void>;
 }
@@ -329,6 +378,85 @@ function sameBacktest(
 }
 
 const dayStartOf = (now: number): string => `${iso(now).slice(0, 10)}T00:00:00.000Z`;
+
+const DAY_MS = 86_400_000;
+
+/** El lunes a las 00:00 UTC de la semana de `now`, como el informe semanal (ADR-0023 §10). */
+export function weekStartOf(now: number): string {
+  const day = Math.floor(now / DAY_MS);
+  // El 1970-01-01 fue jueves: el lunes de su semana es el día −3.
+  const monday = day - ((((day + 3) % 7) + 7) % 7);
+  return iso(monday * DAY_MS);
+}
+
+/** La congelación registrada, como la devuelve la ruta, con su ventana de su registro previo. */
+function freezeRegistrationOf(row: ResearchFreezeRow): ResearchCandidateFreezeRegistration {
+  const parsed = strategyPreRegistrationSchema.safeParse(parseStored(row.preRegistrationJcs));
+  if (!parsed.success || canonicalJson(parsed.data) !== row.preRegistrationJcs) {
+    throw new ResearchSearchIntegrityError();
+  }
+  return {
+    search_id: row.searchId,
+    candidate_number: row.candidateNumber,
+    freeze_id: row.freezeId,
+    version_id: row.versionId,
+    evaluation_id: row.evaluationId,
+    pre_registration_id: row.preRegistrationId,
+    frozen_at_utc: row.frozenAtUtc,
+    out_of_sample: parsed.data.windows.out_of_sample,
+    demonstration: row.demonstration,
+  };
+}
+
+/**
+ * La ventana y las operaciones de la repetición de la validación que cita una congelación, de su
+ * `BacktestSpec` y su `BacktestResult` en `permanente/` (ADR-0024 §10): de ella sale `D` (ADR-0025
+ * §7). `null` si la cuenta no la tiene registrada terminada, o si sus documentos no están como dice
+ * su registro: la congelación se rechaza entonces con `backtest_invalid`. Lanza
+ * `StorageUnavailableError` si R2 no responde.
+ */
+async function readFreezeValidation(
+  client: Queryable,
+  accountId: string,
+  backtestId: string,
+  objects: ResearchObjects,
+): Promise<FreezeValidation | null> {
+  const row = await findResearchBacktest(client, accountId, backtestId);
+  if (row?.status !== 'completed') {
+    return null;
+  }
+  try {
+    const spec = await readDocument<BacktestSpec>(
+      objects,
+      backtestId.slice('sha256:'.length),
+      RESEARCH_DOCUMENT_MAX_BYTES,
+      backtestSpecSchema,
+      'spec_missing',
+      'spec_invalid',
+    );
+    const result = await readDocument<BacktestResult>(
+      objects,
+      row.resultSha256,
+      BACKTEST_RESULT_MAX_BYTES,
+      backtestResultSchema,
+      'result_missing',
+      'result_invalid',
+    );
+    if (result.backtest_id !== backtestId || result.metrics === null) {
+      return null;
+    }
+    return {
+      windowFromUtc: spec.window_from_utc,
+      windowToUtc: spec.window_to_utc,
+      tradeCount: result.metrics.trade_count,
+    };
+  } catch (error) {
+    if (error instanceof ResearchBacktestRejectedError) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 const UNAUTHENTICATED = { status: 401, code: 'unauthenticated' } as const;
 
@@ -846,6 +974,182 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
 
     async family({ principal, searchId }) {
       return readFamily(deps.pool, principal.accountId, searchId);
+    },
+
+    async freeze({ principal, freeze, requestId }) {
+      if (freeze.definition.responsible !== principal.accountId) {
+        throw new ApiRequestError({ status: 400, code: 'invalid_request' });
+      }
+      const searchRow = await findResearchSearch(deps.pool, principal.accountId, freeze.search_id);
+      if (searchRow === null) {
+        return null;
+      }
+      const freezeId = deriveResearchFreezeId(freeze);
+      const existing = await findResearchFreeze(deps.pool, principal.accountId, freezeId);
+      if (existing !== null) {
+        return { created: false, registration: freezeRegistrationOf(existing) };
+      }
+      const limitReached = async (now: number): Promise<never> => {
+        await reject('limit_reached', principal, now);
+        throw new ApiRequestError({ status: 429, code: 'limit_reached' });
+      };
+      if (deps.objects === null) {
+        throw new ApiRequestError(NOT_READY_FAILURE);
+      }
+      const search = searchOf(searchRow);
+      const validation = await readFreezeValidation(
+        deps.pool,
+        principal.accountId,
+        freeze.backtests.validation,
+        deps.objects,
+      );
+      const result = await withTransaction<
+        | {
+            readonly kind: 'registered';
+            readonly created: boolean;
+            readonly row: ResearchFreezeRow;
+          }
+        | { readonly kind: 'rejected'; readonly reason: ResearchFreezeRejection }
+        | { readonly kind: 'limit'; readonly now: number }
+        | { readonly kind: 'taken' }
+      >(deps.pool, async (client) => {
+        await lockAccountResearch(client, principal.accountId);
+        const raced = await findResearchFreeze(client, principal.accountId, freezeId);
+        if (raced !== null) {
+          return { kind: 'registered', created: false, row: raced };
+        }
+        const now = deps.clock();
+        const nowUtc = iso(now);
+        const summaryRow = await findResearchSearchSummary(
+          client,
+          principal.accountId,
+          freeze.search_id,
+        );
+        const family = await readFamily(client, principal.accountId, freeze.search_id);
+        if (family === null) {
+          throw new ResearchSearchIntegrityError();
+        }
+        const context: FreezeContext = {
+          nowMs: now,
+          search: {
+            windows: search.spec.windows,
+            latencyMs: search.spec.execution.latency_ms,
+            datasetSetId: search.dataset_set_id,
+          },
+          summary: summaryRow === null ? null : summaryOfSearch(summaryOf(summaryRow)),
+          backtests: await findResearchBacktests(
+            client,
+            principal.accountId,
+            Object.values(freeze.backtests),
+          ),
+          validation,
+          family,
+          frozen: await listRelatedFreezes(client, {
+            accountId: principal.accountId,
+            rulesId: freeze.rules_id,
+            symbol: freeze.definition.market.symbol,
+            nowUtc,
+          }),
+        };
+        const rejection = freezeRejection(freeze, context);
+        if (rejection !== null) {
+          if (AUDITED_FREEZE_REJECTIONS.has(rejection)) {
+            await insertAuditEvent(client, {
+              ...event(
+                {
+                  account_id: principal.accountId,
+                  actor: 'research_engine',
+                  action: 'research_freeze_rejected',
+                  reason: rejection as 'already_frozen',
+                  objects: auditObjects(
+                    { kind: 'account', id: principal.accountId },
+                    { kind: 'research_search', id: freeze.search_id },
+                    { kind: 'strategy_rules', id: freeze.rules_id },
+                  ),
+                  request_id: requestId,
+                },
+                nowUtc,
+              ),
+              schema_version: '1.3.0',
+            });
+          }
+          return { kind: 'rejected', reason: rejection };
+        }
+        if (await hasStrategyFamily(client, principal.accountId, freeze.definition.strategy_id)) {
+          return { kind: 'taken' };
+        }
+        // El tope semanal, después de las comprobaciones: un segundo intento de las mismas reglas
+        // es siempre `already_frozen`, con su entrada, aunque la semana esté llena.
+        if (
+          (await countResearchFreezesSince(client, principal.accountId, weekStartOf(now))) >=
+          RESEARCH_FREEZES_PER_WEEK
+        ) {
+          return { kind: 'limit', now };
+        }
+        const evaluationId = deps.newId();
+        const preRegistration = composePreRegistration(freeze, context, {
+          evaluationId,
+          freezeId,
+        });
+        const preRegistrationId = deriveStrategyPreRegistrationId(preRegistration);
+        const audit = {
+          ...event(
+            {
+              account_id: principal.accountId,
+              actor: 'research_engine',
+              action: 'research_candidate_frozen',
+              reason: freeze.demonstration ? 'demonstration' : 'frozen',
+              objects: auditObjects(
+                { kind: 'account', id: principal.accountId },
+                { kind: 'research_candidate_freeze', id: freezeId },
+                { kind: 'research_search', id: freeze.search_id },
+                { kind: 'strategy_pre_registration', id: preRegistrationId },
+                { kind: 'strategy_version', id: freeze.strategy_version_id },
+              ),
+              request_id: requestId,
+            },
+            nowUtc,
+          ),
+          schema_version: '1.3.0' as const,
+        };
+        await insertAuditEvent(client, audit);
+        const row: ResearchFreezeRow = {
+          freezeId,
+          searchId: freeze.search_id,
+          candidateNumber: freeze.candidate_number,
+          versionId: freeze.strategy_version_id,
+          evaluationId,
+          preRegistrationId,
+          preRegistrationJcs: canonicalJson(preRegistration),
+          frozenAtUtc: nowUtc,
+          demonstration: freeze.demonstration,
+        };
+        await insertResearchFreeze(client, {
+          ...row,
+          accountId: principal.accountId,
+          credentialId: principal.credentialId,
+          rulesId: freeze.rules_id,
+          strategyId: freeze.definition.strategy_id,
+          semanticVersion: freeze.definition.semantic_version,
+          symbol: freeze.definition.market.symbol,
+          definitionJcs: canonicalJson(freeze.definition),
+          freezeJcs: canonicalJson(freeze),
+          outOfSampleToUtc: preRegistration.windows.out_of_sample.to_utc,
+          lifecycleEventId: deps.newId(),
+          auditEventId: audit.audit_event_id,
+        });
+        return { kind: 'registered', created: true, row };
+      });
+      switch (result.kind) {
+        case 'registered':
+          return { created: result.created, registration: freezeRegistrationOf(result.row) };
+        case 'limit':
+          return limitReached(result.now);
+        case 'taken':
+          throw new ApiRequestError({ status: 400, code: 'invalid_request' });
+        case 'rejected':
+          throw new ResearchFreezeRejectedError(result.reason);
+      }
     },
 
     async flushPendingRejections() {

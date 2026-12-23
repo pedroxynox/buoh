@@ -2,11 +2,14 @@ import type { ResearchBacktestVariant } from '@buoh/contracts';
 import type { PoolClient } from 'pg';
 
 import type { Queryable } from '../accounts/store.js';
+import type { FrozenVersion } from './freezes.js';
 
 /**
- * Las consultas de la credencial del motor, de sus búsquedas, de sus resúmenes y de las
- * repeticiones de sus finalistas sobre las tablas de las migraciones `0005_investigacion.sql`,
- * `0006_resumenes.sql` y `0008_repeticiones.sql` (ADR-0023 §5 y §6; ADR-0024 §10). Solo leen e
+ * Las consultas de la credencial del motor, de sus búsquedas, de sus resúmenes, de las
+ * repeticiones de sus finalistas y de sus congelaciones sobre las tablas de las migraciones
+ * `0005_investigacion.sql`, `0006_resumenes.sql`, `0008_repeticiones.sql` y
+ * `0010_congelaciones.sql`, y sobre el registro de estrategias de `0007_estrategias.sql`, donde la
+ * congelación deja su versión en `draft` (ADR-0023 §5 y §6; ADR-0024 §10; ADR-0025 §5). Solo leen e
  * insertan: anular una credencial es una fila nueva.
  */
 
@@ -496,6 +499,233 @@ export async function insertResearchBacktest(
       backtest.errorCode,
       backtest.parity,
       backtest.registeredAtUtc,
+    ],
+  );
+}
+
+/** Las repeticiones registradas de la cuenta con esas identidades, las que existen. */
+export async function findResearchBacktests(
+  client: Queryable,
+  accountId: string,
+  backtestIds: readonly string[],
+): Promise<readonly ResearchBacktestRow[]> {
+  const { rows } = await client.query<ResearchBacktestColumns>(
+    `SELECT ${RESEARCH_BACKTEST_COLUMNS}
+       FROM buoh_api.research_backtests
+      WHERE account_id = $1 AND backtest_id = ANY($2::text[])`,
+    [accountId, [...new Set(backtestIds)]],
+  );
+  return rows.map(researchBacktestOf);
+}
+
+/** Una congelación registrada de una cuenta (migración `0010_congelaciones.sql`). */
+export interface ResearchFreezeRow {
+  readonly freezeId: string;
+  readonly searchId: string;
+  readonly candidateNumber: number;
+  readonly versionId: string;
+  readonly evaluationId: string;
+  readonly preRegistrationId: string;
+  readonly preRegistrationJcs: string;
+  readonly frozenAtUtc: string;
+  readonly demonstration: boolean;
+}
+
+export async function findResearchFreeze(
+  client: Queryable,
+  accountId: string,
+  freezeId: string,
+): Promise<ResearchFreezeRow | null> {
+  const { rows } = await client.query<{
+    freeze_id: string;
+    search_id: string;
+    candidate_number: string;
+    version_id: string;
+    evaluation_id: string;
+    pre_registration_id: string;
+    pre_registration_jcs: string;
+    frozen_at_utc: string;
+    demonstration: boolean;
+  }>(
+    `SELECT freeze_id, search_id, candidate_number, version_id, evaluation_id, pre_registration_id,
+            pre_registration_jcs, frozen_at_utc, demonstration
+       FROM buoh_api.research_freezes
+      WHERE account_id = $1 AND freeze_id = $2`,
+    [accountId, freezeId],
+  );
+  const row = rows[0];
+  return row === undefined
+    ? null
+    : {
+        freezeId: row.freeze_id,
+        searchId: row.search_id,
+        candidateNumber: Number(row.candidate_number),
+        versionId: row.version_id,
+        evaluationId: row.evaluation_id,
+        preRegistrationId: row.pre_registration_id,
+        preRegistrationJcs: row.pre_registration_jcs,
+        frozenAtUtc: row.frozen_at_utc,
+        demonstration: row.demonstration,
+      };
+}
+
+/**
+ * Las congelaciones anteriores de la cuenta que pueden decidir un rechazo (ADR-0025 §5): las de
+ * las mismas reglas, las del símbolo con la ventana fuera de muestra abierta en `nowUtc` y las de
+ * demostración, cada una con si su versión congelada está en `retired` y si lo está alguna versión
+ * de `shadow` que sale de ella (su último evento, por `write_order`).
+ */
+export async function listRelatedFreezes(
+  client: Queryable,
+  input: {
+    readonly accountId: string;
+    readonly rulesId: string;
+    readonly symbol: string;
+    readonly nowUtc: string;
+  },
+): Promise<readonly FrozenVersion[]> {
+  const { rows } = await client.query<{
+    rules_id: string;
+    symbol: string;
+    demonstration: boolean;
+    out_of_sample_to_utc: string;
+    retired: boolean;
+    shadow_retired: boolean;
+  }>(
+    `SELECT f.rules_id, f.symbol, f.demonstration, f.out_of_sample_to_utc,
+            COALESCE((SELECT e.state FROM buoh_api.strategy_lifecycle_events e
+                       WHERE e.account_id = f.account_id AND e.version_id = f.version_id
+                       ORDER BY e.write_order DESC LIMIT 1) = 'retired', false) AS retired,
+            EXISTS (SELECT 1 FROM buoh_api.strategy_versions s
+                     WHERE s.account_id = f.account_id
+                       AND s.promoted_from_version_id = f.version_id
+                       AND (SELECT e.state FROM buoh_api.strategy_lifecycle_events e
+                             WHERE e.account_id = s.account_id AND e.version_id = s.version_id
+                             ORDER BY e.write_order DESC LIMIT 1) = 'retired') AS shadow_retired
+       FROM buoh_api.research_freezes f
+      WHERE f.account_id = $1
+        AND (f.rules_id = $2
+             OR (f.symbol = $3 AND f.out_of_sample_to_utc COLLATE "C" > $4 COLLATE "C")
+             OR f.demonstration)`,
+    [input.accountId, input.rulesId, input.symbol, input.nowUtc],
+  );
+  return rows.map((row) => ({
+    rulesId: row.rules_id,
+    symbol: row.symbol,
+    demonstration: row.demonstration,
+    outOfSampleToUtc: row.out_of_sample_to_utc,
+    retired: row.retired,
+    shadowRetired: row.shadow_retired,
+  }));
+}
+
+/** Cuántas congelaciones registró la cuenta desde `fromUtc`: el límite semanal (ADR-0023 §5). */
+export async function countResearchFreezesSince(
+  client: Queryable,
+  accountId: string,
+  fromUtc: string,
+): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM buoh_api.research_freezes
+      WHERE account_id = $1 AND frozen_at_utc >= $2`,
+    [accountId, fromUtc],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+/** Si la cuenta ya tiene alguna versión de la familia `strategyId` (ADR-0022 §9). */
+export async function hasStrategyFamily(
+  client: Queryable,
+  accountId: string,
+  strategyId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM buoh_api.strategy_versions
+                     WHERE account_id = $1 AND strategy_id = $2) AS found`,
+    [accountId, strategyId],
+  );
+  return rows[0]?.found === true;
+}
+
+/**
+ * Registra la versión congelada en `disabled` y su primer estado, `draft`, con el motor como autor
+ * (ADR-0022 §10; ADR-0023 §6), y la congelación con su registro previo. La entrada de auditoría que
+ * cita el evento ya está escrita, en la misma transacción.
+ */
+export async function insertResearchFreeze(
+  client: Queryable,
+  freeze: {
+    readonly accountId: string;
+    readonly credentialId: string;
+    readonly freezeId: string;
+    readonly searchId: string;
+    readonly candidateNumber: number;
+    readonly versionId: string;
+    readonly rulesId: string;
+    readonly strategyId: string;
+    readonly semanticVersion: string;
+    readonly symbol: string;
+    readonly demonstration: boolean;
+    readonly definitionJcs: string;
+    readonly freezeJcs: string;
+    readonly evaluationId: string;
+    readonly preRegistrationId: string;
+    readonly preRegistrationJcs: string;
+    readonly frozenAtUtc: string;
+    readonly outOfSampleToUtc: string;
+    readonly lifecycleEventId: string;
+    readonly auditEventId: string;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO buoh_api.strategy_versions
+       (account_id, version_id, strategy_id, semantic_version, execution_mode,
+        promoted_from_version_id, definition_jcs, registered_at_utc)
+     VALUES ($1, $2, $3, $4, 'disabled', NULL, $5, $6)`,
+    [
+      freeze.accountId,
+      freeze.versionId,
+      freeze.strategyId,
+      freeze.semanticVersion,
+      freeze.definitionJcs,
+      freeze.frozenAtUtc,
+    ],
+  );
+  await client.query(
+    `INSERT INTO buoh_api.strategy_lifecycle_events
+       (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+     VALUES ($1, $2, $3, 'draft', 'research_engine', $4, $5, $6)`,
+    [
+      freeze.lifecycleEventId,
+      freeze.accountId,
+      freeze.versionId,
+      freeze.demonstration ? 'demonstration' : 'frozen',
+      freeze.frozenAtUtc,
+      freeze.auditEventId,
+    ],
+  );
+  await client.query(
+    `INSERT INTO buoh_api.research_freezes
+       (account_id, freeze_id, credential_id, search_id, candidate_number, version_id, rules_id,
+        symbol, demonstration, freeze_jcs, evaluation_id, pre_registration_id,
+        pre_registration_jcs, frozen_at_utc, out_of_sample_to_utc)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+    [
+      freeze.accountId,
+      freeze.freezeId,
+      freeze.credentialId,
+      freeze.searchId,
+      freeze.candidateNumber,
+      freeze.versionId,
+      freeze.rulesId,
+      freeze.symbol,
+      freeze.demonstration,
+      freeze.freezeJcs,
+      freeze.evaluationId,
+      freeze.preRegistrationId,
+      freeze.preRegistrationJcs,
+      freeze.frozenAtUtc,
+      freeze.outOfSampleToUtc,
     ],
   );
 }
