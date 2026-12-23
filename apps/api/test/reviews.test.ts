@@ -643,10 +643,16 @@ describe('lo que lee el padre para la réplica (ADR-0024 §9; ADR-0025 §6)', ()
   const all = Object.values(specs);
 
   it('agrupa los BacktestSpec por su serie, con sus datasets en su orden y su verificación', async () => {
+    const asked: (readonly string[])[] = [];
     const preparation = await prepareReplica(ready, {
       objects: memoryObjects(all),
-      datasets: () => Promise.resolve(publishedOf(SPEC.series)),
+      datasets: (datasetIds) => {
+        asked.push(datasetIds);
+        return Promise.resolve(publishedOf(SPEC.series));
+      },
     });
+    // Pide solo los datasets de la serie, una vez cada uno.
+    expect(asked).toEqual([SPEC.series.flatMap((item) => item.dataset_ids)]);
     expect(preparation.kind).toBe('job');
     if (preparation.kind !== 'job') {
       return;
@@ -727,5 +733,19 @@ describe('los fallos del lector en el hijo (ADR-0025 §7, «Si falla»)', { time
     if (outcome.kind === 'completed') {
       expect(outcome.backtests[0]?.result.error_code).toBe('part_integrity_failed');
     }
+    const tooLarge = {
+      get: (key: string) => Promise.reject(new ObjectReadError('too_large', key)),
+    };
+    const large = await runReplica(job, tooLarge);
+    expect(large.kind === 'completed' ? large.backtests[0]?.result.error_code : large.kind).toBe(
+      'part_too_large',
+    );
+    // Un error que no es del lector sale tal cual, y el hijo termina sin mensaje: aquí, el mismo
+    // BacktestSpec dos veces en un recorrido.
+    const [first] = job.groups;
+    const twice = {
+      groups: [{ ...must(first), backtests: [...must(first).backtests, ...must(first).backtests] }],
+    };
+    await expect(runReplica(twice, failing)).rejects.toBeInstanceOf(TypeError);
   });
 });
