@@ -328,6 +328,9 @@ def test_no_congela_una_finalista_sin_sus_repeticiones_o_con_una_vecina_sin_resu
     )
     del plan.done[variant.backtest_id]
     assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
+    # Una variante que no se repitió tampoco vale.
+    plan.done[variant.backtest_id] = "not_replayed"
+    assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
     plan.filters.clear()
     assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
 

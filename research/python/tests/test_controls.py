@@ -31,7 +31,8 @@ FAMILY: Final = ef.Family(60, st.statistics_of([120_000, -40_000, 310_000, 15_00
 
 @pytest.fixture(scope="module")
 def patterned() -> se.SeriesData:
-    return ds.series("R_100", 8, seed=1, pattern=True)
+    # Con esta semilla, las finalistas de la barajada operan en validación.
+    return ds.series("R_100", 8, seed=3, pattern=True)
 
 
 @pytest.fixture(scope="module")
@@ -123,8 +124,11 @@ def test_cada_medicion_es_la_del_evaluador_de_referencia_sobre_la_serie_barajada
         # La medición de la búsqueda en validación es la misma.
         validation = shuffled.rows[number].validation
         assert validation is not None
-        assert validation.trade_count == len(settled)
+        assert validation.trade_count == len(settled) > 0
         costs, _days = _settlements(spec, items, definition, ev.EvaluatorExecution(latency, "1.5"))
+        double, _days = _settlements(spec, items, definition, ev.EvaluatorExecution(latency, "2"))
+        # Los costos cambian el resultado: la variante es la de 1,5.
+        assert sum(c for _i, c in costs) != sum(c for _i, c in double)
         slow, _days = _settlements(spec, items, definition, ev.EvaluatorExecution(2000, "1"))
         assert filters.variants == (sum(c for _i, c in costs), sum(c for _i, c in slow))
         neighbors = nb.neighbor_definitions(
@@ -248,3 +252,32 @@ def test_solo_los_controles_de_la_busqueda(
         se.control_filters(
             spec, {"market": patterned}, result, {"r_100": FAMILY}, responsible=RESPONSIBLE
         )
+
+
+def test_las_tres_pasadas_son_la_de_la_busqueda_la_de_costos_y_la_de_2000_ms(
+    spec: dict[str, Any],
+    patterned: se.SeriesData,
+    result: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En estos datos la latencia no cambia el resultado, así que se mira con qué ejecución corre
+    cada pasada: las finalistas con sus vecinas, y las finalistas solas en las dos variantes."""
+    seen: list[tuple[int, str, int]] = []
+    original = se._settled_pass
+
+    def spy(*args: Any) -> Any:
+        execution, planned = args[3], args[4]
+        seen.append((execution.latency_ms, execution.cost_scale, len(planned)))
+        return original(*args)
+
+    monkeypatch.setattr(se, "_settled_pass", spy)
+    se.control_filters(
+        spec, {"market": patterned}, result, {"shuffled": FAMILY}, responsible=RESPONSIBLE
+    )
+    finalists = len(result.series[1].finalists)
+    assert [(latency, scale) for latency, scale, _count in seen] == [
+        (1000, "1"),
+        (1000, "1.5"),
+        (2000, "1"),
+    ]
+    assert seen[1][2] == seen[2][2] == finalists < seen[0][2]
