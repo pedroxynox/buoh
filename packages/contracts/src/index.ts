@@ -463,10 +463,12 @@ export {
   researchFamilyStatsSchema,
   researchFreezeRejectionSchema,
   REVIEW_FAILURE_CODES,
+  SHADOW_VERSIONS_MAX,
   STRATEGY_DECISION_REJECTIONS,
   strategyDecisionRejectionSchema,
   strategyDecisionRequestSchema,
   strategyDecisionSchema,
+  strategyEvidenceSchema,
   strategyPreRegistrationSchema,
   type EvaluationOutcome,
   type EvidenceReport,
@@ -478,6 +480,7 @@ export {
   type StrategyDecision,
   type StrategyDecisionRejection,
   type StrategyDecisionRequest,
+  type StrategyEvidence,
   type StrategyPreRegistration,
 } from './evaluation.js';
 export {

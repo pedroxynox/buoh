@@ -31,6 +31,16 @@ const DATABASE = 'buoh_integration_api_estrategias';
 const API_USER = 'buoh_integration_api_estrategias_api';
 const apiPassword = randomBytes(24).toString('hex');
 
+/** El registro, para leer: estas pruebas no deciden, así que no le hacen falta el reloj ni los ids. */
+const readingRegistry = (pool: Parameters<typeof createStrategyRegistry>[0]['pool']) =>
+  createStrategyRegistry({
+    pool,
+    clock: () => 0,
+    newId: () => {
+      throw new TypeError('Esta prueba no decide.');
+    },
+  });
+
 interface ValidCase {
   readonly name: string;
   readonly definition: StrategyDefinition;
@@ -304,7 +314,7 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
     });
     expect(promotedId).toBe(PROMOTED.version_id);
 
-    const registry = createStrategyRegistry({ pool: ready(apiPool) });
+    const registry = readingRegistry(ready(apiPool));
     const list = await registry.list(sessionOf(ACCOUNT_A));
     expect(strategyVersionsSchema.parse(list)).toEqual(list);
     expect(list.truncated).toBe(false);
@@ -629,10 +639,7 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
         }),
       ),
     ).toBe('23503');
-    const detail = await createStrategyRegistry({ pool: api }).version(
-      sessionOf(ACCOUNT_A),
-      promotedId,
-    );
+    const detail = await readingRegistry(api).version(sessionOf(ACCOUNT_A), promotedId);
     expect(detail?.lifecycle.map((item) => `${item.state}:${item.actor}`)).toEqual([
       'retired:account',
       'paused:account',
@@ -715,7 +722,7 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
         }),
       );
     }
-    const registry = createStrategyRegistry({ pool: ready(apiPool) });
+    const registry = readingRegistry(ready(apiPool));
     const list = await registry.list(sessionOf(account));
     expect(list.truncated).toBe(true);
     expect(list.versions.map((item) => item.version_id)).toEqual(ids.slice(1).reverse());

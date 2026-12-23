@@ -82,7 +82,8 @@ const PARITIES = { match: true, mismatch: true, not_compared: true } as const sa
   true
 >;
 
-const ERROR_CODES = {
+/** Los códigos de error del backtest (`BACKTEST_ERROR_CODES`). */
+export const ERROR_CODES = {
   dataset_not_verified: true,
   interrupted: true,
   log_not_derivable: true,
@@ -154,7 +155,7 @@ const INCIDENT_TYPES = {
   tick_gap: true,
 } as const satisfies Record<Metrics['dataset_incidents'][number]['incident_type'], true>;
 
-const ASSUMPTIONS = {
+export const ASSUMPTIONS = {
   deriv_candles_decision_price: true,
   first_offer_backwards: true,
   first_quote_backwards: true,
@@ -359,7 +360,8 @@ const METRICS_KEYS = [
   'dataset_incidents',
 ] as const satisfies readonly (keyof Metrics)[];
 
-function isMetrics(value: unknown): boolean {
+/** La forma de `BacktestMetrics`, que comprueba también el informe de evidencia (`respuesta-evidencia.ts`). */
+export function isMetrics(value: unknown): boolean {
   if (!isStrict(value, METRICS_KEYS)) {
     return false;
   }

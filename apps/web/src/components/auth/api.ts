@@ -34,6 +34,10 @@ import type {
   SessionInfo,
   SessionLoginRequest,
   SessionsClosedResult,
+  StrategyDecision,
+  StrategyDecisionRejection,
+  StrategyDecisionRequest,
+  StrategyEvidence,
   StrategyVersion,
   StrategyVersions,
   Theme,
@@ -41,6 +45,7 @@ import type {
 import { readDataEvents } from '../auditoria/respuesta';
 import { readDatasetSummaries, readDatasetsPage } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
+import { readStrategyDecision, readStrategyEvidence } from '../laboratorio/respuesta-evidencia';
 import {
   readLaboratoryBacktest,
   readLaboratorySearchBacktests,
@@ -66,7 +71,18 @@ export interface ApiFailure {
   readonly retryAfterSeconds?: number;
   /** Por qué se rechazó la contraseña, en `password_rejected`. */
   readonly reason?: PasswordRejectionReason;
+  /** Por qué no se aplicó la decisión, en `decision_rejected` (ADR-0025 §11). */
+  readonly decisionReason?: StrategyDecisionRejection;
 }
+
+const DECISION_REASONS: Readonly<Record<StrategyDecisionRejection, string>> = {
+  already_decided:
+    'Esta versión ya está decidida: se aprobó, se rechazó o se retiró. Vuelve a abrir la página para verla.',
+  evidence_pending: 'Esta versión todavía no tiene su informe de evidencia: no se puede decidir.',
+  not_promotable:
+    'Esta versión no superó su criterio de promoción y no es de demostración: solo se puede rechazar.',
+  shadow_limit: 'Ya hay 10 versiones en shadow: no se aprueba otra hasta que se retire una.',
+};
 
 /** Un fallo esperado de la API, con su código; nunca lleva el mensaje de un error interno. */
 export class ApiCallError extends Error {
@@ -122,6 +138,11 @@ async function readFailure(response: Response): Promise<ApiFailure> {
         code: error.code as FailureCode,
         ...(typeof retry === 'number' ? { retryAfterSeconds: retry } : {}),
         ...(typeof reason === 'string' ? { reason: reason as PasswordRejectionReason } : {}),
+        ...(error.code === 'decision_rejected' &&
+        typeof reason === 'string' &&
+        Object.hasOwn(DECISION_REASONS, reason)
+          ? { decisionReason: reason as StrategyDecisionRejection }
+          : {}),
       };
     }
   } catch {
@@ -273,6 +294,45 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return version;
+  },
+  /**
+   * El informe de evidencia de una versión y la decisión del propietario (ADR-0025 §11), sin el token
+   * CSRF, como la versión. Una respuesta sin la forma de `StrategyEvidence`, o de otra versión, es
+   * `unexpected`.
+   */
+  strategyEvidence: async (versionId: string): Promise<StrategyEvidence> => {
+    const evidence = readStrategyEvidence(
+      await request<unknown>('GET', `/api/v1/estrategias/${encodeURIComponent(versionId)}/informe`),
+      versionId,
+    );
+    if (evidence === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return evidence;
+  },
+  /**
+   * Aprueba o rechaza una versión (ADR-0025 §11), después de la confirmación del propietario: pide
+   * el token CSRF de la sesión y lo manda con la decisión, porque cambia algo (ADR-0019 §2). Una
+   * respuesta que no es esa decisión de esa versión es `unexpected`.
+   */
+  decideStrategy: async (
+    versionId: string,
+    decision: StrategyDecisionRequest,
+  ): Promise<StrategyDecision> => {
+    const { csrf_token: csrfToken } = await request<SessionInfo>('GET', '/api/v1/sesion');
+    const decided = readStrategyDecision(
+      await request<unknown>(
+        'POST',
+        `/api/v1/estrategias/${encodeURIComponent(versionId)}/decision`,
+        { body: decision, csrfToken },
+      ),
+      versionId,
+      decision.decision,
+    );
+    if (decided === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return decided;
   },
   /**
    * Lo más nuevo del motor de investigación, su nota o su estado (ADR-0023 §10; ADR-0027 §6), para
@@ -436,7 +496,8 @@ const FAILURE_MESSAGES: Readonly<
   summary_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   backtest_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   freeze_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
-  // La aprobación y el rechazo de una versión (ADR-0025 §11), que llama la web desde el PR 7.
+  // La aprobación y el rechazo de una versión (ADR-0025 §11), que llama la web desde el PR 7; con
+  // su motivo, el texto de `DECISION_REASONS`.
   decision_rejected:
     'No se pudo aplicar la decisión: la versión ya se decidió, todavía no tiene su informe, no superó su criterio o ya hay 10 versiones en shadow.',
   network: 'No se pudo conectar con el servicio. Revisa tu conexión e inténtalo de nuevo.',
@@ -449,6 +510,9 @@ export function describeFailure(failure: ApiFailure): string {
     return failure.retryAfterSeconds === undefined
       ? 'Demasiados intentos. Espera un momento y vuelve a intentarlo.'
       : `Demasiados intentos. Espera ${String(failure.retryAfterSeconds)} s y vuelve a intentarlo.`;
+  }
+  if (failure.code === 'decision_rejected' && failure.decisionReason !== undefined) {
+    return DECISION_REASONS[failure.decisionReason];
   }
   if (failure.code === 'password_rejected') {
     return failure.reason === undefined

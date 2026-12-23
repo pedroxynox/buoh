@@ -4,7 +4,12 @@
  * artificial (ADR-0027 §6, «El tono»). Una búsqueda que no encuentra nada se cuenta igual que una
  * que encuentra, y nada de esto es evidencia: lo calcula el motor (plan de Fase 2, §4, punto 7).
  */
-import type { LaboratoryReport, LaboratorySearch, LaboratorySearchEntry } from '@buoh/contracts';
+import type {
+  LaboratoryReport,
+  LaboratorySearch,
+  LaboratorySearchEntry,
+  ResearchSearchSpec,
+} from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
 import { spanishList, SYMBOL_NAMES } from './reglas';
 import { dataText, FILTER_NAMES, percentText } from './textos-motor';
@@ -99,16 +104,62 @@ function controlSentence(series: SummarySeries): string | null {
   }
 }
 
-function filtersSentences(market: SummarySeries): string[] {
-  if (market.filters.length === 0) {
-    return ['Los filtros no se calcularon en esta búsqueda: ninguna finalista pasó por ellos.'];
+/**
+ * Sin los filtros de la serie del mercado, en una búsqueda que puede congelar, sobre ticks de R_100
+ * o del oro, resumida por el motor del PR 6b de ADR-0025, del 2026-12-23, o posterior: el motor los
+ * calcula después del resumen, con la repetición de sus finalistas, si los estadísticos de su
+ * familia llegan a tiempo, y no los guarda (ADR-0023 §14, precisión de ese PR). Se sabe que es de
+ * ese motor si algún control salió calculado, porque el anterior los dejaba todos sin calcular.
+ */
+export const FILTERS_AFTER_SUMMARY =
+  'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+
+/**
+ * Lo mismo, cuando no se sabe qué motor la resumió: sin ningún control calculado, puede ser el
+ * anterior al del 2026-12-23, que no calculaba los filtros, o el nuevo sin la familia a tiempo. La
+ * versión del motor (`ENGINE_VERSION`) no cambió, así que el resumen no lo dice.
+ */
+export const FILTERS_AFTER_OR_BEFORE =
+  'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+
+/** Sin los filtros de la serie del mercado, en una búsqueda que no puede congelar. */
+export const FILTERS_NOT_COMPUTED =
+  'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.';
+
+/**
+ * Si una búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo (ADR-0023 §6;
+ * `EVALUATION_LIVE_SYMBOLS`, que la web no importa porque la entrada de `@buoh/contracts` carga
+ * módulos de Node).
+ */
+export function canFreeze(market: Pick<ResearchSearchSpec['market'], 'symbol' | 'data'>): boolean {
+  return market.data === 'ticks' && (market.symbol === 'R_100' || market.symbol === 'frxXAUUSD');
+}
+
+/**
+ * Los filtros de la serie del mercado. Sin filtros, la frase depende del mercado de la búsqueda: en
+ * una que puede congelar, el motor los calcula después del resumen, salvo uno anterior al del
+ * 2026-12-23, que se descarta si algún control salió calculado; en las demás, nunca.
+ */
+function filtersSentences(
+  series: SummarySeries,
+  market: Pick<ResearchSearchSpec['market'], 'symbol' | 'data'>,
+  controlsComputed: boolean,
+): string[] {
+  if (series.filters.length === 0) {
+    return [
+      !canFreeze(market)
+        ? FILTERS_NOT_COMPUTED
+        : controlsComputed
+          ? FILTERS_AFTER_SUMMARY
+          : FILTERS_AFTER_OR_BEFORE,
+    ];
   }
-  const counts = market.filters
+  const counts = series.filters
     .map((item) => `${FILTER_NAMES[item.filter]}, ${String(item.passed)}`)
     .join('; ');
   return [
-    `Cuántas de sus ${String(market.validation_measurements)} medidas en validación pasaron cada filtro: ${counts}.`,
-    market.filters.some((item) => item.passed === 0)
+    `Cuántas de sus ${String(series.validation_measurements)} medidas en validación pasaron cada filtro: ${counts}.`,
+    series.filters.some((item) => item.passed === 0)
       ? 'Ninguna pasó todos los filtros: no encontró nada que proponer.'
       : 'Cuántas pasaron todos los filtros a la vez no lo dice el resumen.',
   ];
@@ -116,9 +167,13 @@ function filtersSentences(market: SummarySeries): string[] {
 
 /**
  * El resumen de una búsqueda en frases (punto 8): cómo terminó y cuánto duró, lo que evaluó cada
- * serie, sus finalistas, sus filtros, sus controles y la PBO.
+ * serie, sus finalistas, sus filtros, sus controles y la PBO. El mercado es el de su especificación,
+ * que dice si la búsqueda puede congelar.
  */
-export function summarySentences(summary: Summary): string[] {
+export function summarySentences(
+  summary: Summary,
+  market: Pick<ResearchSearchSpec['market'], 'symbol' | 'data'>,
+): string[] {
   const elapsed = elapsedText(
     Date.parse(summary.finished_at_utc) - Date.parse(summary.started_at_utc),
   );
@@ -136,9 +191,12 @@ export function summarySentences(summary: Summary): string[] {
         ? 'Dejó 1 finalista, una candidata de la serie del mercado medida en validación.'
         : `Dejó ${String(summary.finalists.length)} finalistas, candidatas de la serie del mercado medidas en validación.`,
   ];
-  const market = summary.series.find((series) => series.role === 'market');
-  if (market !== undefined && summary.finalists.length > 0) {
-    sentences.push(...filtersSentences(market));
+  const marketSeries = summary.series.find((series) => series.role === 'market');
+  if (marketSeries !== undefined && summary.finalists.length > 0) {
+    const controlsComputed = summary.series.some(
+      (series) => series.control === 'approved' || series.control === 'not_approved',
+    );
+    sentences.push(...filtersSentences(marketSeries, market, controlsComputed));
   }
   for (const series of summary.series) {
     const sentence = controlSentence(series);

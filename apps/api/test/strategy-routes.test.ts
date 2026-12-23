@@ -2,9 +2,14 @@ import { readFileSync } from 'node:fs';
 
 import {
   apiErrorSchema,
+  strategyDecisionSchema,
+  strategyEvidenceSchema,
   strategyVersionSchema,
   strategyVersionsSchema,
+  type EvidenceReport,
+  type StrategyDecision,
   type StrategyDefinition,
+  type StrategyEvidence,
   type StrategyVersion,
   type StrategyVersions,
 } from '@buoh/contracts';
@@ -14,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import type { AuthenticatedSession, SessionService } from '../src/accounts/sessions.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session-token.js';
 import { apiRoutes } from '../src/routes.js';
+import { StrategyDecisionRejectedError } from '../src/strategies/decision.js';
 import type { StrategyRegistry } from '../src/strategies/registry.js';
 import {
   EXPECTED_JSON_HEADERS,
@@ -28,7 +34,11 @@ import {
 // sesión, solo leen la cuenta de la sesión y no renuevan la inactividad sin el token CSRF. Las
 // versiones salen de los vectores de StrategyDefinition, con su identificador calculado fuera de
 // packages/contracts. Las lecturas y las reglas de la base contra PostgreSQL están en
-// integration/strategies.test.ts.
+// integration/strategies.test.ts. Desde el PR 7 de ADR-0025 §15, también
+// `GET /api/v1/estrategias/{id}/informe`, con un informe de los vectores de la prueba fuera de
+// muestra, y `POST /api/v1/estrategias/{id}/decision`, que pide además el token CSRF y renueva la
+// inactividad. Lo que decide y escribe la decisión contra PostgreSQL está en
+// integration/reviews.test.ts.
 useDeterminismGuards();
 
 interface ValidCase {
@@ -82,6 +92,33 @@ const reviewed = {
   reason: 'technical_review_passed',
   recorded_at_utc: '2026-11-29T11:00:00.000Z',
 } as const;
+const OOS = JSON.parse(
+  readFileSync(
+    new URL('../../../test-vectors/evaluation-oos/v1/oos.json', import.meta.url),
+    'utf8',
+  ),
+) as { cases: { name: string; expected: { report: EvidenceReport; report_id: string } }[] };
+const DEMONSTRATION = OOS.cases.find((item) => item.name === 'demostracion')?.expected;
+if (DEMONSTRATION === undefined) {
+  throw new TypeError('Falta el vector demostracion.');
+}
+/** El informe de la versión congelada, el de la candidata de demostración de los vectores. */
+const EVIDENCE: StrategyEvidence = {
+  version_id: FROZEN.version_id,
+  evidence: {
+    report_id: DEMONSTRATION.report_id,
+    completed_at_utc: DEMONSTRATION.report.composed_at_utc,
+    report: DEMONSTRATION.report,
+  },
+  decision: null,
+};
+const APPROVED: StrategyDecision = {
+  version_id: FROZEN.version_id,
+  decision: 'approve',
+  shadow_version_id: PROMOTED.version_id,
+  decided_at_utc: '2027-02-16T13:00:00.000Z',
+  audit_event_id: '01934f3a-7b2c-7d4e-8f60-00000000a004',
+};
 const promoted = {
   event_id: '01934f3a-7b2c-7d4e-8f60-00000000e003',
   audit_event_id: '01934f3a-7b2c-7d4e-8f60-00000000a003',
@@ -137,10 +174,15 @@ function fakeSessions(calls: string[]): SessionService {
   };
 }
 
-/** Un registro en memoria que anota qué cuenta lo lee. */
+/** Un registro en memoria que anota qué cuenta lo lee y qué decide. */
 function fakeRegistry(
   calls: string[],
-  data: { readonly list?: StrategyVersions; readonly version?: StrategyVersion | null } = {},
+  data: {
+    readonly list?: StrategyVersions;
+    readonly version?: StrategyVersion | null;
+    readonly evidence?: StrategyEvidence | null;
+    readonly decide?: () => Promise<StrategyDecision | null>;
+  } = {},
 ): StrategyRegistry {
   return {
     list: (session) => {
@@ -150,6 +192,16 @@ function fakeRegistry(
     version: (session, versionId) => {
       calls.push(`version:${session.accountId}:${versionId}`);
       return Promise.resolve(data.version === undefined ? FROZEN_VERSION : data.version);
+    },
+    evidence: (session, versionId) => {
+      calls.push(`evidence:${session.accountId}:${versionId}`);
+      return Promise.resolve(data.evidence === undefined ? EVIDENCE : data.evidence);
+    },
+    decide: (input) => {
+      calls.push(
+        `decide:${input.session.accountId}:${input.versionId}:${input.request.decision}:${String(input.request.text)}:${input.requestId}`,
+      );
+      return data.decide === undefined ? Promise.resolve(APPROVED) : data.decide();
     },
   };
 }
@@ -245,7 +297,12 @@ describe('GET /api/v1/estrategias (ADR-0022 §10)', () => {
       code: 'ECONNREFUSED',
     });
     const { app, lines } = appWith({
-      strategies: { list: () => Promise.reject(failure), version: () => Promise.reject(failure) },
+      strategies: {
+        list: () => Promise.reject(failure),
+        version: () => Promise.reject(failure),
+        evidence: () => Promise.reject(failure),
+        decide: () => Promise.reject(failure),
+      },
     });
     expectError(
       await app.inject({ method: 'GET', url: LIST, headers: COOKIE }),
@@ -341,5 +398,160 @@ describe('GET /api/v1/estrategias/{id} (ADR-0022 §10)', () => {
       const { app } = appWith({ strategies: fakeRegistry(calls, { version }) });
       expectError(await app.inject({ method: 'GET', url, headers: COOKIE }), 500, 'internal');
     }
+  });
+});
+
+describe('GET /api/v1/estrategias/{id}/informe (ADR-0025 §11)', () => {
+  const url = `${LIST}/${FROZEN.version_id}/informe`;
+
+  it('con sesión devuelve el informe de la versión de su cuenta, sin renovar la inactividad', async () => {
+    const { app, calls } = appWith();
+    const response = await app.inject({ method: 'GET', url, headers: COOKIE });
+    expect(response.statusCode).toBe(200);
+    expect(strategyEvidenceSchema.parse(response.json())).toEqual(EVIDENCE);
+    expect(calls).toEqual(['authenticate', `evidence:${ACCOUNT}:${FROZEN.version_id}`]);
+  });
+
+  it('sin informe todavía, evidence y decision van en null', async () => {
+    const pending = { version_id: FROZEN.version_id, evidence: null, decision: null };
+    const calls: string[] = [];
+    const { app } = appWith({ strategies: fakeRegistry(calls, { evidence: pending }) });
+    const response = await app.inject({ method: 'GET', url, headers: COOKIE });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(pending);
+  });
+
+  it('una versión que la cuenta no tiene es not_found, y un identificador mal formado, invalid_request', async () => {
+    const calls: string[] = [];
+    const { app } = appWith({ strategies: fakeRegistry(calls, { evidence: null }) });
+    expectError(await app.inject({ method: 'GET', url, headers: COOKIE }), 404, 'not_found');
+    const other = appWith();
+    expectError(
+      await other.app.inject({ method: 'GET', url: `${LIST}/sha256:ABC/informe`, headers: COOKIE }),
+      400,
+      'invalid_request',
+    );
+    expect(other.calls.filter((call) => call.startsWith('evidence'))).toEqual([]);
+  });
+
+  it('sin sesión responde unauthenticated sin leer nada', async () => {
+    const { app, calls } = appWith();
+    expectError(await app.inject({ method: 'GET', url }), 401, 'unauthenticated');
+    expect(calls).toEqual(['authenticate']);
+  });
+
+  it('una salida que no cumple StrategyEvidence es internal', async () => {
+    const evidence = EVIDENCE.evidence;
+    if (evidence === null) {
+      throw new TypeError('Falta el informe.');
+    }
+    for (const wrong of [
+      // La identidad no es la del informe.
+      { ...EVIDENCE, evidence: { ...evidence, report_id: `sha256:${'9'.repeat(64)}` } },
+      // El informe es de otra versión.
+      { ...EVIDENCE, version_id: PROMOTED.version_id },
+      // Una decisión sin informe.
+      { ...EVIDENCE, evidence: null, decision: APPROVED },
+    ] as StrategyEvidence[]) {
+      const calls: string[] = [];
+      const { app } = appWith({ strategies: fakeRegistry(calls, { evidence: wrong }) });
+      expectError(await app.inject({ method: 'GET', url, headers: COOKIE }), 500, 'internal');
+    }
+  });
+});
+
+describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
+  const url = `${LIST}/${FROZEN.version_id}/decision`;
+  const SAME_ORIGIN = {
+    origin: 'https://buoh.test',
+    'sec-fetch-site': 'same-origin',
+    'content-type': 'application/json',
+  };
+  const post = (body: unknown, headers: Record<string, string> = {}) => ({
+    method: 'POST' as const,
+    url,
+    headers: { ...COOKIE, ...SAME_ORIGIN, 'x-csrf-token': CSRF, ...headers },
+    payload: JSON.stringify(body),
+  });
+
+  it('aplica la decisión de la cuenta de la sesión, con su petición, y renueva la inactividad', async () => {
+    const { app, calls } = appWith();
+    const response = await app.inject(post({ decision: 'approve', text: null }));
+    expect(response.statusCode).toBe(200);
+    expect(strategyDecisionSchema.parse(response.json())).toEqual(APPROVED);
+    expect(calls).toEqual([
+      'authenticate',
+      'renewActivity',
+      `decide:${ACCOUNT}:${FROZEN.version_id}:approve:null:${testRequestId(1)}`,
+    ]);
+  });
+
+  it('sin el token CSRF, o desde otro origen, responde csrf_rejected sin decidir', async () => {
+    const without = appWith();
+    const request = post({ decision: 'reject', text: 'No me convence.' });
+    const headers: Record<string, string> = { ...request.headers };
+    delete headers['x-csrf-token'];
+    expectError(await without.app.inject({ ...request, headers }), 403, 'csrf_rejected');
+    expect(without.calls).toEqual(['authenticate']);
+    const other = appWith();
+    expectError(
+      await other.app.inject(
+        post({ decision: 'reject', text: 'No me convence.' }, { origin: 'https://otro.test' }),
+      ),
+      403,
+      'csrf_rejected',
+    );
+    expect(other.calls).toEqual([]);
+  });
+
+  it('un rechazo sin motivo, un texto vacío o un campo de más son invalid_request, sin decidir', async () => {
+    for (const body of [
+      { decision: 'reject', text: null },
+      { decision: 'approve', text: '' },
+      { decision: 'approve', text: null, shadow: true },
+      { decision: 'promote', text: null },
+    ]) {
+      const { app, calls } = appWith();
+      expectError(await app.inject(post(body)), 400, 'invalid_request');
+      expect(calls.filter((call) => call.startsWith('decide'))).toEqual([]);
+    }
+  });
+
+  it('una decisión que no se aplica es decision_rejected, con su motivo, y también renueva', async () => {
+    for (const reason of [
+      'already_decided',
+      'evidence_pending',
+      'not_promotable',
+      'shadow_limit',
+    ] as const) {
+      const calls: string[] = [];
+      const { app, calls: sessionCalls } = appWith({
+        strategies: fakeRegistry(calls, {
+          decide: () => Promise.reject(new StrategyDecisionRejectedError(reason)),
+        }),
+      });
+      const response = await app.inject(post({ decision: 'approve', text: null }));
+      expectError(response, 422, 'decision_rejected');
+      expect(apiErrorSchema.parse(response.json()).error).toMatchObject({ reason });
+      expect(sessionCalls).toContain('renewActivity');
+    }
+  });
+
+  it('una versión que la cuenta no tiene es not_found, y sin sesión, unauthenticated', async () => {
+    const calls: string[] = [];
+    const { app } = appWith({
+      strategies: fakeRegistry(calls, { decide: () => Promise.resolve(null) }),
+    });
+    expectError(
+      await app.inject(post({ decision: 'reject', text: 'Sin ventaja.' })),
+      404,
+      'not_found',
+    );
+    const anonymous = appWith();
+    const request = post({ decision: 'reject', text: 'Sin ventaja.' });
+    const headers: Record<string, string> = { ...request.headers };
+    delete headers['cookie'];
+    expectError(await anonymous.app.inject({ ...request, headers }), 401, 'unauthenticated');
+    expect(anonymous.calls.filter((call) => call.startsWith('decide'))).toEqual([]);
   });
 });

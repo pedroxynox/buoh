@@ -267,6 +267,30 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
         term: 'Propuesta',
         help: 'Una finalista que el motor propone congelar; solo las hay de los ticks de R_100 y del oro.',
       },
+      {
+        term: 'Prueba por apuestas',
+        help: 'La prueba fuera de muestra: una riqueza que empieza en 1 y sigue cada operación; sin ventaja llega a 200 como mucho un 0,5 % de las veces.',
+      },
+      {
+        term: 'Criterio de promoción',
+        help: 'Lo que pide la prueba fuera de muestra para poder aprobar: 30 operaciones, la riqueza en 200, un resultado neto positivo y la caída bajo su tope.',
+      },
+      {
+        term: 'No validada',
+        help: 'Una versión sin muestra, costos, línea base o prueba fuera de muestra: su informe lo dice arriba, y solo se puede rechazar.',
+      },
+      {
+        term: 'Línea base',
+        help: 'Con qué se compara: no operar, que da 0, y las mismas operaciones con un precio sin tendencia, una aproximación.',
+      },
+      {
+        term: 'Candidata de demostración',
+        help: 'La mejor de una búsqueda en la que ninguna pasó los filtros, congelada solo para demostrar el motor shadow: no tiene ventaja demostrada.',
+      },
+      {
+        term: 'Informe de evidencia',
+        help: 'Lo que compone buoh al terminar la prueba fuera de muestra de una versión, con cada cifra y su contexto; con él, el propietario la aprueba o la rechaza.',
+      },
     ],
   },
   {

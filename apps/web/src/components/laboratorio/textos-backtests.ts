@@ -243,7 +243,7 @@ export function apartText(metrics: Metrics): string {
 function limitationsText(entry: Entry, result: Result): string {
   const where =
     result.environment.runner === 'vps'
-      ? 'Repetición en el VPS, con el evaluador de buoh, de lo que encontró el motor: es investigación, no evidencia. La evidencia es la réplica de la API y la prueba fuera de muestra, que llegan con la evaluación.'
+      ? 'Repetición en el VPS, con el evaluador de buoh, de lo que encontró el motor: es investigación, no evidencia. La evidencia es la réplica de la API y la prueba fuera de muestra de cada versión congelada, que dice su informe de evidencia.'
       : 'Réplica en la API, con el mismo código que el VPS.';
   const candles =
     result.assumptions?.some((item) => item.assumption === 'deriv_candles_decision_price') === true

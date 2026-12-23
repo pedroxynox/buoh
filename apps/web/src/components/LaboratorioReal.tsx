@@ -13,6 +13,14 @@ import {
   type BacktestState,
 } from './laboratorio/Backtests';
 import {
+  ConfirmacionView,
+  DECISION_DIALOG_TITLE,
+  decisionRequest,
+  EvidenciaView,
+  type DecisionDraft,
+  type EvidenceState,
+} from './laboratorio/Evidencia';
+import {
   BusquedasView,
   BusquedaView,
   SEARCH_DIALOG_TITLE,
@@ -155,6 +163,7 @@ const loadReports = () => api.laboratoryReports();
 const loadReport = (id: string) => api.laboratoryReport(id);
 const loadVersions = () => api.strategyVersions();
 const loadVersion = (id: string) => api.strategyVersion(id);
+const loadEvidence = (id: string) => api.strategyEvidence(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
@@ -170,15 +179,23 @@ const loadVersion = (id: string) => api.strategyVersion(id);
  * marcar la búsqueda en curso y volver a pedir las búsquedas y los informes cuando cambia (ADR-0032
  * §5); lo demás no se actualiza solo. El resultado de cada búsqueda y el informe semanal van
  * también en frases, y el «?» de cada tarjeta lleva a su tabla del glosario (ADR-0027 §1, puntos 8,
- * 9 y 11). No aprueba, no rechaza, no arranca ni para nada: la aprobación llega con
- * la evaluación, cuando existe el informe que la justifica. Sin sesión, invita a iniciarla.
+ * 9 y 11). Al elegir una versión pide también su informe de evidencia (ADR-0025 §11, PR 7 de su
+ * §15), y sus botones abren en la ventana flotante la confirmación de la aprobación o del rechazo:
+ * solo al confirmarla manda la decisión, y después vuelve a pedir las versiones, la versión y su
+ * informe. No arranca ni para nada. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
   const generation = useSearchGeneration(currentSearchId(engine));
   const searches = useLoaded(loadSearches, 'No se pudieron cargar las búsquedas.', generation);
   const reports = useLoaded(loadReports, 'No se pudieron cargar los informes.', generation);
-  const versions = useLoaded(loadVersions, 'No se pudieron cargar las versiones de estrategia.');
+  // Las decisiones aplicadas: cada una vuelve a pedir las versiones, que suman la de shadow.
+  const [decided, setDecided] = useState(0);
+  const versions = useLoaded(
+    loadVersions,
+    'No se pudieron cargar las versiones de estrategia.',
+    decided,
+  );
   const [search, selectSearch, searchId, closeSearch] = useSelected(
     loadSearch,
     'No se pudo cargar la búsqueda.',
@@ -231,6 +248,58 @@ export function LaboratorioReal() {
     loadVersion,
     'No se pudo cargar la versión.',
   );
+  const [evidence, selectEvidence] = useSelected(loadEvidence, 'No se pudo cargar el informe.');
+  // La evidencia de una versión de shadow es el informe de la congelada de la que viene, que dice
+  // también si era una candidata de demostración (ADR-0025 §11).
+  const listedVersions = versions.kind === 'ready' ? versions.data.versions : null;
+  const chooseVersion = useCallback(
+    (id: string) => {
+      const listed = listedVersions?.find((item) => item.version_id === id);
+      selectVersion(id);
+      selectEvidence(listed?.definition.promoted_from?.version_id ?? id);
+    },
+    [listedVersions, selectVersion, selectEvidence],
+  );
+  // La decisión que se está confirmando, en la ventana flotante.
+  const [draft, setDraft] = useState<DecisionDraft | null>(null);
+  const evidenceId = evidence.kind === 'none' ? null : evidence.id;
+  const openDecision = useCallback(
+    (decision: DecisionDraft['decision']) => {
+      if (evidenceId !== null) {
+        setDraft({ versionId: evidenceId, decision, text: '', status: 'editing' });
+      }
+    },
+    [evidenceId],
+  );
+  const closeDecision = useCallback(() => {
+    setDraft((current) => (current?.status === 'sending' ? current : null));
+  }, []);
+  const writeText = useCallback((text: string) => {
+    setDraft((current) =>
+      current === null || current.status === 'sending' ? current : { ...current, text },
+    );
+  }, []);
+  const confirmDecision = useCallback(() => {
+    if (draft === null || draft.status === 'sending') {
+      return;
+    }
+    const sending: DecisionDraft = { ...draft, status: 'sending' };
+    setDraft(sending);
+    api
+      .decideStrategy(sending.versionId, decisionRequest(sending))
+      .then(() => {
+        setDraft(null);
+        setDecided((count) => count + 1);
+        chooseVersion(sending.versionId);
+      })
+      .catch((caught: unknown) => {
+        setDraft({
+          ...sending,
+          status: 'error',
+          message: failureOf(caught, 'No se pudo aplicar la decisión.').message,
+        });
+      });
+  }, [draft, chooseVersion]);
 
   const searchState: SearchState =
     search.kind === 'loading' || search.kind === 'error'
@@ -261,6 +330,22 @@ export function LaboratorioReal() {
     version.kind === 'loading' || version.kind === 'error'
       ? { ...version, versionId: version.id }
       : version;
+  const evidenceState: EvidenceState =
+    evidence.kind === 'loading' || evidence.kind === 'error'
+      ? { ...evidence, versionId: evidence.id }
+      : evidence;
+  const shownVersion =
+    version.kind === 'ready' &&
+    (version.id === evidenceId || version.data.definition.promoted_from?.version_id === evidenceId)
+      ? version.data
+      : null;
+  const draftReport =
+    draft !== null &&
+    evidence.kind === 'ready' &&
+    evidence.id === draft.versionId &&
+    evidence.data.evidence !== null
+      ? evidence.data.evidence.report
+      : null;
 
   const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
   const hasVersions = versions.kind === 'ready' && versions.data.versions.length > 0;
@@ -275,7 +360,7 @@ export function LaboratorioReal() {
       <PageHeader
         eyebrow="Laboratorio"
         title="¿Esta estrategia tiene evidencia?"
-        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta; su estado está en la sección Motor. Aquí se ven sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras y su ciclo de vida; su informe de evidencia y la aprobación para shadow llegan con la evaluación."
+        summary="El motor de investigación busca estrategias en su VPS y propone las pocas que pasan una búsqueda honesta; su estado está en la sección Motor. Aquí se ven sus búsquedas, la repetición de cada finalista con el evaluador de buoh y su contexto, y sus informes semanales, y cada versión de estrategia con sus reglas en palabras, su ciclo de vida y su informe de evidencia, desde el que solo tú la apruebas para shadow o la rechazas."
       />
 
       <BusquedasView
@@ -315,8 +400,27 @@ export function LaboratorioReal() {
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />
       ) : null}
-      <VersionesView state={versions} selectedId={versionId} onSelect={selectVersion} />
+      <VersionesView state={versions} selectedId={versionId} onSelect={chooseVersion} />
       {hasVersions ? <VersionView state={versionState} /> : null}
+      {hasVersions ? (
+        <EvidenciaView state={evidenceState} version={shownVersion} onDecide={openDecision} />
+      ) : null}
+      <Ventana
+        open={draft !== null && draftReport !== null}
+        title={DECISION_DIALOG_TITLE}
+        onClose={closeDecision}
+        actions={<HelpLink topic="estrategias" />}
+      >
+        {draft !== null && draftReport !== null ? (
+          <ConfirmacionView
+            draft={draft}
+            report={draftReport}
+            onText={writeText}
+            onConfirm={confirmDecision}
+            onCancel={closeDecision}
+          />
+        ) : null}
+      </Ventana>
 
       <div className="w-grid w-grid--2">
         <Card
@@ -333,8 +437,8 @@ export function LaboratorioReal() {
             </li>
             <li>
               Activa en shadow: solo el propietario la aprueba, desde esta sección, después de ver
-              su informe. Eso crea una versión nueva, igual salvo el modo y la referencia a la
-              congelada.
+              su informe y de confirmarlo, si superó su criterio de promoción o es de demostración.
+              Eso crea una versión nueva, igual salvo el modo y la referencia a la congelada.
             </li>
             <li>
               En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída
@@ -353,15 +457,11 @@ export function LaboratorioReal() {
         >
           <ul className="b-secondary w-small w-stack">
             <li>
-              El informe de evidencia de cada versión, con sus tramos fuera de muestra, sus costes y
-              sus pérdidas: llega con la evaluación.
+              El motor shadow, que seguirá las versiones aprobadas con señales y posiciones
+              hipotéticas: llega con la entrega siguiente. Hasta entonces, una versión aprobada
+              queda activa en shadow sin que nada la siga.
             </li>
-            <li>
-              La réplica de cada repetición en la API, que es la evidencia, y la prueba fuera de
-              muestra: llegan con la evaluación. Las repeticiones de esta página corrieron en el VPS
-              y son investigación.
-            </li>
-            <li>Aprobar o rechazar una versión: llega con la evaluación, junto a su informe.</li>
+            <li>Pausar, reanudar o retirar una versión de shadow: llegan con el motor shadow.</li>
             <li>
               Las detenciones del motor shadow: quedan en su registro, y una versión detenida se
               mostrará en pausa con su causa cuando llegue el motor.

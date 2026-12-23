@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 
 import {
+  EVALUATION_LIVE_SYMBOLS,
   laboratoryEngineSchema,
   researchDocumentSha256,
   researchSearchSummarySchema,
@@ -31,11 +32,13 @@ import { BusquedasView, BusquedaView } from '../src/components/laboratorio/Busqu
 import { InformeView } from '../src/components/laboratorio/Informes';
 import { MotorView } from '../src/components/laboratorio/Motor';
 import {
+  canFreeze,
   elapsedText,
   reportSentences,
   searchResultText,
   summarySentences,
 } from '../src/components/laboratorio/palabras-motor';
+import { SYMBOL_NAMES } from '../src/components/laboratorio/reglas';
 import { knownSearchId, type EngineReadState } from '../src/components/laboratorio/store-motor';
 import {
   FILTER_NAMES,
@@ -173,7 +176,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
   });
 
   it('el resumen del ejemplo en frases: cada serie, la finalista, los filtros, los controles y la PBO', () => {
-    expect(summarySentences(FIXTURE.summary)).toEqual([
+    expect(summarySentences(FIXTURE.summary, FIXTURE.spec.market)).toEqual([
       'Terminó el 24 nov 2026, 20:30:00 UTC, después de 43 h 30 min.',
       'En la serie del mercado, Oro (frxXAUUSD), evaluó 50002 candidatas: 50000 al azar, 2 evolutivas y 0 de Optuna; otra salió repetida y no se evaluó otra vez. Midió 2 en validación.',
       'En el control con la serie barajada, evaluó 50002 candidatas: 50000 al azar, 2 evolutivas y 0 de Optuna; otra salió repetida y no se evaluó otra vez. Midió 2 en validación.',
@@ -205,7 +208,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     shuffled.control = 'approved';
     r100.control = 'not_computed';
     expect(researchSearchSummarySchema.safeParse(interrupted).success).toBe(true);
-    const sentences = summarySentences(interrupted);
+    const sentences = summarySentences(interrupted, FIXTURE.spec.market);
     expect(sentences[0]).toBe(
       'Se interrumpió por el tope de 48 horas: el resumen cuenta lo que llegó a evaluar hasta el 25 nov 2026, 01:00:00 UTC, después de 48 h.',
     );
@@ -229,7 +232,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     cutMarket.statistics.validation = { count: 0, sum_micros: '0', sum_squares_micros: '0' };
     cutMarket.filters = [];
     expect(researchSearchSummarySchema.safeParse(cut).success).toBe(true);
-    expect(summarySentences(cut)).toContain(
+    expect(summarySentences(cut, FIXTURE.spec.market)).toContain(
       'No dejó ninguna finalista: no llegó a medir ninguna candidata en validación.',
     );
 
@@ -237,13 +240,44 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     const noneMarket = none.series[0];
     if (noneMarket === undefined) throw new Error('El ejemplo tiene la serie del mercado.');
     noneMarket.filters = [{ filter: 'min_sample', passed: 0 }];
-    expect(summarySentences(none)).toContain(
+    expect(summarySentences(none, FIXTURE.spec.market)).toContain(
       'Ninguna pasó todos los filtros: no encontró nada que proponer.',
     );
     noneMarket.filters = [];
-    expect(summarySentences(none)).toContain(
-      'Los filtros no se calcularon en esta búsqueda: ninguna finalista pasó por ellos.',
+    // Sin filtros: en una búsqueda que puede congelar, sobre ticks de R_100 o del oro, el motor los
+    // calcula después del resumen desde el PR 6b de ADR-0025, que se sabe si algún control salió
+    // calculado; en las demás, nunca (ADR-0023 §14, precisión de ese PR).
+    const freezable = summarySentences(none, { symbol: 'R_100', data: 'ticks' });
+    expect(freezable).toContain(
+      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
+    expect(summarySentences(none, { symbol: 'frxXAUUSD', data: 'ticks' })).toEqual(freezable);
+    const unknown = clone(none);
+    for (const series of unknown.series) {
+      if (series.role !== 'market') series.control = 'not_computed';
+    }
+    expect(summarySentences(unknown, { symbol: 'R_100', data: 'ticks' })).toContain(
+      'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+    );
+    for (const market of [
+      { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+      { symbol: 'R_100', data: 'deriv_candles' },
+      { symbol: 'cryBTCUSD', data: 'ticks' },
+    ] as const) {
+      expect(summarySentences(none, market)).toContain(
+        'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
+      );
+    }
+  });
+
+  it('una búsqueda puede congelar solo sobre ticks de los mercados de EVALUATION_LIVE_SYMBOLS', () => {
+    for (const symbol of Object.keys(SYMBOL_NAMES) as (keyof typeof SYMBOL_NAMES)[]) {
+      for (const data of ['ticks', 'deriv_candles'] as const) {
+        expect(canFreeze({ symbol, data }), `${symbol} ${data}`).toBe(
+          data === 'ticks' && (EVALUATION_LIVE_SYMBOLS as readonly string[]).includes(symbol),
+        );
+      }
+    }
   });
 
   it('la lista dice el resultado de cada fila, y el detalle, el resumen en palabras', () => {
@@ -274,6 +308,10 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
         }}
         currentSearchId={OTHER_ID}
       />,
+    );
+    // La nota de la lista: desde cuándo y en qué búsquedas calcula el motor los filtros.
+    expect(list).toContain(
+      'desde el 23 de diciembre de 2026, en una búsqueda sobre ticks de R_100 o del oro, sus filtros los calcula el motor con su repetición, si los estadísticos de su familia llegan a tiempo, y los de una versión congelada los dice su informe de evidencia.',
     );
     expect(list).toContain('<th scope="col">Resultado</th>');
     expect(list).toContain('En curso: el resultado llega con su resumen, al terminar.');

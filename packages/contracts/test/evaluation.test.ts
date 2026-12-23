@@ -9,6 +9,7 @@ import {
   apiErrorSchema,
   BACKTEST_ERROR_CODES,
   REFREEZE_CODES,
+  deriveEvidenceReportId,
   deriveStrategyRulesId,
   evidenceReportSchema,
   outOfSampleDays,
@@ -17,6 +18,7 @@ import {
   researchFamilyStatsSchema,
   strategyDecisionRequestSchema,
   strategyDecisionSchema,
+  strategyEvidenceSchema,
   strategyPreRegistrationSchema,
   type StrategyDefinition,
 } from '../src/index.js';
@@ -781,6 +783,58 @@ describe('la aprobación y los errores de las rutas nuevas (ADR-0025 §5 y §11)
     expect(strategyDecisionSchema.safeParse({ ...decision, shadow_version_id: null }).success).toBe(
       false,
     );
+  });
+
+  it('el informe de una versión es el suyo, con su identidad, y la decisión, de ella y después', () => {
+    const parsed = evidenceReportSchema.parse(report());
+    const evidence = {
+      version_id: R100.version_id,
+      evidence: {
+        report_id: deriveEvidenceReportId(parsed),
+        completed_at_utc: parsed.composed_at_utc,
+        report: report(),
+      },
+      decision: {
+        version_id: R100.version_id,
+        decision: 'reject',
+        shadow_version_id: null,
+        decided_at_utc: parsed.composed_at_utc,
+        audit_event_id: EVALUATION,
+      },
+    };
+    expect(paths(strategyEvidenceSchema, evidence)).toEqual([]);
+    expect(paths(strategyEvidenceSchema, { ...evidence, decision: null })).toEqual([]);
+    expect(
+      paths(strategyEvidenceSchema, {
+        version_id: R100.version_id,
+        evidence: null,
+        decision: null,
+      }),
+    ).toEqual([]);
+    expect(paths(strategyEvidenceSchema, { ...evidence, version_id: SHADOW.version_id })).toEqual([
+      'evidence.report.version_id',
+      'decision.version_id',
+    ]);
+    expect(
+      paths(strategyEvidenceSchema, {
+        ...evidence,
+        evidence: { ...evidence.evidence, report_id: hash('9') },
+      }),
+    ).toEqual(['evidence.report_id']);
+    expect(paths(strategyEvidenceSchema, { ...evidence, evidence: null })).toEqual(['decision']);
+    expect(
+      paths(strategyEvidenceSchema, {
+        ...evidence,
+        decision: { ...evidence.decision, decided_at_utc: '2026-12-31T05:59:59.999Z' },
+      }),
+    ).toEqual(['decision.decided_at_utc']);
+    // Un informe que no cumple sus reglas no pasa dentro de la respuesta.
+    expect(
+      strategyEvidenceSchema.safeParse({
+        ...evidence,
+        evidence: { ...evidence.evidence, report: { ...report(), outcome: 'failed' } },
+      }).success,
+    ).toBe(false);
   });
 
   it('freeze_rejected y decision_rejected llevan su motivo', () => {

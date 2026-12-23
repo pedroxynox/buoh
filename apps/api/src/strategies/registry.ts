@@ -1,6 +1,9 @@
 import {
   STRATEGY_LIFECYCLE_EVENTS_MAX,
   STRATEGY_VERSIONS_MAX,
+  type StrategyDecision,
+  type StrategyDecisionRequest,
+  type StrategyEvidence,
   type StrategyLifecycleEvent,
   type StrategyVersion,
   type StrategyVersions,
@@ -9,13 +12,16 @@ import type { Pool } from 'pg';
 
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import type { Queryable } from '../accounts/store.js';
+import { decideStrategy, readStrategyEvidence } from './decision.js';
 
 /**
  * Las lecturas del registro de estrategias (ADR-0022 §9 y §10; PR 4 de su §13), en las tablas
  * append-only `buoh_api.strategy_versions` y `buoh_api.strategy_lifecycle_events` (migración
  * `0007_estrategias.sql`). Cada función recibe la cuenta de la sesión: no hay consulta sin cuenta
  * (ADR-0019 §4). La forma de lo que devuelven la comprueba el esquema de su ruta, así que una fila
- * guardada que no cumple su contrato es `internal`, nunca una respuesta a medias.
+ * guardada que no cumple su contrato es `internal`, nunca una respuesta a medias. Desde el PR 7 de
+ * ADR-0025 §15, el registro da también el informe de evidencia de cada versión y aplica la decisión
+ * del propietario (`decision.ts`).
  */
 
 interface EventColumns {
@@ -109,13 +115,34 @@ export interface StrategyRegistry {
   list(session: AuthenticatedSession): Promise<StrategyVersions>;
   /** Una versión de la cuenta de la sesión, o `null` (`GET /api/v1/estrategias/{id}`). */
   version(session: AuthenticatedSession, versionId: string): Promise<StrategyVersion | null>;
+  /**
+   * El informe de evidencia de una versión de la cuenta de la sesión y la decisión del
+   * propietario, o `null` si la cuenta no la tiene (`GET /api/v1/estrategias/{id}/informe`; ADR-0025
+   * §11, PR 7 de su §15).
+   */
+  evidence(session: AuthenticatedSession, versionId: string): Promise<StrategyEvidence | null>;
+  /**
+   * Aprueba o rechaza una versión de la cuenta de la sesión, o `null` si la cuenta no la tiene
+   * (`POST /api/v1/estrategias/{id}/decision`); lanza `StrategyDecisionRejectedError` si no se
+   * aplica (`decision.ts`).
+   */
+  decide(input: {
+    readonly session: AuthenticatedSession;
+    readonly versionId: string;
+    readonly request: StrategyDecisionRequest;
+    readonly requestId: string;
+  }): Promise<StrategyDecision | null>;
 }
 
 export function createStrategyRegistry(deps: {
-  readonly pool: Pick<Pool, 'query'>;
+  readonly pool: Pick<Pool, 'query' | 'connect'>;
+  readonly clock: () => number;
+  readonly newId: () => string;
 }): StrategyRegistry {
   return {
     list: (session) => listStrategyVersions(deps.pool, session.accountId),
     version: (session, versionId) => findStrategyVersion(deps.pool, session.accountId, versionId),
+    evidence: (session, versionId) => readStrategyEvidence(deps.pool, session.accountId, versionId),
+    decide: (input) => decideStrategy(deps, input),
   };
 }

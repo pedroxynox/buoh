@@ -136,7 +136,7 @@ export function BusquedasView({
         </p>
       ) : null}
       <p className="b-secondary w-small">
-        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda. Una finalista es una candidata medida en validación, no una estrategia que funcione: lo que pasa sus filtros lo dice su resumen.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
+        {`Las búsquedas que registró la credencial del motor de tu cuenta, de la más nueva a la más vieja. Los mercados son de Deriv, y las horas, UTC. Una búsqueda registrada no cambia: cambiar lo que puede probar es otra búsqueda. Una finalista es una candidata medida en validación, no una estrategia que funcione: desde el 23 de diciembre de 2026, en una búsqueda sobre ticks de R_100 o del oro, sus filtros los calcula el motor con su repetición, si los estadísticos de su familia llegan a tiempo, y los de una versión congelada los dice su informe de evidencia.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; se vuelve a pedir cuando cambia la búsqueda en curso del motor.` : ''}`}
       </p>
     </Card>
   );
@@ -144,16 +144,18 @@ export function BusquedasView({
 
 function SummaryDetail({
   summary,
+  market,
   summarizedAtUtc,
 }: {
   readonly summary: Summary;
+  readonly market: Parameters<typeof summarySentences>[1];
   readonly summarizedAtUtc: string;
 }) {
   return (
     <div className="w-stack">
       <h4>En palabras</h4>
       <ul className="w-small w-stack">
-        {summarySentences(summary).map((sentence, index) => (
+        {summarySentences(summary, market).map((sentence, index) => (
           <li key={index}>{sentence}</li>
         ))}
       </ul>
@@ -292,6 +294,7 @@ function SearchDetail({
       ) : (
         <SummaryDetail
           summary={search.summary.summary}
+          market={search.spec.market}
           summarizedAtUtc={search.summary.summarized_at_utc}
         />
       )}

@@ -285,6 +285,7 @@ describe('buildOpenApiDocument', () => {
       'DataEvents',
       'DataHealth',
       'EmptyRequest',
+      'EvidenceReport',
       'HealthReport',
       'LaboratoryBacktest',
       'LaboratoryEngine',
@@ -318,7 +319,9 @@ describe('buildOpenApiDocument', () => {
       'SessionLoginRequest',
       'SessionsClosedResult',
       'StrategyDefinition',
+      'StrategyEvidence',
       'StrategyLifecycleEvent',
+      'StrategyPreRegistration',
       'StrategyVersion',
       'StrategyVersions',
     ]);

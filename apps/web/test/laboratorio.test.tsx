@@ -1050,7 +1050,7 @@ describe('la vista del Laboratorio', () => {
     });
     // Vacío: por qué y qué hacer (concepto de interfaz §5).
     expect(empty).toContain(
-      'Todavía no hay versiones de estrategia: el motor de investigación registra aquí cada candidata que congela, y eso empieza con la evaluación. Vuelve a abrir la página más tarde.',
+      'Todavía no hay versiones de estrategia: el motor de investigación registra aquí cada candidata que congela. Vuelve a abrir la página más tarde.',
     );
     expect(empty).not.toContain('<table');
     const unauthenticated = renderList({
@@ -1120,12 +1120,13 @@ describe('la vista del Laboratorio', () => {
     expect(unauthenticated).toContain('href="/acceso"');
   });
 
-  it('la página pide las versiones al abrirse, sin los datos ficticios del escritorio ni controles para aprobar', () => {
+  it('la página pide las versiones al abrirse, sin los datos ficticios del escritorio ni controles antes de elegir un informe', () => {
     const html = renderToStaticMarkup(<LaboratorioReal />);
     expect(html).toContain('Versiones de estrategia');
     expect(html).toContain('Cargando las versiones de estrategia…');
-    // La tarjeta de la versión elegida solo aparece con versiones.
+    // La tarjeta de la versión elegida y la de su informe solo aparecen con versiones.
     expect(html).not.toContain('Reglas y ciclo de vida');
+    expect(html).not.toContain('Informe de evidencia');
     expect(html).not.toMatch(
       /Ruptura de rango|Retorno a la media|Validación por tramos|Pérdida neta/u,
     );
@@ -1135,8 +1136,10 @@ describe('la vista del Laboratorio', () => {
     expect(html).toContain(
       'En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.',
     );
-    expect(html).toContain('sus costes y sus pérdidas: llega con la evaluación.');
-    expect(html).toContain('La réplica de cada repetición en la API, que es la evidencia');
+    expect(html).toContain('una versión aprobada queda activa en shadow sin que nada la siga.');
+    expect(html).toContain(
+      'Pausar, reanudar o retirar una versión de shadow: llegan con el motor shadow.',
+    );
   });
 });
 
