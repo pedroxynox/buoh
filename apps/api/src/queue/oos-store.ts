@@ -139,7 +139,7 @@ export async function readOutOfSampleInput(
  * Las demás versiones congeladas de la cuenta con el mismo símbolo (ADR-0025 §11), de la más vieja
  * a la más nueva, cada una con cómo terminó su evaluación: la de su prueba fuera de muestra; la de
  * su revisión técnica, «no validada» con su código, si falló; o `null` si todavía la espera. Son de
- * su familia si su ventana de validación se solapa con `validation` (§3).
+ * su familia si son de su clase de datos y su ventana de validación se solapa con `validation` (§3).
  */
 export async function listSymbolFreezes(
   client: Queryable,
@@ -147,6 +147,8 @@ export async function listSymbolFreezes(
     readonly accountId: string;
     readonly symbol: string;
     readonly versionId: string;
+    /** La clase de los datos de la versión (`ticks`, la única que se congela). */
+    readonly data: string;
     readonly validation: { readonly from_utc: string; readonly to_utc: string };
   },
 ): Promise<readonly FrozenVersionInput[]> {
@@ -155,6 +157,7 @@ export async function listSymbolFreezes(
     frozen_at_utc: string;
     validation_from: string;
     validation_to: string;
+    data: string;
     review_outcome: string | null;
     review_code: NotValidatedCode | null;
     oos_outcome: EvaluationOutcome | null;
@@ -163,6 +166,7 @@ export async function listSymbolFreezes(
     `SELECT f.version_id, f.frozen_at_utc,
             f.pre_registration_jcs::jsonb #>> '{windows,validation,from_utc}' AS validation_from,
             f.pre_registration_jcs::jsonb #>> '{windows,validation,to_utc}' AS validation_to,
+            f.pre_registration_jcs::jsonb #>> '{universe,data}' AS data,
             r.outcome AS review_outcome, r.code AS review_code,
             t.outcome AS oos_outcome, t.code AS oos_code
        FROM buoh_api.research_freezes f
@@ -179,10 +183,12 @@ export async function listSymbolFreezes(
     return {
       version_id: row.version_id,
       frozen_at_utc: row.frozen_at_utc,
-      same_family: validationOverlaps(input.validation, {
-        from_utc: row.validation_from,
-        to_utc: row.validation_to,
-      }),
+      same_family:
+        row.data === input.data &&
+        validationOverlaps(input.validation, {
+          from_utc: row.validation_from,
+          to_utc: row.validation_to,
+        }),
       outcome: row.oos_outcome ?? (reviewFailed ? 'not_validated' : null),
       code: row.oos_outcome === null ? (reviewFailed ? row.review_code : null) : row.oos_code,
     };

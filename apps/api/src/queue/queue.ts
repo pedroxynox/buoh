@@ -553,6 +553,7 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
       accountId: row.accountId,
       symbol: ready.preRegistration.universe.symbol,
       versionId: row.versionId,
+      data: ready.preRegistration.universe.data,
       validation: ready.preRegistration.windows.validation,
     });
     const { report, jcs, reportId } = composeEvidenceReport(
