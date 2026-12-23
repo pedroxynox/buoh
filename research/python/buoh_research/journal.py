@@ -122,27 +122,6 @@ LAST_CONTROLS: Final = 20
 FAILING_CONTROLS: Final = 4
 
 
-def recent_controls(
-    searches: Iterable[SearchEntry], engine_version: str, extra: Iterable[str] = ()
-) -> tuple[int, int]:
-    """Los últimos 20 controles calculados de la versión del motor, o los que haya, de sus
-    búsquedas terminadas, en el orden en que terminaron, con `extra` después, y cuántos aprobaron
-    alguna: con 4 o más, los controles fallan (ADR-0025 §4). `not_computed` no cuenta."""
-    finished = sorted(
-        (
-            entry
-            for entry in searches
-            if entry.engine_version == engine_version
-            and entry.status in {"completed", "interrupted"}
-            and entry.finished_ms is not None
-        ),
-        key=lambda entry: (entry.finished_ms or 0, entry.search_id),
-    )
-    every = [result for entry in finished for _role, result in entry.controls]
-    results = [result for result in [*every, *extra] if result != "not_computed"][-LAST_CONTROLS:]
-    return len(results), results.count("approved")
-
-
 @dataclass(frozen=True, slots=True)
 class StudyEntry:
     """Los patrones del último estudio de un mercado en una semana."""
@@ -168,12 +147,39 @@ class Journal:
     #: congelan nada hasta una versión nueva (ADR-0025 §4; ADR-0023 §6). No vencen con sus
     #: búsquedas, aunque los aprobados salgan después de los últimos 20.
     failing_controls: dict[str, int] = field(default_factory=dict)
+    #: Los últimos 20 controles calculados de cada versión del motor, en el orden en que terminaron
+    #: sus búsquedas: la hora de su fin, la búsqueda, el papel y el resultado. No vencen con sus
+    #: búsquedas, que salen del registro a los 90 días.
+    control_history: dict[str, list[tuple[int, str, str, str]]] = field(default_factory=dict)
 
-    def note_controls(self, engine_version: str, now_ms: int) -> None:
-        """Marca la versión si sus últimos 20 controles fallan ahora."""
-        _considered, approved = recent_controls(self.searches.values(), engine_version)
+    def recent(self, engine_version: str, extra: Iterable[str] = ()) -> tuple[int, int]:
+        """Los últimos 20 controles calculados de la versión del motor, o los que haya, con los de
+        `extra` como los últimos, y cuántos aprobaron alguna: con 4 o más, los controles fallan
+        (ADR-0025 §4). `not_computed` no cuenta."""
+        history = [item[3] for item in self.control_history.get(engine_version, [])]
+        results = [item for item in [*history, *extra] if item != "not_computed"]
+        results = results[-LAST_CONTROLS:]
+        return len(results), results.count("approved")
+
+    def record_controls(self, entry: SearchEntry, now_ms: int) -> None:
+        """Guarda los controles calculados de una búsqueda terminada, una vez, y marca su versión
+        si sus últimos 20 controles fallan."""
+        if entry.status not in {"completed", "interrupted"} or entry.finished_ms is None:
+            return
+        history = self.control_history.setdefault(entry.engine_version, [])
+        if all(item[1] != entry.search_id for item in history):
+            history.extend(
+                (entry.finished_ms, entry.search_id, role, result)
+                for role, result in entry.controls
+                if result != "not_computed"
+            )
+            history.sort()
+            del history[:-LAST_CONTROLS]
+        if not history:
+            del self.control_history[entry.engine_version]
+        _considered, approved = self.recent(entry.engine_version)
         if approved >= FAILING_CONTROLS:
-            self.failing_controls.setdefault(engine_version, now_ms)
+            self.failing_controls.setdefault(entry.engine_version, now_ms)
 
     def done(self, search_id: str) -> bool:
         entry = self.searches.get(search_id)
@@ -238,6 +244,10 @@ def journal_document(journal: Journal, now_ms: int) -> bytes:
         {
             "first_week_ms": journal.first_week_ms,
             "format": FORMAT,
+            "control_history": [
+                [version, [list(item) for item in items]]
+                for version, items in sorted(journal.control_history.items())
+            ],
             "failing_controls": [
                 [version, found] for version, found in sorted(journal.failing_controls.items())
             ],
@@ -402,7 +412,7 @@ def parse_journal(data: bytes) -> Journal:
     }
     version = document.get("format_version") if isinstance(document, dict) else None
     if version == FORMAT_VERSION:
-        keys.add("failing_controls")
+        keys |= {"control_history", "failing_controls"}
     item = _object(document, keys)
     if item["format"] != FORMAT or item["format_version"] not in _READABLE_VERSIONS:
         raise JournalError("El registro no es de este formato.")
@@ -440,6 +450,15 @@ def parse_journal(data: bytes) -> Journal:
         if entry.search_id in journal.searches:
             raise JournalError("Una búsqueda se repite en el registro.")
         journal.searches[entry.search_id] = entry
+    if item["format_version"] == FORMAT_VERSION:
+        _parse_history(item["control_history"], journal)
+    else:
+        # Un registro de la versión 3 no tiene el historial: sale de sus búsquedas.
+        written = instant_ms(item["written_at_utc"])
+        for entry in sorted(
+            journal.searches.values(), key=lambda found: (found.finished_ms or 0, found.search_id)
+        ):
+            journal.record_controls(entry, written)
     for value in studies:
         study = _object(value, {"patterns", "studied_ms", "symbol", "week_ms"})
         patterns = study["patterns"]
@@ -453,6 +472,28 @@ def parse_journal(data: bytes) -> Journal:
         )
         journal.studies[(entry_study.week_ms, entry_study.symbol)] = entry_study
     return journal
+
+
+def _parse_history(value: Any, journal: Journal) -> None:
+    """El historial de los controles de cada versión, en orden y con 20 como mucho."""
+    if not isinstance(value, list):
+        raise JournalError("El registro no tiene sus listas.")
+    for pair in value:
+        if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[1], list):
+            raise JournalError("El historial de los controles del registro no es válido.")
+        engine = _text(pair[0], _SEMVER)
+        if engine in journal.control_history:
+            raise JournalError("Una versión se repite en el historial de los controles.")
+        items: list[tuple[int, str, str, str]] = []
+        for found in pair[1]:
+            if not isinstance(found, list) or len(found) != 4:
+                raise JournalError("Un control del historial no es válido.")
+            role = _choice(found[2], ("shuffled", "r_100"))
+            result = _choice(found[3], ("approved", "not_approved"))
+            items.append((_int(found[0]), _text(found[1], _SEARCH_ID), role, result))
+        if not items or len(items) > LAST_CONTROLS or items != sorted(set(items)):
+            raise JournalError("El historial de los controles no va en orden.")
+        journal.control_history[engine] = items
 
 
 class JournalBucket(Protocol):

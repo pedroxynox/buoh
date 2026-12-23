@@ -1231,7 +1231,7 @@ def test_con_las_rutas_de_la_evaluacion_los_filtros_ven_el_registro(harness: Har
     evaluation = wired._evaluation()
     assert evaluation is not None
     for index, result in enumerate(["approved", "not_approved", "approved", "not_computed"]):
-        wired.journal.searches[f"sha256:{index:064x}"] = jn.SearchEntry(
+        wired.journal.searches[f"sha256:{index:064x}"] = entry = jn.SearchEntry(
             search_id=f"sha256:{index:064x}",
             engine_version="1.0.0",
             symbol="R_100",
@@ -1242,6 +1242,7 @@ def test_con_las_rutas_de_la_evaluacion_los_filtros_ven_el_registro(harness: Har
             finished_ms=index + 1,
             controls=(("shuffled", result),),  # type: ignore[arg-type]
         )
+        wired.journal.record_controls(entry, index)
     assert evaluation.gate("1.0.0") == fz.Gate(considered=3, approved=2, mismatch=False)
     assert evaluation.gate("1.0.0", ["approved"]) == fz.Gate(4, 3, mismatch=False)
     wired.journal.parity_mismatches["1.0.0"] = 1
@@ -1257,7 +1258,7 @@ def test_al_registrar_los_controles_de_una_busqueda_la_version_queda_marcada_si_
     sus finalistas hace fallar los controles: la versión queda marcada (ADR-0025 §4)."""
     engine = harness.engine(_agenda("primera"))
     for index in range(3):
-        engine.journal.searches[f"sha256:{index:064x}"] = jn.SearchEntry(
+        engine.journal.searches[f"sha256:{index:064x}"] = entry = jn.SearchEntry(
             f"sha256:{index:064x}",
             "1.0.0",
             "R_100",
@@ -1268,6 +1269,7 @@ def test_al_registrar_los_controles_de_una_busqueda_la_version_queda_marcada_si_
             index + 1,
             controls=(("shuffled", "approved"),),
         )
+        engine.journal.record_controls(entry, index)
     search_id = "sha256:" + "a" * 64
     spec = {"market": {"data": "ticks", "symbol": "R_100"}, "versions": {"engine": "1.0.0"}}
     engine._spec, engine._search_id = spec, search_id

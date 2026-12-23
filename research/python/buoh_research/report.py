@@ -10,8 +10,8 @@ después de la hora:
   evaluadas, sus finalistas y el resultado de sus controles, como su resumen; una en curso, las
   evaluadas hasta entonces, sin resumen ni finalistas, y sus controles como `not_computed`;
 - los últimos 20 controles calculados de la versión del motor, de todas sus búsquedas del registro
-  (ADR-0025 §4; `journal.recent_controls`): `not_computed` no cuenta, y los calcula el motor desde
-  el PR 6b de ADR-0025;
+  (ADR-0025 §4; `Journal.recent`), de su historial, que no vence con sus búsquedas: `not_computed`
+  no cuenta, y los calcula el motor desde el PR 6b de ADR-0025;
 - los patrones del último estudio de cada mercado en la semana;
 - `not_found`: los mercados con alguna búsqueda terminada en la semana y ninguna búsqueda de la
   semana con finalistas;
@@ -34,7 +34,7 @@ import itertools
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
-from buoh_research.journal import Journal, SearchEntry, recent_controls
+from buoh_research.journal import Journal, SearchEntry
 from buoh_research.service import utc_text
 from buoh_research.view import instant_ms
 
@@ -80,7 +80,7 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
 
 
 def _controls(journal: Journal, engine_version: str) -> dict[str, Any]:
-    considered, approved = recent_controls(journal.searches.values(), engine_version)
+    considered, approved = journal.recent(engine_version)
     return {
         "approved": approved,
         "considered": considered,

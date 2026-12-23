@@ -453,3 +453,17 @@ def test_el_paso_de_la_version_mira_tambien_los_controles_que_fallaron() -> None
     assert evaluation.gate("1.0.0").closed
     assert not evaluation.gate("1.1.0").closed
     assert calls == [("1.0.0", ("approved",)), ("1.0.0", ()), ("1.1.0", ())]
+
+
+def test_sin_de_demostracion_si_alguna_finalista_quedo_sin_filtros() -> None:
+    """Una finalista sin filtros, porque su encargo falló, puede haber pasado: sin saberlo, no hay
+    de demostración."""
+    plan, backtests = _plan(2)
+    _filters(plan, backtests, 0, failed=["min_sample"], sharpe="0.500000")
+    validation = next(
+        item.backtest_id
+        for item in backtests
+        if item.candidate_number == 1 and item.window == "validation" and item.variant is None
+    )
+    plan.filters[validation] = None
+    assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []

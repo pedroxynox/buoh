@@ -81,13 +81,7 @@ from buoh_research.datasets import (
     dataset_refs,
     fetch_datasets,
 )
-from buoh_research.journal import (
-    Journal,
-    JournalStore,
-    SearchEntry,
-    StudyEntry,
-    recent_controls,
-)
+from buoh_research.journal import Journal, JournalStore, SearchEntry, StudyEntry
 from buoh_research.note import (
     GRACE_MS,
     LONG_MS,
@@ -493,7 +487,7 @@ class Engine:
             entry = replace(entry, last_ms=previous.last_ms)
         self.journal.searches[search_id] = entry
         now = self.context.clock.now_ms()
-        self.journal.note_controls(entry.engine_version, now)
+        self.journal.record_controls(entry, now)
         self.journals.save(self.journal, now, upload=True)
 
     def _mismatch(self) -> None:
@@ -563,7 +557,7 @@ class Engine:
         entry = self._finished_entry(spec, search_id, outcome, replaying=False)
         self.journal.searches[search_id] = entry
         now = self.context.clock.now_ms()
-        self.journal.note_controls(entry.engine_version, now)
+        self.journal.record_controls(entry, now)
         self.journals.save(self.journal, now, upload=True)
 
     def _finished_entry(
@@ -642,9 +636,7 @@ class Engine:
             api=api,
             retrying=self.retrying,
             clock=self.context.clock,
-            recent_controls=lambda version, extra=(): recent_controls(
-                self.journal.searches.values(), version, extra
-            ),
+            recent_controls=lambda version, extra=(): self.journal.recent(version, extra),
             mismatch=lambda version: version in self.journal.parity_mismatches,
             failing=lambda version: version in self.journal.failing_controls,
         )

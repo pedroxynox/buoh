@@ -20,7 +20,7 @@ from buoh_research import evaluator as ev
 from buoh_research import evidence as ef
 from buoh_research import host as hs
 from buoh_research import statistics as st
-from buoh_research.journal import SearchEntry, recent_controls
+from buoh_research.journal import Journal, SearchEntry
 from tests.test_host import config_of, execution_of, to_input
 from tests.vectors import check_manifest, read_json
 
@@ -158,7 +158,11 @@ def test_la_regla_de_los_controles(case: dict[str, Any]) -> None:
             controls=(("shuffled", "approved"),),
         )
     )
-    considered, approved = recent_controls(entries[::-1], "1.0.0")
+    journal = Journal(0, 0)
+    for entry in entries:
+        journal.searches[entry.search_id] = entry
+        journal.record_controls(entry, 0)
+    considered, approved = journal.recent("1.0.0")
     expected = case["expected"]
     assert (considered, approved) == (expected["considered"], expected["approved"])
     assert (approved >= 4) == expected["failing"]

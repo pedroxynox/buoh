@@ -16,11 +16,11 @@
   ahora: una versión cuyos controles fallaron no congela hasta una versión nueva (§4). Congela
   cada finalista que pasa todos los filtros de su repetición, con sus repeticiones registradas en
   `match` o, en sus variantes, `not_compared`, ninguna fallida, y todas sus vecinas con
-  resultado. Si no pasa ninguna, tampoco entre las que no puede citar, congela como candidata de
-  demostración la de mayor Sharpe diario en validación, con un empate la de menor número, con lo
-  mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va siempre como `not_identified`: el
-  motor no sabe por qué funciona una regla que encontró. La API comprueba todo otra vez y puede
-  rechazarla; el motor sigue con la siguiente.
+  resultado. Si no pasa ninguna, tampoco entre las que no puede citar, y todas tienen sus filtros,
+  congela como candidata de demostración la de mayor Sharpe diario en validación, con un empate
+  la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va siempre
+  como `not_identified`: el motor no sabe por qué funciona una regla que encontró. La API
+  comprueba todo otra vez y puede rechazarla; el motor sigue con la siguiente.
 """
 
 import functools
@@ -273,6 +273,13 @@ def freeze_bodies(
         )
     ):
         return [body(*item, False) for item in ready if not item[2]["failed"]]
+    # Una finalista sin filtros, porque su encargo falló o lo que dejó `buoh-backtest` no valía,
+    # puede haber pasado: sin saberlo, no hay de demostración.
+    if any(
+        plan.filters.get(validations.get(item.candidate_number, "")) is None
+        for item in plan.finalists
+    ):
+        return []
     ranked = [
         (Fraction(item[2]["daily_sharpe"]["sharpe"]), -item[0].candidate_number, item)
         for item in ready
