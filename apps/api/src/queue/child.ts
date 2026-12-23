@@ -42,7 +42,7 @@ export const STATISTICS_CHILD_LIMITS: ChildLimits = {
  * Los límites del hijo de la réplica (ADR-0019 §12; ADR-0024 §9; ADR-0025 §6): los de
  * `REPLICA_CHILD_LIMITS` de `@buoh/backtest/ejecutar`, que fijó la medición del PR 4c de ADR-0024
  * §12, con su plazo de 4 horas. Se copian aquí para que el proceso de la API no cargue ese módulo,
- * con el backtest entero; `test/child.test.ts` comprueba que son los mismos.
+ * con el backtest entero; `test/reviews.test.ts` comprueba que son los mismos.
  */
 export const REPLICA_CHILD_LIMITS: ChildLimits = {
   maxResidentBytes: 180 * MIB,

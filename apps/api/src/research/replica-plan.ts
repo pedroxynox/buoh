@@ -22,8 +22,8 @@ import type { ResearchObjects } from './summaries.js';
 export interface ReplicaSources {
   /** `buoh-investigacion`, de solo lectura. */
   readonly objects: ResearchObjects;
-  /** Los datasets publicados que puede usar el motor (`readResearchDatasets`). */
-  readonly datasets: () => Promise<readonly ResearchStoredDataset[]>;
+  /** Los publicados de esos `dataset_id` que puede usar el motor (`readResearchDatasets`). */
+  readonly datasets: (datasetIds: readonly string[]) => Promise<readonly ResearchStoredDataset[]>;
 }
 
 /**
@@ -67,7 +67,12 @@ export async function prepareReplica(
     }
     specs.push(spec);
   }
-  const published = new Map((await sources.datasets()).map((item) => [item.dataset_id, item]));
+  const wanted = [
+    ...new Set(specs.flatMap((spec) => spec.series.flatMap((item) => item.dataset_ids))),
+  ];
+  const published = new Map(
+    (await sources.datasets(wanted)).map((item) => [item.dataset_id, item]),
+  );
   const groups = new Map<
     string,
     { datasets: ReplicaJob['groups'][number]['datasets']; specs: BacktestSpec[] }

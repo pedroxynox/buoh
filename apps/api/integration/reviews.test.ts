@@ -12,6 +12,7 @@ import {
   deriveResearchSearchId,
   deriveResearchSearchStatisticsId,
   deriveStrategyVersionId,
+  REVIEW_FAILURE_CODES,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -52,6 +53,7 @@ import {
   type RunningChild,
 } from '../src/queue/child.js';
 import { createEvaluationQueue, QUEUE_ROUND_WAIT_MS } from '../src/queue/queue.js';
+import type { StatisticsJob } from '../src/research/statistics.js';
 import type { ResearchStoredDataset } from '../src/research/datasets.js';
 import { ResearchFreezeRejectedError } from '../src/research/freezes.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
@@ -541,6 +543,7 @@ function queueWith(
   start: ((job: ReplicaJob) => RunningChild) | null,
   datasets: () => Promise<readonly ResearchStoredDataset[]> = () =>
     Promise.resolve(publishedDatasets()),
+  startStatistics: ((job: StatisticsJob) => RunningChild) | null = null,
 ) {
   const lines: ApiLogLine[] = [];
   const queue = createEvaluationQueue({
@@ -549,7 +552,7 @@ function queueWith(
     newId,
     log: (line) => lines.push(line),
     isReady: () => true,
-    startStatistics: null,
+    startStatistics,
     reviews:
       start === null
         ? null
@@ -586,6 +589,15 @@ async function attempts(owner: Account, versionId: string): Promise<number> {
 async function lastState(owner: Account, versionId: string) {
   const { versions } = await listStrategyVersions(ready(api), owner.accountId);
   return versions.find((item) => item.version_id === versionId)?.state.state;
+}
+
+async function lifecycle(owner: Account, versionId: string): Promise<string[][]> {
+  const { rows } = await ready(admin).query<{ state: string; actor: string; reason: string }>(
+    `SELECT state, actor, reason FROM buoh_api.strategy_lifecycle_events
+      WHERE account_id = $1 AND version_id = $2 ORDER BY write_order`,
+    [owner.accountId, versionId],
+  );
+  return rows.map((row) => [row.state, row.actor, row.reason]);
 }
 
 async function reviewAudit(owner: Account): Promise<AuditEvent[]> {
@@ -758,6 +770,10 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
     expect(await lastState(lara, item.versionId)).toBe('retired');
     const [entry] = await reviewAudit(lara);
     expect(entry).toMatchObject({ reason: 'failed', code: 'hash_mismatch' });
+    expect(await lifecycle(lara, item.versionId)).toEqual([
+      ['draft', 'research_engine', 'frozen'],
+      ['retired', 'system', 'hash_mismatch'],
+    ]);
     // Otra búsqueda que congela las mismas reglas: already_frozen, con su entrada.
     await expect(rejection(frozen(lara, nextSeed(), { entries: 13 }))).resolves.toBe(
       'already_frozen',
@@ -785,6 +801,18 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
     expect(await lastState(sara, second.versionId)).toBe('draft');
     await queueWith(child(matching(second.validationFromUtc))).queue.drain();
     expect(await lastState(sara, second.versionId)).toBe('reviewed');
+    // El plazo del hijo tampoco se repite.
+    const late = await frozen(sara, nextSeed(), { entries: 41 });
+    await queueWith(child(() => ({ kind: 'timeout' }))).queue.drain();
+    expect(await attempts(sara, late.versionId)).toBe(1);
+    expect(await review(sara, late.versionId)).toMatchObject({
+      outcome: 'failed',
+      code: 'timeout',
+    });
+    expect(await lifecycle(sara, late.versionId)).toEqual([
+      ['draft', 'research_engine', 'frozen'],
+      ['retired', 'system', 'timeout'],
+    ]);
   });
 
   it('un corte se repite tres veces seguidas; después espera 24 horas, otras tres, y falla con interrupted', async () => {
@@ -844,12 +872,15 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
           return { kind: 'message', message: { kind: 'storage_unavailable' } };
         }
         if (calls === 2) {
-          // Un resultado de otro backtest.
+          // Los resultados de esos backtests, pero del VPS: no son de la réplica.
           return {
             kind: 'message',
             message: {
               kind: 'completed',
-              backtests: [{ result: handResult(item.ids.train, 1, 'api'), daily: null }],
+              backtests: orderOf(job).map((id) => ({
+                result: handResult(id, 4800, 'vps'),
+                daily: null,
+              })),
             },
           };
         }
@@ -864,6 +895,73 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
         .map((line) => ('code' in line ? line.code : null)),
     ).toEqual(['storage_unavailable', 'crashed', null]);
     expect(await review(sara, item.versionId)).toMatchObject({ outcome: 'passed' });
+    // Un resultado de otro backtest tampoco vale.
+    const other = await frozen(sara, nextSeed(), { entries: 43 });
+    let tries = 0;
+    await queueWith(
+      child((job) => {
+        tries += 1;
+        return tries === 1
+          ? {
+              kind: 'message',
+              message: {
+                kind: 'completed',
+                backtests: [{ result: handResult(other.ids.train, 1, 'api'), daily: null }],
+              },
+            }
+          : matching(other.validationFromUtc)(job);
+      }),
+    ).queue.drain();
+    expect(await attempts(sara, other.versionId)).toBe(2);
+    expect(await review(sara, other.versionId)).toMatchObject({ outcome: 'passed' });
+  });
+
+  it('las réplicas van detrás de los estadísticos (ADR-0025 §10)', async () => {
+    const ines = await account('ines');
+    const item = await frozen(ines, nextSeed(), { entries: 47 });
+    // Otra búsqueda de la cuenta, con su resumen y sin sus estadísticos.
+    const spec = searchSpec(nextSeed());
+    const searchId = deriveResearchSearchId(spec);
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_searches
+         (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+          registered_at_utc)
+       SELECT account_id, $2, credential_id, $3, dataset_set_id, manifests_jcs, registered_at_utc
+         FROM buoh_api.research_searches WHERE account_id = $1 LIMIT 1`,
+      [ines.accountId, searchId, canonicalJson(spec)],
+    );
+    const summary = researchSearchSummarySchema.parse({
+      ...structuredClone(RESEARCH.summary),
+      search_id: searchId,
+      series: spec.series.map((serie, index) => ({
+        ...structuredClone(RESEARCH.summary.series[index] ?? RESEARCH.summary.series[0]),
+        role: serie.role,
+        symbol: serie.symbol,
+        control: serie.role === 'market' ? null : ('not_approved' as const),
+      })),
+    });
+    const summaryJcs = canonicalJson(summary);
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_search_summaries
+         (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+       VALUES ($1, $2, $3, $4, $5, '2026-12-03T11:00:00.000Z')`,
+      [ines.accountId, searchId, ines.credentialId, `sha256:${sha256Hex(summaryJcs)}`, summaryJcs],
+    );
+    const started: string[] = [];
+    const { queue } = queueWith(
+      (job) => {
+        started.push('review');
+        return child(matching(item.validationFromUtc))(job);
+      },
+      () => Promise.resolve(publishedDatasets()),
+      () => {
+        started.push('statistics');
+        return { result: Promise.resolve({ kind: 'out_of_memory' }), stop: () => undefined };
+      },
+    );
+    await queue.drain();
+    expect(started).toEqual(['statistics', 'review']);
+    expect(await lastState(ines, item.versionId)).toBe('reviewed');
   });
 });
 
@@ -938,6 +1036,52 @@ describe('las tablas de la revisión son append-only y comprueban sus documentos
       { ...own, outcome: 'failed', code: 'definition_mismatch' },
     ]) {
       expect(await insert(changes), JSON.stringify(Object.keys(changes))).toBe('23514');
+    }
+    // Cada código de REVIEW_FAILURE_CODES cabe en la CHECK, con su réplica o sin ella.
+    const client = await ready(admin).connect();
+    try {
+      const attempt = async (statements: () => Promise<unknown>) => {
+        await client.query('BEGIN');
+        try {
+          await statements();
+          return null;
+        } catch (error) {
+          return String((error as { code?: unknown }).code);
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      };
+      const insertWith = (changes: Record<string, unknown>) => {
+        const values = { ...row, ...changes };
+        const columns = Object.keys(values);
+        return client.query(
+          `INSERT INTO buoh_api.strategy_reviews (${columns.join(', ')})
+           VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+          Object.values(values),
+        );
+      };
+      for (const code of REVIEW_FAILURE_CODES) {
+        const without = code === 'definition_mismatch' || code === 'pre_registration_incomplete';
+        const changes = without
+          ? { outcome: 'failed', code, replica_jcs: null, replica_id: null }
+          : { ...own, outcome: 'failed', code };
+        expect(await attempt(() => insertWith(changes)), code).toBeNull();
+      }
+      // Un resultado de más de 1 MiB, con su SHA-256.
+      const big = 'x'.repeat(1024 * 1024 + 1);
+      expect(
+        await attempt(async () => {
+          await insertWith(own);
+          await client.query(
+            `INSERT INTO buoh_api.strategy_replica_results
+               (account_id, version_id, result_sha256, result_jcs)
+             VALUES ($1, $2, $3, $4)`,
+            [row['account_id'], item.versionId, sha256Hex(big), big],
+          );
+        }),
+      ).toBe('23514');
+    } finally {
+      client.release();
     }
     const result = handResult(item.ids.train, 1, 'api');
     const text = canonicalJson(result);

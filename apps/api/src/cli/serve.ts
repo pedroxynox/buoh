@@ -192,7 +192,7 @@ if (config !== undefined) {
             prepare: (ready) =>
               prepareReplica(ready, {
                 objects: researchObjects,
-                datasets: () => readResearchDatasets(readerPool, environment),
+                datasets: (ids) => readResearchDatasets(readerPool, environment, ids),
               }),
             start: (job) =>
               startChild({

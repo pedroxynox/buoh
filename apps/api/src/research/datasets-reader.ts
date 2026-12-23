@@ -108,11 +108,14 @@ function datasetOf(row: Row): ResearchStoredDataset {
  * Los datasets de `RESEARCH_SEQUENCES` publicados en `environment`, en el orden de su secuencia, su
  * log y sus segmentos. Los instantes salen de su núcleo, que la base guarda en JCS y comprueba con su
  * `dataset_id`. Sin el esquema `buoh_datasets`, ninguno; con él, un fallo al leerlo rechaza con el
- * error de PostgreSQL. Lanza `DatasetIntegrityError` si una fila no tiene sus formatos.
+ * error de PostgreSQL. Lanza `DatasetIntegrityError` si una fila no tiene sus formatos. Con
+ * `datasetIds`, solo esos, como los de la serie de una réplica (PR 5a de ADR-0025): una fila de otro
+ * dataset no la afecta.
  */
 export async function readResearchDatasets(
   pool: Pick<Pool, 'query'>,
   environment: DeploymentEnvironment,
+  datasetIds: readonly string[] | null = null,
 ): Promise<ResearchStoredDataset[]> {
   let rows: Row[];
   try {
@@ -143,8 +146,14 @@ export async function readResearchDatasets(
          LEFT JOIN latest rc ON rc.publication_id = r.publication_id AND rc.mode = 'recompute'
         WHERE d.source = $1 AND r.deployment_environment = $2 AND r.state = 'active'
           AND g.sequence = ANY($3::text[])
+          AND ($4::text[] IS NULL OR d.dataset_id = ANY($4::text[]))
         ORDER BY g.sequence, g.log_number, g.first_segment`,
-      [DERIV_SOURCE, environment, Object.keys(RESEARCH_SEQUENCES)],
+      [
+        DERIV_SOURCE,
+        environment,
+        Object.keys(RESEARCH_SEQUENCES),
+        datasetIds === null ? null : [...datasetIds],
+      ],
     ));
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === UNDEFINED_TABLE) {

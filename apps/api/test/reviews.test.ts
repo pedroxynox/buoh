@@ -23,7 +23,12 @@ import { describe, expect, it } from 'vitest';
 
 import { at } from '../../backtest/test/support/datasets.js';
 import { definitionWith, scenario, specOf } from '../../backtest/test/support/scenario.js';
+import { ObjectReadError } from '@buoh/market-data-worker/lectura';
+
+import { StorageUnavailableError } from '../src/errors.js';
 import { REPLICA_CHILD_LIMITS } from '../src/queue/child.js';
+import type { ResearchStoredDataset } from '../src/research/datasets.js';
+import { prepareReplica } from '../src/research/replica-plan.js';
 import {
   replicaJobSchema,
   replicaOutcomeSchema,
@@ -546,5 +551,181 @@ describe('cómo sale la revisión con lo que da la réplica (ADR-0025 §4 y §6)
       true,
     );
     expect(review.replica?.backtests.every((item) => item.result_sha256 === null)).toBe(true);
+  });
+});
+
+// --- Lo que lee el padre para lanzar la réplica (ADR-0024 §9; ADR-0025 §6) ---
+
+const encoder = new TextEncoder();
+
+/** Un `buoh-investigacion` en memoria, con cada documento por el SHA-256 de su JCS. */
+function memoryObjects(documents: readonly unknown[], failing = false) {
+  const objects = new Map<string, Uint8Array>();
+  for (const document of documents) {
+    const text = canonicalJson(document as never);
+    objects.set(`permanente/${sha256Hex(text)}`, encoder.encode(text));
+  }
+  return {
+    get: (key: string) => {
+      if (failing) {
+        return Promise.reject(new Error('sin respuesta'));
+      }
+      const bytes = objects.get(key);
+      return bytes === undefined
+        ? Promise.reject(new ObjectReadError('not_found', key))
+        : Promise.resolve(bytes);
+    },
+    head: (key: string) => Promise.resolve(objects.get(key)?.byteLength ?? null),
+  };
+}
+
+/** Los datasets publicados de la serie del ejemplo de los contratos, salvo los cambiados. */
+function publishedOf(
+  series: BacktestSpec['series'],
+  change: (dataset: ResearchStoredDataset) => ResearchStoredDataset = (dataset) => dataset,
+): ResearchStoredDataset[] {
+  return series.flatMap((item, index) =>
+    item.dataset_ids.map((id, position) =>
+      change({
+        dataset_id: id,
+        sequence: item.sequence,
+        log: index + 1,
+        first_segment: position,
+        last_segment: position,
+        published_at_utc: '2026-11-30T00:00:00.000Z',
+        verified: index !== 1,
+        ticks: null,
+        candles: null,
+        manifest: {
+          dataset_id: id,
+          sequence: item.sequence,
+          log_number: index + 1,
+          first_segment: position,
+          last_segment: position,
+          manifest_key: `manifests/${id}/0190/${'a'.repeat(64)}.json`,
+          manifest_document_sha256: 'a'.repeat(64),
+          manifest_object_bytes_sha256: 'b'.repeat(64),
+        },
+      }),
+    ),
+  );
+}
+
+describe('lo que lee el padre para la réplica (ADR-0024 §9; ADR-0025 §6)', () => {
+  const SPEC = (
+    JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../packages/contracts/test/fixtures/backtest-contracts.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as { spec: BacktestSpec }
+  ).spec;
+  const definition = definitionWith();
+  const versionId = `sha256:${sha256Hex(canonicalJson(definition))}`;
+  const validation: BacktestSpec = { ...SPEC, strategy_version_id: versionId };
+  const specs: Record<(typeof REVIEW_BACKTEST_KEYS)[number], BacktestSpec> = {
+    train: { ...validation, window_from_utc: '2026-11-01T12:00:00.000Z' },
+    validation,
+    'cost_scale_1.5': { ...validation, execution: { latency_ms: 1000, cost_scale: '1.5' } },
+    cost_scale_2: { ...validation, execution: { latency_ms: 1000, cost_scale: '2' } },
+    // La latencia de la búsqueda es 1000 ms: latency_0 es otra repetición, y no hay la de 1000.
+    latency_0: { ...validation, execution: { latency_ms: 0, cost_scale: '1' } },
+    latency_2000: { ...validation, execution: { latency_ms: 2000, cost_scale: '1' } },
+  };
+  const id = (spec: BacktestSpec) => `sha256:${sha256Hex(canonicalJson(spec))}`;
+  const ids = Object.fromEntries(
+    REVIEW_BACKTEST_KEYS.map((key) => [key, id(specs[key])]),
+  ) as Record<(typeof REVIEW_BACKTEST_KEYS)[number], string>;
+  const ready = readyFor(definition, ids, false);
+  const all = Object.values(specs);
+
+  it('agrupa los BacktestSpec por su serie, con sus datasets en su orden y su verificación', async () => {
+    const preparation = await prepareReplica(ready, {
+      objects: memoryObjects(all),
+      datasets: () => Promise.resolve(publishedOf(SPEC.series)),
+    });
+    expect(preparation.kind).toBe('job');
+    if (preparation.kind !== 'job') {
+      return;
+    }
+    expect(preparation.order).toEqual(REVIEW_BACKTEST_KEYS.map((key) => ids[key]));
+    expect(preparation.job.groups).toHaveLength(1);
+    const group = must(preparation.job.groups[0]);
+    expect(group.datasets.map((item) => [item.dataset_id, item.sequence, item.verified])).toEqual(
+      SPEC.series.flatMap((item, index) =>
+        item.dataset_ids.map((datasetId) => [datasetId, item.sequence, index !== 1]),
+      ),
+    );
+    expect(group.backtests.map((item) => item.definition)).toEqual(all.map(() => definition));
+    expect(replicaJobSchema.safeParse(overIpc(preparation.job)).success).toBe(true);
+  });
+
+  it('un BacktestSpec que falta o que es de otra versión es part_integrity_failed', async () => {
+    const datasets = () => Promise.resolve(publishedOf(SPEC.series));
+    const missing = all.filter((spec) => spec !== specs.cost_scale_2);
+    expect(await prepareReplica(ready, { objects: memoryObjects(missing), datasets })).toEqual({
+      kind: 'failed',
+      code: 'part_integrity_failed',
+    });
+    const otherVersion = { ...specs.train, strategy_version_id: `sha256:${'0'.repeat(64)}` };
+    const other = readyFor(definition, { ...ids, train: id(otherVersion) }, false);
+    expect(
+      await prepareReplica(other, {
+        objects: memoryObjects([...all, otherVersion]),
+        datasets,
+      }),
+    ).toEqual({ kind: 'failed', code: 'part_integrity_failed' });
+  });
+
+  it('un dataset que ya no está publicado, o lo está en otra secuencia, es data_unavailable', async () => {
+    const objects = memoryObjects(all);
+    const gone = SPEC.series[1]?.dataset_ids[0];
+    const without = publishedOf(SPEC.series).filter((item) => item.dataset_id !== gone);
+    expect(
+      await prepareReplica(ready, { objects, datasets: () => Promise.resolve(without) }),
+    ).toEqual({ kind: 'failed', code: 'data_unavailable' });
+    const moved = publishedOf(SPEC.series, (item) =>
+      item.dataset_id === gone ? { ...item, sequence: 'lotes_horarios' } : item,
+    );
+    expect(
+      await prepareReplica(ready, { objects, datasets: () => Promise.resolve(moved) }),
+    ).toEqual({
+      kind: 'failed',
+      code: 'data_unavailable',
+    });
+  });
+
+  it('R2 sin responder sale como StorageUnavailableError, que la cola repite', async () => {
+    await expect(
+      prepareReplica(ready, {
+        objects: memoryObjects(all, true),
+        datasets: () => Promise.resolve(publishedOf(SPEC.series)),
+      }),
+    ).rejects.toBeInstanceOf(StorageUnavailableError);
+  });
+});
+
+describe('los fallos del lector en el hijo (ADR-0025 §7, «Si falla»)', { timeout: 60_000 }, () => {
+  it('solo un fallo del lector que no es de los datos es storage_unavailable; un objeto que falta es del backtest', async () => {
+    const { datasets, series } = scenario();
+    const definition = definitionWith();
+    const job = replicaJobSchema.parse(
+      overIpc({
+        groups: [{ datasets, backtests: [{ spec: specOf(definition, series), definition }] }],
+      }),
+    );
+    const failing = { get: () => Promise.reject(new Error('sin respuesta')) };
+    expect(await runReplica(job, failing)).toEqual({ kind: 'storage_unavailable' });
+    const missing = {
+      get: (key: string) => Promise.reject(new ObjectReadError('not_found', key)),
+    };
+    const outcome = await runReplica(job, missing);
+    expect(outcome.kind).toBe('completed');
+    if (outcome.kind === 'completed') {
+      expect(outcome.backtests[0]?.result.error_code).toBe('part_integrity_failed');
+    }
   });
 });

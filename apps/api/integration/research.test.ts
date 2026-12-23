@@ -47,6 +47,7 @@ import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
+import { readResearchDatasets } from '../src/research/datasets-reader.js';
 import {
   createResearchLaboratory,
   LABORATORY_REPORT_PREFIX,
@@ -627,6 +628,19 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
         to_utc: '2026-01-11T00:00:00.000Z',
       },
     ]);
+  });
+
+  it('con sus dataset_id, solo esos, en su orden de secuencia, log y segmentos (PR 5a de ADR-0025)', async () => {
+    const all = await readResearchDatasets(ready(reader), 'test');
+    const some = [all.at(-1), all[0]].flatMap((item) =>
+      item === undefined ? [] : [item.dataset_id],
+    );
+    expect(some).toHaveLength(2);
+    expect(
+      (await readResearchDatasets(ready(reader), 'test', some)).map((item) => item.dataset_id),
+    ).toEqual(all.filter((item) => some.includes(item.dataset_id)).map((item) => item.dataset_id));
+    expect(await readResearchDatasets(ready(reader), 'test', [])).toEqual([]);
+    expect(await readResearchDatasets(ready(reader), 'test', null)).toEqual(all);
   });
 
   it('el Laboratorio da, de cada secuencia, lo publicado y hasta dónde está verificada, con buoh_api_lectura (PR 2b de ADR-0027 §9)', async () => {
