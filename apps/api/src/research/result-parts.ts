@@ -43,8 +43,8 @@ function centsOfLine(line: string): number {
 }
 
 /**
- * El almacén de las partes de la réplica (ADR-0025 §6 y §7): no las guarda, como
- * `DISCARDING_RESULT_STORE`, pero de cada parte de posiciones guarda el resultado en centavos de
+ * El almacén de las partes de la réplica (ADR-0025 §6 y §7): no las guarda, porque sus partes ya
+ * están en `permanente/` (ADR-0024 §9), pero de cada parte de posiciones guarda el resultado en centavos de
  * cada una, en su orden, por el SHA-256 de su gzip. Así la réplica da las operaciones de su
  * validación, que remuestrea la comparación de la prueba fuera de muestra, sin guardar sus filas.
  * Las partes de decisiones no se leen.

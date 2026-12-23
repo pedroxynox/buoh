@@ -28,7 +28,7 @@ import {
 import { outOfSampleJobSchema, outOfSampleOutcomeSchema } from '../src/research/oos.js';
 import {
   checkOutOfSampleInput,
-  dataDeadlineMs,
+  OUT_OF_SAMPLE_DATA_WAIT_MS,
   outOfSampleSpec,
   prepareOutOfSample,
   type OutOfSampleInput,
@@ -281,7 +281,7 @@ describe('lo que comprueba el padre antes de la prueba (ADR-0025 §7)', () => {
     });
     expect(ready.subwindows).toHaveLength(3);
     // La espera a los datasets vence 7 días después del fin de la ventana.
-    expect(dataDeadlineMs(ready)).toBe(Date.parse('2027-02-10T12:00:00.000Z'));
+    expect(OUT_OF_SAMPLE_DATA_WAIT_MS).toBe(7 * 86_400_000);
   });
 
   it('una réplica del PR 5a, sin sus series, no se puede probar', () => {

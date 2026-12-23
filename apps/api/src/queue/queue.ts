@@ -24,8 +24,8 @@ import {
 } from '../research/oos.js';
 import {
   checkOutOfSampleInput,
-  dataDeadlineMs,
   evidenceInputOf,
+  OUT_OF_SAMPLE_DATA_WAIT_MS,
   prepareOutOfSample,
   type OutOfSampleReady,
 } from '../research/oos-plan.js';
@@ -100,7 +100,8 @@ import {
 export const QUEUE_INTERVAL_MS = 60_000;
 /**
  * Cada cuánto mira, como mucho, si los datasets cubren la ventana de una prueba fuera de muestra:
- * leerlos todos cuesta a la base, y se publican cada semana (ADR-0020 §8).
+ * leerlos todos cuesta a la base, y el que suele faltar, el de `lotes_horarios`, sale una vez por
+ * semana (ADR-0021 §3).
  */
 export const OOS_COVERAGE_INTERVAL_MS = 60 * 60 * 1000;
 /** Los intentos seguidos antes de esperar, y la espera. */
@@ -669,15 +670,16 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     key: string,
   ): Promise<boolean> => {
     const startedAt = deps.clock();
+    // La espera de cada hora, antes de leer lo registrado: el fin de la ventana es el de su fila.
+    const deadline = Date.parse(row.outOfSampleToUtc) + OUT_OF_SAMPLE_DATA_WAIT_MS;
+    if (startedAt < deadline && startedAt < (coverageChecks.get(key) ?? 0)) {
+      return false;
+    }
     const input = await readOutOfSampleInput(deps.pool, row.accountId, row.versionId);
     if (input === null) {
       throw new TypeError('La revisión de la prueba no está.');
     }
     const ready = checkOutOfSampleInput(input);
-    const deadline = dataDeadlineMs(ready);
-    if (startedAt < deadline && startedAt < (coverageChecks.get(key) ?? 0)) {
-      return false;
-    }
     const prepared = prepareOutOfSample(ready, await oos.datasets());
     if (prepared === null) {
       if (startedAt >= deadline) {

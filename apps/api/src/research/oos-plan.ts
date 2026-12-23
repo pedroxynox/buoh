@@ -270,10 +270,3 @@ export function validationOverlaps(
 ): boolean {
   return left.from_utc < right.to_utc && right.from_utc < left.to_utc;
 }
-
-/** Cuándo vence la espera a los datasets de la ventana (ADR-0025 §7). */
-export function dataDeadlineMs(ready: Pick<OutOfSampleReady, 'preRegistration'>): number {
-  return (
-    Date.parse(ready.preRegistration.windows.out_of_sample.to_utc) + OUT_OF_SAMPLE_DATA_WAIT_MS
-  );
-}
