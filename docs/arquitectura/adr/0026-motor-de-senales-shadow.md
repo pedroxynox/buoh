@@ -130,7 +130,7 @@ Un perfil o un esquema distintos, un log que no se deriva, un incidente de integ
 
 ### 13. Secuencia de entrega
 
-El código empieza con las cinco ADR del laboratorio fusionadas (plan §8), después de F2.8 (plan §9) y de lo que cita cada PR. Lo que esta ADR suma al evaluador (la reapertura, la falta del motor, la pausa del propietario, el incidente de integridad y la caída tras una reanudación; ADR-0022 §5, §7 y §8) lo implementan el PR 3 de ADR-0022 y el PR 2 de ADR-0023. Nueve PR:
+El código empieza con las cinco ADR del laboratorio fusionadas (plan §8), después de F2.8 (plan §9) y de lo que cita cada PR. Lo que esta ADR suma al evaluador (la reapertura, la falta del motor, la pausa del propietario, el incidente de integridad y la caída tras una reanudación; ADR-0022 §5, §7 y §8) lo implementan el PR 3 de ADR-0022 y el PR 2 de ADR-0023. (Precisión del PR que adelanta F2.9.) Los PR 2 y 3 van antes de que F2.8 esté hecho, mientras el PR 8 de ADR-0025 espera la primera prueba fuera de muestra (plan §9). Nueve PR:
 
 1. Esta ADR, con el protocolo de validación, el catálogo de funciones, las dos decisiones del propietario del 2026-11-24 en las decisiones vigentes y sus precisiones al plan, a `PROJECT_STATUS.md`, a ADR-0019, ADR-0020, ADR-0021, ADR-0022, ADR-0024 y ADR-0025, al runbook de ingesta, a los contratos de dominio y al `README.md`.
 2. **Los contratos** `ShadowInput`, `ShadowDecision`, `SignalEvent` y `ShadowEngineStatus`, con su JSON Schema y su semántica en los contratos de dominio.
