@@ -367,10 +367,13 @@ const childEnv = () => ({
 const realChild = (job: StatisticsJob): RunningChild =>
   startChild({ script: CHILD, env: childEnv(), limits: STATISTICS_CHILD_LIMITS, message: job });
 
-function queueWith(startStatistics: ((job: StatisticsJob) => RunningChild) | null) {
+function queueWith(
+  startStatistics: ((job: StatisticsJob) => RunningChild) | null,
+  pool: Pool = ready(api),
+) {
   const lines: ApiLogLine[] = [];
   const queue = createEvaluationQueue({
-    pool: ready(api),
+    pool,
     clock,
     newId,
     log: (line) => lines.push(line),
@@ -792,14 +795,27 @@ describe('la cola ante lo raro (ADR-0019 §12)', () => {
     const searchId = await insertSearch(pedro, spec);
     await summarize(pedro, spec, 'consistent', '2026-12-01T12:20:00.000Z');
     let started = 0;
+    const stopping: { promise: Promise<void> | null } = { promise: null };
+    // La parada llega con el INSERT del intento ya pedido y antes de su respuesta.
+    const pool = ready(api);
+    const stopOnAttempt = {
+      query: (text: string, values?: unknown[]) => {
+        const result = pool.query(text, values);
+        if (text.includes('INSERT INTO buoh_api.research_statistics_attempts')) {
+          stopping.promise = queue.stop();
+        }
+        return result;
+      },
+    } as unknown as Pool;
     const { queue } = queueWith((job) => {
       started += 1;
       return realChild(job);
-    });
-    const draining = queue.drain();
-    await queue.stop();
-    await draining;
+    }, stopOnAttempt);
+    await queue.drain();
+    expect(stopping.promise).not.toBeNull();
+    await stopping.promise;
     expect(started).toBe(0);
+    expect(await attempts(searchId)).toBe(1);
     expect(await statisticsRow(searchId)).toBeNull();
     await queueWith(realChild).queue.drain();
   });

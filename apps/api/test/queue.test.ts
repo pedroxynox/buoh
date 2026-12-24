@@ -97,7 +97,7 @@ describe('createEvaluationQueue', () => {
     await queue.stop();
   });
 
-  it('mira la cola al registrar un resumen después de una vuelta sin las migraciones', async () => {
+  it('mira la cola con un aviso, como el del registro de un resumen, después de una vuelta sin las migraciones', async () => {
     const ready = { value: false };
     const { queue, queries, lines } = queueWith(ready);
 
