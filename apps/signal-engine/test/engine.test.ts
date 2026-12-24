@@ -86,6 +86,20 @@ describe('las causas de datos degradados vuelven solas (ADR-0026 §4)', () => {
     ]);
   });
 
+  it('una salud distinta de healthy: un cierre pedido la detiene y la reconexión la reanuda', () => {
+    const { feeder, id, written } = engineWith();
+    const log = newLog();
+    ticks(log, A, 1, 20);
+    log.closed(A, at(20, 500), true);
+    log.opened(B, A, at(20, 800));
+    ticks(log, B, 21, 30);
+    feeder.feed(log.events);
+    expect(kinds(since(written.decisions(id), 20)).slice(0, 2)).toEqual([
+      'detener:health_not_healthy',
+      'reanudar:data_policy_met',
+    ]);
+  });
+
   it('un hueco que la historia no recupera la detiene, y sigue detenida', () => {
     const { feeder, id, written } = engineWith();
     const log = newLog();
@@ -354,6 +368,23 @@ describe('la vuelta a mano de cada causa (ADR-0026 §4)', () => {
     log.closed(A, at(10, 500));
     feeder.feed(log.events);
     resume(core, id, 11);
+    expect(core.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.stop_causes).toEqual([
+      'connection_lost',
+      'schema_incompatible',
+    ]);
+  });
+
+  it('con otro esquema al activarse, conserva las condiciones del arranque', () => {
+    const prefix = newLog();
+    prefix.opened(A, null, at(0, 500));
+    zigzag(prefix, 1, 5);
+    prefix.closed(A, at(5, 500));
+    const { engine: core, id } = engineWith(definition(), {
+      apiAt: at(6),
+      prefix: prefix.events,
+      schema: 'f'.repeat(64),
+    });
+    resume(core, id, 7);
     expect(core.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.stop_causes).toEqual([
       'connection_lost',
       'schema_incompatible',
@@ -911,6 +942,126 @@ describe('el reinicio (ADR-0026 §5)', () => {
     expect(again.of(id).map((row) => ('input' in row ? row.input : row.decision))).toEqual([
       'engine_unavailable',
     ]);
+  });
+
+  it('tras una caída con el estado de antes del objeto alterado, al leerlo bien vuelve a pasar', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 20);
+    feeder.feed(log.events.slice(0, 8));
+    const snapshot = JSON.parse(JSON.stringify(core.snapshot())) as ReturnType<
+      ShadowEngine['snapshot']
+    >;
+    const where = feeder.where();
+    const saved = written.of(id).length;
+    feeder.feed(log.events.slice(8, 10));
+    const tenth = must(log.events[10]);
+    const altered = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(tenth, Date.parse(at(11, 200)), altered)).toBe('halted');
+    written.take(core);
+    // La caída, sin SIGTERM: el estado guardado es el de antes.
+    const rows = written.of(id).slice(saved);
+    const last = must(rows.at(-1));
+    const run = (read: typeof altered | undefined) => {
+      const restored = ShadowEngine.restore(snapshot, new Map([['R_100', PROFILE]]));
+      restored.beginRestart(
+        new Map([
+          [
+            id,
+            {
+              head: { last_row_sha256: last.row_sha256, next_number: last.chain_number + 1 },
+              payloads: new Map(),
+              rows,
+            },
+          ],
+        ]),
+        Date.parse(at(30)),
+      );
+      const again = new Written();
+      const next = new Feeder(restored, again, { from: where });
+      next.feed(log.events.slice(8, 10));
+      const result = next.one(tenth, Date.parse(at(31)), read);
+      restored.endRestart(Date.parse(at(12)), Date.parse(at(32)));
+      again.take(restored);
+      return { again, restored, result };
+    };
+    const good = run(undefined);
+    expect(good.result).toBe('applied');
+    expect(good.again.of(id).some((row) => 'input' in row && row.input === 'integrity')).toBe(
+      false,
+    );
+    expect(
+      good.restored.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.integrity_checks,
+    ).toEqual([{ check: 'event_object_size', passes_again: true }]);
+    const bad = run(altered);
+    expect(bad.result).toBe('halted');
+    expect(
+      bad.restored.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.integrity_checks,
+    ).toEqual([{ check: 'event_object_size', passes_again: false }]);
+  });
+
+  it('tras una caída, un objeto que vuelve a fallar después de un evento sin datos sigue sin pasar', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 9);
+    // Un `ping`, que no da nada a la vista, entre el último tick y el objeto alterado.
+    log.raw(A, '{"msg_type":"ping","ping":"pong"}', at(9, 500));
+    zigzag(log, 10, 12);
+    feeder.feed(log.events.slice(0, 5));
+    const snapshot = JSON.parse(JSON.stringify(core.snapshot())) as ReturnType<
+      ShadowEngine['snapshot']
+    >;
+    const where = feeder.where();
+    const saved = written.of(id).length;
+    feeder.feed(log.events.slice(5, 10));
+    const target = must(log.events[10]);
+    const altered = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(target, Date.parse(at(10, 200)), altered)).toBe('halted');
+    written.take(core);
+    const rows = written.of(id).slice(saved);
+    const last = must(rows.at(-1));
+    const restored = ShadowEngine.restore(snapshot, new Map([['R_100', PROFILE]]));
+    restored.beginRestart(
+      new Map([
+        [
+          id,
+          {
+            head: { last_row_sha256: last.row_sha256, next_number: last.chain_number + 1 },
+            payloads: new Map(),
+            rows,
+          },
+        ],
+      ]),
+      Date.parse(at(30)),
+    );
+    const next = new Feeder(restored, new Written(), { from: where });
+    next.feed(log.events.slice(5, 10));
+    expect(next.one(target, Date.parse(at(31)), altered)).toBe('halted');
+    expect(
+      restored.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.integrity_checks,
+    ).toEqual([{ check: 'event_object_size', passes_again: false }]);
+  });
+
+  it('parada en un objeto alterado, la secuencia no acepta otro evento que ese', () => {
+    const { feeder } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 20);
+    feeder.feed(log.events.slice(0, 10));
+    const altered = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(must(log.events[10]), Date.parse(at(11, 200)), altered)).toBe('halted');
+    const other = new Feeder(feeder.engine, feeder.written, { log_number: 2 });
+    const log2 = new Log('019b76da-a800-7000-8000-7', 'R_100');
+    log2.opened(A, null, at(20, 500));
+    expect(() => other.one(must(log2.events[0]), Date.parse(at(21)))).toThrow(/vuelve a leer/u);
   });
 
   it('un objeto que vuelve a leerse bien tras un reinicio vuelve a pasar', () => {

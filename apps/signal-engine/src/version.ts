@@ -153,6 +153,7 @@ const PENDING_CAUSES: ReadonlySet<string> = new Set([
   'signal_expired',
 ]);
 const STOP_CAUSES: ReadonlySet<string> = new Set(SHADOW_STOP_CAUSES);
+const OBJECT_CHECKS: ReadonlySet<string> = new Set(['event_object_sha256', 'event_object_size']);
 
 const utc = (ms: number): string => new Date(ms).toISOString();
 
@@ -231,9 +232,13 @@ export class ShadowVersion {
       },
       activation.prelude,
     );
+    let viewHealth: EvaluatorHealth | null = null;
     for (const item of input.warmup) {
       if (item.instantMs > instantMs) {
         throw new RangeError('El arranque no pasa del instante de la activación.');
+      }
+      if (item.input.kind === 'health') {
+        viewHealth = item.input.health;
       }
       const step = hostStep(definition, host, item);
       if (step.decisions.length > 0) {
@@ -253,7 +258,7 @@ export class ShadowVersion {
       log: input.log,
       pending_entry: null,
       position: input.position,
-      view_health: null,
+      view_health: viewHealth,
       retired: false,
       sequence: input.sequence,
       strategy_version_id: deriveStrategyVersionId(definition),
@@ -440,9 +445,22 @@ export class ShadowVersion {
     }
     const at = this.state.position;
     if (
-      check === null
-        ? this.state.not_derivable_at !== undefined && samePosition(this.state.not_derivable_at, at)
-        : this.state.failed_checks.some((item) => item.check === check && samePosition(item.at, at))
+      check !== null &&
+      this.state.failed_checks.some((item) => item.check === check && samePosition(item.at, at))
+    ) {
+      // La misma comprobación en el mismo lugar no se vuelve a guardar, pero vuelve a no pasar.
+      this.state = {
+        ...this.state,
+        failed_checks: this.state.failed_checks.map((item) =>
+          item.check === check ? { ...item, passes_again: false } : item,
+        ),
+      };
+      return;
+    }
+    if (
+      check === null &&
+      this.state.not_derivable_at !== undefined &&
+      samePosition(this.state.not_derivable_at, at)
     ) {
       return;
     }
@@ -462,12 +480,21 @@ export class ShadowVersion {
     this.runEvaluator({ cause, instantMs, kind: 'integrity' }, nowMs, out);
   }
 
-  /** La comprobación del objeto que falló vuelve a pasar (ADR-0026 §4). */
-  checkPassesAgain(check: ShadowIntegrityCheck): void {
+  /**
+   * La secuencia leyó bien un evento: las comprobaciones del objeto que fallaron vuelven a pasar
+   * (ADR-0026 §4). Si el mismo objeto vuelve a fallar en su lugar, `applyIntegrity` las vuelve a
+   * dejar sin pasar.
+   */
+  objectReadsAgain(): void {
+    if (
+      !this.state.failed_checks.some((item) => OBJECT_CHECKS.has(item.check) && !item.passes_again)
+    ) {
+      return;
+    }
     this.state = {
       ...this.state,
       failed_checks: this.state.failed_checks.map((item) =>
-        item.check === check ? { ...item, passes_again: true } : item,
+        OBJECT_CHECKS.has(item.check) ? { ...item, passes_again: true } : item,
       ),
     };
   }

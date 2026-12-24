@@ -96,12 +96,7 @@ export type SequenceItem =
     };
 
 export type SequenceStep =
-  | {
-      readonly kind: 'applied';
-      readonly items: readonly SequenceItem[];
-      /** Las comprobaciones del objeto que fallaron en este evento y ahora pasan. */
-      readonly recovered: readonly ObjectCheck[];
-    }
+  | { readonly kind: 'applied'; readonly items: readonly SequenceItem[] }
   | {
       /** El objeto no es el de su fila: el evento no se aplica, y se vuelve a leer después. */
       readonly kind: 'integrity';
@@ -125,7 +120,7 @@ export interface SequenceState {
   readonly closed_segment: number | null;
   /**
    * El evento cuyo objeto no pasó sus comprobaciones, con las que fallaron: la secuencia sigue en
-   * él, y al leerlo bien vuelven a pasar, también tras un reinicio. `null` sin ninguno.
+   * él, y el siguiente que aplica tiene que ser ese. `null` sin ninguno.
    */
   readonly halt: { readonly position: LogPosition; readonly checks: readonly ObjectCheck[] } | null;
   readonly closed_since_save: number;
@@ -286,6 +281,15 @@ export class LiveSequence {
     if (!follows(this.position, read)) {
       throw new TypeError('El evento no sigue al último aplicado en el log.');
     }
+    const halted = this.halt?.position;
+    if (
+      halted !== undefined &&
+      (halted.log_number !== read.log_number ||
+        halted.segment_index !== read.segment_index ||
+        halted.position !== read.position)
+    ) {
+      throw new TypeError('La secuencia vuelve a leer el evento cuyo objeto no pasó.');
+    }
     if (
       this.position !== null &&
       read.log_number === this.position.log_number &&
@@ -311,7 +315,6 @@ export class LiveSequence {
       this.halt = { checks: [...checks].sort(), position };
       return { check: failed, kind: 'integrity' };
     }
-    const recovered = this.halt?.checks ?? [];
     this.halt = null;
     const items: SequenceItem[] = [];
     let event: SourceEvent | null = null;
@@ -354,11 +357,11 @@ export class LiveSequence {
       this.lines.push(line);
     }
     if (this.dead) {
-      return { items, kind: 'applied', recovered };
+      return { items, kind: 'applied' };
     }
     if (event === null) {
       this.kill(items);
-      return { items, kind: 'applied', recovered };
+      return { items, kind: 'applied' };
     }
     let events: DataViewEvent[];
     try {
@@ -368,10 +371,10 @@ export class LiveSequence {
       });
     } catch {
       this.kill(items);
-      return { items, kind: 'applied', recovered };
+      return { items, kind: 'applied' };
     }
     this.pushViewEvents(events, items);
-    return { items, kind: 'applied', recovered };
+    return { items, kind: 'applied' };
   }
 
   /**
