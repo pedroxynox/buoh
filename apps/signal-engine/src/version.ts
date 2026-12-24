@@ -168,6 +168,19 @@ function samePosition(left: LogPosition | null, right: LogPosition | null): bool
   );
 }
 
+/** Si `left` va antes que `right` en el log; `null` va antes que cualquier posición. */
+function before(left: LogPosition | null, right: LogPosition): boolean {
+  if (left === null) {
+    return true;
+  }
+  return (
+    left.log_number < right.log_number ||
+    (left.log_number === right.log_number &&
+      (left.segment_index < right.segment_index ||
+        (left.segment_index === right.segment_index && left.position < right.position)))
+  );
+}
+
 function placeOf(place: EvaluatorPlace): NonNullable<ShadowDecision['place']> {
   return {
     log_number: place.logNumber,
@@ -335,6 +348,7 @@ export class ShadowVersion {
       position,
       ...(input.kind === 'health' ? { view_health: input.health } : {}),
     };
+    this.objectPassesAgain(position);
     const step = hostStep(this.state.context.definition, this.state.host, { input, instantMs });
     this.runHost(step, null, flags, nowMs, out);
   }
@@ -481,20 +495,26 @@ export class ShadowVersion {
   }
 
   /**
-   * La secuencia leyó bien un evento: las comprobaciones del objeto que fallaron vuelven a pasar
-   * (ADR-0026 §4). Si el mismo objeto vuelve a fallar en su lugar, `applyIntegrity` las vuelve a
-   * dejar sin pasar.
+   * Las comprobaciones del objeto que fallaron vuelven a pasar con el primer dato de la vista en una
+   * posición posterior a la suya, que solo puede llegar después de leerse bien el objeto, porque la
+   * secuencia no pasa de él (ADR-0026 §4). Sale de lo aplicado, así que tras un reinicio da lo mismo:
+   * puede llegar más tarde que la lectura, nunca antes. Si el objeto vuelve a fallar en su lugar,
+   * `applyIntegrity` las deja otra vez sin pasar.
    */
-  objectReadsAgain(): void {
+  private objectPassesAgain(position: LogPosition): void {
     if (
-      !this.state.failed_checks.some((item) => OBJECT_CHECKS.has(item.check) && !item.passes_again)
+      !this.state.failed_checks.some(
+        (item) => OBJECT_CHECKS.has(item.check) && !item.passes_again && before(item.at, position),
+      )
     ) {
       return;
     }
     this.state = {
       ...this.state,
       failed_checks: this.state.failed_checks.map((item) =>
-        OBJECT_CHECKS.has(item.check) ? { ...item, passes_again: true } : item,
+        OBJECT_CHECKS.has(item.check) && before(item.at, position)
+          ? { ...item, passes_again: true }
+          : item,
       ),
     };
   }

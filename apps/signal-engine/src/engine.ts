@@ -213,11 +213,6 @@ export class ShadowEngine {
       }
       return 'halted';
     }
-    // El evento se leyó bien: si el anterior intento falló, era este mismo, así que sus
-    // comprobaciones del objeto vuelven a pasar, también tras un reinicio (ADR-0026 §4).
-    for (const version of versions) {
-      version.objectReadsAgain();
-    }
     for (const item of step.items) {
       for (const version of versions) {
         switch (item.kind) {

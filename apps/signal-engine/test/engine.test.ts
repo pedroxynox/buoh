@@ -1003,7 +1003,7 @@ describe('el reinicio (ADR-0026 §5)', () => {
     ).toEqual([{ check: 'event_object_size', passes_again: false }]);
   });
 
-  it('tras una caída, un objeto que vuelve a fallar después de un evento sin datos sigue sin pasar', () => {
+  it('tras una caída, con un evento sin datos antes del objeto, solo vuelve a pasar al leerlo bien', () => {
     const { engine: core, feeder, id, written } = engineWith();
     const log = newLog();
     zigzag(log, 1, 9);
@@ -1042,10 +1042,20 @@ describe('el reinicio (ADR-0026 §5)', () => {
     );
     const next = new Feeder(restored, new Written(), { from: where });
     next.feed(log.events.slice(5, 10));
-    expect(next.one(target, Date.parse(at(31)), altered)).toBe('halted');
+    // Leído el `ping`, el objeto todavía no volvió a leerse: la comprobación sigue sin pasar.
     expect(
       restored.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.integrity_checks,
     ).toEqual([{ check: 'event_object_size', passes_again: false }]);
+    expect(next.one(target, Date.parse(at(31)), altered)).toBe('halted');
+    expect(
+      restored.status(Date.parse(at(120)), Date.parse(at(180))).versions[0]?.integrity_checks,
+    ).toEqual([{ check: 'event_object_size', passes_again: false }]);
+    // Leído bien, vuelve a pasar.
+    expect(next.one(target, Date.parse(at(32)))).toBe('applied');
+    restored.endRestart(Date.parse(at(12)), Date.parse(at(33)));
+    expect(
+      restored.status(Date.parse(at(180)), Date.parse(at(240))).versions[0]?.integrity_checks,
+    ).toEqual([{ check: 'event_object_size', passes_again: true }]);
   });
 
   it('parada en un objeto alterado, la secuencia no acepta otro evento que ese', () => {
