@@ -8,6 +8,7 @@ import {
   advanceHost,
   EQUIVALENT_PUBLICATION_PROFILES,
   equivalentPublicationProfile,
+  hostRecordApplies,
   hostStep,
   initialHostState,
   mergeHostInputs,
@@ -611,6 +612,74 @@ describe('el anfitrión', () => {
     expect(prelude.sessions.map((item) => item.date)).toEqual(['1970-01-01', '1970-01-03']);
     expect(missingScheduleDays(prelude, 0, 6 * day)).toEqual(['1970-01-02', '1970-01-04']);
     expect(missingScheduleDays(prelude, 2 * day, 3 * day)).toEqual([]);
+  });
+
+  it('solo los registros de los lotes de su mercado y de su contrato le tocan (precisión del PR 3a de ADR-0026 §13)', () => {
+    const symbol = definition.market.symbol;
+    const contract = definition.contract;
+    if (!('multiplier' in contract)) {
+      throw new Error('El vector es de un multiplicador.');
+    }
+    const place = {
+      logNumber: 1,
+      observationId: '019b76da-a800-7000-8000-000000000001',
+      sequence: 'lotes_cotizaciones',
+    };
+    const quote = (multiplier: string, stake: string = definition.position.stake): HostInput => ({
+      amount: '0.36',
+      contract: { category: 'multiplier', contractType: contract.contract_type, multiplier },
+      kind: 'quote',
+      place,
+      receivedAtMs: 0,
+      stake,
+      symbol,
+    });
+    const own = String(contract.multiplier);
+    expect(hostRecordApplies(definition, quote(own))).toBe(true);
+    expect(hostRecordApplies(definition, quote('400'))).toBe(false);
+    expect(hostRecordApplies(definition, quote(own, '20'))).toBe(false);
+    expect(
+      hostRecordApplies(definition, {
+        date: '1970-01-01',
+        intervals: [],
+        kind: 'session',
+        receivedAtMs: 0,
+        symbol,
+      }),
+    ).toBe(true);
+    expect(
+      hostRecordApplies(definition, {
+        date: '1970-01-01',
+        intervals: [],
+        kind: 'session',
+        receivedAtMs: 0,
+        symbol: 'OTRO',
+      }),
+    ).toBe(false);
+    expect(
+      hostRecordApplies(definition, { kind: 'offer', offers: [], receivedAtMs: 0, symbol }),
+    ).toBe(true);
+    expect(
+      hostRecordApplies(definition, {
+        contractType: contract.contract_type,
+        kind: 'rejection',
+        multiplier: own,
+        receivedAtMs: 0,
+        symbol,
+      }),
+    ).toBe(true);
+    expect(
+      hostRecordApplies(definition, {
+        health: {
+          failure: null,
+          openConditionTypes: [],
+          pendingContinuity: false,
+          serviceHealth: 'healthy',
+        },
+        instantMs: 0,
+        kind: 'health',
+      }),
+    ).toBe(false);
   });
 
   it('con velas de Deriv, la ventana se cierra', () => {

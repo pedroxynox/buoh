@@ -659,7 +659,10 @@ describe('ShadowEngineStatus', () => {
   });
 });
 
-describe('el JSON Schema de los contratos del motor shadow', () => {
+// Compila los JSON Schema con Ajv: en el runner de CI tardó 3,1 s el 2026-12-24 en `main` y 4,2 s
+// en el PR 3a de ADR-0026, con más paquetes probándose a la vez, y en local llegó a pasar de los 5 s
+// por defecto con todo el repositorio probándose.
+describe('el JSON Schema de los contratos del motor shadow', { timeout: 30_000 }, () => {
   it('acepta lo que acepta el runtime y rechaza un campo de más', () => {
     const cases: readonly [string, Json][] = [
       ['shadow-input', row(ACTIVATION)],

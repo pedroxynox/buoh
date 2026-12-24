@@ -99,6 +99,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
       'api',
       'strategy-sdk',
       'backtest',
+      'signal-engine',
       'research-python',
       'vps-investigacion',
       'vps-produccion',
@@ -136,6 +137,7 @@ test('fija las reglas productivas y sus rutas críticas', () => {
     ],
     ['packages/strategy-sdk/src/host.ts', 'docs/arquitectura/adr/0024-semantica-del-backtest.md'],
     ['apps/backtest/src/series.ts', 'docs/arquitectura/adr/0024-semantica-del-backtest.md'],
+    ['apps/signal-engine/src/version.ts', 'docs/arquitectura/adr/0026-motor-de-senales-shadow.md'],
     [
       'research/python/buoh_research/indicators.py',
       'docs/arquitectura/adr/0023-motor-de-investigacion.md',

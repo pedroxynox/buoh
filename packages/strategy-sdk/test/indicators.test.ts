@@ -302,7 +302,10 @@ describe('la semilla de Wilder', () => {
   });
 });
 
-describe('el estado de un indicador', () => {
+// Recorre todos los vectores congelando el estado en cada paso: en el runner de CI tardó 3,5 s el
+// 2026-12-24 en `main` y 5,6 s en el PR 3a de ADR-0026, con más paquetes probándose a la vez, por
+// encima de los 5 s por defecto.
+describe('el estado de un indicador', { timeout: 30_000 }, () => {
   it('no cambia al dar el paso siguiente', () => {
     for (const item of cases) {
       let state: IndicatorState = deepFreeze(initialIndicatorState(item.indicator));

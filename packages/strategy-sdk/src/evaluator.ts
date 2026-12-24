@@ -1680,14 +1680,38 @@ function onWindowClose(definition: StrategyDefinition, draft: Draft, instantMs: 
  * plazos de una señal y de una posición se cumplen con los ticks, por su hora de la fuente.
  */
 export function nextDeadline(definition: StrategyDefinition, state: EvaluatorState): number | null {
+  return deadlineOf(definition, state)?.instantMs ?? null;
+}
+
+/** La clase de un plazo de `nextDeadline`, como `SHADOW_DEADLINE_CLASSES` (ADR-0026 §3). */
+export type EvaluatorDeadlineClass = 'data_age' | 'reopen_grace' | 'schedule_change' | 'utc_day';
+
+/**
+ * El próximo plazo, como `nextDeadline`, con las clases de los candidatos que caen en él, en orden
+ * (precisión del PR 3a de ADR-0026 §13): el motor `shadow` guarda el paso del tiempo con ellas. No
+ * cambia ningún plazo ni ninguna decisión.
+ */
+export function deadlineClasses(
+  definition: StrategyDefinition,
+  state: EvaluatorState,
+): { readonly instantMs: number; readonly classes: readonly EvaluatorDeadlineClass[] } | null {
+  return deadlineOf(definition, state);
+}
+
+function deadlineOf(
+  definition: StrategyDefinition,
+  state: EvaluatorState,
+): { readonly instantMs: number; readonly classes: readonly EvaluatorDeadlineClass[] } | null {
   if (state.window === 'closed' || state.lastInstantMs === null) {
     return null;
   }
   const now = state.lastInstantMs;
-  const candidates: number[] = [(dayOf(now) + 1) * DAY_MS];
+  const candidates: (readonly [number, EvaluatorDeadlineClass])[] = [
+    [(dayOf(now) + 1) * DAY_MS, 'utc_day'],
+  ];
   for (const schedule of state.schedules) {
     for (const [from, to] of schedule.intervals) {
-      candidates.push(from, to);
+      candidates.push([from, 'schedule_change'], [to, 'schedule_change']);
     }
   }
   if (statusAt(state, now) === 'open') {
@@ -1695,12 +1719,19 @@ export function nextDeadline(definition: StrategyDefinition, state: EvaluatorSta
     const reopen = reopenAt(state, now);
     const base = Math.max(state.lastData?.timeMs ?? -Infinity, reopen ?? -Infinity);
     if (Number.isFinite(base)) {
-      candidates.push(base + maxAge + 1);
+      candidates.push([base + maxAge + 1, 'data_age']);
     }
     if (reopen !== null) {
-      candidates.push(reopen + maxAge + 1);
+      candidates.push([reopen + maxAge + 1, 'reopen_grace']);
     }
   }
-  const future = candidates.filter((value) => value > now);
-  return future.length === 0 ? null : Math.min(...future);
+  const future = candidates.filter(([value]) => value > now);
+  if (future.length === 0) {
+    return null;
+  }
+  const instantMs = Math.min(...future.map(([value]) => value));
+  const classes = [
+    ...new Set(future.filter(([value]) => value === instantMs).map(([, kind]) => kind)),
+  ].sort();
+  return { classes, instantMs };
 }
