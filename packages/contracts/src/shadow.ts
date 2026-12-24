@@ -134,6 +134,7 @@ export const SHADOW_INTEGRITY_CHECKS = [
 
 const MAX_COUNT = Number.MAX_SAFE_INTEGER;
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 const STAKE = '10';
 
 const prefixedSha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
@@ -408,6 +409,9 @@ export const shadowInputSchema = shadowInputStructuralSchema.superRefine((value,
       if (!(value.unavailable_from_utc < value.unavailable_until_utc)) {
         issue('La falta del motor no es un intervalo vacío.', ['unavailable_until_utc']);
       }
+      if (value.unavailable_until_utc < value.instant_utc) {
+        issue('La vuelta del motor no es anterior al instante.', ['unavailable_until_utc']);
+      }
       break;
   }
 });
@@ -447,13 +451,41 @@ export const shadowDecisionSchema = shadowDecisionStructuralSchema.superRefine((
 
 /**
  * El valor de un indicador en el texto decimal más corto que representa su binario64 (ADR-0026 §6),
- * sin exponente, sin ceros finales ni `-0`; `null` si todavía no tiene valor.
+ * sin exponente, sin ceros finales ni `-0`; `null` si todavía no tiene valor. Que sea el más corto
+ * lo comprueba `signalEventSchema` con `shortestDecimal`.
  */
+/** Una fila de la cadena por su número, nunca la 0, y su hash. */
+const chainRefSchema = z.strictObject({
+  chain_number: z.number().int().min(1).max(MAX_COUNT),
+  row_sha256: sha256HexSchema,
+});
+
 const indicatorValueSchema = z
   .string()
   .max(400)
   .regex(/^(?:-?(?:[1-9][0-9]*(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9])|0)$/u)
   .nullable();
+
+/**
+ * El texto decimal más corto que representa un binario64 finito, sin exponente: el de
+ * `Number.prototype.toString` (ECMA-262, `Number::toString`), con el exponente desarrollado.
+ */
+export function shortestDecimal(value: number): string {
+  if (!Number.isFinite(value)) {
+    throw new RangeError('Solo un binario64 finito tiene un texto decimal.');
+  }
+  const text = String(value);
+  const match = /^(-?)([0-9])(?:\.([0-9]+))?e([+-][0-9]+)$/u.exec(text);
+  if (match === null) {
+    return text;
+  }
+  const [, sign = '', lead = '', fraction = '', exponentText = ''] = match;
+  const exponent = Number(exponentText);
+  const digits = lead + fraction;
+  return exponent < 0
+    ? `${sign}0.${'0'.repeat(-exponent - 1)}${digits}`
+    : `${sign}${digits}${'0'.repeat(exponent - fraction.length)}`;
+}
 
 /**
  * `SignalEvent` 1.0.0 (ADR-0026 §6; `F2-SIGNAL-001`; seguridad y rigor §7): una por cada `entrar` y
@@ -473,32 +505,35 @@ export const signalEventStructuralSchema = z
       version_id: prefixedSha256Schema,
     }),
     /** La decisión `entrar` u `omitir` de la que sale, por su número y su hash en la cadena. */
-    decision: z.strictObject({
-      chain_number: z.number().int().min(1).max(MAX_COUNT),
-      row_sha256: sha256HexSchema,
-    }),
+    decision: chainRefSchema,
+    /**
+     * En la omisión de una señal pendiente (`omitPending` del evaluador), el `entrar` que la dio;
+     * `null` en una señal emitida y en una omisión de una entrada que no llegó a darse.
+     */
+    entry: chainRefSchema.nullable(),
     symbol: z.enum(EVALUATION_LIVE_SYMBOLS),
     /** El instante de la decisión; con varias omisiones, el de la primera. */
     instant_utc: utcTimestampMsSchema,
     last_instant_utc: utcTimestampMsSchema,
     count: countSchema,
     /**
-     * El tick que decidió, y la compra y el vencimiento (ADR-0024 §6). `null` los tres en una
-     * omisión que no decidió un dato, como la de una señal pendiente cuando falta el motor.
+     * El tick que decidió la señal, y su compra y su vencimiento (ADR-0024 §6): los de su `entrar`,
+     * o, en una entrada que no llegó a darse, los que habría tenido.
      */
-    tick: placeSchema.nullable(),
-    purchase_utc: utcTimestampMsSchema.nullable(),
-    expires_utc: utcTimestampMsSchema.nullable(),
+    tick: placeSchema,
+    purchase_utc: utcTimestampMsSchema,
+    expires_utc: utcTimestampMsSchema,
     contract: strategyContractSchema,
     /** El valor de cada indicador de la definición, en su orden. */
     condition: z.strictObject({
       indicator_values: z.array(indicatorValueSchema).min(1).max(6),
     }),
+    /** La salud y la antigüedad, las de `instant_utc`; las marcas, las de `tick`. */
     quality: z.strictObject({
       service_health: serviceHealthSchema,
-      /** Del último dato al instante; `null` sin ningún dato todavía. */
+      /** Del último dato a `instant_utc`; `null` sin ningún dato todavía. */
       data_age_ms: nonNegativeIntegerSchema.nullable(),
-      /** Las marcas del tick que decidió, en orden; vacías sin tick. */
+      /** En orden. */
       tick_flags: z.array(z.enum(DATA_VIEW_TICK_FLAGS)),
     }),
     execution_mode: z.literal('shadow'),
@@ -520,14 +555,16 @@ export const signalEventSchema = signalEventStructuralSchema.superRefine((value,
     issue('signal_id es la identidad de la señal.', ['signal_id']);
   }
   if (value.emission === 'emitted') {
-    if (value.omit_cause !== null || value.count !== 1) {
-      issue('Una señal emitida es una sola y no tiene causa de omisión.', ['emission']);
+    if (value.omit_cause !== null || value.count !== 1 || value.entry !== null) {
+      issue('Una señal emitida es una sola, sin causa de omisión ni otra entrada.', ['emission']);
     }
-    if (value.tick === null) {
-      issue('Una señal emitida la decide un tick.', ['tick']);
+  } else {
+    if (value.omit_cause === null) {
+      issue('Una señal omitida lleva su causa.', ['omit_cause']);
     }
-  } else if (value.omit_cause === null) {
-    issue('Una señal omitida lleva su causa.', ['omit_cause']);
+    if (value.entry !== null && !(value.entry.chain_number < value.decision.chain_number)) {
+      issue('El entrar de una señal pendiente va antes de su omisión.', ['entry', 'chain_number']);
+    }
   }
   const last = value.last_instant_utc;
   if (value.count === 1 ? last !== value.instant_utc : !(last >= value.instant_utc)) {
@@ -535,26 +572,27 @@ export const signalEventSchema = signalEventStructuralSchema.superRefine((value,
       'last_instant_utc',
     ]);
   }
-  const nulls = [value.tick, value.purchase_utc, value.expires_utc].filter((item) => item === null);
-  if (nulls.length !== 0 && nulls.length !== 3) {
-    issue('tick, purchase_utc y expires_utc van los tres o ninguno.', ['tick']);
+  if (value.tick.sequence !== value.symbol) {
+    issue('El tick es de la secuencia del símbolo.', ['tick', 'sequence']);
   }
-  if (value.tick !== null && value.purchase_utc !== null && value.expires_utc !== null) {
-    if (value.tick.sequence !== value.symbol) {
-      issue('El tick es de la secuencia del símbolo.', ['tick', 'sequence']);
-    }
-    if (value.purchase_utc < value.tick.source_time_utc) {
-      issue('La compra no es anterior al tick que decidió.', ['purchase_utc']);
-    }
-    if (!(value.expires_utc > value.purchase_utc)) {
-      issue('La señal vence después de la compra.', ['expires_utc']);
-    }
+  if (value.purchase_utc < value.tick.source_time_utc) {
+    issue('La compra no es anterior al tick que decidió.', ['purchase_utc']);
   }
+  if (!(value.expires_utc > value.purchase_utc)) {
+    issue('La señal vence después de la compra.', ['expires_utc']);
+  }
+  value.condition.indicator_values.forEach((text, index) => {
+    const number = text === null ? 0 : Number(text);
+    if (text !== null && (!Number.isFinite(number) || shortestDecimal(number) !== text)) {
+      issue('Cada valor es el texto decimal más corto de su binario64.', [
+        'condition',
+        'indicator_values',
+        index,
+      ]);
+    }
+  });
   if (!isSortedUnique(value.quality.tick_flags)) {
     issue('tick_flags va en orden, sin repetir.', ['quality', 'tick_flags']);
-  }
-  if (value.tick === null && value.quality.tick_flags.length > 0) {
-    issue('Sin tick no hay marcas del tick.', ['quality', 'tick_flags']);
   }
 });
 
@@ -576,7 +614,7 @@ export const shadowEngineStatusStructuralSchema = z
     schema_version: z.literal(SHADOW_SCHEMA_VERSION),
     engine_version: z.literal(SHADOW_ENGINE_VERSION),
     execution_mode: z.literal('shadow'),
-    /** El minuto que describe, desde su segundo 0. */
+    /** El minuto que describe, desde su segundo 0; se guarda cuando termina. */
     minute_utc: utcTimestampMsSchema,
     recorded_at_utc: utcTimestampMsSchema,
     /** La última posición aplicada de cada secuencia que lee, en orden; `null` sin ninguna. */
@@ -626,8 +664,8 @@ export const shadowEngineStatusSchema = shadowEngineStatusStructuralSchema.super
     if (!value.minute_utc.endsWith(':00.000Z')) {
       issue('minute_utc empieza en su segundo 0.', ['minute_utc']);
     }
-    if (value.recorded_at_utc < value.minute_utc) {
-      issue('El estado no se guarda antes de su minuto.', ['recorded_at_utc']);
+    if (Date.parse(value.recorded_at_utc) < Date.parse(value.minute_utc) + MINUTE_MS) {
+      issue('El estado de un minuto se guarda cuando termina.', ['recorded_at_utc']);
     }
     if (!isSortedUnique(value.sequences.map((item) => item.sequence))) {
       issue('sequences va en orden, sin repetir.', ['sequences']);

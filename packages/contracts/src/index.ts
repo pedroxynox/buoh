@@ -498,6 +498,7 @@ export {
   shadowDecisionSchema,
   shadowEngineStatusSchema,
   shadowInputSchema,
+  shortestDecimal,
   signalEventSchema,
   type ShadowChainRow,
   type ShadowDecision,

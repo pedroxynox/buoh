@@ -155,25 +155,20 @@
         "sequence": "R_100",
         "log_number": 7,
         "segment_index": 120,
-        "position": 44
+        "position": 41
       },
-      "instant_utc": "2027-01-20T00:00:08.000Z",
+      "instant_utc": "2027-01-20T00:00:06.001Z",
       "last_instant_utc": "2027-01-20T00:00:10.000Z",
-      "place": {
-        "sequence": "R_100",
-        "log_number": 7,
-        "observation_id": "01947a00-0000-7000-8000-000000000011",
-        "source_time_utc": "2027-01-20T00:00:01.900Z"
-      },
+      "place": null,
       "processed_at_utc": "2027-01-20T00:00:12.000Z",
       "chain_number": 5,
       "previous_row_sha256": "1b7127f3483c1f7aba256b58e6b6a633c1c69616e3304d33da2f32a0f4c41648",
-      "row_sha256": "343d21049de863356b7981df574f67f7e6ae5d0fb5f5ec04108199592cb3ce7c"
+      "row_sha256": "93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8"
     }
   ],
   "signals": [
     {
-      "signal_id": "sha256:33c06c2217f95d96d9578f9e0cd98f4723bea338c1d9b039625ac32bb84178c8",
+      "signal_id": "sha256:af3f2473f7d0ba8151d54620d7765d1f71f6315430bbba08924497fd45cf3df9",
       "schema_version": "1.0.0",
       "strategy": {
         "strategy_id": "busqueda-1f1f-c0",
@@ -184,6 +179,7 @@
         "chain_number": 2,
         "row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c"
       },
+      "entry": null,
       "symbol": "R_100",
       "instant_utc": "2027-01-20T00:00:01.200Z",
       "last_instant_utc": "2027-01-20T00:00:01.200Z",
@@ -220,7 +216,7 @@
       "omit_cause": null
     },
     {
-      "signal_id": "sha256:e86cf7e5739ad725ad5bd88b0fb830d7be4aaa81122896f27fa900a40f2899b9",
+      "signal_id": "sha256:b4d39efa5202468933cd448fb315c801c85ac4b9e81fa12e9ed70e9cc5372cee",
       "schema_version": "1.0.0",
       "strategy": {
         "strategy_id": "busqueda-1f1f-c0",
@@ -229,20 +225,24 @@
       },
       "decision": {
         "chain_number": 5,
-        "row_sha256": "343d21049de863356b7981df574f67f7e6ae5d0fb5f5ec04108199592cb3ce7c"
+        "row_sha256": "93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8"
+      },
+      "entry": {
+        "chain_number": 2,
+        "row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c"
       },
       "symbol": "R_100",
-      "instant_utc": "2027-01-20T00:00:08.000Z",
+      "instant_utc": "2027-01-20T00:00:06.001Z",
       "last_instant_utc": "2027-01-20T00:00:10.000Z",
       "count": 3,
       "tick": {
         "sequence": "R_100",
         "log_number": 7,
-        "observation_id": "01947a00-0000-7000-8000-000000000011",
-        "source_time_utc": "2027-01-20T00:00:01.900Z"
+        "observation_id": "01947a00-0000-7000-8000-000000000010",
+        "source_time_utc": "2027-01-20T00:00:01.000Z"
       },
-      "purchase_utc": "2027-01-20T00:00:02.200Z",
-      "expires_utc": "2027-01-20T00:00:07.200Z",
+      "purchase_utc": "2027-01-20T00:00:01.300Z",
+      "expires_utc": "2027-01-20T00:00:06.300Z",
       "contract": {
         "contract_type": "MULTUP",
         "max_duration_ms": 3600000,
@@ -251,12 +251,12 @@
         "take_profit": "7.5"
       },
       "condition": {
-        "indicator_values": ["1234.5", null, "0"]
+        "indicator_values": ["1234.56", "0.000125", "-0.5"]
       },
       "quality": {
         "service_health": "healthy",
-        "data_age_ms": 6100,
-        "tick_flags": ["delivery_delayed"]
+        "data_age_ms": 5001,
+        "tick_flags": []
       },
       "execution_mode": "shadow",
       "evidence": {
@@ -289,8 +289,8 @@
     ],
     "delay_ms": {
       "decisions": 3,
-      "mean": 1680,
-      "max": 4000
+      "mean": 2346,
+      "max": 5999
     },
     "versions": [
       {

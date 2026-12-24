@@ -43,13 +43,13 @@ const PYTHON_ROW_SHA256 = [
   'c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c',
   'a39b4b8cc612e96a3c4b3d468a2f12ad28ffc1be1c6de4ae8658763c97ac460c',
   '1b7127f3483c1f7aba256b58e6b6a633c1c69616e3304d33da2f32a0f4c41648',
-  '343d21049de863356b7981df574f67f7e6ae5d0fb5f5ec04108199592cb3ce7c',
+  '93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8',
 ] as const;
 
 /** Las identidades de las dos señales de la fixture, también de Python. */
 const PYTHON_SIGNAL_IDS = [
-  'sha256:33c06c2217f95d96d9578f9e0cd98f4723bea338c1d9b039625ac32bb84178c8',
-  'sha256:e86cf7e5739ad725ad5bd88b0fb830d7be4aaa81122896f27fa900a40f2899b9',
+  'sha256:af3f2473f7d0ba8151d54620d7765d1f71f6315430bbba08924497fd45cf3df9',
+  'sha256:b4d39efa5202468933cd448fb315c801c85ac4b9e81fa12e9ed70e9cc5372cee',
 ] as const;
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -239,6 +239,21 @@ describe('ShadowInput', () => {
     });
     expect(paths(shadowInputSchema.safeParse(value))).toEqual(['unavailable_until_utc']);
   });
+
+  it('rechaza una vuelta del motor anterior al instante, que el evaluador no aplica', () => {
+    const value = inputAt({
+      input: 'engine_unavailable',
+      unavailable_from_utc: '2027-01-20T00:00:05.000Z',
+      unavailable_until_utc: '2027-01-20T00:00:06.000Z',
+    });
+    expect(paths(shadowInputSchema.safeParse(value))).toEqual(['unavailable_until_utc']);
+    const same = inputAt({
+      input: 'engine_unavailable',
+      unavailable_from_utc: '2027-01-20T00:00:05.000Z',
+      unavailable_until_utc: '2027-01-20T00:00:06.001Z',
+    });
+    expect(paths(shadowInputSchema.safeParse(same))).toEqual([]);
+  });
 });
 
 describe('ShadowDecision', () => {
@@ -310,6 +325,9 @@ describe('ShadowDecision', () => {
     const value = row(ENTRY);
     (value['log_position'] as Json)['log_number'] = 8;
     expect(paths(shadowDecisionSchema.safeParse(rehash(value)))).toEqual(['log_position']);
+    const other = row(ENTRY);
+    (other['log_position'] as Json)['sequence'] = 'frxXAUUSD';
+    expect(paths(shadowDecisionSchema.safeParse(rehash(other)))).toEqual(['log_position']);
     expect(
       paths(shadowDecisionSchema.safeParse(rehash({ ...row(ENTRY), log_position: null }))),
     ).toEqual(['log_position']);
@@ -321,12 +339,12 @@ describe('ShadowDecision', () => {
   it('agrupa las omisiones con su primer y su último instante', () => {
     const one = rehash({ ...row(OMISSION), count: 1 });
     expect(paths(shadowDecisionSchema.safeParse(one))).toEqual(['last_instant_utc']);
-    const earlier = rehash({ ...row(OMISSION), last_instant_utc: '2027-01-20T00:00:07.999Z' });
+    const earlier = rehash({ ...row(OMISSION), last_instant_utc: '2027-01-20T00:00:06.000Z' });
     expect(paths(shadowDecisionSchema.safeParse(earlier))).toEqual(['last_instant_utc']);
     const single = rehash({
       ...row(OMISSION),
       count: 1,
-      last_instant_utc: '2027-01-20T00:00:08.000Z',
+      last_instant_utc: '2027-01-20T00:00:06.001Z',
     });
     expect(paths(shadowDecisionSchema.safeParse(single))).toEqual([]);
   });
@@ -355,23 +373,38 @@ describe('SignalEvent', () => {
     expect(paths(signalEventSchema.safeParse(value))).toEqual(['signal_id']);
   });
 
-  it('acepta una omisión que no decidió un dato, sin tick, compra ni vencimiento', () => {
-    const value = {
+  it('da a la omisión de una señal pendiente el tick, la compra y el vencimiento de su entrar', () => {
+    const pending = signal(1);
+    const entry = signal(0);
+    expect(pending['entry']).toEqual(entry['decision']);
+    for (const field of ['tick', 'purchase_utc', 'expires_utc']) {
+      expect(pending[field], field).toEqual(entry[field]);
+    }
+    const expired = resign({
+      ...pending,
+      omit_cause: 'signal_expired',
+      count: 1,
+      last_instant_utc: pending['instant_utc'],
+    });
+    expect(paths(signalEventSchema.safeParse(expired))).toEqual([]);
+    for (const field of ['tick', 'purchase_utc', 'expires_utc']) {
+      expect(
+        signalEventSchema.safeParse(resign({ ...pending, [field]: null })).success,
+        field,
+      ).toBe(false);
+    }
+  });
+
+  it('pone el entrar de una señal pendiente antes de su omisión, y ninguno en una emitida', () => {
+    const late = resign({
       ...signal(1),
-      tick: null,
-      purchase_utc: null,
-      expires_utc: null,
-      omit_cause: 'engine_unavailable',
-      quality: { service_health: 'healthy', data_age_ms: null, tick_flags: [] },
-    };
-    expect(paths(signalEventSchema.safeParse(resign(value)))).toEqual([]);
-    expect(
-      paths(
-        signalEventSchema.safeParse(resign({ ...value, purchase_utc: '2027-01-20T00:00:02.200Z' })),
-      ),
-    ).toEqual(['tick']);
-    const flagged = { ...value, quality: { ...value.quality, tick_flags: ['delivery_delayed'] } };
-    expect(paths(signalEventSchema.safeParse(resign(flagged)))).toEqual(['quality.tick_flags']);
+      entry: { ...(signal(1)['entry'] as Json), chain_number: 5 },
+    });
+    expect(paths(signalEventSchema.safeParse(late))).toEqual(['entry.chain_number']);
+    const blocked = resign({ ...signal(1), entry: null });
+    expect(paths(signalEventSchema.safeParse(blocked))).toEqual([]);
+    const emitted = resign({ ...signal(0), entry: signal(1)['entry'] });
+    expect(paths(signalEventSchema.safeParse(emitted))).toEqual(['emission']);
   });
 
   it('emite una sola señal, sin causa de omisión y con su tick', () => {
@@ -389,18 +422,6 @@ describe('SignalEvent', () => {
         ),
       ),
     ).toEqual(['emission']);
-    expect(
-      paths(
-        signalEventSchema.safeParse(
-          resign({
-            ...signal(0),
-            tick: null,
-            purchase_utc: null,
-            expires_utc: null,
-          }),
-        ),
-      ),
-    ).toEqual(['tick']);
     expect(paths(signalEventSchema.safeParse(resign({ ...signal(1), omit_cause: null })))).toEqual([
       'omit_cause',
     ]);
@@ -416,7 +437,7 @@ describe('SignalEvent', () => {
     expect(
       paths(
         signalEventSchema.safeParse(
-          resign({ ...signal(1), last_instant_utc: '2027-01-20T00:00:07.000Z' }),
+          resign({ ...signal(1), last_instant_utc: '2027-01-20T00:00:06.000Z' }),
         ),
       ),
     ).toEqual(['last_instant_utc']);
@@ -460,10 +481,34 @@ describe('SignalEvent', () => {
       ...signal(0),
       condition: { indicator_values: [value] },
     });
-    for (const good of ['0', '-0.5', '1234.56', '0.000125', null]) {
+    const huge = `1${'0'.repeat(21)}`;
+    const hugeWithFraction = `15${'0'.repeat(20)}`;
+    for (const good of [
+      '0',
+      '-0.5',
+      '1234.56',
+      '0.000125',
+      '0.3',
+      '0.0000001',
+      '-0.00000012',
+      huge,
+      hugeWithFraction,
+      null,
+    ]) {
       expect(signalEventSchema.safeParse(resign(withValue(good))).success, String(good)).toBe(true);
     }
-    for (const bad of ['1e-7', '-0', '1.50', '01', '.5', 'NaN', 'Infinity']) {
+    for (const bad of [
+      '1e-7',
+      '-0',
+      '1.50',
+      '01',
+      '.5',
+      'NaN',
+      'Infinity',
+      '0.30000000000000001',
+      `1${'0'.repeat(399)}`,
+      '0.1000000000000000055511151231257827',
+    ]) {
       expect(signalEventSchema.safeParse(resign(withValue(bad))).success, bad).toBe(false);
     }
     expect(
@@ -511,17 +556,21 @@ describe('ShadowEngineStatus', () => {
     expect(paths(shadowEngineStatusSchema.safeParse(integrity))).toEqual([]);
   });
 
-  it('describe un minuto desde su segundo 0, y se guarda después', () => {
+  it('describe un minuto desde su segundo 0, y se guarda cuando termina', () => {
     expect(
       paths(
-        shadowEngineStatusSchema.safeParse({ ...status(), minute_utc: '2027-01-20T00:00:01.000Z' }),
+        shadowEngineStatusSchema.safeParse({
+          ...status(),
+          minute_utc: '2027-01-20T00:00:01.000Z',
+          recorded_at_utc: '2027-01-20T00:01:01.000Z',
+        }),
       ),
     ).toEqual(['minute_utc']);
     expect(
       paths(
         shadowEngineStatusSchema.safeParse({
           ...status(),
-          recorded_at_utc: '2027-01-19T23:59:59.999Z',
+          recorded_at_utc: '2027-01-20T00:00:59.999Z',
         }),
       ),
     ).toEqual(['recorded_at_utc']);
@@ -564,6 +613,17 @@ describe('ShadowEngineStatus', () => {
     expect(paths(shadowEngineStatusSchema.safeParse({ ...status(), delay_ms: delay }))).toEqual([
       'delay_ms.mean',
     ]);
+  });
+
+  it('lee como mucho 8 secuencias', () => {
+    const sequences = Array.from({ length: 9 }, (_, index) => ({
+      sequence: `s${String(index)}`,
+      last_applied: null,
+    }));
+    expect(shadowEngineStatusSchema.safeParse({ ...status(), sequences }).success).toBe(false);
+    expect(
+      shadowEngineStatusSchema.safeParse({ ...status(), sequences: sequences.slice(0, 8) }).success,
+    ).toBe(true);
   });
 
   it('sigue como mucho 10 versiones, siempre en modo shadow', () => {
