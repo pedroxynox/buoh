@@ -184,7 +184,7 @@
       "days": {
         "warmup": 7,
         "train": 39,
-        "validation": 14
+        "validation": 46
       },
       "end_utc": "2026-12-21T00:00:00.000Z"
     },
@@ -361,7 +361,7 @@
       "days": {
         "warmup": 7,
         "train": 39,
-        "validation": 14
+        "validation": 46
       },
       "end_utc": "2026-12-21T00:00:00.000Z"
     },
@@ -534,7 +534,7 @@
       "days": {
         "warmup": 7,
         "train": 39,
-        "validation": 14
+        "validation": 46
       },
       "end_utc": "2026-12-21T00:00:00.000Z"
     },
@@ -708,7 +708,7 @@
       "days": {
         "warmup": 7,
         "train": 39,
-        "validation": 14
+        "validation": 46
       },
       "end_utc": "2026-12-21T00:00:00.000Z"
     },
@@ -858,7 +858,7 @@
       "days": {
         "warmup": 7,
         "train": 39,
-        "validation": 14
+        "validation": 46
       },
       "end_utc": "2026-12-21T00:00:00.000Z"
     },

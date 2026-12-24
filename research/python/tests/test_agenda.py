@@ -5,7 +5,7 @@ el conjunto (contratos de dominio, «El conjunto»)."""
 import copy
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -13,6 +13,7 @@ import pytest
 
 from buoh_research import agenda as ag
 from buoh_research import cycle as cy
+from buoh_research import evidence as ev
 from buoh_research import grammar as gr
 from scripts import datos_sinteticos as ds
 from scripts import medir_tiempos as mt
@@ -168,9 +169,9 @@ _PRODUCTION: Final = (
 )
 
 
-def test_las_cinco_busquedas_del_oro_en_ticks_buscan_60_dias_hasta_el_2026_12_21() -> None:
-    """Las cinco buscan en los ticks del oro del 2026-10-22 al 2026-12-21, con 7 días de arranque,
-    39 de entrenamiento y 14 de validación, sus tres series, la del oro, la barajada y la de R_100
+def test_las_cinco_busquedas_del_oro_en_ticks_buscan_92_dias_hasta_el_2026_12_21() -> None:
+    """Las cinco buscan en los ticks del oro del 2026-09-20 al 2026-12-21, con 7 días de arranque,
+    39 de entrenamiento y 46 de validación, sus tres series, la del oro, la barajada y la de R_100
     (ADR-0023 §6), y 60 000 candidatas por serie: 46 000 al azar, 10 000 de la evolución y 4000 de
     Optuna (decisiones vigentes, «Cinco búsquedas del oro en ticks»). Con la forma de los datos de
     producción, cada serie une la historia y la captura en vivo."""
@@ -199,16 +200,16 @@ def test_las_cinco_busquedas_del_oro_en_ticks_buscan_60_dias_hasta_el_2026_12_21
         assert document["market"]["data"] == "ticks"
         assert document["market"]["symbol"] == "frxXAUUSD"
         assert document["methods"] == first["methods"]
-        assert document["days"] == {"warmup": 7, "train": 39, "validation": 14}
+        assert document["days"] == {"warmup": 7, "train": 39, "validation": 46}
         spec = ag.compose_spec(entry, _coverage(*_PRODUCTION))
         assert spec is not None
         assert ag.spec_errors(spec) == []
         assert spec["period"] == {
-            "from_utc": "2026-10-22T00:00:00.000Z",
+            "from_utc": "2026-09-20T00:00:00.000Z",
             "to_utc": "2026-12-21T00:00:00.000Z",
         }
-        assert spec["windows"]["train"]["from_utc"] == "2026-10-29T00:00:00.000Z"
-        assert spec["windows"]["validation"]["from_utc"] == "2026-12-07T00:00:00.000Z"
+        assert spec["windows"]["train"]["from_utc"] == "2026-09-27T00:00:00.000Z"
+        assert spec["windows"]["validation"]["from_utc"] == "2026-11-05T00:00:00.000Z"
         assert [(item["role"], item["symbol"], item["sequences"]) for item in spec["series"]] == [
             ("market", "frxXAUUSD", gold),
             ("shuffled", "frxXAUUSD", gold),
@@ -520,8 +521,8 @@ def test_una_secuencia_que_termina_justo_al_principio_del_periodo_lo_toca() -> N
 #: Lo menos que cotiza el oro en `días` días UTC seguidos, en milisegundos, con los horarios de
 #: Deriv (`trading_times`) del 2025-11-01 al 2027-03-31 que leyó el agente el 2026-12-24, y el
 #: primer día del tramo: fines de semana, el cierre diario de una hora, los viernes hasta las
-#: 20:55, los festivos (2026-12-25 y 2027-01-01) y los cierres tempranos, el más corto hasta las
-#: 16:30 (ADR-0023 §14, precisión del PR del arranque de la agenda).
+#: 20:55, los festivos (2026-12-25, 2027-01-01 y 2027-03-26) y los cierres tempranos, el más
+#: corto hasta las 16:30 (ADR-0023 §14, precisión del PR del arranque de la agenda).
 _GOLD_WORST_MS: Final = {
     1: (0, "2025-11-01"),
     2: (0, "2025-11-01"),
@@ -572,8 +573,8 @@ def test_la_regla_del_arranque_es_la_de_apps_backtest() -> None:
 def test_una_entrada_sin_arranque_suficiente_no_carga() -> None:
     """Las finalistas que pide la gramática con el `n` más alto en su temporalidad más larga
     necesitan `3 * (n + 1)` intervalos de mercado en el arranque: con 5 minutos y n hasta 200,
-    50,25 horas, que 2 días de R_100 no dan y 3 sí. Así falló el entrenamiento de 37 de las 50
-    finalistas de `sha256:ec79c7a7…`."""
+    50,25 horas, que 2 días de R_100 no dan y 3 sí. Es la regla con la que falló el entrenamiento de
+    37 de las 50 finalistas de `sha256:ec79c7a7…`, en el oro, con 15 minutos y n hasta 200."""
     grammar = copy.deepcopy(_entry()["grammar"])
     grammar["timeframes"] = ["1m", "5m"]
     grammar["indicators"] = [
@@ -619,8 +620,8 @@ def test_cada_entrada_de_la_agenda_tiene_su_arranque() -> None:
 
 
 def test_las_entradas_que_salieron_no_cargan_por_su_arranque() -> None:
-    """Las cinco del oro en velas y la anterior del oro en ticks tenían 2 días de arranque: la
-    agenda las rechaza al cargarlas. `r100-ticks-multiplicadores` sube a 3 por lo mismo."""
+    """Las cinco del oro en velas y la anterior del oro en ticks, con 2 días de arranque, ya no
+    están en la agenda; `r100-ticks-multiplicadores` sube a 3, y con 2 no carga."""
     for name in (
         "oro-velas-multiplicadores-hasta-2026-12-14-b",
         "oro-velas-sube-baja-hasta-2026-12-14-b",
@@ -638,3 +639,47 @@ def test_las_entradas_que_salieron_no_cargan_por_su_arranque() -> None:
     document["days"] = {**document["days"], "warmup": 2}
     with pytest.raises(ag.AgendaError, match="warmup_too_short"):
         ag.parse_agenda(_agenda(document))
+
+
+def test_el_peor_caso_nunca_baja_con_mas_dias() -> None:
+    for symbol in ag.MARKET_HOURS:
+        values = [ag.worst_market_ms(symbol, days) for days in range(1, ag.MAX_DAYS + 1)]
+        assert values == sorted(values)
+
+
+def test_un_arranque_justo_carga_y_uno_por_debajo_no() -> None:
+    """La frontera de `warmup_too_short` (`hours < 3 * (n + 1) * interval`): 3 días de R_100 son
+    72 horas, las que piden 15 minutos con n = 95; con n = 96 faltan."""
+    for n, loads in ((95, True), (96, False)):
+        grammar = copy.deepcopy(_entry()["grammar"])
+        grammar["timeframes"] = ["1m", "15m"]
+        grammar["indicators"] = [
+            {**item, "n": {"min": 2, "max": n}} if item["n"] is not None else item
+            for item in grammar["indicators"]
+        ]
+        assert ag.warmup_needed_ms(grammar) == 3 * (n + 1) * 900_000
+        entry = _entry(grammar=grammar, days={"train": 4, "validation": 3, "warmup": 3})
+        if loads:
+            ag.parse_agenda(_agenda(entry))
+        else:
+            with pytest.raises(ag.AgendaError, match="warmup_too_short"):
+                ag.parse_agenda(_agenda(entry))
+
+
+def test_la_validacion_del_oro_en_ticks_tiene_la_muestra_minima_de_dias() -> None:
+    """La muestra mínima de ADR-0025 §4 pide al menos 30 días UTC con horario en validación
+    (`evidence.MIN_DAYS`): sin ellos, ninguna finalista pasa sus filtros y el motor solo congela una
+    de demostración. Del 2026-11-05 al 2026-12-20 el oro cotiza cada día de lunes a viernes, con
+    los cierres tempranos del 2026-11-26 y el 2026-11-27, que tienen horario (decisiones vigentes,
+    «Cinco búsquedas del oro en ticks»)."""
+    for entry in ag.load_agenda().entries[:5]:
+        end = entry.end_ms
+        assert end is not None
+        start = end - entry.document["days"]["validation"] * DAY
+        weekdays = sum(
+            1
+            for day in range(start, end, DAY)
+            if datetime.fromtimestamp(day / 1000, UTC).weekday() < 5
+        )
+        assert weekdays == 32
+        assert weekdays >= ev.MIN_DAYS

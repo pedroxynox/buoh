@@ -37,7 +37,8 @@ ADR-0024 §7): `3 * (n + 1)` intervalos de la temporalidad, con `tick` en 2 s, d
 entre el principio de la serie y el del entrenamiento. Como la entrada no sabe en qué días cae su
 arranque, cuenta las horas de su símbolo en el peor caso (`worst_market_ms`): sin los fines de
 semana y, en cada semana empezada, con un día cerrado por un festivo y otro con un cierre temprano
-(precisión del PR del arranque de la agenda en ADR-0023 §14).
+(precisión del PR del arranque de la agenda en ADR-0023 §14). Una entrada de un símbolo sin sus
+horas en `MARKET_HOURS` no carga.
 
 La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
 y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
@@ -125,11 +126,7 @@ class AgendaError(ValueError):
     """La agenda no es la del motor."""
 
 
-def worst_market_ms(symbol: str, days: int) -> int:
-    """El tiempo de mercado de `symbol` en `days` días UTC seguidos, en el peor caso: con el
-    principio en el día de la semana que deja menos días con mercado y, en cada semana empezada,
-    un día cerrado y otro con un cierre temprano si el símbolo los tiene (`MarketHours`)."""
-    hours = MARKET_HOURS[symbol]
+def _worst_aligned_ms(hours: MarketHours, days: int) -> int:
     open_days = min(
         sum(1 for offset in range(days) if (start + offset) % 7 in hours.weekdays)
         for start in range(7)
@@ -138,6 +135,16 @@ def worst_market_ms(symbol: str, days: int) -> int:
     closed = min(weeks, open_days)
     short = min(weeks, open_days - closed)
     return (open_days - closed - short) * hours.day_ms + short * hours.short_day_ms
+
+
+def worst_market_ms(symbol: str, days: int) -> int:
+    """El tiempo de mercado de `symbol` en `days` días UTC seguidos, en el peor caso: con el
+    principio en el día de la semana que deja menos días con mercado y, en cada semana empezada,
+    un día cerrado y otro con un cierre temprano si el símbolo los tiene (`MarketHours`). Un tramo
+    contiene los más cortos que empiezan en su mismo día, así que cuenta el mayor de los de 1 a
+    `days` días: con más días nunca da menos."""
+    hours = MARKET_HOURS[symbol]
+    return max(_worst_aligned_ms(hours, length) for length in range(1, days + 1))
 
 
 def warmup_needed_ms(grammar: Mapping[str, Any]) -> int:
