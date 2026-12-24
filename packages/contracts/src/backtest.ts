@@ -211,7 +211,7 @@ export function deriveBacktestId(spec: BacktestSpec): `sha256:${string}` {
  * nombra por el log, no por el dataset, para que valga igual en `shadow`, que decide antes de que
  * se publique el dataset (ADR-0026 §2 y §7).
  */
-const placeSchema = z.strictObject({
+export const placeSchema = z.strictObject({
   sequence: sequenceSchema,
   log_number: logNumberSchema,
   observation_id: uuidV7Schema,

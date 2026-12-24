@@ -1,0 +1,304 @@
+{
+  "strategy_definition": "multup-r100-shadow",
+  "chain": [
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "input": "activation",
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 40
+      },
+      "instant_utc": "2027-01-20T00:00:00.000Z",
+      "lifecycle_event_id": "01947a00-0000-7000-8000-000000000001",
+      "api_recorded_at_utc": "2027-01-20T00:00:00.000Z",
+      "start": {
+        "indicators_from_utc": "2027-01-13T00:00:00.000Z",
+        "execution": {
+          "latency_ms": 300,
+          "cost_scale": "1"
+        }
+      },
+      "chain_number": 0,
+      "previous_row_sha256": null,
+      "row_sha256": "e9f38daf88472972a36fe9706e887083246e2850d573a17baa7c4074c3350524"
+    },
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "input": "batch_record",
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 40
+      },
+      "instant_utc": "2027-01-20T00:00:00.500Z",
+      "record": {
+        "record_class": "contract_quote",
+        "sequence": "lotes_cotizaciones",
+        "log_number": 3,
+        "received_at_utc": "2027-01-20T00:00:00.400Z",
+        "record_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "chain_number": 1,
+      "previous_row_sha256": "e9f38daf88472972a36fe9706e887083246e2850d573a17baa7c4074c3350524",
+      "row_sha256": "c088f96d65c03efc099b1775fc1578825669d1784226f27587e44de769b6deb9"
+    },
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "versions": {
+        "data_view": "data-view-1.0.0",
+        "shadow_engine": "shadow-engine-1.0.0",
+        "strategy_evaluator": "strategy-evaluator-1.0.0",
+        "strategy_host": "strategy-host-1.0.0"
+      },
+      "quality_profile_id": "deriv_options-publication-v1-R_100",
+      "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source_schema_release": "synthetic-v1",
+      "source_schema_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "decision": "entrar",
+      "cause": "entry_rule",
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 41
+      },
+      "instant_utc": "2027-01-20T00:00:01.200Z",
+      "place": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "observation_id": "01947a00-0000-7000-8000-000000000010",
+        "source_time_utc": "2027-01-20T00:00:01.000Z"
+      },
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": "5",
+        "take_profit": "7.5"
+      },
+      "stake": "10",
+      "purchase_utc": "2027-01-20T00:00:01.300Z",
+      "signal_expires_utc": "2027-01-20T00:00:06.300Z",
+      "processed_at_utc": "2027-01-20T00:00:01.230Z",
+      "chain_number": 2,
+      "previous_row_sha256": "c088f96d65c03efc099b1775fc1578825669d1784226f27587e44de769b6deb9",
+      "row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c"
+    },
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "input": "time",
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 41
+      },
+      "instant_utc": "2027-01-20T00:00:06.001Z",
+      "deadlines": ["data_age"],
+      "chain_number": 3,
+      "previous_row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c",
+      "row_sha256": "a39b4b8cc612e96a3c4b3d468a2f12ad28ffc1be1c6de4ae8658763c97ac460c"
+    },
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "versions": {
+        "data_view": "data-view-1.0.0",
+        "shadow_engine": "shadow-engine-1.0.0",
+        "strategy_evaluator": "strategy-evaluator-1.0.0",
+        "strategy_host": "strategy-host-1.0.0"
+      },
+      "quality_profile_id": "deriv_options-publication-v1-R_100",
+      "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source_schema_release": "synthetic-v1",
+      "source_schema_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "decision": "detener",
+      "cause": "data_stale",
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 41
+      },
+      "instant_utc": "2027-01-20T00:00:06.001Z",
+      "place": null,
+      "processed_at_utc": "2027-01-20T00:00:07.010Z",
+      "chain_number": 4,
+      "previous_row_sha256": "a39b4b8cc612e96a3c4b3d468a2f12ad28ffc1be1c6de4ae8658763c97ac460c",
+      "row_sha256": "1b7127f3483c1f7aba256b58e6b6a633c1c69616e3304d33da2f32a0f4c41648"
+    },
+    {
+      "schema_version": "1.0.0",
+      "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+      "versions": {
+        "data_view": "data-view-1.0.0",
+        "shadow_engine": "shadow-engine-1.0.0",
+        "strategy_evaluator": "strategy-evaluator-1.0.0",
+        "strategy_host": "strategy-host-1.0.0"
+      },
+      "quality_profile_id": "deriv_options-publication-v1-R_100",
+      "quality_profile_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source_schema_release": "synthetic-v1",
+      "source_schema_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "decision": "omitir",
+      "cause": "data_stale",
+      "omitted": "entrar",
+      "count": 3,
+      "log_position": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "segment_index": 120,
+        "position": 41
+      },
+      "instant_utc": "2027-01-20T00:00:06.001Z",
+      "last_instant_utc": "2027-01-20T00:00:10.000Z",
+      "place": null,
+      "processed_at_utc": "2027-01-20T00:00:07.010Z",
+      "chain_number": 5,
+      "previous_row_sha256": "1b7127f3483c1f7aba256b58e6b6a633c1c69616e3304d33da2f32a0f4c41648",
+      "row_sha256": "93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8"
+    }
+  ],
+  "signals": [
+    {
+      "signal_id": "sha256:4719c64674d2a5d5f18af3284744befe3ef34d2b8c57e0b677a668381da78d67",
+      "schema_version": "1.0.0",
+      "strategy": {
+        "strategy_id": "busqueda-1f1f-c0",
+        "semantic_version": "1.0.0",
+        "version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf"
+      },
+      "decision": {
+        "chain_number": 2,
+        "row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c"
+      },
+      "entry": null,
+      "symbol": "R_100",
+      "instant_utc": "2027-01-20T00:00:01.200Z",
+      "last_instant_utc": "2027-01-20T00:00:01.200Z",
+      "count": 1,
+      "tick": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "observation_id": "01947a00-0000-7000-8000-000000000010",
+        "source_time_utc": "2027-01-20T00:00:01.000Z"
+      },
+      "purchase_utc": "2027-01-20T00:00:01.300Z",
+      "expires_utc": "2027-01-20T00:00:06.300Z",
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": "5",
+        "take_profit": "7.5"
+      },
+      "condition": {
+        "indicator_values": ["1234.56", "1234.61", "57.25"]
+      },
+      "quality": {
+        "service_health": "healthy",
+        "data_age_ms": 200,
+        "tick_flags": []
+      },
+      "execution_mode": "shadow",
+      "evidence": {
+        "report_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval_audit_event_id": "01947a00-0000-7000-8000-000000000002"
+      },
+      "emission": "emitted",
+      "omit_cause": null
+    },
+    {
+      "signal_id": "sha256:2b7110e57422b97cbc562d650ca96cb136e9a7acc0e8764bd51c42d71531de34",
+      "schema_version": "1.0.0",
+      "strategy": {
+        "strategy_id": "busqueda-1f1f-c0",
+        "semantic_version": "1.0.0",
+        "version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf"
+      },
+      "decision": {
+        "chain_number": 5,
+        "row_sha256": "93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8"
+      },
+      "entry": {
+        "chain_number": 2,
+        "row_sha256": "c182c42a84ec30a40144df97ef5265017385b7097eb3f4b58c0bff7d7532117c"
+      },
+      "symbol": "R_100",
+      "instant_utc": "2027-01-20T00:00:06.001Z",
+      "last_instant_utc": "2027-01-20T00:00:10.000Z",
+      "count": 3,
+      "tick": {
+        "sequence": "R_100",
+        "log_number": 7,
+        "observation_id": "01947a00-0000-7000-8000-000000000010",
+        "source_time_utc": "2027-01-20T00:00:01.000Z"
+      },
+      "purchase_utc": "2027-01-20T00:00:01.300Z",
+      "expires_utc": "2027-01-20T00:00:06.300Z",
+      "contract": {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 3600000,
+        "multiplier": 100,
+        "stop_loss": "5",
+        "take_profit": "7.5"
+      },
+      "condition": {
+        "indicator_values": ["1234.56", "1234.61", "57.25"]
+      },
+      "quality": {
+        "service_health": "healthy",
+        "data_age_ms": 5001,
+        "tick_flags": []
+      },
+      "execution_mode": "shadow",
+      "evidence": {
+        "report_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval_audit_event_id": "01947a00-0000-7000-8000-000000000002"
+      },
+      "emission": "omitted",
+      "omit_cause": "data_stale"
+    }
+  ],
+  "status": {
+    "schema_version": "1.0.0",
+    "engine_version": "shadow-engine-1.0.0",
+    "execution_mode": "shadow",
+    "minute_utc": "2027-01-20T00:00:00.000Z",
+    "recorded_at_utc": "2027-01-20T00:01:00.050Z",
+    "sequences": [
+      {
+        "sequence": "R_100",
+        "last_applied": {
+          "log_number": 7,
+          "segment_index": 120,
+          "position": 44
+        }
+      },
+      {
+        "sequence": "lotes_cotizaciones",
+        "last_applied": null
+      }
+    ],
+    "delay_ms": {
+      "decisions": 3,
+      "mean": 683,
+      "max": 1009
+    },
+    "versions": [
+      {
+        "strategy_version_id": "sha256:55597404646ccf72fb645843b26076a4b96659618784cb831b38c097b2a26faf",
+        "running": false,
+        "stop_causes": ["data_stale"],
+        "integrity_checks": []
+      }
+    ]
+  }
+}

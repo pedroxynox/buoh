@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SignalEvent",
+  "$defs": {
+    "SignalEvent": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "signal_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "strategy_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"
+            },
+            "semantic_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+            },
+            "version_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "strategy_id",
+            "semantic_version",
+            "version_id"
+          ],
+          "additionalProperties": false
+        },
+        "decision": {
+          "type": "object",
+          "properties": {
+            "chain_number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "row_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "chain_number",
+            "row_sha256"
+          ],
+          "additionalProperties": false
+        },
+        "entry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "chain_number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "row_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "chain_number",
+                "row_sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbol": {
+          "type": "string",
+          "enum": [
+            "R_100",
+            "frxXAUUSD"
+          ]
+        },
+        "instant_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "last_instant_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "tick": {
+          "type": "object",
+          "properties": {
+            "sequence": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_]{1,64}$"
+            },
+            "log_number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999
+            },
+            "observation_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "source_time_utc": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+            }
+          },
+          "required": [
+            "sequence",
+            "log_number",
+            "observation_id",
+            "source_time_utc"
+          ],
+          "additionalProperties": false
+        },
+        "purchase_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "expires_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "contract": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "contract_type": {
+                  "type": "string",
+                  "enum": [
+                    "MULTUP",
+                    "MULTDOWN"
+                  ]
+                },
+                "max_duration_ms": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 86400000
+                },
+                "multiplier": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                "stop_loss": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "take_profit": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "contract_type",
+                "max_duration_ms",
+                "multiplier",
+                "stop_loss",
+                "take_profit"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "contract_type": {
+                  "type": "string",
+                  "enum": [
+                    "CALL",
+                    "PUT"
+                  ]
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "duration": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 240
+                    },
+                    "duration_unit": {
+                      "type": "string",
+                      "enum": [
+                        "t",
+                        "s",
+                        "m"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "duration",
+                    "duration_unit"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "contract_type",
+                "duration"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "condition": {
+          "type": "object",
+          "properties": {
+            "indicator_values": {
+              "minItems": 1,
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 400,
+                    "pattern": "^(?:-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])|0)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "indicator_values"
+          ],
+          "additionalProperties": false
+        },
+        "quality": {
+          "type": "object",
+          "properties": {
+            "service_health": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "healthy",
+                "degraded",
+                "recovering",
+                "paused",
+                "failed"
+              ]
+            },
+            "data_age_ms": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "tick_flags": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "after_unrecorded",
+                  "delivery_delayed"
+                ]
+              }
+            }
+          },
+          "required": [
+            "service_health",
+            "data_age_ms",
+            "tick_flags"
+          ],
+          "additionalProperties": false
+        },
+        "execution_mode": {
+          "type": "string",
+          "const": "shadow"
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "report_id": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "approval_audit_event_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "report_id",
+            "approval_audit_event_id"
+          ],
+          "additionalProperties": false
+        },
+        "emission": {
+          "type": "string",
+          "enum": [
+            "emitted",
+            "omitted"
+          ]
+        },
+        "omit_cause": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "candle_incomplete",
+                "connection_lost",
+                "contract_not_offered",
+                "data_stale",
+                "drift",
+                "engine_unavailable",
+                "event_gap_unresolved",
+                "health_not_healthy",
+                "integrity_incident",
+                "log_not_derivable",
+                "market_closed",
+                "max_drawdown",
+                "max_entries_per_day",
+                "min_seconds_between_entries",
+                "owner_pause",
+                "pending_continuity",
+                "profile_mismatch",
+                "schedule_unknown",
+                "schema_incompatible",
+                "signal_expired",
+                "signal_pending",
+                "stop_loss_below_minimum",
+                "take_profit_below_minimum"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "signal_id",
+        "strategy",
+        "decision",
+        "entry",
+        "symbol",
+        "instant_utc",
+        "last_instant_utc",
+        "count",
+        "tick",
+        "purchase_utc",
+        "expires_utc",
+        "contract",
+        "condition",
+        "quality",
+        "execution_mode",
+        "evidence",
+        "emission",
+        "omit_cause"
+      ],
+      "additionalProperties": false,
+      "title": "SignalEvent"
+    }
+  }
+}
