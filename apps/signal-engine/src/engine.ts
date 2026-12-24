@@ -54,11 +54,6 @@ export interface RegisteredRows {
   readonly head: { readonly next_number: number; readonly last_row_sha256: string | null };
 }
 
-interface Halt {
-  readonly position: LogPosition;
-  readonly check: 'event_object_size' | 'event_object_sha256';
-}
-
 const LIVE_SYMBOLS: ReadonlySet<string> = new Set(EVALUATION_LIVE_SYMBOLS);
 
 function emptyOutbox(): Outbox {
@@ -78,7 +73,6 @@ export function halfEvenMean(sum: number, count: number): number {
 export class ShadowEngine {
   private readonly sequences = new Map<string, LiveSequence>();
   private readonly versions = new Map<string, ShadowVersion>();
-  private readonly halts = new Map<string, Halt>();
   private readonly minutes = new Map<number, { count: number; sum: number; max: number }>();
   private out: Outbox = emptyOutbox();
   private saveDue = false;
@@ -212,20 +206,17 @@ export class ShadowEngine {
     const versions = this.versionsOf(sequence);
     const before = live.currentLog();
     const step = live.apply(read, profile);
-    const halt = this.halts.get(sequence);
     if (step.kind === 'integrity') {
       // Cada versión guarda la comprobación una vez en su posición, aunque el evento se lea otra vez.
       for (const version of versions) {
         version.applyIntegrity(step.check, nowMs, this.out);
       }
-      this.halts.set(sequence, { check: step.check, position: read });
       return 'halted';
     }
-    if (halt !== undefined) {
+    for (const check of step.recovered) {
       for (const version of versions) {
-        version.checkPassesAgain(halt.check);
+        version.checkPassesAgain(check);
       }
-      this.halts.delete(sequence);
     }
     for (const item of step.items) {
       for (const version of versions) {

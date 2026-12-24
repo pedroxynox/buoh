@@ -13,16 +13,18 @@
 //
 // Arma el caso del criterio de §10: 10 versiones activas, 5 de R_100 y 5 del oro (`frxXAUUSD`), y
 // las dos vistas en el techo de lo retenido (ADR-0024 §2). Cada secuencia recibe `--horas` de
-// ticks, uno por segundo, en segmentos de 300 eventos con su
-// hash lógico, y después un cierre no pedido, la reconexión pasados 10 s y 16 001 ticks sin el
-// resultado de su historia, así que la vista retiene sus 16 000 ticks. Cada evento pasa por el
-// motor como en vivo, con los bytes de su objeto. Al final arma el estado que se guarda, en JCS, y
-// toma el máximo de memoria residente del proceso hasta ahí (`process.resourceUsage().maxRSS`), el
-// montón de V8 después de una recolección y el tamaño del estado, y comprueba el criterio: no más de
-// 256 MB. Después, fuera de la medida, vuelve a abrir el estado y comprueba que da la misma foto. Escribe un JSON en stdout. Salida 0 si se cumple, 1 si no y 2 con argumentos que
-// no valen.
+// ticks, uno por segundo, en segmentos de 300 eventos con su hash lógico, y después un cierre no
+// pedido, la reconexión pasados 10 s y 15 999 ticks sin el resultado de su historia, que la vista
+// retiene: el 16 000 vaciaría la retención. Cada evento pasa por el motor como en vivo, con los
+// bytes de su objeto. Al final arma el estado que se guarda, en JCS, y toma el máximo de memoria
+// residente del proceso hasta ahí (`process.resourceUsage().maxRSS`), el montón de V8 después de
+// una recolección y el tamaño del estado. Después mide, en otro proceso con los mismos tamaños, lo
+// que hace el servicio al arrancar: abrir ese estado y volver a armarlo en JCS, que tiene que dar el
+// mismo. Comprueba el criterio en los dos: no más de 256 MB. Escribe un JSON en stdout. Salida 0 si
+// se cumple, 1 si no y 2 con argumentos que no valen.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -59,7 +61,9 @@ const RETENTION = 16_000;
 
 let values;
 try {
-  ({ values } = parseArgs({ options: { horas: { type: 'string' } } }));
+  ({ values } = parseArgs({
+    options: { horas: { type: 'string' }, reabrir: { type: 'string' } },
+  }));
 } catch (error) {
   process.stderr.write(`${String(error)}\n`);
   process.exit(2);
@@ -68,6 +72,19 @@ const hours = Number(values.horas ?? '6');
 if (!Number.isInteger(hours) || hours < 0 || hours > 48) {
   process.stderr.write('--horas es un entero de 0 a 48.\n');
   process.exit(2);
+}
+
+/** El arranque, en su propio proceso: abre el estado guardado y lo vuelve a armar en JCS. */
+function reopen(file) {
+  const json = readFileSync(file, 'utf8');
+  const restored = ShadowEngine.restore(
+    JSON.parse(json),
+    new Map(['R_100', 'frxXAUUSD'].map((symbol) => [symbol, profileOf(symbol)])),
+  );
+  const same = canonicalJson(restored.snapshot()) === json;
+  const rssMb = (process.resourceUsage().maxRSS * 1024) / MB;
+  process.stdout.write(JSON.stringify({ max_rss_mb: Math.round(rssMb * 10) / 10, same }));
+  process.exit(0);
 }
 
 const at = (seconds) => new Date(Math.round((T0 + seconds) * 1000)).toISOString();
@@ -97,6 +114,10 @@ function profileOf(symbol) {
     source_schema_bytes: Buffer.from(JSON.stringify(schema)),
     source_schema_release: 'synthetic-v1',
   });
+}
+
+if (values.reabrir !== undefined) {
+  reopen(values.reabrir);
 }
 
 const base = JSON.parse(
@@ -369,12 +390,22 @@ const retained = snapshot.sequences.map((item) => ({
     0,
   sequence: item.sequence,
 }));
-// Después, fuera de la medida: el estado guardado vuelve a abrirse y da la misma foto.
-const restored = ShadowEngine.restore(
-  JSON.parse(json),
-  new Map(sequences.map((item) => [item.symbol, profileOf(item.symbol)])),
+// El arranque, en otro proceso con los mismos tamaños de V8.
+const directory = mkdtempSync(join(tmpdir(), 'buoh-senales-'));
+const file = join(directory, 'estado.json');
+writeFileSync(file, json);
+const child = spawnSync(
+  process.execPath,
+  [...NODE_FLAGS, '--expose-gc', SELF, '--horas', String(hours), '--reabrir', file],
+  { encoding: 'utf8', maxBuffer: 1024 * 1024 },
 );
-const reopened = canonicalJson(restored.snapshot()) === json;
+rmSync(directory, { force: true, recursive: true });
+if (child.status !== 0) {
+  process.stderr.write(child.stderr);
+  process.exit(1);
+}
+const restart = JSON.parse(child.stdout);
+const reopened = restart.same === true;
 const report = {
   criterion_mb: LIMIT_MB,
   duration_s: Math.round((Date.now() - started) / 100) / 10,
@@ -382,12 +413,12 @@ const report = {
   heap_used_after_gc_mb: Math.round((heap.used_heap_size / MB) * 10) / 10,
   hours,
   max_rss_mb: Math.round(serviceRssMb * 10) / 10,
-  max_rss_with_reopen_check_mb:
-    Math.round(((process.resourceUsage().maxRSS * 1024) / MB) * 10) / 10,
+  max_rss_restart_mb: restart.max_rss_mb,
   node_flags: process.execArgv,
   node_version: process.version,
   passes:
     serviceRssMb <= LIMIT_MB &&
+    restart.max_rss_mb <= LIMIT_MB &&
     reopened &&
     retained.every((item) => item.retained === RETENTION - 1),
   reopened,
@@ -395,6 +426,8 @@ const report = {
   rows,
   signals,
   snapshot_jcs_mb: Math.round((Buffer.byteLength(json) / MB) * 100) / 100,
+  // La causa con la que termina cada versión, o `null` si sigue en marcha.
+  stop_causes: snapshot.versions.map((item) => item.host.evaluator.stopCause),
   versions: snapshot.versions.length,
 };
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

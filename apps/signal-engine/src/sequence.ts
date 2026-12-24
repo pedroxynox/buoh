@@ -96,12 +96,19 @@ export type SequenceItem =
     };
 
 export type SequenceStep =
-  | { readonly kind: 'applied'; readonly items: readonly SequenceItem[] }
+  | {
+      readonly kind: 'applied';
+      readonly items: readonly SequenceItem[];
+      /** Las comprobaciones del objeto que fallaron en este evento y ahora pasan. */
+      readonly recovered: readonly ObjectCheck[];
+    }
   | {
       /** El objeto no es el de su fila: el evento no se aplica, y se vuelve a leer después. */
       readonly kind: 'integrity';
-      readonly check: 'event_object_size' | 'event_object_sha256';
+      readonly check: ObjectCheck;
     };
+
+export type ObjectCheck = 'event_object_size' | 'event_object_sha256';
 
 export interface SequenceState {
   readonly sequence: string;
@@ -116,6 +123,11 @@ export interface SequenceState {
   readonly lines: readonly string[];
   /** El último segmento cerrado del log activo, o `null`. */
   readonly closed_segment: number | null;
+  /**
+   * El evento cuyo objeto no pasó sus comprobaciones, con las que fallaron: la secuencia sigue en
+   * él, y al leerlo bien vuelven a pasar, también tras un reinicio. `null` sin ninguno.
+   */
+  readonly halt: { readonly position: LogPosition; readonly checks: readonly ObjectCheck[] } | null;
   readonly closed_since_save: number;
 }
 
@@ -190,6 +202,7 @@ export class LiveSequence {
   private lines: string[];
   private closedSinceSave: number;
   private closedSegment: number | null;
+  private halt: SequenceState['halt'];
 
   constructor(
     state: SequenceState,
@@ -203,6 +216,7 @@ export class LiveSequence {
     this.lines = [...state.lines];
     this.closedSinceSave = state.closed_since_save;
     this.closedSegment = state.closed_segment;
+    this.halt = state.halt;
     if (state.view !== null && profile === null) {
       throw new TypeError('La vista guardada necesita el perfil de su log.');
     }
@@ -214,6 +228,7 @@ export class LiveSequence {
       {
         closed_segment: null,
         closed_since_save: 0,
+        halt: null,
         dead: false,
         last_instant_ms: null,
         lines: [],
@@ -230,6 +245,7 @@ export class LiveSequence {
     return {
       closed_segment: this.closedSegment,
       closed_since_save: this.closedSinceSave,
+      halt: this.halt,
       dead: this.dead,
       last_instant_ms: this.lastInstantMs,
       lines: [...this.lines],
@@ -278,12 +294,25 @@ export class LiveSequence {
     ) {
       throw new TypeError('El segmento anterior se cierra antes del primer evento del siguiente.');
     }
-    if (read.bytes.byteLength !== read.byte_length) {
-      return { check: 'event_object_size', kind: 'integrity' };
+    const failed: ObjectCheck | null =
+      read.bytes.byteLength !== read.byte_length
+        ? 'event_object_size'
+        : sha256Hex(read.bytes) !== read.object_sha256
+          ? 'event_object_sha256'
+          : null;
+    if (failed !== null) {
+      const position = {
+        log_number: read.log_number,
+        position: read.position,
+        segment_index: read.segment_index,
+      };
+      const checks = new Set(this.halt?.checks ?? []);
+      checks.add(failed);
+      this.halt = { checks: [...checks].sort(), position };
+      return { check: failed, kind: 'integrity' };
     }
-    if (sha256Hex(read.bytes) !== read.object_sha256) {
-      return { check: 'event_object_sha256', kind: 'integrity' };
-    }
+    const recovered = this.halt?.checks ?? [];
+    this.halt = null;
     const items: SequenceItem[] = [];
     let event: SourceEvent | null = null;
     let line: string | null = null;
@@ -325,11 +354,11 @@ export class LiveSequence {
       this.lines.push(line);
     }
     if (this.dead) {
-      return { items, kind: 'applied' };
+      return { items, kind: 'applied', recovered };
     }
     if (event === null) {
       this.kill(items);
-      return { items, kind: 'applied' };
+      return { items, kind: 'applied', recovered };
     }
     let events: DataViewEvent[];
     try {
@@ -339,10 +368,10 @@ export class LiveSequence {
       });
     } catch {
       this.kill(items);
-      return { items, kind: 'applied' };
+      return { items, kind: 'applied', recovered };
     }
     this.pushViewEvents(events, items);
-    return { items, kind: 'applied' };
+    return { items, kind: 'applied', recovered };
   }
 
   /**

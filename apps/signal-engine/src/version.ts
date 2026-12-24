@@ -31,6 +31,7 @@ import {
   type EvaluatorDeadlineClass,
   type EvaluatorDecision,
   type EvaluatorEvent,
+  type EvaluatorHealth,
   type EvaluatorPlace,
   type HostItem,
   type HostPrelude,
@@ -132,6 +133,8 @@ export interface VersionState {
   readonly group: OpenGroup | null;
   readonly pending_entry: PendingEntry | null;
   readonly failed_checks: readonly FailedCheck[];
+  /** La última salud de la vista, con lo que la impone, o `null`. */
+  readonly view_health: EvaluatorHealth | null;
   /** Dónde se guardó la última entrada de un log que no se deriva; `undefined` sin ninguna. */
   readonly not_derivable_at?: LogPosition | null;
   readonly retired: boolean;
@@ -250,6 +253,7 @@ export class ShadowVersion {
       log: input.log,
       pending_entry: null,
       position: input.position,
+      view_health: null,
       retired: false,
       sequence: input.sequence,
       strategy_version_id: deriveStrategyVersionId(definition),
@@ -320,7 +324,12 @@ export class ShadowVersion {
     }
     const instantMs = hostInputInstant(input);
     this.advanceBefore(instantMs, nowMs, out);
-    this.state = { ...this.state, log, position };
+    this.state = {
+      ...this.state,
+      log,
+      position,
+      ...(input.kind === 'health' ? { view_health: input.health } : {}),
+    };
     const step = hostStep(this.state.context.definition, this.state.host, { input, instantMs });
     this.runHost(step, null, flags, nowMs, out);
   }
@@ -335,16 +344,27 @@ export class ShadowVersion {
       return;
     }
     this.state = { ...this.state, log };
-    if (log.source_schema_sha256 === this.state.context.source_schema_sha256) {
+    this.checkSchema(instantMs, nowMs, out);
+  }
+
+  /**
+   * Si el log tiene otro esquema que la evaluación, la salud `failed` con `schema_incompatible`, con
+   * las condiciones y la continuidad de la última salud de la vista: al empezar el log, al activarse
+   * en él y tras cada reanudación del propietario, así que en ese log no vuelve a decidir.
+   */
+  private checkSchema(instantMs: number, nowMs: number, out: Outbox): void {
+    const log = this.state.log;
+    if (log === null || log.source_schema_sha256 === this.state.context.source_schema_sha256) {
       return;
     }
     this.advanceBefore(instantMs, nowMs, out);
+    const last = this.state.view_health;
     const step = hostStep(this.state.context.definition, this.state.host, {
       input: {
         health: {
           failure: 'schema_incompatible',
-          openConditionTypes: [],
-          pendingContinuity: false,
+          openConditionTypes: last?.openConditionTypes ?? [],
+          pendingContinuity: last?.pendingContinuity ?? false,
           serviceHealth: 'failed',
         },
         instantMs,
@@ -400,9 +420,8 @@ export class ShadowVersion {
       case 'resume':
         this.pushInput({ ...common, input: 'resume' }, instantMs, out);
         this.runEvaluator({ instantMs, kind: 'resume' }, nowMs, out);
-        if (!this.state.host.evaluator.manualCauses.includes('integrity_incident')) {
-          this.state = { ...this.state, failed_checks: [] };
-        }
+        this.state = { ...this.state, failed_checks: [] };
+        this.checkSchema(instantMs, nowMs, out);
         break;
       case 'retirement':
         this.pushInput({ ...common, input: 'retirement' }, instantMs, out);
@@ -524,7 +543,15 @@ export class ShadowVersion {
    */
   replayInputsHere(nowMs: number, out: Outbox): void {
     for (;;) {
-      const head = this.expected?.[0];
+      // La fila de omisiones abierta la cierra la entrada que la sigue en la cadena: esa entrada es
+      // la que hay que aplicar, y escribe antes la fila.
+      const first = this.expected?.[0];
+      const closing =
+        this.state.group !== null &&
+        first !== undefined &&
+        'decision' in first &&
+        first.decision === 'omitir';
+      const head = this.expected?.[closing ? 1 : 0];
       if (
         head === undefined ||
         !('input' in head) ||
@@ -756,7 +783,7 @@ export class ShadowVersion {
       return null;
     }
     out.rows.push(checked);
-    if ('decision' in checked) {
+    if ('decision' in checked && checked.decision !== 'omitir') {
       out.delays.push({
         instantMs: Date.parse(checked.instant_utc),
         processedMs: Date.parse(checked.processed_at_utc),
@@ -915,10 +942,23 @@ export class ShadowVersion {
       return;
     }
     this.flushGroup(out);
+    if (this.expected === null && !this.mismatch) {
+      // El retraso de una fila de omisiones es el de la primera, en su minuto, aunque se escriba
+      // después (ADR-0026 §6).
+      out.delays.push({
+        instantMs: Date.parse(fields.instant_utc),
+        processedMs: Date.parse(fields.processed_at_utc),
+      });
+    }
     let signal: SignalData | null = null;
     if (decision.omitted === 'entrar') {
       if (pending !== null) {
-        signal = pending.signal;
+        // El tick, la compra, el vencimiento, la condición y las marcas, los de su `entrar`; la
+        // salud y la antigüedad, las del instante de la omisión (`SignalEvent`).
+        signal = {
+          ...pending.signal,
+          quality: this.quality(decision.instantMs, pending.signal.quality.tick_flags),
+        };
       } else {
         if (decision.place === null) {
           throw new TypeError('Una entrada omitida sin el tick que la decidió.');

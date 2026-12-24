@@ -77,9 +77,13 @@ describe('las causas de datos degradados vuelven solas (ADR-0026 §4)', () => {
     log.opened(B, A, at(20, 800));
     ticks(log, B, 21, 30);
     feeder.feed(log.events);
-    const after = kinds(since(written.decisions(id), 20));
-    expect(after[0]).toMatch(/^detener:(connection_lost|pending_continuity|health_not_healthy)$/u);
-    expect(after).toContain('reanudar:data_policy_met');
+    // El cierre abre connection_lost; la reconexión, sin ella, deja la continuidad pendiente hasta
+    // el primer tick, que la demuestra por la separación (ADR-0024 §2).
+    expect(kinds(since(written.decisions(id), 20)).slice(0, 3)).toEqual([
+      'detener:connection_lost',
+      'detener:pending_continuity',
+      'reanudar:data_policy_met',
+    ]);
   });
 
   it('un hueco que la historia no recupera la detiene, y sigue detenida', () => {
@@ -101,6 +105,13 @@ describe('las causas de datos degradados vuelven solas (ADR-0026 §4)', () => {
     expect(
       feeder.engine.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.stop_causes,
     ).toContain('event_gap_unresolved');
+    // El hueco sigue abierto hasta el corte del log: en el log siguiente vuelve sola.
+    const next = new Feeder(feeder.engine, written, { log_number: 2 });
+    const log2 = new Log('019b76da-a800-7000-8000-7', 'R_100');
+    log2.opened(A, null, at(60, 500));
+    ticks(log2, A, 61, 70);
+    next.feed(log2.events);
+    expect(kinds(since(written.decisions(id), 60))).toContain('reanudar:data_policy_met');
   });
 });
 
@@ -275,6 +286,167 @@ describe('las causas a mano solo vuelven con el propietario (ADR-0026 §4)', () 
   });
 });
 
+describe('la vuelta a mano de cada causa (ADR-0026 §4)', () => {
+  const resume = (core: ShadowEngine, id: string, second: number) => {
+    core.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(second, 200),
+        kind: 'resume',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0009',
+      },
+      Date.parse(at(second, 300)),
+    );
+  };
+  const afterResume = (written: Written, id: string) => {
+    const row = must(written.inputs(id).find((item) => item.input === 'resume'));
+    return written.decisions(id).filter((item) => item.chain_number > row.chain_number);
+  };
+
+  it('la deriva vuelve con la reanudación', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 30);
+    feeder.feed(log.events.slice(0, 10));
+    core.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(10, 200),
+        cause: 'drift',
+        kind: 'pause',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0002',
+      },
+      Date.parse(at(10, 300)),
+    );
+    feeder.feed(log.events.slice(10, 20));
+    resume(core, id, 20);
+    feeder.feed(log.events.slice(20));
+    written.take(core);
+    const after = kinds(afterResume(written, id));
+    expect(after[0]).toBe('reanudar:owner_resume');
+    expect(after).toContain('entrar:entry_rule');
+  });
+
+  it('con otro esquema, la reanudación no la deja decidir en ese log', () => {
+    const {
+      engine: core,
+      feeder,
+      id,
+      written,
+    } = engineWith(definition(), {
+      schema: 'f'.repeat(64),
+    });
+    const log = newLog();
+    zigzag(log, 1, 30);
+    feeder.feed(log.events.slice(0, 10));
+    resume(core, id, 10);
+    feeder.feed(log.events.slice(10));
+    written.take(core);
+    const after = kinds(afterResume(written, id));
+    expect(after.slice(0, 2)).toEqual(['reanudar:owner_resume', 'detener:schema_incompatible']);
+    expect(after).not.toContain('entrar:entry_rule');
+  });
+
+  it('con otro esquema, la salud que recibe conserva las condiciones de la vista', () => {
+    const { engine: core, feeder, id } = engineWith(definition(), { schema: 'f'.repeat(64) });
+    const log = newLog();
+    zigzag(log, 1, 10);
+    log.closed(A, at(10, 500));
+    feeder.feed(log.events);
+    resume(core, id, 11);
+    expect(core.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.stop_causes).toEqual([
+      'connection_lost',
+      'schema_incompatible',
+    ]);
+  });
+
+  it('con otro perfil, la reanudación vuelve a detenerla en el tick siguiente', () => {
+    const other = liveProfile('synthetic-other-3.0.0', 'R_100');
+    const {
+      engine: core,
+      feeder,
+      id,
+      written,
+    } = engineWith(definition(), {
+      profile: other,
+      schema: other.source_schema_sha256,
+    });
+    const log = newLog();
+    zigzag(log, 1, 30);
+    feeder.feed(log.events.slice(0, 10));
+    resume(core, id, 10);
+    feeder.feed(log.events.slice(10));
+    written.take(core);
+    const after = kinds(afterResume(written, id));
+    expect(after).toContain('detener:profile_mismatch');
+    expect(after).not.toContain('entrar:entry_rule');
+  });
+
+  it('tras un objeto alterado que vuelve a leerse bien, la reanudación la deja seguir', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 30);
+    feeder.feed(log.events.slice(0, 10));
+    const tenth = must(log.events[10]);
+    const short = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(tenth, Date.parse(at(11, 200)), short)).toBe('halted');
+    feeder.feed(log.events.slice(10, 15));
+    resume(core, id, 15);
+    feeder.feed(log.events.slice(15));
+    written.take(core);
+    const after = kinds(afterResume(written, id));
+    expect(after[0]).toBe('reanudar:owner_resume');
+    expect(after).toContain('entrar:entry_rule');
+    expect(core.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]).toMatchObject({
+      integrity_checks: [],
+      running: true,
+    });
+  });
+
+  it('tras un log que no se deriva, vuelve con la reanudación y decide en el log siguiente', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 12);
+    feeder.feed(log.events.slice(0, 10));
+    const broken = (_event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const bytes = Buffer.from('{"kind":"otro"}', 'utf8');
+      return {
+        ...place,
+        byte_length: bytes.byteLength,
+        bytes,
+        event_id: '019b76da-a800-7000-8000-000000000011',
+        object_sha256: sha256Hex(bytes),
+      };
+    };
+    feeder.one(must(log.events[10]), Date.parse(at(11)), broken);
+    resume(core, id, 12);
+    const next = new Feeder(core, written, { log_number: 2 });
+    const log2 = new Log('019b76da-a800-7000-8000-7', 'R_100');
+    log2.opened(A, null, at(20, 500));
+    zigzag(log2, 21, 40);
+    next.feed(log2.events);
+    written.take(core);
+    const after = kinds(afterResume(written, id));
+    expect(after[0]).toBe('reanudar:owner_resume');
+    expect(after).toContain('entrar:entry_rule');
+  });
+
+  it('con otro esquema en el primer evento de un log nuevo, se detiene con schema_incompatible', () => {
+    const { engine: core, id, written } = engineWith();
+    const changed = { ...PROFILE, source_schema_sha256: 'f'.repeat(64) };
+    const next = new Feeder(core, written, { log_number: 2, profile: changed });
+    const log2 = new Log('019b76da-a800-7000-8000-7', 'R_100');
+    log2.opened(A, null, at(20, 500));
+    zigzag(log2, 21, 30);
+    next.feed(log2.events);
+    expect(kinds(since(written.decisions(id), 20))).toContain('detener:schema_incompatible');
+    expect(kinds(since(written.decisions(id), 20))).not.toContain('entrar:entry_rule');
+  });
+});
+
 describe('la integridad (ADR-0026 §2 y §4)', () => {
   it('un objeto alterado no se aplica, la detiene y, cuando vuelve a pasar, lo dice', () => {
     const { engine: core, feeder, id, written } = engineWith();
@@ -315,7 +487,7 @@ describe('la integridad (ADR-0026 §2 y §4)', () => {
     expect(
       core.status(Date.parse(at(120)), Date.parse(at(180))).versions[0]?.integrity_checks,
     ).toEqual([
-      { check: 'event_object_sha256', passes_again: false },
+      { check: 'event_object_sha256', passes_again: true },
       { check: 'event_object_size', passes_again: true },
     ]);
     feeder.feed(log.events.slice(11));
@@ -451,6 +623,25 @@ describe('el reloj y el horario (ADR-0026 §2 y §4)', () => {
   });
 });
 
+describe('un dato tardío (ADR-0026 §12)', () => {
+  it('no cambia las filas anteriores', () => {
+    const run = (late: boolean) => {
+      const { feeder, id, written } = engineWith();
+      const log = newLog();
+      zigzag(log, 1, 30);
+      // Un tick de la hora 15 s que llega a los 31 s: repite una hora ya vista.
+      if (late) {
+        log.tick(A, 15, '1000.250', 16_000);
+      }
+      feeder.feed(log.events);
+      return written.of(id).map((row) => row.row_sha256);
+    };
+    const before = run(false);
+    const after = run(true);
+    expect(after.slice(0, before.length)).toEqual(before);
+  });
+});
+
 describe('los registros de los lotes y las acciones (ADR-0026 §3)', () => {
   it('un registro que le toca se guarda antes de aplicarse; uno de otro símbolo no se guarda', () => {
     const { engine: core, feeder, id, written } = engineWith();
@@ -576,24 +767,28 @@ describe('el reinicio (ADR-0026 §5)', () => {
   }
 
   it('las filas registradas salen iguales y después guarda la falta del motor', () => {
-    const run = before(50, 120);
+    // A los 121 s, un tick que sube da una señal que sigue pendiente al caerse el motor.
+    const run = before(50, 121);
     const rows = run.written.of(run.id).slice(run.saved);
     expect(rows.some((row) => 'input' in row && row.input === 'batch_record')).toBe(true);
-    const { core, feeder, written } = restart(run, rows, 120);
-    feeder.feed(run.log.events.slice(50, 120));
-    core.endRestart(Date.parse(at(121)), Date.parse(at(160)));
+    const pendingEntry = must(
+      rows.filter((row) => 'decision' in row && row.decision === 'entrar').at(-1),
+    );
+    const { core, feeder, written } = restart(run, rows, 121);
+    feeder.feed(run.log.events.slice(50, 121));
+    core.endRestart(Date.parse(at(122)), Date.parse(at(160)));
     written.take(core);
     const fresh = written.of(run.id);
     expect(fresh[0]).toMatchObject({
       chain_number: must(rows.at(-1)).chain_number + 1,
       input: 'engine_unavailable',
-      unavailable_from_utc: at(121),
+      unavailable_from_utc: at(122),
       unavailable_until_utc: at(160),
     });
     expect(fresh.some((row) => 'input' in row && row.input === 'integrity')).toBe(false);
-    // Mientras faltó no decide: ninguna entrada antes de su vuelta, a las 160 s, y la venta que
-    // esperaba sale después de ella, con su latencia (ADR-0026 §5).
-    feeder.feed(run.log.events.slice(120, 200));
+    // Mientras faltó no decide: la señal pendiente y las entradas hasta su vuelta, a las 160 s, se
+    // omiten con engine_unavailable, sin ninguna detención (ADR-0026 §5).
+    feeder.feed(run.log.events.slice(121, 200));
     core.stop();
     written.take(core);
     const after = written.decisions(run.id);
@@ -603,13 +798,149 @@ describe('el reinicio (ADR-0026 §5)', () => {
       ),
     ).toEqual([]);
     expect(
-      after.some(
-        (row) =>
-          (row.decision === 'omitir' && row.cause === 'engine_unavailable') ||
-          (row.decision === 'liquidar' && Date.parse(row.instant_utc) >= Date.parse(at(161))),
+      after.filter((row) => row.decision === 'omitir' && row.cause === 'engine_unavailable').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      written.signals.find(
+        (signal) => signal.omit_cause === 'engine_unavailable' && signal.entry !== null,
       ),
-    ).toBe(true);
+    ).toMatchObject({ entry: { chain_number: pendingEntry.chain_number } });
     expect(after.some((row) => row.decision === 'detener')).toBe(false);
+  });
+
+  it('una fila registrada que no sale también es un incidente', () => {
+    const run = before(50, 120);
+    const rows = run.written.of(run.id).slice(run.saved);
+    const last = must(rows.at(-1));
+    // Una fila más, registrada después de la última que sale: no vuelve a salir.
+    const extra = {
+      ...last,
+      chain_number: last.chain_number + 1,
+      previous_row_sha256: last.row_sha256,
+      row_sha256: 'e'.repeat(64),
+    };
+    const registered = [...rows, extra];
+    const core = ShadowEngine.restore(run.snapshot, new Map([['R_100', PROFILE]]));
+    const written = new Written();
+    core.beginRestart(
+      new Map([
+        [
+          run.id,
+          {
+            head: { last_row_sha256: extra.row_sha256, next_number: extra.chain_number + 1 },
+            payloads: new Map(
+              registered
+                .filter((row) => 'input' in row && row.input === 'batch_record')
+                .map((row) => [row.chain_number, run.quote]),
+            ),
+            rows: registered,
+          },
+        ],
+      ]),
+      Date.parse(at(200)),
+    );
+    new Feeder(core, written, { from: run.where, segmentEvents: 50 }).feed(
+      run.log.events.slice(50, 120),
+    );
+    core.endRestart(Date.parse(at(121)), Date.parse(at(160)));
+    written.take(core);
+    expect(written.of(run.id)[0]).toMatchObject({
+      chain_number: extra.chain_number + 1,
+      failed_check: 'replayed_row',
+      input: 'integrity',
+      previous_row_sha256: extra.row_sha256,
+    });
+  });
+
+  it('un estado guardado con la fila de omisiones abierta da las mismas filas', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 60);
+    feeder.feed(log.events.slice(0, 4));
+    core.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(4, 500),
+        cause: 'owner_pause',
+        kind: 'pause',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0002',
+      },
+      Date.parse(at(4, 600)),
+    );
+    feeder.feed(log.events.slice(4, 20));
+    const snapshot = JSON.parse(JSON.stringify(core.snapshot())) as ReturnType<
+      ShadowEngine['snapshot']
+    >;
+    expect(snapshot.versions[0]?.group).not.toBeNull();
+    const saved = written.of(id).length;
+    const where = feeder.where();
+    feeder.feed(log.events.slice(20, 40));
+    core.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(40, 200),
+        kind: 'resume',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0003',
+      },
+      Date.parse(at(40, 300)),
+    );
+    written.take(core);
+    const rows = written.of(id).slice(saved);
+    expect(
+      rows.some((row) => 'decision' in row && row.decision === 'omitir' && row.count > 1),
+    ).toBe(true);
+    const restored = ShadowEngine.restore(snapshot, new Map([['R_100', PROFILE]]));
+    const again = new Written();
+    const last = must(rows.at(-1));
+    restored.beginRestart(
+      new Map([
+        [
+          id,
+          {
+            head: { last_row_sha256: last.row_sha256, next_number: last.chain_number + 1 },
+            payloads: new Map(),
+            rows,
+          },
+        ],
+      ]),
+      Date.parse(at(100)),
+    );
+    new Feeder(restored, again, { from: where }).feed(log.events.slice(20, 40));
+    restored.endRestart(Date.parse(at(41)), Date.parse(at(100)));
+    again.take(restored);
+    expect(again.of(id).map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'engine_unavailable',
+    ]);
+  });
+
+  it('un objeto que vuelve a leerse bien tras un reinicio vuelve a pasar', () => {
+    const { engine: core, feeder, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 20);
+    feeder.feed(log.events.slice(0, 10));
+    const tenth = must(log.events[10]);
+    const altered = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(tenth, Date.parse(at(11, 200)), altered)).toBe('halted');
+    core.stop();
+    written.take(core);
+    const restored = ShadowEngine.restore(
+      JSON.parse(JSON.stringify(core.snapshot())) as ReturnType<ShadowEngine['snapshot']>,
+      new Map([['R_100', PROFILE]]),
+    );
+    restored.beginRestart(new Map(), Date.parse(at(30)));
+    restored.endRestart(Date.parse(at(12)), Date.parse(at(30)));
+    const again = new Written();
+    again.take(restored);
+    expect(
+      new Feeder(restored, again, { from: feeder.where() }).one(tenth, Date.parse(at(31))),
+    ).toBe('applied');
+    expect(restored.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]).toMatchObject({
+      integrity_checks: [{ check: 'event_object_size', passes_again: true }],
+      stop_causes: ['integrity_incident'],
+    });
   });
 
   it('una fila registrada distinta es un incidente de integridad', () => {
@@ -668,6 +999,9 @@ describe('las señales (F2-SIGNAL-001)', () => {
       purchase_utc: entry.purchase_utc,
       tick: entry.place,
     });
+    // La antigüedad, la del instante de la omisión: el último dato es de los 3 s.
+    expect(pending.instant_utc).toBe(at(3, 500));
+    expect(pending.quality.data_age_ms).toBe(500);
     // Las entradas omitidas después por la pausa van en otra fila, sin citar ningún entrar.
     const later = written.signals.filter(
       (signal) => signal.emission === 'omitted' && signal.entry === null,
@@ -765,6 +1099,35 @@ describe('el estado del servicio (ADR-0026 §6)', () => {
       stop_causes: [],
     });
     expect(core.status(Date.parse(at(0)), Date.parse(at(60))).delay_ms).toBeNull();
+  });
+
+  it('una fila de omisiones cuenta en el minuto de su primera omisión, aunque se escriba después', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 50);
+    feeder.feed(log.events.slice(0, 4));
+    core.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(4, 500),
+        cause: 'owner_pause',
+        kind: 'pause',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0002',
+      },
+      Date.parse(at(4, 600)),
+    );
+    feeder.feed(log.events.slice(4));
+    written.take(core);
+    // La fila de omisiones sigue abierta: ninguna está escrita todavía.
+    const writtenDecisions = written.decisions(id).length;
+    expect(written.decisions(id).some((row) => row.decision === 'omitir')).toBe(false);
+    const status = core.status(Date.parse(at(0)), Date.parse(at(60)));
+    expect(status.delay_ms?.decisions).toBe(writtenDecisions + 1);
+    // Al escribirse, no vuelve a contar.
+    core.stop();
+    written.take(core);
+    expect(written.decisions(id).some((row) => row.decision === 'omitir')).toBe(true);
+    expect(core.status(Date.parse(at(0)), Date.parse(at(120))).delay_ms).toBeNull();
   });
 
   it('el estado guardado vuelve a abrirse y sigue igual', () => {
