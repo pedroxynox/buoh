@@ -84,8 +84,8 @@ def test_la_agenda_de_research_python_da_especificaciones_validas() -> None:
     agenda = ag.load_agenda()
     # Las cinco del oro en ticks van primeras, por delante de las de R_100 (decisiones vigentes,
     # «Cinco búsquedas del oro en ticks»). Las del oro en velas y la anterior del oro en ticks ya
-    # están resumidas y salieron: con sus 2 días de arranque, la agenda las rechazaría
-    # (`test_las_entradas_que_salieron_no_cargan_por_su_arranque`).
+    # están resumidas y salieron, con sus 2 días de arranque
+    # (`test_las_entradas_que_salieron_y_la_de_r100_sube_su_arranque`).
     assert [entry.name for entry in agenda.entries] == [
         *GOLD_TICKS,
         "r100-ticks-multiplicadores",
@@ -619,7 +619,7 @@ def test_cada_entrada_de_la_agenda_tiene_su_arranque() -> None:
             assert ag.worst_market_ms(symbol, entry.document["days"]["warmup"]) >= needed
 
 
-def test_las_entradas_que_salieron_no_cargan_por_su_arranque() -> None:
+def test_las_entradas_que_salieron_y_la_de_r100_sube_su_arranque() -> None:
     """Las cinco del oro en velas y la anterior del oro en ticks, con 2 días de arranque, ya no
     están en la agenda; `r100-ticks-multiplicadores` sube a 3, y con 2 no carga."""
     for name in (
