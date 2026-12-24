@@ -1628,7 +1628,7 @@ Deflated: { n, variance: Fixed6, expected_max: Fixed6, value: Fixed6 | null }
 
 ## Motor `shadow`
 
-Los contratos del motor de señales `shadow` ([ADR-0026](adr/0026-motor-de-senales-shadow.md) §3 y §6), en `packages/contracts/src/shadow.ts` desde el PR 2 de su §13, los cuatro en su versión `1.0.0`, con su JSON Schema generado (`shadow-input`, `shadow-decision`, `signal-event` y `shadow-engine-status`). Los escribe `apps/signal-engine` desde el PR 3 de esa sección y los guarda en `buoh_senales` desde su PR 4.
+Los contratos del motor de señales `shadow` ([ADR-0026](adr/0026-motor-de-senales-shadow.md) §3 y §6), en `packages/contracts/src/shadow.ts` desde el PR 2 de su §13, los cuatro en su versión `1.0.0`, con su JSON Schema generado (`shadow-input`, `shadow-decision`, `signal-event` y `shadow-engine-status`). Los escribe `apps/signal-engine` desde el PR 3a de esa sección y los guarda en `buoh_senales` desde su PR 4.
 
 ```text
 Chain: { schema_version: "1.0.0", strategy_version_id,                  # la versión en shadow

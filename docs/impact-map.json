@@ -70,6 +70,12 @@
       "requires_any": ["docs/arquitectura/adr/0024-semantica-del-backtest.md"]
     },
     {
+      "id": "signal-engine",
+      "description": "El motor de señales shadow, su vista en vivo, su cadena de entradas y decisiones, sus señales y su reinicio deben seguir su ADR.",
+      "includes": ["apps/signal-engine/**"],
+      "requires_any": ["docs/arquitectura/adr/0026-motor-de-senales-shadow.md"]
+    },
+    {
       "id": "research-python",
       "description": "El motor de investigación, sus bibliotecas, su evaluador acelerado y su paridad deben seguir su ADR.",
       "includes": ["research/python/**"],

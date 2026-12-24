@@ -444,6 +444,30 @@ function rejectionMatches(
   );
 }
 
+/**
+ * Si un registro de los lotes (`session`, `offer`, `quote` o `rejection`) cambia algo para la
+ * estrategia: un horario o los contratos de su mercado, o la cotización o el rechazo de su contrato
+ * (precisión del PR 3a de ADR-0026 §13). Los demás el anfitrión los deja pasar sin efecto, y el motor
+ * `shadow` no los aplica ni los guarda. Los demás tipos de registro no son de los lotes: `false`.
+ */
+export function hostRecordApplies(definition: StrategyDefinition, input: HostInput): boolean {
+  switch (input.kind) {
+    case 'session':
+    case 'offer':
+      return input.symbol === definition.market.symbol;
+    case 'quote':
+      return quoteMatches(definition, input);
+    case 'rejection':
+      return rejectionMatches(definition, input);
+    case 'view_tick':
+    case 'history_tick':
+    case 'unrecorded':
+    case 'health':
+    case 'deriv_candle':
+      return false;
+  }
+}
+
 function quoteOf(input: Extract<HostInput, { kind: 'quote' }>, basis: EvaluatorQuote['basis']) {
   return {
     amount: input.amount,

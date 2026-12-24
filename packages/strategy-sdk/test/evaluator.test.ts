@@ -14,6 +14,7 @@ import {
   stepCandlePosition,
   stepTickPosition,
   initialEvaluatorState,
+  deadlineClasses,
   nextDeadline,
   STRATEGY_EVALUATOR_VERSION,
   type EvaluatorDecision,
@@ -357,6 +358,28 @@ describe('vectores strategy-evaluator/v1', () => {
         state = evaluate(vector.definition, state, toEvent(vector.definition, raw)).state;
         if (raw.deadline !== undefined) {
           expect(nextDeadline(vector.definition, state)).toBe(raw.deadline);
+        }
+        // Las clases del plazo (precisión del PR 3a de ADR-0026 §13): el mismo instante, y cada
+        // clase, la de un candidato que cae en él.
+        const deadline = deadlineClasses(vector.definition, state);
+        expect(deadline?.instantMs ?? null).toBe(nextDeadline(vector.definition, state));
+        if (deadline !== null) {
+          expect(deadline.classes.length).toBeGreaterThan(0);
+          expect([...deadline.classes]).toEqual([...new Set(deadline.classes)].sort());
+          const boundaries = state.schedules.flatMap((item) => item.intervals.flat());
+          for (const kind of deadline.classes) {
+            if (kind === 'utc_day') {
+              expect(deadline.instantMs % 86_400_000).toBe(0);
+            }
+            if (kind === 'schedule_change') {
+              expect(boundaries).toContain(deadline.instantMs);
+            }
+            if (kind === 'data_age') {
+              expect(state.lastData !== null || deadline.classes.includes('reopen_grace')).toBe(
+                true,
+              );
+            }
+          }
         }
       }
     },

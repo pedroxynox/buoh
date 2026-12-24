@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["node", "vitest/globals"],
+    "paths": {
+      "@buoh/backtest": ["../../apps/backtest/src/index.ts"],
+      "@buoh/contracts": ["../../packages/contracts/src/index.ts"],
+      "@buoh/domain": ["../../packages/domain/src/index.ts"],
+      "@buoh/strategy-sdk": ["../../packages/strategy-sdk/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

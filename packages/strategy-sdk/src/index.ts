@@ -19,6 +19,7 @@ export {
   type IndicatorStep,
 } from './indicators.js';
 export {
+  deadlineClasses,
   evaluate,
   EVALUATOR_DATA_STOP_CAUSES,
   EVALUATOR_MANUAL_STOP_CAUSES,
@@ -27,6 +28,7 @@ export {
   STRATEGY_EVALUATOR_VERSION,
   type EvaluatorCandle,
   type EvaluatorDataStopCause,
+  type EvaluatorDeadlineClass,
   type EvaluatorDecision,
   type EvaluatorDerivCandle,
   type EvaluatorEvent,
@@ -49,6 +51,7 @@ export {
   EQUIVALENT_PUBLICATION_PROFILES,
   equivalentPublicationProfile,
   hostInputInstant,
+  hostRecordApplies,
   hostStep,
   initialHostState,
   mergeHostInputs,
