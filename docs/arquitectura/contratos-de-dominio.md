@@ -1626,9 +1626,57 @@ Deflated: { n, variance: Fixed6, expected_max: Fixed6, value: Fixed6 | null }
 - **Validación runtime:** como en «Investigación», el JSON Schema describe la forma, y las reglas entre campos solo las comprueba el runtime, con la forma correcta. Las pruebas de `packages/contracts/test/evaluation.test.ts` fijan las huellas de las reglas con valores calculados fuera del paquete.
 - **Vectores.** [`test-vectors/evaluation-freeze/v1`](../../test-vectors/evaluation-freeze/v1/) tiene congelaciones con lo que la API lee al registrarlas y, de cada una, su primer motivo de rechazo o su registro previo con su identidad, calculados fuera de `apps/api` y de `packages/contracts`, desde ADR-0025 §5 y §7 (PR 4b de su §15). Cubren cada motivo de `RESEARCH_FREEZE_REJECTIONS` y las ventanas fuera de muestra de 14, de `D` y de 56 días. [`test-vectors/evaluation-filters/v1`](../../test-vectors/evaluation-filters/v1/) tiene los filtros de ADR-0025 §4 de una finalista, cada uno en su borde, con lo que da `ResearchBacktestJobResult.filters` sin sus identidades, y un caso de varios días que recorre el backtest entero; la regla de los 4 de los últimos 20 controles; y los bits de las funciones de `@buoh/backtest/estadistica`, para el motor, que calcula los filtros de los controles en Python (PR 6b de ADR-0025 §15). [`test-vectors/evaluation-oos/v1`](../../test-vectors/evaluation-oos/v1/) tiene, de una versión revisada, lo registrado (su congelación y su registro previo, de los vectores de la congelación, y su réplica) y cómo terminó su prueba fuera de muestra, con sus operaciones o con su código, y espera lo que calcula el hijo de la API (la prueba por apuestas, el contexto y la línea base), cómo termina su evaluación y el informe entero, con su identidad, calculados fuera de `apps/api` y de `packages/contracts` (PR 5b de ADR-0025 §15). Cubren una estrategia que gana en entrenamiento y pierde fuera de muestra, la riqueza en 200 y justo debajo, menos de 30 operaciones, dos operaciones solapadas, la caída máxima en su tope, una sin datos, una de demostración, un sube/baja con empates y una validación sin operaciones.
 
+## Motor `shadow`
+
+Los contratos del motor de señales `shadow` ([ADR-0026](adr/0026-motor-de-senales-shadow.md) §3 y §6), en `packages/contracts/src/shadow.ts` desde el PR 2 de su §13, los cuatro en su versión `1.0.0`, con su JSON Schema generado (`shadow-input`, `shadow-decision`, `signal-event` y `shadow-engine-status`). Los escribe `apps/signal-engine` desde el PR 3 de esa sección y los guarda en `buoh_senales` desde su PR 4.
+
+```text
+Chain: { schema_version: "1.0.0", strategy_version_id,                  # la versión en shadow
+         chain_number: 0.., previous_row_sha256: Sha256Hex | null, row_sha256: Sha256Hex,
+         log_position: { sequence, log_number, segment_index, position } | null, instant_utc }
+ShadowInput: Chain y, según input:
+  time:               { deadlines: ("data_age" | "reopen_grace" | "schedule_change" | "utc_day")[] }
+  batch_record:       { record: { record_class: "contract_offer" | "contract_quote" | "contract_rejected"
+                                                | "trading_session",
+                                  sequence, log_number, received_at_utc, record_sha256 } }
+  activation:         { lifecycle_event_id, api_recorded_at_utc,
+                        start: { indicators_from_utc, execution: { latency_ms: 0..5000, cost_scale: "1" } } }
+  pause:              { lifecycle_event_id, api_recorded_at_utc, cause: "drift" | "owner_pause" }
+  resume, retirement: { lifecycle_event_id, api_recorded_at_utc }
+  integrity:          { cause: "integrity_incident" | "log_not_derivable", failed_check: IntegrityCheck | null }
+  engine_unavailable: { unavailable_from_utc, unavailable_until_utc }
+ShadowDecision: Chain, { versions: { data_view: "data-view-1.0.0", shadow_engine: "shadow-engine-1.0.0",
+                                     strategy_evaluator: "strategy-evaluator-1.0.0",
+                                     strategy_host: "strategy-host-1.0.0" },
+  place: Place | null, quality_profile_id, quality_profile_sha256, source_schema_release,
+  source_schema_sha256, processed_at_utc } y, según decision, lo de BacktestDecision sin decision_number
+SignalEvent: { schema_version, signal_id: "sha256:<Sha256Hex>",
+  strategy: { strategy_id, semantic_version, version_id }, decision: { chain_number: 1.., row_sha256 },
+  symbol: "R_100" | "frxXAUUSD", instant_utc, last_instant_utc, count: 1..,
+  tick: Place | null, purchase_utc | null, expires_utc | null, contract,
+  condition: { indicator_values: (Decimal | null)[] },          # 1..6, en el orden de la definición
+  quality: { service_health, data_age_ms | null, tick_flags: ("after_unrecorded" | "delivery_delayed")[] },
+  execution_mode: "shadow", evidence: { report_id, approval_audit_event_id },
+  emission: "emitted" | "omitted", omit_cause: OmitCause | null }
+ShadowEngineStatus: { schema_version, engine_version: "shadow-engine-1.0.0", execution_mode: "shadow",
+  minute_utc, recorded_at_utc,
+  sequences: { sequence, last_applied: { log_number, segment_index, position } | null }[],    # 0..8
+  delay_ms: { decisions: 1.., mean, max } | null,
+  versions: { strategy_version_id, running, stop_causes: StopCause[],
+              integrity_checks: { check: IntegrityCheck, passes_again }[] }[] }             # 0..10
+```
+
+- **La cadena.** Las entradas y las decisiones de una versión comparten la numeración, desde 0 y sin saltos: la fila 0 es su activación, y solo ella. `row_sha256` es `deriveShadowRowSha256`, el SHA-256 del JCS de la fila sin `row_sha256` ni `processed_at_utc`, el reloj del motor al decidir, que queda fuera para que la réplica dé el mismo hash. `previous_row_sha256` es el de la fila anterior, `null` solo en la 0. La posición en el log es la del último evento de la vista aplicado antes, en la secuencia en vivo de la versión, por su segmento y su posición en `source_event_index`, o `null` si no se aplicó ninguno; una decisión que tomó un dato está en el log de ese dato.
+- **Las entradas.** El paso del tiempo lleva las clases de su plazo, las de `nextDeadline` que caen en ese instante, en orden. Un registro de los lotes se nombra por su secuencia, su log, su recepción y el SHA-256 del JCS del registro, o de la incidencia `contract_rejected`, y no vale antes de su recepción. Una acción de la API, por el `event_id` de su `StrategyLifecycleEvent` y su hora en la API, y no vale antes de ella; la activación lleva el arranque de ADR-0026 §2, con los indicadores al menos 7 días antes de su hora en la API. Un incidente de integridad nombra la comprobación que falló (`SHADOW_INTEGRITY_CHECKS`: `event_object_sha256`, `event_object_size`, `live_checkpoint`, `replayed_row` y `segment_logical_sha256`), y un log que no se deriva, ninguna. La falta del motor lleva su intervalo, que no está vacío.
+- **Las causas.** `SHADOW_STOP_CAUSES` son las del backtest más `drift`, `integrity_incident`, `log_not_derivable`, `owner_pause`, `profile_mismatch` y `schema_incompatible`; `SHADOW_OMIT_CAUSES`, esas, `engine_unavailable` y las demás del backtest salvo `window_closing`; y `SHADOW_CLOSE_CAUSES`, las del backtest salvo `window_close`, porque `shadow` no cierra la ventana. `reanudar` va con `data_policy_met` u `owner_resume`.
+- **Las decisiones** son las del evaluador, con las reglas de `BacktestDecision` («Backtest»), y la fila 0 nunca es una decisión. `entrar` lleva siempre su vencimiento, porque `shadow` solo sigue ticks (ADR-0022 §2).
+- **Las señales.** Una por cada `entrar`, `emitted`, y una por cada fila de omisiones de `entrar`, `omitted`, con su causa, cuántas agrupa y su primer y su último instante. El tick, la compra y el vencimiento van los tres o ninguno: una emitida los lleva siempre, y faltan en una omisión que no decidió un dato, como la de una señal pendiente cuando falta el motor. El tick es de la secuencia del símbolo, la compra no va antes que él y el vencimiento va después de la compra. Cada valor de un indicador va en el texto decimal más corto que representa su binario64, sin exponente, sin ceros finales ni `-0`, o `null` si todavía no tiene valor. La calidad da la salud, la antigüedad del último dato, `null` sin ninguno, y las marcas del tick, en orden. La evidencia es el `EvidenceReport` de la versión congelada (`deriveEvidenceReportId`) y la entrada de auditoría de su aprobación (`strategy_promoted`). `signal_id` es `deriveSignalEventId`: `sha256:` y el SHA-256 de su JCS sin `signal_id`.
+- **El estado del servicio** describe un minuto, desde su segundo 0, y no se guarda antes de él. Lleva la última posición aplicada de cada secuencia que lee, en orden; el retraso medio, redondeado al milisegundo, al par, y el mayor, entre el instante y `processed_at_utc` de las decisiones del minuto; y cada versión, en orden: en marcha, sin causas abiertas, o detenida, con ellas en orden y, solo con `integrity_incident` abierto, cada comprobación que falló y si vuelve a pasar (ADR-0026 §4).
+- **Validación runtime:** como en «Backtest». Las pruebas de `packages/contracts/test/shadow.test.ts` fijan los hashes de las filas y las identidades de las señales con valores calculados fuera del paquete.
+
 ## Contratos futuros
 
-`SignalEvent`, `RiskPolicy`, `ExecutionIntent` y `ExecutionEvent` se definirán en sus fases. Los de la investigación de [ADR-0023](adr/0023-motor-de-investigacion.md) están en «Investigación». Los del backtest de [ADR-0024](adr/0024-semantica-del-backtest.md) están en «DataViewEvent» y «Backtest». Los de la evaluación de [ADR-0025](adr/0025-protocolo-estadistico.md) (`ResearchFamilyStats`, `ResearchCandidateFreeze`, `StrategyPreRegistration` y `EvidenceReport`) están en «Evaluación» desde el PR 3 de su §15; ADR-0025 suma también `validation_finalists` por serie a `ResearchSearchSpec`, y los estadísticos suficientes por serie y la PBO a `ResearchSearchSummary`, que ya están en su versión 1.0.0 («Investigación»). [ADR-0026](adr/0026-motor-de-senales-shadow.md) fija los del motor `shadow` (`ShadowInput`, `ShadowDecision`, `SignalEvent` y `ShadowEngineStatus`), que llegan con el PR 2 de su §13, y `ShadowPosition`, que llega con su PR 7. Sus conceptos no autorizan crear tablas, APIs o servicios en Fase 1.
+`RiskPolicy`, `ExecutionIntent` y `ExecutionEvent` se definirán en sus fases. Los de la investigación de [ADR-0023](adr/0023-motor-de-investigacion.md) están en «Investigación». Los del backtest de [ADR-0024](adr/0024-semantica-del-backtest.md) están en «DataViewEvent» y «Backtest». Los de la evaluación de [ADR-0025](adr/0025-protocolo-estadistico.md) (`ResearchFamilyStats`, `ResearchCandidateFreeze`, `StrategyPreRegistration` y `EvidenceReport`) están en «Evaluación» desde el PR 3 de su §15; ADR-0025 suma también `validation_finalists` por serie a `ResearchSearchSpec`, y los estadísticos suficientes por serie y la PBO a `ResearchSearchSummary`, que ya están en su versión 1.0.0 («Investigación»). Los del motor `shadow` de [ADR-0026](adr/0026-motor-de-senales-shadow.md) (`ShadowInput`, `ShadowDecision`, `SignalEvent` y `ShadowEngineStatus`) están en «Motor `shadow`» desde el PR 2 de su §13, y `ShadowPosition` llega con su PR 7. Sus conceptos no autorizan crear tablas, APIs o servicios en Fase 1.
 
 ## Versionado y compatibilidad
 

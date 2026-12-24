@@ -59,6 +59,12 @@ import {
   researchViewJobResultStructuralSchema,
   researchViewJobStructuralSchema,
 } from '../src/research-view.js';
+import {
+  shadowDecisionStructuralSchema,
+  shadowEngineStatusStructuralSchema,
+  shadowInputStructuralSchema,
+  signalEventStructuralSchema,
+} from '../src/shadow.js';
 import { sourceCatalogSnapshotStructuralSchema } from '../src/source-catalog.js';
 import { ingestionCursorSchema, sourceEventStructuralSchema } from '../src/source-events.js';
 import { strategyDefinitionStructuralSchema } from '../src/strategy-definition.js';
@@ -112,6 +118,10 @@ const schemas = [
   ['research-view-job-result.schema.json', researchViewJobResultStructuralSchema],
   ['research-view-job.schema.json', researchViewJobStructuralSchema],
   ['research-weekly-report.schema.json', researchWeeklyReportStructuralSchema],
+  ['shadow-decision.schema.json', shadowDecisionStructuralSchema],
+  ['shadow-engine-status.schema.json', shadowEngineStatusStructuralSchema],
+  ['shadow-input.schema.json', shadowInputStructuralSchema],
+  ['signal-event.schema.json', signalEventStructuralSchema],
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],
   ['strategy-definition.schema.json', strategyDefinitionStructuralSchema],

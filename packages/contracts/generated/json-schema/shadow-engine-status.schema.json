@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ShadowEngineStatus",
+  "$defs": {
+    "ShadowEngineStatus": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "engine_version": {
+          "type": "string",
+          "const": "shadow-engine-1.0.0"
+        },
+        "execution_mode": {
+          "type": "string",
+          "const": "shadow"
+        },
+        "minute_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "recorded_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+        },
+        "sequences": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sequence": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_]{1,64}$"
+              },
+              "last_applied": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "log_number": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999
+                      },
+                      "segment_index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 999999
+                      },
+                      "position": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": [
+                      "log_number",
+                      "segment_index",
+                      "position"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "sequence",
+              "last_applied"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "delay_ms": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "decisions": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "mean": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "decisions",
+                "mean",
+                "max"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "versions": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "running": {
+                "type": "boolean"
+              },
+              "stop_causes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "connection_lost",
+                    "data_stale",
+                    "drift",
+                    "event_gap_unresolved",
+                    "health_not_healthy",
+                    "integrity_incident",
+                    "log_not_derivable",
+                    "max_drawdown",
+                    "owner_pause",
+                    "pending_continuity",
+                    "profile_mismatch",
+                    "schema_incompatible"
+                  ]
+                }
+              },
+              "integrity_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "check": {
+                      "type": "string",
+                      "enum": [
+                        "event_object_sha256",
+                        "event_object_size",
+                        "live_checkpoint",
+                        "replayed_row",
+                        "segment_logical_sha256"
+                      ]
+                    },
+                    "passes_again": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "check",
+                    "passes_again"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "running",
+              "stop_causes",
+              "integrity_checks"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "engine_version",
+        "execution_mode",
+        "minute_utc",
+        "recorded_at_utc",
+        "sequences",
+        "delay_ms",
+        "versions"
+      ],
+      "additionalProperties": false,
+      "title": "ShadowEngineStatus"
+    }
+  }
+}
