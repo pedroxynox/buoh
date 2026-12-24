@@ -7,8 +7,8 @@ import { createEvaluationQueue, QUEUE_INTERVAL_MS } from '../src/queue/queue.js'
 import { useDeterminismGuards } from './support.js';
 
 // La cola del proceso hijo de la API (ADR-0019 §12, precisiones de los PR 4a de ADR-0025 y de la
-// cola que arranca): mira PostgreSQL al arrancar, cada minuto y después de registrar un resumen, y
-// solo con sus migraciones. En producción arranca antes de que la API compruebe sus migraciones, así
+// cola que arranca): da una vuelta al arrancar, cada minuto y después de registrar un resumen, y solo
+// mira PostgreSQL con sus migraciones. En producción arranca antes de que la API las compruebe, así
 // que su primera vuelta no mira nada; las siguientes tienen que mirar. Lo que hace con cada trabajo
 // lo prueban `integration/family.test.ts` y `integration/reviews.test.ts`, con `drain`.
 useDeterminismGuards();
