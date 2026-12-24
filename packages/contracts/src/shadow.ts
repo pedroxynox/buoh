@@ -157,6 +157,16 @@ const logPositionSchema = z.strictObject({
   position: z.number().int().min(0).max(2_147_483_647),
 });
 
+/**
+ * Las causas con las que el evaluador omite una señal pendiente (`omitPending`): una detención, la
+ * falta del motor y su vencimiento. `signal_expired` solo la da esa omisión.
+ */
+const PENDING_OMIT_CAUSES: ReadonlySet<string> = new Set([
+  ...SHADOW_STOP_CAUSES,
+  'engine_unavailable',
+  'signal_expired',
+]);
+
 /** Lo que lleva cada fila de la cadena de una versión (§6). */
 const chainFields = {
   schema_version: z.literal(SHADOW_SCHEMA_VERSION),
@@ -278,7 +288,10 @@ const decisionFields = {
   /** El esquema de la fuente del log (`source_schema_release` y su SHA-256, ADR-0004). */
   source_schema_release: nonEmptyStringSchema,
   source_schema_sha256: sha256HexSchema,
-  /** El reloj del motor al decidir, fuera del hash: mide el retraso entre el tick y la decisión. */
+  /**
+   * El reloj del motor al decidir, fuera del hash: mide el retraso entre el tick y la decisión. En
+   * una fila de omisiones, el de la primera, no el de su escritura.
+   */
   processed_at_utc: utcTimestampMsSchema,
 };
 
@@ -449,17 +462,17 @@ export const shadowDecisionSchema = shadowDecisionStructuralSchema.superRefine((
   }
 });
 
-/**
- * El valor de un indicador en el texto decimal más corto que representa su binario64 (ADR-0026 §6),
- * sin exponente, sin ceros finales ni `-0`; `null` si todavía no tiene valor. Que sea el más corto
- * lo comprueba `signalEventSchema` con `shortestDecimal`.
- */
 /** Una fila de la cadena por su número, nunca la 0, y su hash. */
 const chainRefSchema = z.strictObject({
   chain_number: z.number().int().min(1).max(MAX_COUNT),
   row_sha256: sha256HexSchema,
 });
 
+/**
+ * El valor de un indicador en el texto decimal más corto que representa su binario64 (ADR-0026 §6),
+ * sin exponente, sin ceros finales ni `-0`; `null` si todavía no tiene valor. Que sea el más corto
+ * lo comprueba `signalEventSchema` con `shortestDecimal`.
+ */
 const indicatorValueSchema = z
   .string()
   .max(400)
@@ -524,7 +537,7 @@ export const signalEventStructuralSchema = z
     purchase_utc: utcTimestampMsSchema,
     expires_utc: utcTimestampMsSchema,
     contract: strategyContractSchema,
-    /** El valor de cada indicador de la definición, en su orden. */
+    /** El valor de cada indicador de la definición, en su orden, en la decisión que dio la señal. */
     condition: z.strictObject({
       indicator_values: z.array(indicatorValueSchema).min(1).max(6),
     }),
@@ -564,6 +577,13 @@ export const signalEventSchema = signalEventStructuralSchema.superRefine((value,
     }
     if (value.entry !== null && !(value.entry.chain_number < value.decision.chain_number)) {
       issue('El entrar de una señal pendiente va antes de su omisión.', ['entry', 'chain_number']);
+    }
+    const cause = value.omit_cause;
+    if (
+      cause !== null &&
+      (value.entry !== null ? !PENDING_OMIT_CAUSES.has(cause) : cause === 'signal_expired')
+    ) {
+      issue('Solo una señal pendiente se omite así, y cita su entrar.', ['entry']);
     }
   }
   const last = value.last_instant_utc;

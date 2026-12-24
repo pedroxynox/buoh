@@ -48,8 +48,8 @@ const PYTHON_ROW_SHA256 = [
 
 /** Las identidades de las dos señales de la fixture, también de Python. */
 const PYTHON_SIGNAL_IDS = [
-  'sha256:af3f2473f7d0ba8151d54620d7765d1f71f6315430bbba08924497fd45cf3df9',
-  'sha256:b4d39efa5202468933cd448fb315c801c85ac4b9e81fa12e9ed70e9cc5372cee',
+  'sha256:4719c64674d2a5d5f18af3284744befe3ef34d2b8c57e0b677a668381da78d67',
+  'sha256:2b7110e57422b97cbc562d650ca96cb136e9a7acc0e8764bd51c42d71531de34',
 ] as const;
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -405,6 +405,25 @@ describe('SignalEvent', () => {
     expect(paths(signalEventSchema.safeParse(blocked))).toEqual([]);
     const emitted = resign({ ...signal(0), entry: signal(1)['entry'] });
     expect(paths(signalEventSchema.safeParse(emitted))).toEqual(['emission']);
+  });
+
+  it('cita el entrar solo con las causas con las que se omite una señal pendiente', () => {
+    for (const cause of ['owner_pause', 'engine_unavailable', 'signal_expired']) {
+      expect(
+        paths(signalEventSchema.safeParse(resign({ ...signal(1), omit_cause: cause }))),
+        cause,
+      ).toEqual([]);
+    }
+    for (const cause of ['signal_pending', 'max_entries_per_day', 'market_closed']) {
+      expect(
+        paths(signalEventSchema.safeParse(resign({ ...signal(1), omit_cause: cause }))),
+        cause,
+      ).toEqual(['entry']);
+    }
+    const expired = resign({ ...signal(1), entry: null, omit_cause: 'signal_expired' });
+    expect(paths(signalEventSchema.safeParse(expired))).toEqual(['entry']);
+    const blocked = resign({ ...signal(1), entry: null, omit_cause: 'signal_pending' });
+    expect(paths(signalEventSchema.safeParse(blocked))).toEqual([]);
   });
 
   it('emite una sola señal, sin causa de omisión y con su tick', () => {

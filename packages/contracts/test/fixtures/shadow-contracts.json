@@ -160,7 +160,7 @@
       "instant_utc": "2027-01-20T00:00:06.001Z",
       "last_instant_utc": "2027-01-20T00:00:10.000Z",
       "place": null,
-      "processed_at_utc": "2027-01-20T00:00:12.000Z",
+      "processed_at_utc": "2027-01-20T00:00:07.010Z",
       "chain_number": 5,
       "previous_row_sha256": "1b7127f3483c1f7aba256b58e6b6a633c1c69616e3304d33da2f32a0f4c41648",
       "row_sha256": "93063be3478e48d870be37362863c8dfb0d3d9b7f963c8f5dcf45bdcb78b13e8"
@@ -168,7 +168,7 @@
   ],
   "signals": [
     {
-      "signal_id": "sha256:af3f2473f7d0ba8151d54620d7765d1f71f6315430bbba08924497fd45cf3df9",
+      "signal_id": "sha256:4719c64674d2a5d5f18af3284744befe3ef34d2b8c57e0b677a668381da78d67",
       "schema_version": "1.0.0",
       "strategy": {
         "strategy_id": "busqueda-1f1f-c0",
@@ -200,7 +200,7 @@
         "take_profit": "7.5"
       },
       "condition": {
-        "indicator_values": ["1234.56", "0.000125", "-0.5"]
+        "indicator_values": ["1234.56", "1234.61", "57.25"]
       },
       "quality": {
         "service_health": "healthy",
@@ -216,7 +216,7 @@
       "omit_cause": null
     },
     {
-      "signal_id": "sha256:b4d39efa5202468933cd448fb315c801c85ac4b9e81fa12e9ed70e9cc5372cee",
+      "signal_id": "sha256:2b7110e57422b97cbc562d650ca96cb136e9a7acc0e8764bd51c42d71531de34",
       "schema_version": "1.0.0",
       "strategy": {
         "strategy_id": "busqueda-1f1f-c0",
@@ -251,7 +251,7 @@
         "take_profit": "7.5"
       },
       "condition": {
-        "indicator_values": ["1234.56", "0.000125", "-0.5"]
+        "indicator_values": ["1234.56", "1234.61", "57.25"]
       },
       "quality": {
         "service_health": "healthy",
@@ -289,8 +289,8 @@
     ],
     "delay_ms": {
       "decisions": 3,
-      "mean": 2346,
-      "max": 5999
+      "mean": 683,
+      "max": 1009
     },
     "versions": [
       {
