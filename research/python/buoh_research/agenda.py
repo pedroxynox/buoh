@@ -31,6 +31,14 @@ que su registro tiene resumida. El registro guarda las de los últimos 90 días
 (`buoh_research.journal`), así que una entrada fija sale de la agenda antes; si no, su búsqueda
 volvería a correr entera, y la API la daría por resumida (`already_summarized`).
 
+Al cargarla, la agenda rechaza una entrada cuyo arranque no cubre el indicador más largo de su
+gramática en su temporalidad más larga, con la regla de `apps/backtest` (`warmup_too_short`,
+ADR-0024 §7): `3 * (n + 1)` intervalos de la temporalidad, con `tick` en 2 s, de horas de mercado
+entre el principio de la serie y el del entrenamiento. Como la entrada no sabe en qué días cae su
+arranque, cuenta las horas de su símbolo en el peor caso (`worst_market_ms`): sin los fines de
+semana y, en cada semana empezada, con un día cerrado por un festivo y otro con un cierre temprano
+(precisión del PR del arranque de la agenda en ADR-0023 §14).
+
 La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
 y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
 entradas: ADR-0023 §1 lo permite, según lo visto en entrenamiento, y llegará con un PR propio si
@@ -39,6 +47,7 @@ hace falta.
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -73,10 +82,90 @@ _DATA_KINDS: Final = frozenset({"candles", "ticks"})
 # Un final cualquiera, para comprobar al cargar la agenda que cada entrada da una especificación
 # válida: 400 días después del lunes 2026-01-05 a las 00:00 UTC.
 _PROBE_END_MS: Final = 1_767_571_200_000 + 400 * DAY_MS
+#: El intervalo de cada temporalidad en el arranque mínimo, con `tick` en 2 s, como `TIMEFRAME_MS`
+#: de `apps/backtest/src/execute.ts` (ADR-0024 §7).
+WARMUP_INTERVAL_MS: Final[Mapping[str, int]] = {
+    "tick": 2_000,
+    "5s": 5_000,
+    "15s": 15_000,
+    "1m": 60_000,
+    "5m": 300_000,
+    "15m": 900_000,
+    "60m": 3_600_000,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MarketHours:
+    """Las horas de mercado de un símbolo en el peor caso, del horario de Deriv (`trading_times`).
+
+    `weekdays` son los días de la semana con mercado (0, el lunes); `day_ms`, lo menos que cotiza
+    uno de ellos sin festivo ni cierre temprano; y `short_day_ms`, lo menos que cotiza uno con un
+    cierre temprano. Con `closures`, cada semana empezada de un tramo puede tener uno de esos días
+    cerrado entero, por un festivo, y otro con un cierre temprano."""
+
+    weekdays: frozenset[int]
+    day_ms: int
+    short_day_ms: int
+    closures: bool
+
+
+#: R_100 cotiza todos los días, de 00:00 a 23:59:59, que el horario cuenta hasta las 00:00 del día
+#: siguiente. El oro, de lunes a viernes: de lunes a jueves, 23 horas, con una hora de cierre
+#: diario; los viernes, hasta las 20:55; y su cierre temprano más corto, hasta las 16:30. Son los
+#: horarios de Deriv del 2025-11-01 al 2027-03-31, leídos el 2026-12-24 (ADR-0023 §14, precisión
+#: del PR del arranque de la agenda).
+MARKET_HOURS: Final[Mapping[str, MarketHours]] = {
+    "R_100": MarketHours(frozenset(range(7)), DAY_MS, DAY_MS, closures=False),
+    "frxXAUUSD": MarketHours(frozenset(range(5)), 75_300_000, 59_400_000, closures=True),
+}
 
 
 class AgendaError(ValueError):
     """La agenda no es la del motor."""
+
+
+def worst_market_ms(symbol: str, days: int) -> int:
+    """El tiempo de mercado de `symbol` en `days` días UTC seguidos, en el peor caso: con el
+    principio en el día de la semana que deja menos días con mercado y, en cada semana empezada,
+    un día cerrado y otro con un cierre temprano si el símbolo los tiene (`MarketHours`)."""
+    hours = MARKET_HOURS[symbol]
+    open_days = min(
+        sum(1 for offset in range(days) if (start + offset) % 7 in hours.weekdays)
+        for start in range(7)
+    )
+    weeks = math.ceil(days / 7) if hours.closures else 0
+    closed = min(weeks, open_days)
+    short = min(weeks, open_days - closed)
+    return (open_days - closed - short) * hours.day_ms + short * hours.short_day_ms
+
+
+def warmup_needed_ms(grammar: Mapping[str, Any]) -> int:
+    """El arranque que pide la candidata más exigente de una gramática, como tiempo de mercado:
+    `3 * (n + 1)` intervalos de su temporalidad más larga, con `n` el mayor máximo de los `n` de sus
+    indicadores, 1 si no tiene (`warmup_too_short` de `apps/backtest`, ADR-0024 §7)."""
+    n: int = max(
+        [1, *(int(item["n"]["max"]) for item in grammar["indicators"] if item["n"] is not None)]
+    )
+    interval = max(WARMUP_INTERVAL_MS[item] for item in grammar["timeframes"])
+    return 3 * (n + 1) * interval
+
+
+def _warmup(document: Mapping[str, Any], name: str) -> None:
+    symbols = sorted(
+        {document["market"]["symbol"], *(series["symbol"] for series in document["series"])}
+    )
+    days = document["days"]["warmup"]
+    needed = warmup_needed_ms(document["grammar"])
+    for symbol in symbols:
+        if symbol not in MARKET_HOURS:
+            raise AgendaError(f"{name}: no se conocen las horas de mercado de {symbol}.")
+        worst = worst_market_ms(symbol, days)
+        if worst < needed:
+            raise AgendaError(
+                f"{name}: su arranque de {days} días da {worst} ms de mercado de {symbol} en el "
+                f"peor caso, y su gramática pide {needed} (warmup_too_short)."
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,8 +260,8 @@ def spec_errors(spec: Mapping[str, Any]) -> list[str]:
 
 
 def parse_agenda(document: Any) -> Agenda:
-    """La agenda de un documento ya leído, con cada entrada comprobada: sus claves, sus días y la
-    especificación que da con un período cualquiera."""
+    """La agenda de un documento ya leído, con cada entrada comprobada: sus claves, sus días, la
+    especificación que da con un período cualquiera y su arranque (`_warmup`)."""
     if not isinstance(document, dict) or set(document) != {"entries", "format", "format_version"}:
         raise AgendaError("La agenda tiene format, format_version y entries.")
     if document["format"] != FORMAT or document["format_version"] != FORMAT_VERSION:
@@ -201,6 +290,7 @@ def parse_agenda(document: Any) -> Agenda:
         errors = spec_errors(probe)
         if errors:
             raise AgendaError(f"{name}: no da una especificación válida: {', '.join(errors)}.")
+        _warmup(item, name)
         entries.append(entry)
     return Agenda(tuple(entries))
 
