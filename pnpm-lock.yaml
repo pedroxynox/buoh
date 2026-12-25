@@ -355,13 +355,22 @@ importers:
       '@buoh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@buoh/market-data-worker':
+        specifier: workspace:*
+        version: link:../market-data-worker
       '@buoh/strategy-sdk':
         specifier: workspace:*
         version: link:../../packages/strategy-sdk
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
     devDependencies:
       '@buoh/backtest':
         specifier: workspace:*
         version: link:../backtest
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
 
   apps/site:
     dependencies:

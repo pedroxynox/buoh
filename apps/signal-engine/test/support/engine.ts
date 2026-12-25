@@ -133,7 +133,7 @@ export function quoteRecord(
 export function readOf(
   event: SourceEvent,
   place: { log_number: number; segment_index: number; position: number },
-): LogEventRead {
+): LogEventRead & { readonly bytes: Uint8Array } {
   const bytes = Buffer.from(canonicalJson(event as unknown as JsonValue), 'utf8');
   return {
     ...place,

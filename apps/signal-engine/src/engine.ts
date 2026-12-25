@@ -154,8 +154,28 @@ export class ShadowEngine {
     return this.sequences.get(sequence)?.currentPosition() ?? null;
   }
 
+  /** Las secuencias que lee, en orden. */
+  sequenceIds(): readonly string[] {
+    return [...this.sequences.keys()].sort();
+  }
+
+  /** El último segmento cerrado del log activo de la secuencia, o `null` (§2). */
+  sequenceClosedSegment(sequence: string): number | null {
+    return this.requireSequence(sequence).lastClosedSegment();
+  }
+
+  /** Si la secuencia se quedó en un evento cuyo objeto no pasó sus comprobaciones. */
+  sequenceHalted(sequence: string): boolean {
+    return this.requireSequence(sequence).halted();
+  }
+
   versionIds(): readonly string[] {
     return [...this.versions.keys()].sort();
+  }
+
+  /** La secuencia de una versión que sigue, o `null`. */
+  versionSequence(versionId: string): string | null {
+    return this.versions.get(versionId)?.sequence ?? null;
   }
 
   /**
