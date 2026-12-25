@@ -31,6 +31,7 @@ import {
   definition,
   Log,
   PROFILE,
+  must,
   readOf,
   ticks,
 } from './support/engine.js';
@@ -54,6 +55,12 @@ class MemoryCapture implements CaptureSource {
   onActiveLog: (() => void) | null = null;
   /** Los eventos cuyo objeto se leyó. */
   readonly read = new Set<string>();
+  /** Los eventos cuyo objeto falta. */
+  readonly missing = new Set<string>();
+  /** Los segmentos cerrados, `<log>:<segmento>`, cuya fila tiene otro hash lógico. */
+  readonly badHash = new Set<string>();
+  /** Si el perfil de los logs no es uno que el código arme. */
+  badProfile = false;
 
   add(log: number, events: readonly SourceEvent[]): void {
     this.logs.set(log, [...(this.logs.get(log) ?? []), ...events]);
@@ -92,6 +99,9 @@ class MemoryCapture implements CaptureSource {
   }
 
   profile(): Promise<PipelineProfile | null> {
+    if (this.badProfile) {
+      return Promise.reject(new TypeError('El log no tiene el esquema de fuente de la release.'));
+    }
     return Promise.resolve(PROFILE);
   }
 
@@ -129,7 +139,9 @@ class MemoryCapture implements CaptureSource {
       checkpoint: null,
       event_count: lines.length,
       log_number: log,
-      logical_content_sha256: sha256Hex(lines.join('')),
+      logical_content_sha256: this.badHash.has(`${String(log)}:${String(segment)}`)
+        ? 'f'.repeat(64)
+        : sha256Hex(lines.join('')),
       segment_index: segment,
     });
   }
@@ -150,7 +162,8 @@ class MemoryCapture implements CaptureSource {
       return Promise.reject(new Error('sin evento'));
     }
     this.read.add(row.event_id);
-    return Promise.resolve(readOf(event, row));
+    const read = readOf(event, row);
+    return Promise.resolve(this.missing.has(row.event_id) ? { ...read, bytes: null } : read);
   }
 }
 
@@ -249,6 +262,7 @@ async function running(prefix: readonly SourceEvent[]) {
   const service = await ShadowService.open({
     alert: (alert) => alerts.push(alert),
     capture,
+    held: () => true,
     now: () => clock.ms,
     store,
   });
@@ -415,6 +429,7 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     const restarted = await ShadowService.open({
       alert: (alert) => alerts.push(alert),
       capture,
+      held: () => true,
       now: () => clock.ms,
       store,
     });
@@ -425,6 +440,7 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     await restarted.step();
     expect(restarted.restarting).toBe(false);
     const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+    console.log(JSON.stringify(added));
     expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
       'engine_unavailable',
     ]);
@@ -455,6 +471,116 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     expect(await service.run({ signal: controller.signal, sleep: () => Promise.resolve() })).toBe(
       'lock_lost',
     );
+    expect(store.rows).toEqual([]);
+  });
+
+  it('en el corte cierra antes el último segmento del log anterior, si su fila llega entre las dos consultas', async () => {
+    const log = new Log('019b76da-a800-7000-8000-c', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 4);
+    const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1));
+    capture.sizes.set(1, [5]);
+    capture.closedRows.set(1, 0);
+    capture.badHash.add('1:0');
+    clock.ms = Date.parse(at(5));
+    await service.step();
+    capture.add(2, new Log('019b76da-a800-7000-8000-d', 'R_100').opened(A, null, at(9)).events);
+    capture.active = 2;
+    capture.onActiveLog = () => {
+      capture.onActiveLog = null;
+      capture.closedRows.set(1, 1);
+    };
+    for (let second = 10; second < 30; second += 1) {
+      clock.ms = Date.parse(at(second));
+      await service.step();
+    }
+    expect(
+      store.rows.filter(
+        (row) =>
+          row.strategy_version_id === id &&
+          'input' in row &&
+          row.input === 'integrity' &&
+          row.failed_check === 'segment_logical_sha256',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('en el reinicio, un objeto que ya no está detiene su secuencia: termina con replayed_row', async () => {
+    const log = new Log('019b76da-a800-7000-8000-e', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 12);
+    const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1));
+    clock.ms = Date.parse(at(13));
+    await service.step();
+    const before = store.rows.filter((row) => row.strategy_version_id === id).length;
+    // El primer tick, el de la reanudación registrada después del estado guardado.
+    const gone = must(log.events[1]);
+    capture.missing.add(gone.kind === 'raw_source_frame' ? gone.observation_id : gone.event_id);
+    clock.ms = Date.parse(at(30));
+    const restarted = await ShadowService.open({
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    expect(restarted.restarting).toBe(false);
+    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+    // Lo registrado desde el objeto que falta no sale: es un incidente, y después la falta del motor.
+    expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'integrity',
+      'engine_unavailable',
+    ]);
+    expect(added).toContainEqual(
+      expect.objectContaining({ failed_check: 'replayed_row', input: 'integrity' }),
+    );
+  });
+
+  it('durante el reinicio no activa ninguna versión', async () => {
+    const log = new Log('019b76da-a800-7000-8000-f', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 4);
+    const { capture, clock, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1));
+    clock.ms = Date.parse(at(5));
+    await service.step();
+    // Se cae sin parar, con filas después del estado guardado, y al volver R2 no responde.
+    capture.failReads = true;
+    clock.ms = Date.parse(at(30));
+    const restarted = await ShadowService.open({
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    expect(restarted.restarting).toBe(true);
+    await expect(
+      restarted.activate(
+        activationOf(definition({ strategy_id: 'otra-del-reinicio' }), { apiAt: at(30) }),
+        [],
+      ),
+    ).rejects.toThrow('Durante el reinicio no se activa ninguna versión.');
+  });
+
+  it('un log con otro esquema de fuente avisa con el código del error', async () => {
+    const capture = new MemoryCapture();
+    const store = new MemoryStore();
+    const alerts: ServiceAlert[] = [];
+    capture.add(
+      1,
+      new Log('019b76da-a800-7000-8000-0', 'R_100').opened(A, null, at(0, 500)).events,
+    );
+    capture.badProfile = true;
+    const service = await ShadowService.open({
+      alert: (alert) => alerts.push(alert),
+      capture,
+      held: () => true,
+      now: () => Date.parse(at(1)),
+      store,
+    });
+    service.follow('R_100');
+    await service.step();
+    expect(alerts).toEqual([
+      { event: 'shadow_capture_read_failed', reason: 'TypeError', sequence: 'R_100' },
+    ]);
     expect(store.rows).toEqual([]);
   });
 });

@@ -366,6 +366,7 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     const service = await ShadowService.open({
       alert: (alert) => alerts.push(alert),
       capture: capture(),
+      held: () => true,
       now: () => clock.ms,
       store,
     });
@@ -440,6 +441,7 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     const service = await ShadowService.open({
       alert: (alert) => alerts.push(alert),
       capture: capture(),
+      held: () => true,
       now: () => clock.ms,
       store: new PostgresSignalStore(ready(engine), SCHEMA),
     });
@@ -467,6 +469,7 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     const service = await ShadowService.open({
       alert: (alert) => alerts.push(alert),
       capture: capture(),
+      held: () => true,
       now: () => clock.ms,
       store: new PostgresSignalStore(ready(engine), SCHEMA),
     });

@@ -43,8 +43,8 @@ export interface ShadowServiceDeps {
   /** La hora del reloj del motor, en milisegundos UTC. */
   readonly now: () => number;
   readonly alert?: (alert: ServiceAlert) => void;
-  /** Si el bloqueo `buoh:senales` sigue tomado; sin él, no se escribe nada (`lock_lost`). */
-  readonly held?: () => boolean;
+  /** Si el bloqueo `buoh:senales` sigue tomado (`ShadowLock.held`); sin él, no se escribe nada. */
+  readonly held: () => boolean;
 }
 
 /** Una escritura que no se pudo hacer: lo que salió sigue pendiente. */
@@ -173,8 +173,12 @@ export class ShadowService {
       }
     }
     const status = await deps.store.latestStatus();
+    const saved = new Set(engine.sequenceIds());
     for (const item of status?.sequences ?? []) {
-      raise(item.sequence, item.last_applied);
+      // Una secuencia que el estado guardado no tiene empieza de cero: no se vuelve a aplicar.
+      if (saved.has(item.sequence)) {
+        raise(item.sequence, item.last_applied);
+      }
     }
     const unavailableFromMs = (await deps.store.lastWrittenAt()) ?? stored.saved_at_ms;
     engine.beginRestart(registered, deps.now());
@@ -205,6 +209,9 @@ export class ShadowService {
    */
   activate(activation: Activation, warmup: Iterable<HostItem>): Promise<string> {
     return this.exclusive(async () => {
+      if (this.#restart !== null) {
+        throw new TypeError('Durante el reinicio no se activa ninguna versión.');
+      }
       await this.writePending();
       const id = this.#engine.activate(activation, warmup, this.#deps.now());
       await this.flush();
@@ -304,7 +311,7 @@ export class ShadowService {
   }
 
   private held(): boolean {
-    return this.#deps.held?.() ?? true;
+    return this.#deps.held();
   }
 
   /** Avisa, salvo si ya avisó lo mismo hace menos de `ALERT_REPEAT_MS`. */
@@ -346,7 +353,9 @@ export class ShadowService {
 
   /**
    * Vuelve a aplicar lo durable de cada secuencia hasta su posición del reinicio, y cuando todas
-   * llegan, lo termina con la falta del motor (§5). Da si alguna avanzó.
+   * llegan, lo termina con la falta del motor (§5). Una secuencia que se queda en un evento cuyo
+   * objeto no pasa sus comprobaciones ya no llega: lo registrado después de él no sale, y es un
+   * incidente (`replayed_row`). Da si alguna avanzó.
    */
   private async advanceRestart(): Promise<boolean> {
     const restart = this.#restart;
@@ -362,7 +371,10 @@ export class ShadowService {
         }
         moved = true;
       }
-      reached = reached && !before(this.#engine.sequencePosition(sequence), target);
+      reached =
+        reached &&
+        (!before(this.#engine.sequencePosition(sequence), target) ||
+          this.#engine.sequenceHalted(sequence));
     }
     if (reached) {
       this.#engine.endRestart(restart.unavailableFromMs, this.#deps.now());
@@ -546,6 +558,10 @@ export class ShadowService {
     if ((await this.#deps.capture.rowsAfter(sequence, log, cursor, 1)).length > 0) {
       reading.nextLogCheckMs = 0;
       return true;
+    }
+    // Y su último segmento se cierra con su fila, si llegó entre las dos consultas.
+    if (reading.profile !== null) {
+      await this.closeCurrent(sequence, log, reading.profile);
     }
     const profile = await this.#deps.capture.profile(sequence, log + 1);
     if (profile === null) {
