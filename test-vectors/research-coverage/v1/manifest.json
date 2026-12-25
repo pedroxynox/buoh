@@ -1,9 +1,9 @@
 {
   "files": [
     {
-      "bytes": 40351,
+      "bytes": 50829,
       "path": "coverage.json",
-      "sha256": "4b1d09cee44ea6a3fdfeed031535b81e2a362dbf72c8f42a6b20b7de8e865f0f"
+      "sha256": "6d93e3f7e7884bc74e68a2ab9102d040713a7641d8a32dfaf735e9e45a317c0d"
     }
   ],
   "schema_version": "1.0.0",

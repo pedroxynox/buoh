@@ -619,6 +619,48 @@ def test_una_historia_que_no_llega_a_su_ultimo_dataset_no_sigue_a_la_captura() -
     assert "lotes_historia_r_100" not in spec["series"][0]["sequences"]
 
 
+def test_un_periodo_con_un_extremo_entre_la_historia_y_la_captura_espera() -> None:
+    """Si el período empieza o termina entre el último tick de la historia y el primero en vivo,
+    en la serie queda una sola de las dos, que no llega a ese extremo, y la API la rechaza: la
+    entrada espera (`bounds` en `selectResearchDatasets`)."""
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    published = {"lotes_horarios": {"last_published_at_utc": ds.iso(ds.START + 12 * DAY + HOUR)}}
+
+    def spec_with(history_to: int, live_from: int) -> dict[str, Any] | None:
+        return ag.compose_spec(
+            entry,
+            _coverage(
+                ("R_100", "ticks", [_interval(live_from, ds.START + 20 * DAY)]),
+                ("lotes_historia_r_100", "ticks", [_interval(ds.START - 10 * DAY, history_to)]),
+                records=published,
+            ),
+        )
+
+    # El principio del período, el 4.º día, cae en el hueco de 3 s.
+    joined = spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY)
+    assert joined is not None
+    assert joined["period"]["from_utc"] == ds.iso(ds.START + 4 * DAY)
+    assert spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY + 1000) is None
+    # El final, el 12.º día, por la publicación de los horarios, cae en el hueco.
+    ends = ag.compose_spec(
+        entry,
+        _coverage(
+            ("R_100", "ticks", [_interval(ds.START + 12 * DAY + 1000, ds.START + 20 * DAY)]),
+            (
+                "lotes_historia_r_100",
+                "ticks",
+                [_interval(ds.START - 10 * DAY, ds.START + 12 * DAY - 2000)],
+            ),
+            records=published,
+        ),
+    )
+    assert ends is None
+
+
 def test_sin_final_fijo_la_serie_termina_como_tarde_el_dia_de_la_publicacion_de_los_horarios() -> (
     None
 ):

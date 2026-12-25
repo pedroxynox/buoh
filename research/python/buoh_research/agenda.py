@@ -48,6 +48,9 @@ en un tramo y cuándo se publicó, y no compone una búsqueda que la API rechaza
   último dataset publicado y tiene instantes, como pide la API entre la historia y la captura en
   vivo (`seriesJoins`): un dataset sin verificar al final de la historia deja un hueco hasta la
   captura, y la serie empieza entonces en la captura;
+- las secuencias de datos que quedan en la serie, las que tocan su período, llegan a sus dos
+  extremos: un período que empieza o termina entre el último tick de la historia y el primero en
+  vivo deja una sola de las dos, que no llega a ese extremo, y la entrada espera;
 - cada secuencia de registros va entera en un solo tramo, desde su log 1 y hasta su último
   dataset, y la serie no termina después de la publicación de ese dataset, que es semanal en
   `lotes_horarios`: sin final fijo, termina como tarde al principio del día de esa publicación, y
@@ -434,6 +437,27 @@ def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
     return any(_overlaps(interval, from_ms, to_ms) for interval in _intervals(item))
 
 
+def _covers(
+    sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]], from_ms: int, to_ms: int
+) -> bool:
+    """Si los tramos de las secuencias de datos que quedan en una serie, los que tocan el período,
+    llegan a sus dos extremos, como pide la API (`bounds` en `selectResearchDatasets`): un período
+    que empieza o termina entre el último tick de la historia y el primero en vivo deja en la serie
+    una sola de las dos, que no llega a ese extremo."""
+    touching = [
+        interval
+        for name in sequences
+        if coverage[name]["data"] in _DATA_KINDS
+        for interval in _intervals(coverage[name])
+        if _overlaps(interval, from_ms, to_ms)
+    ]
+    return (
+        bool(touching)
+        and min(interval.from_ms for interval in touching) <= from_ms
+        and max(interval.to_ms for interval in touching) >= to_ms
+    )
+
+
 def _overlaps(interval: _Interval, from_ms: int, to_ms: int) -> bool:
     """Si un tramo toca el período, con los extremos incluidos, como `dataSelection` de la API."""
     return interval.from_ms <= to_ms and interval.to_ms >= from_ms
@@ -481,6 +505,8 @@ def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> di
         }
         for item in entry.document["series"]
     ]
+    if not all(_covers(item["sequences"], coverage, from_ms, end_ms) for item in series):
+        return None
     spec = _spec(entry, from_ms, end_ms, series)
     errors = spec_errors(spec)
     if errors:

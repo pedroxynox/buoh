@@ -141,7 +141,10 @@ export interface ResearchPrincipal {
   readonly credentialId: string;
 }
 
-/** Lo que piden las rutas `/api/v1/investigacion/` (ADR-0023 §5). */
+/**
+ * Lo que piden las rutas `/api/v1/investigacion/` y `GET /api/v2/investigacion/datasets`
+ * (ADR-0023 §5).
+ */
 export interface ResearchService {
   /**
    * La credencial de `Authorization: Bearer`, desde `address`. Con un token que no existe, o sin
