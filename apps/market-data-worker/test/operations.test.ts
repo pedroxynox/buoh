@@ -5646,8 +5646,10 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     state: unknown,
     sequences: readonly unknown[] = ROUND_BATCH_SEQUENCES.map((item) => outcome(item.name)),
     status = 'completed',
+    schemaCopy: unknown = { read: 'loaded', write: null },
   ) =>
     JSON.stringify({
+      schema_copy: schemaCopy,
       schemas: { archive_sha256: 'a'.repeat(64), release: 'release-sintetica' },
       sequences,
       state,
@@ -5752,6 +5754,9 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     expect(stored).toMatchObject({
       row: {
         report: {
+          // Lo que pasó con la copia de los esquemas (precisión del PR de las cotizaciones de los
+          // lotes en ADR-0021 §3).
+          schema_copy: { read: 'loaded', write: null },
           sequences: ROUND_BATCH_SEQUENCES.map((item) => outcome(item.name)),
           state: STATE_1,
         },
@@ -5847,6 +5852,7 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
       stdout: JSON.stringify({
         detail: null,
         reason: 'schema_archive_unavailable',
+        schema_copy: { read: 'not_found', write: null },
         schemas: null,
         sequences: [],
         state: STATE_1,
@@ -5855,7 +5861,11 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     }));
     const again = await run(db, schemas, { config: LOTES_CONFIG, nextId: idsFrom(100) });
     expect(again.lines.find((line) => line['step'] === 'batch')).toMatchObject({
-      report: { reason: 'schema_archive_unavailable', state: STATE_1 },
+      report: {
+        reason: 'schema_archive_unavailable',
+        schema_copy: { read: 'not_found', write: null },
+        state: STATE_1,
+      },
       status: 'failed',
     });
   });
@@ -5887,6 +5897,27 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
         {
           exitCode: 0,
           stdout: batchLine(STATE_1, [outcome('lotes_horarios', { reason: 'con espacio' })]),
+        },
+        'batch_output_invalid',
+      ],
+      // La copia de los esquemas solo pasa con dos códigos: ni un mensaje ni una línea sin ella.
+      [
+        {
+          exitCode: 0,
+          stdout: batchLine(STATE_1, undefined, 'completed', {
+            read: 'Objeto inexistente: esquemas/sha256/…',
+            write: null,
+          }),
+        },
+        'batch_output_invalid',
+      ],
+      [
+        {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            ...(JSON.parse(batchLine(STATE_1)) as Record<string, unknown>),
+            schema_copy: undefined,
+          }),
         },
         'batch_output_invalid',
       ],

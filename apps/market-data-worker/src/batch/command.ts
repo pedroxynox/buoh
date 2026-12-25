@@ -7,6 +7,7 @@ import {
   compileSourceSchema,
   createCatalogResponseSchema,
   relaxContractsForResponseSchema,
+  SOURCE_LIMITS,
 } from '@buoh/domain';
 import { z } from 'zod';
 
@@ -63,6 +64,7 @@ import {
   type LogLocation,
   type LogSequence,
 } from '../successive-logs.js';
+import type { SchemaCopy } from './schema-copy.js';
 
 /**
  * El comando de los lotes (ADR-0021 §3; precisión del PR 5c1 de su §9): en `production`, pide a
@@ -149,6 +151,11 @@ export interface BatchDependencies {
   ) => Promise<BatchLogHandle>;
   /** Las lecturas del log activo y del corte de la secuencia: `openStartupReads`. */
   readonly openReads: (config: WorkerConfig, sequence: LogSequence) => StartupReads;
+  /**
+   * Abre la copia de los esquemas de la release en el bucket de la captura: en el comando,
+   * `openSchemaCopy`. Sin ella, el comando descarga los esquemas en cada ejecución.
+   */
+  readonly openSchemaCopy?: (config: WorkerConfig) => SchemaCopy;
   /** La separación mínima entre envíos; por defecto, `BATCH_PACING_MS`. */
   readonly pacingMs?: number;
   readonly scheduler: Scheduler;
@@ -689,36 +696,123 @@ export async function runSequence(
 
 const stopFields = (stop: BatchStop) => ({ detail: stop.detail, reason: stop.reason });
 
-/** Descarga y abre la release fijada con las operaciones de los lotes, con su plazo. */
-export async function loadBatchSchemas(
-  deps: Pick<BatchDependencies, 'expected' | 'fetch' | 'scheduler' | 'schemaUrl'>,
-): Promise<
-  | { readonly schemas: DerivSchemaSet<BatchOperation>; readonly status: 'loaded' }
-  | { readonly detail: string | null; readonly reason: string; readonly status: 'failed' }
-> {
+/** El plazo de la lectura de la copia de los esquemas, y el de su escritura. */
+export const SCHEMA_COPY_TIMEOUT_MS = 10_000;
+
+/**
+ * Lo que pasó con la copia de los esquemas en una ejecución: `read`, `loaded` si la copia se cargó,
+ * o el motivo por el que no (`not_found`, `too_large`, `timeout`, un motivo de carga de la release,
+ * como `archive_sha256_mismatch`, o el código del almacenamiento); y `write`, `null` si no se
+ * escribió, `stored` si la descarga quedó guardada, o el motivo por el que no.
+ */
+export interface SchemaCopyOutcome {
+  readonly read: string;
+  readonly write: string | null;
+}
+
+/** Corre `task` con una señal que se aborta a los `ms` del reloj inyectado. */
+async function withDeadline<T>(
+  scheduler: Scheduler,
+  ms: number,
+  task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
-  const cancel = deps.scheduler.schedule(SCHEMA_DOWNLOAD_TIMEOUT_MS, () => {
+  const cancel = scheduler.schedule(ms, () => {
     controller.abort();
   });
   try {
-    const download = await downloadSchemaArchive({
-      fetch: deps.fetch,
-      signal: controller.signal,
-      url: deps.schemaUrl ?? DERIV_SCHEMA_RELEASE.archive_url,
-    });
-    const result = download.ok
-      ? openSchemaArchive(
-          download.bytes,
-          deps.expected ?? DERIV_SCHEMA_RELEASE,
-          DERIV_BATCH_OPERATIONS,
-        )
-      : download.failure;
-    return result.status === 'loaded'
-      ? { schemas: result.schemas, status: 'loaded' }
-      : { detail: result.detail, reason: result.reason, status: 'failed' };
+    return await task(controller.signal);
   } finally {
     cancel();
   }
+}
+
+/** El motivo saneado de un fallo de la copia: nunca el mensaje, que puede llevar el endpoint. */
+function copyFailure(error: unknown, signal: AbortSignal): string {
+  if (signal.aborted) {
+    return 'timeout';
+  }
+  return error instanceof ObjectReadError ? error.reason : failureReason(error);
+}
+
+/**
+ * La release fijada con las operaciones de los lotes (ADR-0021 §3, precisión del PR de las
+ * cotizaciones de los lotes). Con `copy`, lee primero el archivo guardado en ella con la clave de su
+ * SHA-256 fijado y lo abre con las mismas comprobaciones que una descarga (`openSchemaArchive`):
+ * así una ejecución no depende de GitHub. Si la copia falta, no responde o no pasa esas
+ * comprobaciones, descarga el archivo de la release, con su plazo, y si la descarga lo carga, lo
+ * guarda en la copia con la escritura verificada. Un fallo de la copia nunca hace fallar la carga:
+ * solo lo dice `schema_copy`, que es `null` sin `copy`.
+ */
+export async function loadBatchSchemas(
+  deps: Pick<BatchDependencies, 'expected' | 'fetch' | 'scheduler' | 'schemaUrl'>,
+  copy: ObjectStore | null = null,
+): Promise<
+  | {
+      readonly schema_copy: SchemaCopyOutcome | null;
+      readonly schemas: DerivSchemaSet<BatchOperation>;
+      readonly status: 'loaded';
+    }
+  | {
+      readonly detail: string | null;
+      readonly reason: string;
+      readonly schema_copy: SchemaCopyOutcome | null;
+      readonly status: 'failed';
+    }
+> {
+  const expected = deps.expected ?? DERIV_SCHEMA_RELEASE;
+  const key = contentKey(expected.archive_sha256);
+  let read: string | null = null;
+  if (copy !== null) {
+    const stored = await withDeadline(deps.scheduler, SCHEMA_COPY_TIMEOUT_MS, (signal) =>
+      copy.get(key, SOURCE_LIMITS.schema_archive.maximum, { signal }).then(
+        (bytes) => ({ bytes, ok: true }) as const,
+        (error: unknown) => ({ failure: copyFailure(error, signal), ok: false }) as const,
+      ),
+    );
+    if (stored.ok) {
+      const opened = openSchemaArchive(stored.bytes, expected, DERIV_BATCH_OPERATIONS);
+      if (opened.status === 'loaded') {
+        return {
+          schema_copy: { read: 'loaded', write: null },
+          schemas: opened.schemas,
+          status: 'loaded',
+        };
+      }
+      read = opened.reason;
+    } else {
+      read = stored.failure;
+    }
+  }
+  const download = await withDeadline(deps.scheduler, SCHEMA_DOWNLOAD_TIMEOUT_MS, (signal) =>
+    downloadSchemaArchive({
+      fetch: deps.fetch,
+      signal,
+      url: deps.schemaUrl ?? DERIV_SCHEMA_RELEASE.archive_url,
+    }),
+  );
+  const result = download.ok
+    ? openSchemaArchive(download.bytes, expected, DERIV_BATCH_OPERATIONS)
+    : download.failure;
+  if (result.status === 'failed') {
+    return {
+      detail: result.detail,
+      reason: result.reason,
+      schema_copy: read === null ? null : { read, write: null },
+      status: 'failed',
+    };
+  }
+  if (copy === null || read === null || !download.ok) {
+    return { schema_copy: null, schemas: result.schemas, status: 'loaded' };
+  }
+  const { bytes } = download;
+  const write = await withDeadline(deps.scheduler, SCHEMA_COPY_TIMEOUT_MS, (signal) =>
+    writeVerified(copy, key, bytes, 'application/zip', signal).then(
+      () => 'stored',
+      (error: unknown) => copyFailure(error, signal),
+    ),
+  );
+  return { schema_copy: { read, write }, schemas: result.schemas, status: 'loaded' };
 }
 
 /**
@@ -747,7 +841,13 @@ export async function batchCommand(
     throw error;
   }
   const startedMs = Date.parse(deps.now());
-  const loaded = await loadBatchSchemas(deps);
+  const copy = deps.openSchemaCopy?.(config) ?? null;
+  let loaded: Awaited<ReturnType<typeof loadBatchSchemas>>;
+  try {
+    loaded = await loadBatchSchemas(deps, copy?.objects ?? null);
+  } finally {
+    copy?.close();
+  }
   if (loaded.status === 'failed') {
     return {
       exitCode: 1,
@@ -755,6 +855,7 @@ export async function batchCommand(
       stdout: JSON.stringify({
         detail: loaded.detail,
         reason: loaded.reason,
+        schema_copy: loaded.schema_copy,
         schemas: null,
         sequences: [],
         state,
@@ -791,6 +892,7 @@ export async function batchCommand(
     exitCode: failed ? 1 : 0,
     stderr: null,
     stdout: JSON.stringify({
+      schema_copy: loaded.schema_copy,
       schemas: { archive_sha256: loaded.schemas.archive_sha256, release: loaded.schemas.release },
       sequences,
       state: next,

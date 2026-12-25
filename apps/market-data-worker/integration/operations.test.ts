@@ -61,6 +61,7 @@ import {
 } from '../src/index.js';
 import { batchCommand } from '../src/batch/command.js';
 import { openBatchLog } from '../src/batch/log.js';
+import { openSchemaCopy, SCHEMA_COPY_PREFIX } from '../src/batch/schema-copy.js';
 import { realScheduler } from '../src/cli/scheduler.js';
 import { derivBatchLogProfileRow } from '../src/deriv/batch-profile.js';
 import { derivLogProfileRow } from '../src/deriv/log-profile.js';
@@ -2031,6 +2032,13 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     let id = 0;
     const index = { value: 0 };
     const received: Readonly<Record<string, string>>[] = [];
+    // La copia de los esquemas (precisión del PR de las cotizaciones de los lotes en ADR-0021 §3),
+    // la de producción, en el bucket local: se borra antes, para que la primera ejecución la guarde,
+    // y la segunda la lee aunque la descarga falle.
+    const copyKey = SCHEMA_COPY_PREFIX + contentKey(BATCH_FIXTURE.expected.archive_sha256);
+    const root = createS3Client(local.s3);
+    await root.send(new DeleteObjectCommand({ Bucket: local.s3.bucket, Key: copyKey }));
+    const download = { ok: true };
     batchChild = async (_child, args, env) => {
       received.push(env);
       const result = await batchCommand(args, env, {
@@ -2038,12 +2046,16 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
           SourceLock.acquire({ postgres: plain(config.postgres), sequence, source: DERIV_SOURCE }),
         connect: (input) => new AnsweringSocket(input, answer, index),
         expected: BATCH_FIXTURE.expected,
-        fetch: () => Promise.resolve(new Response(BATCH_FIXTURE.archive, { status: 200 })),
+        fetch: () =>
+          download.ok
+            ? Promise.resolve(new Response(BATCH_FIXTURE.archive, { status: 200 }))
+            : Promise.reject(Object.assign(new Error('sin red'), { code: 'ECONNRESET' })),
         nextId: () => uuid((id += 1) + 40_000),
         now: batchNow,
         openLog: (config, lock, log) => openBatchLog(plainConfig(config), lock, log),
         openReads: (config, sequence) =>
           openStartupReads(plainConfig(config), { now: batchNow, sequence, source: DERIV_SOURCE }),
+        openSchemaCopy,
         pacingMs: 10,
         scheduler: realScheduler,
       });
@@ -2102,12 +2114,19 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       const stored = await batchReports();
       expect(stored).toHaveLength(1);
       expect(stored[0]?.report['state']).toEqual(firstLine.state);
+      expect(stored[0]?.report['schema_copy']).toEqual({ read: 'not_found', write: 'stored' });
+      const copied = await new S3ObjectStore(root, local.s3.bucket, '').get(copyKey, 5_242_880);
+      expect(copied).toEqual(BATCH_FIXTURE.archive);
 
+      download.ok = false;
       const second = await operations(env);
+      expect(second.step('batch')).toMatchObject({ status: 'completed' });
       const secondLine = second.step('batch')?.['report'] as {
+        schema_copy: unknown;
         sequences: { status: string }[];
         state: Record<string, unknown>;
       };
+      expect(secondLine.schema_copy).toEqual({ read: 'loaded', write: null });
       expect(secondLine.sequences.map((item) => item.status)).toEqual(['idle', 'idle', 'idle']);
       expect(secondLine.state).toEqual(firstLine.state);
       expect(await batchReports()).toHaveLength(2);
@@ -2117,6 +2136,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       ).toEqual(BATCH_SEQUENCES.map((item) => ({ log: null, sequence: item.name })));
     } finally {
       batchChild = null;
+      root.destroy();
     }
 
     const config = loadOperationsConfig(env);
