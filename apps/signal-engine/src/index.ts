@@ -1,6 +1,8 @@
 export {
   SAVE_EVERY_CLOSED_SEGMENTS,
   ShadowEngine,
+  type BatchCursor,
+  type EngineActivation,
   type EngineSnapshot,
   type RegisteredRows,
 } from './engine.js';
@@ -8,6 +10,7 @@ export {
   batchHostInput,
   batchReceivedAt,
   batchRecordRef,
+  batchRecordsOf,
   checkBatchRecord,
   type ShadowBatchRecord,
 } from './records.js';
@@ -33,5 +36,6 @@ export {
   type Outbox,
   type VersionContext,
   type VersionState,
+  type VersionWarmup,
 } from './version.js';
 export { isSignalCurrent } from './signals.js';

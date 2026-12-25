@@ -1,4 +1,5 @@
 import {
+  deriveStrategyVersionId,
   EVALUATION_LIVE_SYMBOLS,
   SHADOW_ENGINE_VERSION,
   SHADOW_SCHEMA_VERSION,
@@ -27,6 +28,7 @@ import {
   type ApiAction,
   type Outbox,
   type VersionState,
+  type VersionWarmup,
 } from './version.js';
 
 /**
@@ -44,6 +46,28 @@ export interface EngineSnapshot {
   readonly engine_version: typeof SHADOW_ENGINE_VERSION;
   readonly sequences: readonly SequenceState[];
   readonly versions: readonly VersionState[];
+  /** Hasta dónde se leyó cada log de los lotes (precisión del PR 3b2), por su secuencia. */
+  readonly batches: readonly BatchCursor[];
+}
+
+/**
+ * El último evento de un log de los lotes cuyos registros ya se aplicaron todos (ADR-0026 §3;
+ * precisión del PR 3b2). Antes del primer evento de un log, su posición es -1 en el segmento 0.
+ */
+export interface BatchCursor {
+  readonly sequence: string;
+  readonly log_number: number;
+  readonly segment_index: number;
+  readonly position: number;
+}
+
+/** Una activación en curso: su arranque llega por partes y `finish` la termina. */
+export interface EngineActivation {
+  /** El instante de la activación: ningún registro del arranque pasa de él. */
+  readonly instantMs: number;
+  add(item: HostItem): void;
+  /** Termina la activación y da el identificador de la versión. */
+  finish(nowMs: number): string;
 }
 
 /** Lo registrado de una versión después del estado guardado, para volver a aplicarlo (§5). */
@@ -73,6 +97,8 @@ export function halfEvenMean(sum: number, count: number): number {
 export class ShadowEngine {
   private readonly sequences = new Map<string, LiveSequence>();
   private readonly versions = new Map<string, ShadowVersion>();
+  private readonly batches = new Map<string, BatchCursor>();
+  private activating = false;
   private readonly minutes = new Map<number, { count: number; sum: number; max: number }>();
   private out: Outbox = emptyOutbox();
   private saveDue = false;
@@ -97,6 +123,9 @@ export class ShadowEngine {
       const version = ShadowVersion.restore(state);
       engine.versions.set(version.id, version);
     }
+    for (const cursor of snapshot.batches) {
+      engine.batches.set(cursor.sequence, cursor);
+    }
     return engine;
   }
 
@@ -110,7 +139,41 @@ export class ShadowEngine {
         .filter((item) => !item.retired)
         .map((item) => item.snapshot())
         .sort((left, right) => (left.strategy_version_id < right.strategy_version_id ? -1 : 1)),
+      batches: [...this.batches.values()].sort((left, right) =>
+        left.sequence < right.sequence ? -1 : 1,
+      ),
     };
+  }
+
+  /** Hasta dónde se leyó el log de los lotes de la secuencia, o `null` si todavía no se leyó. */
+  batchCursor(sequence: string): BatchCursor | null {
+    return this.batches.get(sequence) ?? null;
+  }
+
+  /**
+   * Marca leído un evento de un log de los lotes, con todos sus registros ya aplicados: el cursor
+   * solo avanza. Se guarda con el estado.
+   */
+  markBatchRead(cursor: BatchCursor): void {
+    const previous = this.batches.get(cursor.sequence);
+    if (
+      previous !== undefined &&
+      (cursor.log_number < previous.log_number ||
+        (cursor.log_number === previous.log_number &&
+          (cursor.segment_index < previous.segment_index ||
+            (cursor.segment_index === previous.segment_index &&
+              cursor.position <= previous.position))))
+    ) {
+      throw new RangeError('El cursor de los lotes solo avanza.');
+    }
+    this.batches.set(cursor.sequence, { ...cursor });
+  }
+
+  /** El último evento del ciclo de vida de la API que aplicó cada versión activa, por su id. */
+  versionLifecycle(): ReadonlyMap<string, string> {
+    return new Map(
+      this.activeVersions().map((version) => [version.id, version.lastLifecycleEventId]),
+    );
   }
 
   /** Lo que salió desde la última vez, en orden: se escribe antes de aplicar nada más. */
@@ -184,6 +247,21 @@ export class ShadowEngine {
    * posición.
    */
   activate(activation: Activation, warmup: Iterable<HostItem>, nowMs: number): string {
+    const pending = this.beginActivation(activation);
+    for (const item of warmup) {
+      pending.add(item);
+    }
+    return pending.finish(nowMs);
+  }
+
+  /**
+   * La activación por partes (precisión del PR 3b2): su arranque llega por partes con `add`, y
+   * `finish` la termina. Su instante es el mayor entre su hora en la API, el último instante de la
+   * secuencia y `atLeastMs`, la última recepción de los registros de los lotes de su arranque, así
+   * que ninguno pasa de él. Mientras está en curso, el motor no aplica nada más.
+   */
+  beginActivation(activation: Activation, atLeastMs: number | null = null): EngineActivation {
+    this.assertLive();
     const sequence = activation.context.definition.market.symbol;
     this.follow(sequence);
     const live = this.requireSequence(sequence);
@@ -194,22 +272,47 @@ export class ShadowEngine {
     if (active.length >= SHADOW_VERSIONS_MAX) {
       throw new RangeError('El motor sigue como mucho 10 versiones (ADR-0026 §1).');
     }
-    const version = ShadowVersion.activate({
-      activation,
-      log: live.currentLog(),
-      nowMs,
-      out: this.out,
-      position: live.currentPosition(),
-      sequence,
-      sequenceInstantMs: live.lastInstant(),
-      warmup,
-    });
-    if (this.versions.has(version.id)) {
+    const id = deriveStrategyVersionId(activation.context.definition);
+    if (this.versions.has(id)) {
       throw new TypeError('La versión ya está activa.');
     }
-    this.versions.set(version.id, version);
-    this.saveDue = true;
-    return version.id;
+    const instants = [live.lastInstant(), atLeastMs].filter(
+      (value): value is number => value !== null,
+    );
+    const warmup: VersionWarmup = ShadowVersion.beginActivation({
+      activation,
+      log: live.currentLog(),
+      position: live.currentPosition(),
+      sequence,
+      sequenceInstantMs: instants.length === 0 ? null : Math.max(...instants),
+    });
+    this.activating = true;
+    let open = true;
+    return {
+      add: (item) => {
+        if (!open) {
+          throw new TypeError('La activación ya terminó.');
+        }
+        warmup.add(item);
+      },
+      finish: (nowMs) => {
+        if (!open) {
+          throw new TypeError('La activación ya terminó.');
+        }
+        open = false;
+        this.activating = false;
+        const version = warmup.finish(nowMs, this.out);
+        this.versions.set(version.id, version);
+        this.saveDue = true;
+        return version.id;
+      },
+      instantMs: warmup.instantMs,
+    };
+  }
+
+  /** Abandona una activación en curso, sin filas, si su arranque falló. */
+  abandonActivation(): void {
+    this.activating = false;
   }
 
   /**
@@ -222,6 +325,7 @@ export class ShadowEngine {
     profile: PipelineProfile,
     nowMs: number,
   ): 'applied' | 'halted' {
+    this.assertNotActivating();
     const live = this.requireSequence(sequence);
     const versions = this.versionsOf(sequence);
     const before = live.currentLog();
@@ -258,6 +362,7 @@ export class ShadowEngine {
 
   /** Un segmento cerrado de la secuencia, con su punto de control (§2). */
   closeSegment(sequence: string, segment: ClosedSegmentRead, nowMs: number): void {
+    this.assertNotActivating();
     const live = this.requireSequence(sequence);
     const versions = this.versionsOf(sequence);
     const failed = live.closeSegment(segment);
@@ -426,6 +531,13 @@ export class ShadowEngine {
   private assertLive(): void {
     if (this.restarting) {
       throw new TypeError('Durante el reinicio solo se vuelve a aplicar lo durable.');
+    }
+    this.assertNotActivating();
+  }
+
+  private assertNotActivating(): void {
+    if (this.activating) {
+      throw new TypeError('Durante una activación no se aplica nada más.');
     }
   }
 

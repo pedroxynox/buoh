@@ -9,7 +9,12 @@ import { failureReason } from '@buoh/market-data-worker/lectura';
 import type { HostItem } from '@buoh/strategy-sdk';
 
 import type { CaptureSource, IndexCursor } from './capture.js';
-import { ShadowEngine, type EngineSnapshot, type RegisteredRows } from './engine.js';
+import {
+  ShadowEngine,
+  type BatchCursor,
+  type EngineSnapshot,
+  type RegisteredRows,
+} from './engine.js';
 import { batchRecordRef, type ShadowBatchRecord } from './records.js';
 import type { LogEventRead, LogPosition } from './sequence.js';
 import type { SignalStore, SignalWrite, WrittenRow } from './store.js';
@@ -36,8 +41,17 @@ export const ALERT_REPEAT_MS = 60_000;
 
 /** Un aviso del servicio, con el código del error y sin su mensaje, que puede llevar el servidor (§10). */
 export interface ServiceAlert {
-  readonly event: 'shadow_capture_read_failed' | 'shadow_restart_blocked' | 'shadow_write_failed';
-  /** La secuencia que no se pudo leer; `null` en una escritura. */
+  readonly event:
+    | 'shadow_activation_failed'
+    | 'shadow_batch_read_failed'
+    | 'shadow_capture_read_failed'
+    | 'shadow_registry_read_failed'
+    | 'shadow_restart_blocked'
+    | 'shadow_write_failed';
+  /**
+   * La secuencia que no se pudo leer, o la versión que no se pudo activar; `null` en una escritura o
+   * en el registro.
+   */
   readonly sequence: string | null;
   readonly reason: string;
 }
@@ -120,6 +134,8 @@ export class ShadowService {
   readonly #deps: ShadowServiceDeps;
   readonly #readings = new Map<string, Reading>();
   readonly #records = new Map<string, ShadowBatchRecord>();
+  /** La posición del evento de cada registro de los lotes que se está aplicando, por su SHA-256. */
+  readonly #recordEvents = new Map<string, { segment_index: number; position: number }>();
   readonly #alerted = new Map<string, { readonly reason: string; readonly atMs: number }>();
   #pending: Pending | null = null;
   #queue: Promise<unknown> = Promise.resolve();
@@ -192,6 +208,14 @@ export class ShadowService {
       // Hasta el evento que escribió la última: una fila de omisiones se escribe después de su
       // posición, con la decisión siguiente.
       raise(version.sequence, rows.applied);
+      // El cursor de los lotes no vuelve antes de un evento del que ya hay una entrada registrada:
+      // sus registros se aplicaron todos en una transacción (precisión del PR 3b2).
+      for (const cursor of rows.batches.values()) {
+        const known = engine.batchCursor(cursor.sequence);
+        if (known === null || before(known, cursor)) {
+          engine.markBatchRead(cursor);
+        }
+      }
     }
     const status = await deps.store.latestStatus();
     const saved = new Set(engine.sequenceIds());
@@ -222,6 +246,112 @@ export class ShadowService {
   /** Si a la secuencia no le queda una página entera del índice por leer: una versión se activa entonces. */
   caughtUp(sequence: string): boolean {
     return this.#readings.get(sequence)?.caughtUp === true;
+  }
+
+  /** El último evento del ciclo de vida de la API que aplicó cada versión activa, por su id. */
+  versionLifecycle(): ReadonlyMap<string, string> {
+    return this.#engine.versionLifecycle();
+  }
+
+  /** Si el motor lee la secuencia de un símbolo. */
+  follows(sequence: string): boolean {
+    return this.#engine.sequenceIds().includes(sequence);
+  }
+
+  /** Hasta dónde se leyó un log de los lotes, o `null` si todavía no se empezó a leer. */
+  batchCursor(sequence: string): BatchCursor | null {
+    return this.#engine.batchCursor(sequence);
+  }
+
+  /** Empieza a leer un log de los lotes desde su principio: el cursor va antes de su evento 0. */
+  startBatchLog(sequence: string, logNumber: number): Promise<void> {
+    return this.exclusive(() => {
+      this.#engine.markBatchRead({
+        log_number: logNumber,
+        position: -1,
+        segment_index: 0,
+        sequence,
+      });
+      return Promise.resolve();
+    });
+  }
+
+  /**
+   * Los registros de un evento de un log de los lotes (§3; precisión del PR 3b2): los aplica todos,
+   * los guarda en una transacción, con la posición del evento en cada entrada `batch_record`, y
+   * avanza el cursor. Si la escritura falla rechaza con `WriteFailedError`, y lo que salió queda
+   * pendiente, con el cursor ya avanzado. Durante el reinicio no se aplica.
+   */
+  applyBatchEvent(cursor: BatchCursor, records: readonly ShadowBatchRecord[]): Promise<void> {
+    return this.exclusive(async () => {
+      if (this.#restart !== null) {
+        throw new TypeError('Durante el reinicio no se aplican los lotes.');
+      }
+      await this.writePending();
+      const event = { position: cursor.position, segment_index: cursor.segment_index };
+      try {
+        for (const record of records) {
+          const key = batchRecordRef(record).record_sha256;
+          this.#records.set(key, record);
+          this.#recordEvents.set(key, event);
+          this.#engine.applyBatch(record, this.#deps.now());
+        }
+        this.#engine.markBatchRead(cursor);
+        await this.flush();
+      } finally {
+        this.#records.clear();
+        this.#recordEvents.clear();
+      }
+    });
+  }
+
+  /**
+   * Activa una versión con su arranque por partes (§2; precisión del PR 3b2): `build` recibe la
+   * posición de la secuencia de su símbolo y el cursor de cada log de los lotes, que no cambian hasta
+   * que termina, y da la activación y su arranque. La guarda con el estado. Si el arranque falla, la
+   * versión no se activa y no se escribe nada; si la escritura falla, rechaza con `WriteFailedError`
+   * y la activación queda pendiente de guardar.
+   */
+  activateWith(
+    sequence: string,
+    build: (point: {
+      readonly position: LogPosition;
+      readonly batches: ReadonlyMap<string, BatchCursor | null>;
+    }) => Promise<{
+      readonly activation: Activation;
+      readonly items: AsyncIterable<HostItem>;
+      readonly atLeastMs: number | null;
+    }>,
+  ): Promise<string> {
+    return this.exclusive(async () => {
+      if (this.#restart !== null) {
+        throw new TypeError('Durante el reinicio no se activa ninguna versión.');
+      }
+      await this.writePending();
+      const position = this.#engine.sequencePosition(sequence);
+      if (position === null) {
+        throw new TypeError('Una versión se activa con la secuencia ya en su log activo.');
+      }
+      const batches = new Map(
+        ['lotes_cotizaciones', 'lotes_horarios'].map((name) => [
+          name,
+          this.#engine.batchCursor(name),
+        ]),
+      );
+      const { activation, items, atLeastMs } = await build({ batches, position });
+      const pending = this.#engine.beginActivation(activation, atLeastMs);
+      try {
+        for await (const item of items) {
+          pending.add(item);
+        }
+      } catch (error) {
+        this.#engine.abandonActivation();
+        throw error;
+      }
+      const id = pending.finish(this.#deps.now());
+      await this.flush();
+      return id;
+    });
   }
 
   /**
@@ -627,10 +757,18 @@ export class ShadowService {
     await this.writePending();
   }
 
-  /** La fila con la posición del último evento que aplicó la secuencia de su versión. */
+  /**
+   * La fila con la posición del último evento que aplicó la secuencia de su versión y, en una
+   * entrada `batch_record`, la del evento de su registro en su log de los lotes.
+   */
   private written(row: ShadowChainRow): WrittenRow {
     const sequence = this.#engine.versionSequence(row.strategy_version_id);
-    return { applied: sequence === null ? null : this.#engine.sequencePosition(sequence), row };
+    const applied = sequence === null ? null : this.#engine.sequencePosition(sequence);
+    const event =
+      'input' in row && row.input === 'batch_record'
+        ? (this.#recordEvents.get(row.record.record_sha256) ?? null)
+        : null;
+    return event === null ? { applied, row } : { applied, batch_event: event, row };
   }
 
   /** Escribe lo pendiente; si falla, sigue pendiente y rechaza con `WriteFailedError`. */

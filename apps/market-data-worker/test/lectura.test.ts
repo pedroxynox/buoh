@@ -87,6 +87,12 @@ describe('@buoh/market-data-worker/lectura (ADR-0019 §8)', () => {
         'findActiveLog',
         'locateActiveLog',
         'withLog',
+        // Los logs de los lotes, que lee el motor shadow (PR 3b2 de ADR-0026).
+        'BATCH_QUOTES_SEQUENCE',
+        'BATCH_SCHEDULES_SEQUENCE',
+        'batchLogConfigOptions',
+        'derivBatchLogProfileRow',
+        'readStoredBatchSourceSchema',
         // El log y sus puntos de control.
         'SourceEventLog',
         'PostgresSourceLogStore',

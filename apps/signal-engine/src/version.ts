@@ -135,6 +135,12 @@ export interface VersionState {
   readonly failed_checks: readonly FailedCheck[];
   /** La última salud de la vista, con lo que la impone, o `null`. */
   readonly view_health: EvaluatorHealth | null;
+  /**
+   * El último evento del ciclo de vida de la API que aplicó la versión: el de su activación o el de
+   * su última pausa o reanudación (precisión del PR 3b2). Tras un reinicio, lo vuelve a dar la
+   * entrada registrada que se aplica otra vez.
+   */
+  readonly last_lifecycle_event_id: string;
   /** Dónde se guardó la última entrada de un log que no se deriva; `undefined` sin ninguna. */
   readonly not_derivable_at?: LogPosition | null;
   readonly retired: boolean;
@@ -197,6 +203,8 @@ export class ShadowVersion {
   private expected: ShadowChainRow[] | null = null;
   private expectedPayloads: ReadonlyMap<number, ShadowBatchRecord> = new Map();
   private registeredHead: { next_number: number; last_row_sha256: string | null } | null = null;
+  /** La última acción de la API registrada desde el estado guardado, y si fue la retirada. */
+  private registeredAction: { lifecycle_event_id: string; retired: boolean } | null = null;
   private mismatch = false;
 
   private constructor(state: VersionState) {
@@ -227,6 +235,25 @@ export class ShadowVersion {
     readonly nowMs: number;
     readonly out: Outbox;
   }): ShadowVersion {
+    const warmup = ShadowVersion.beginActivation(input);
+    for (const item of input.warmup) {
+      warmup.add(item);
+    }
+    return warmup.finish(input.nowMs, input.out);
+  }
+
+  /**
+   * La activación por partes (precisión del PR 3b2): el arranque llega de uno en uno (`add`), leído
+   * de los datasets y del log, sin tenerlo entero en memoria, y `finish` la termina como
+   * `activate`. Entre las dos, nada más se aplica a la secuencia.
+   */
+  static beginActivation(input: {
+    readonly sequence: string;
+    readonly activation: Activation;
+    readonly sequenceInstantMs: number | null;
+    readonly position: LogPosition | null;
+    readonly log: LogInfo | null;
+  }): VersionWarmup {
     const { activation } = input;
     const definition = activation.context.definition;
     if (definition.market.data !== 'ticks' || definition.market.symbol !== input.sequence) {
@@ -234,7 +261,7 @@ export class ShadowVersion {
     }
     const apiMs = Date.parse(activation.api_recorded_at_utc);
     const instantMs = Math.max(apiMs, input.sequenceInstantMs ?? apiMs);
-    let host = initialHostState(
+    const host = initialHostState(
       definition,
       {
         execution: { costScale: '1', latencyMs: activation.start.execution.latency_ms },
@@ -245,38 +272,16 @@ export class ShadowVersion {
       },
       activation.prelude,
     );
-    let viewHealth: EvaluatorHealth | null = null;
-    for (const item of input.warmup) {
-      if (item.instantMs > instantMs) {
-        throw new RangeError('El arranque no pasa del instante de la activación.');
-      }
-      if (item.input.kind === 'health') {
-        viewHealth = item.input.health;
-      }
-      const step = hostStep(definition, host, item);
-      if (step.decisions.length > 0) {
-        throw new TypeError('El arranque no decide.');
-      }
-      host = step.state;
-    }
-    if (host.lastInstantMs === null || host.lastInstantMs <= instantMs) {
-      host = advanceHost(definition, host, instantMs).state;
-    }
-    const version = new ShadowVersion({
-      chain: { last_row_sha256: null, next_number: 0 },
-      context: activation.context,
-      failed_checks: [],
-      group: null,
-      host,
-      log: input.log,
-      pending_entry: null,
-      position: input.position,
-      view_health: viewHealth,
-      retired: false,
-      sequence: input.sequence,
-      strategy_version_id: deriveStrategyVersionId(definition),
-    });
-    version.pushInput(
+    return new VersionWarmup(input, host, instantMs, (state) => new ShadowVersion(state));
+  }
+
+  /**
+   * La fila 0 y la apertura de la ventana en el milisegundo siguiente a la activación. Solo la llama
+   * `VersionWarmup.finish`.
+   */
+  open(activation: Activation, instantMs: number, nowMs: number, out: Outbox): void {
+    const definition = this.state.context.definition;
+    this.pushInput(
       {
         api_recorded_at_utc: activation.api_recorded_at_utc,
         input: 'activation',
@@ -284,26 +289,24 @@ export class ShadowVersion {
         start: activation.start,
       },
       instantMs,
-      input.out,
+      out,
     );
     // La ventana se abre en el milisegundo siguiente: lo que da al abrirse sale ya.
-    version.advanceBefore(instantMs + 2, input.nowMs, input.out);
-    version.runHost(
-      advanceHost(definition, version.state.host, instantMs + 1),
-      null,
-      [],
-      input.nowMs,
-      input.out,
-    );
-    if (input.log !== null) {
+    this.advanceBefore(instantMs + 2, nowMs, out);
+    this.runHost(advanceHost(definition, this.state.host, instantMs + 1), null, [], nowMs, out);
+    if (this.state.log !== null) {
       // El log en que se activa también tiene que tener el esquema de su evaluación.
-      version.startLog(input.log, instantMs + 1, input.nowMs, input.out);
+      this.startLog(this.state.log, instantMs + 1, nowMs, out);
     }
-    return version;
   }
 
   get id(): string {
     return this.state.strategy_version_id;
+  }
+
+  /** El último evento del ciclo de vida de la API que aplicó: su activación o su última acción. */
+  get lastLifecycleEventId(): string {
+    return this.state.last_lifecycle_event_id;
   }
 
   get sequence(): string {
@@ -431,6 +434,7 @@ export class ShadowVersion {
       api_recorded_at_utc: action.api_recorded_at_utc,
       lifecycle_event_id: action.lifecycle_event_id,
     };
+    this.state = { ...this.state, last_lifecycle_event_id: action.lifecycle_event_id };
     switch (action.kind) {
       case 'pause':
         this.pushInput({ ...common, cause: action.cause, input: 'pause' }, instantMs, out);
@@ -581,6 +585,18 @@ export class ShadowVersion {
     this.expectedPayloads = payloads;
     this.registeredHead = registered;
     this.mismatch = false;
+    this.registeredAction = null;
+    for (const row of rows) {
+      if (
+        'input' in row &&
+        (row.input === 'pause' || row.input === 'resume' || row.input === 'retirement')
+      ) {
+        this.registeredAction = {
+          lifecycle_event_id: row.lifecycle_event_id,
+          retired: row.input === 'retirement',
+        };
+      }
+    }
   }
 
   /**
@@ -676,14 +692,30 @@ export class ShadowVersion {
     }
   }
 
+  /**
+   * Tras una fila distinta, la cadena sigue después de la última registrada, y la versión, con la
+   * última acción de la API registrada, aunque no se volvió a aplicar: así el registro no la vuelve a
+   * dar, y una retirada registrada la deja retirada (precisión del PR 3b2).
+   */
   private closeMismatch(nowMs: number, out: Outbox): void {
     if (!this.mismatch || this.registeredHead === null) {
       return;
     }
     this.mismatch = false;
-    this.state = { ...this.state, chain: this.registeredHead, group: null };
+    const action = this.registeredAction;
+    this.state = {
+      ...this.state,
+      chain: this.registeredHead,
+      group: null,
+      ...(action === null ? {} : { last_lifecycle_event_id: action.lifecycle_event_id }),
+    };
     this.registeredHead = null;
+    this.registeredAction = null;
+    // El incidente se guarda antes de la retirada, que dejaría la versión sin filas nuevas.
     this.applyIntegrity('replayed_row', nowMs, out);
+    if (action?.retired === true) {
+      this.state = { ...this.state, retired: true };
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1123,6 +1155,79 @@ type CommonField =
   ChainField | 'instant_utc' | 'log_position' | 'schema_version' | 'strategy_version_id';
 type Unchained<T> = T extends unknown ? Omit<T, ChainField> : never;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/**
+ * El arranque de una versión que se activa (ADR-0026 §2; precisión del PR 3b2): aplica al anfitrión
+ * cada registro anterior a la activación, sin decidir, y la termina con su fila 0.
+ */
+export class VersionWarmup {
+  #host: HostState;
+  #viewHealth: EvaluatorHealth | null = null;
+  #done = false;
+
+  constructor(
+    private readonly input: {
+      readonly sequence: string;
+      readonly activation: Activation;
+      readonly position: LogPosition | null;
+      readonly log: LogInfo | null;
+    },
+    host: HostState,
+    /** El instante de la activación: ningún registro del arranque pasa de él. */
+    readonly instantMs: number,
+    private readonly create: (state: VersionState) => ShadowVersion,
+  ) {
+    this.#host = host;
+  }
+
+  add(item: HostItem): void {
+    if (this.#done) {
+      throw new TypeError('La activación ya terminó.');
+    }
+    if (item.instantMs > this.instantMs) {
+      throw new RangeError('El arranque no pasa del instante de la activación.');
+    }
+    if (item.input.kind === 'health') {
+      this.#viewHealth = item.input.health;
+    }
+    const step = hostStep(this.input.activation.context.definition, this.#host, item);
+    if (step.decisions.length > 0) {
+      throw new TypeError('El arranque no decide.');
+    }
+    this.#host = step.state;
+  }
+
+  finish(nowMs: number, out: Outbox): ShadowVersion {
+    if (this.#done) {
+      throw new TypeError('La activación ya terminó.');
+    }
+    this.#done = true;
+    const { activation } = this.input;
+    const definition = activation.context.definition;
+    const instantMs = this.instantMs;
+    let host = this.#host;
+    if (host.lastInstantMs === null || host.lastInstantMs <= instantMs) {
+      host = advanceHost(definition, host, instantMs).state;
+    }
+    const version = this.create({
+      chain: { last_row_sha256: null, next_number: 0 },
+      context: activation.context,
+      failed_checks: [],
+      group: null,
+      host,
+      last_lifecycle_event_id: activation.lifecycle_event_id,
+      log: this.input.log,
+      pending_entry: null,
+      position: this.input.position,
+      view_health: this.#viewHealth,
+      retired: false,
+      sequence: this.input.sequence,
+      strategy_version_id: deriveStrategyVersionId(definition),
+    });
+    version.open(activation, instantMs, nowMs, out);
+    return version;
+  }
+}
 
 /** Las causas abiertas de una versión, en orden: vacías en marcha (`ShadowEngineStatus`). */
 export function openStopCauses(state: VersionState): ShadowStopCause[] {

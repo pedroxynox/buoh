@@ -11,11 +11,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // con un gancho de resolución que anota la URL de cada módulo. Que el gancho ve los módulos de Node
 // lo demuestra `node:crypto`, que el paquete sí carga para los hashes. El núcleo no carga tampoco
 // PostgreSQL ni R2. Los trae el servicio, en su propia ruta (`@buoh/signal-engine/servicio`, PR 3b1),
-// que tampoco carga ningún cliente de WebSocket ni de bróker, ni `node:child_process`.
+// que tampoco carga ningún cliente de WebSocket ni de bróker, ni `node:child_process`; ni su entrada
+// (`dist/cli/senales.js`, PR 3b2), que sin configuración sale con 2 sin abrir ninguna conexión.
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '..');
 const ENTRY = resolve(PACKAGE_ROOT, 'dist/index.js');
 const SERVICE_ENTRY = resolve(PACKAGE_ROOT, 'dist/servicio.js');
+const CLI_ENTRY = resolve(PACKAGE_ROOT, 'dist/cli/senales.js');
 
 const PROBE = `
 import { registerHooks } from 'node:module';
@@ -44,16 +46,29 @@ const NETWORK = [
 ];
 const CLIENTS = /\/node_modules\/(@aws-sdk|fflate|pg|undici|ws)\//u;
 
-/** Las URL de los módulos que carga importar `specifier` en un proceso aparte. */
-function loadedBy(specifier: string): readonly string[] {
-  const run = spawnSync(process.execPath, ['--input-type=module', '--eval', PROBE, specifier], {
+/** Las URL de los módulos que carga importar `specifier` en un proceso aparte, y su salida. */
+function run(specifier: string): {
+  status: number | null;
+  stderr: string;
+  urls: readonly string[];
+} {
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', PROBE, specifier], {
     cwd: PACKAGE_ROOT,
     encoding: 'utf8',
     env: {},
     timeout: 60_000,
   });
-  expect(run.status, run.stderr).toBe(0);
-  return JSON.parse(run.stdout) as string[];
+  return {
+    status: child.status,
+    stderr: child.stderr,
+    urls: child.stdout === '' ? [] : (JSON.parse(child.stdout) as string[]),
+  };
+}
+
+function loadedBy(specifier: string): readonly string[] {
+  const result = run(specifier);
+  expect(result.status, result.stderr).toBe(0);
+  return result.urls;
 }
 
 describe('@buoh/signal-engine sin red (ADR-0026 §1)', () => {
@@ -75,13 +90,13 @@ describe('@buoh/signal-engine sin red (ADR-0026 §1)', () => {
     expect(loaded).toEqual([]);
   });
 
-  it('solo depende de los paquetes de buoh y del cliente de PostgreSQL', () => {
+  it('solo depende de los paquetes de buoh, del cliente de PostgreSQL y de zod', () => {
     const manifest = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
     };
     expect(
       Object.keys(manifest.dependencies ?? {}).filter((name) => !name.startsWith('@buoh/')),
-    ).toEqual(['pg']);
+    ).toEqual(['pg', 'zod']);
   });
 });
 
@@ -100,5 +115,27 @@ describe('@buoh/signal-engine/servicio: PostgreSQL y R2, sin WebSocket ni proces
     );
     expect([...clients].sort()).toEqual(['@aws-sdk', 'pg']);
     expect(urls).not.toContain('node:child_process');
+  });
+});
+
+describe('la entrada de buoh-senales (PR 3b2 de ADR-0026 §13)', () => {
+  it('sin configuración sale con 2, nombra las variables y no carga WebSocket ni node:child_process', () => {
+    expect(existsSync(CLI_ENTRY), 'ejecuta antes pnpm run build').toBe(true);
+    const result = run(pathToFileURL(CLI_ENTRY).href);
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stderr.trim())).toEqual({
+      event: 'shadow_config_invalid',
+      variables: [
+        'BUOH_DEPLOYMENT_ENVIRONMENT',
+        'BUOH_POSTGRES_PASSWORD',
+        'BUOH_S3_ACCESS_KEY_ID',
+        'BUOH_S3_SECRET_ACCESS_KEY',
+      ],
+    });
+    const clients = new Set(
+      result.urls.map((url) => CLIENTS.exec(url)?.[1]).filter((item) => item !== undefined),
+    );
+    expect([...clients].sort()).toEqual(['@aws-sdk', 'pg']);
+    expect(result.urls).not.toContain('node:child_process');
   });
 });

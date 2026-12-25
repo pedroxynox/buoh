@@ -37,6 +37,8 @@ export type { MetadataStore, ObjectStore } from './ports.js';
 // La búsqueda del log activo (ADR-0018 §6).
 export { locateActiveLog } from './runtime.js';
 export {
+  BATCH_QUOTES_SEQUENCE,
+  BATCH_SCHEDULES_SEQUENCE,
   findActiveLog,
   isLogExpired,
   listCaptureLogs,
@@ -147,10 +149,18 @@ export {
 } from './deriv/log-profile.js';
 export { readLogQualityProfile } from './postgres/log-profile.js';
 export {
+  readStoredBatchSourceSchema,
   readStoredSourceSchema,
   SOURCE_SCHEMA_MAX_BYTES,
   type StoredSourceSchema,
 } from './deriv/stored-source-schema.js';
+// El perfil y las reglas de los logs de los lotes, para el motor `shadow`, que lee los horarios y las
+// cotizaciones de sus logs (ADR-0026 §2; precisión del PR 3b2 de su §13).
+export {
+  batchLogConfigOptions,
+  derivBatchLogProfileRow,
+  type BatchProfileKind,
+} from './deriv/batch-profile.js';
 
 // La salud de los datos: la última observación que guardó `buoh-operaciones` en un log (ADR-0019 §8).
 export {
