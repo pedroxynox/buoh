@@ -7,9 +7,8 @@ import type { Pool } from 'pg';
  * evaluación (ADR-0026 §2; precisión del PR 3b2 de su §13), de `buoh_datasets`, con el rol del
  * motor, miembro de `buoh_lectura` (ADR-0020 §5): de la fuente de Deriv, del entorno del motor, con
  * su publicación activa y su hora, su rango en su log, sus instantes y el perfil y el esquema de su
- * núcleo. No
- * lee R2: los manifiestos y las partes los lee `apps/backtest` (`readDatasetManifest`), que comprueba
- * cada SHA-256.
+ * núcleo. No lee R2: los manifiestos y las partes los lee `apps/backtest` (`readDatasetManifest`),
+ * que comprueba cada SHA-256.
  */
 
 const DATASETS_SCHEMA = 'buoh_datasets';

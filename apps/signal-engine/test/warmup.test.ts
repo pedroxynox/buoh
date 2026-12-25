@@ -209,8 +209,9 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
       .filter((row) => Date.parse(String(row['instant_utc'])) < Date.parse(at(500)));
 
     // El motor aplica el log hasta la activación, como en vivo, y arranca la versión con el arranque
-    // que lee `WarmupReader`: del segmento 0, publicado, y de la cola del log, el segmento 1; de los
-    // lotes, los datasets anteriores a cada cursor y, del log, la cotización de los 20 s.
+    // que lee `WarmupReader`: del segmento 0, publicado, y de la cola del log, el segmento 1; de las
+    // cotizaciones, el dataset del segmento 0, anterior a su cursor, y del log la de los 20 s; de los
+    // horarios, cuyo cursor está en el segmento de su dataset, los dos eventos de su log.
     const engine = new ShadowEngine();
     engine.follow('R_100');
     const written = new Written();
@@ -251,8 +252,9 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     );
     expect(pending.instantMs).toBe(Date.parse(activationAt));
     const items = await collect(warmup.items);
-    // Del arranque, los registros de los lotes que le tocan: el horario y la oferta del dataset de
-    // los horarios, y las dos cotizaciones; el rechazo de otro multiplicador no le toca.
+    // Del arranque, los registros de los lotes que le tocan: el horario y la oferta, del log de los
+    // horarios, y las dos cotizaciones, del dataset y del log; el rechazo de otro multiplicador, del
+    // dataset, no le toca.
     expect(
       items
         .map((item) => item.input)
@@ -429,7 +431,13 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     const live = new Log('019b76da-a800-7000-8000-7', 'R_100').opened(A, null, at(0)).events;
     const logs = new MemoryLogs();
     logs.add('R_100', 1, live);
-    // El log 1 de las cotizaciones ya venció: solo están sus datasets, del segmento 0 y del 1.
+    // Los logs 1 de los horarios y de las cotizaciones ya vencieron: solo están sus datasets. Los
+    // de las cotizaciones, del segmento 0, publicado mucho antes, y del 1.
+    const schedules = publishRecords(reader, {
+      segments: [[sessionFrame(DAY, 'R_100', T0 - 3600), offerFrame('R_100', T0 - 3600)]],
+      sequence: 'lotes_horarios',
+      symbols: ['R_100'],
+    });
     const old = publishRecords(reader, {
       segments: [
         [quoteFrame({ commission: '0.36', receivedSecond: T0 - 9 * 86_400, symbol: 'R_100' })],
@@ -438,14 +446,25 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     });
     const recent = publishRecords(reader, {
       first_segment: 1,
-      segments: [[quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' })]],
+      segments: [
+        [
+          quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' }),
+          // El rechazo del multiplicador de la versión, solo en este dataset.
+          rejectionFrame({ multiplier: 100, receivedSecond: T0 - 1700, symbol: 'R_100' }),
+        ],
+      ],
       sequence: 'lotes_cotizaciones',
     });
+    logs.add('lotes_horarios', 2, [sessionFrame(DAY, 'R_100', T0 - 300)]);
     logs.add('lotes_cotizaciones', 2, [
       quoteFrame({ commission: '0.36', receivedSecond: T0 - 600, symbol: 'R_100' }),
     ]);
     const point = {
       batches: new Map([
+        [
+          'lotes_horarios',
+          { log_number: 2, position: 0, segment_index: 0, sequence: 'lotes_horarios' },
+        ],
         [
           'lotes_cotizaciones',
           { log_number: 2, position: 0, segment_index: 0, sequence: 'lotes_cotizaciones' },
@@ -455,7 +474,7 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     };
     const catalog = await catalogOf(
       reader,
-      [old, recent],
+      [schedules, old, recent],
       new Map([[old.dataset_id, (T0 - 8 * 86_400) * 1000]]),
     );
     reader.reads.length = 0;
@@ -466,15 +485,23 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     );
     // El dataset publicado antes del principio, menos el día de margen, ni se abre.
     expect(reader.reads).not.toContain(old.manifest.manifest_key);
+    expect(reader.reads).toContain(schedules.manifest.manifest_key);
     expect(reader.reads).toContain(recent.manifest.manifest_key);
     expect(
       (await collect(warmup.items))
         .map((item) => item.input)
-        .filter((input) => input.kind === 'quote')
-        .map((input) => ('receivedAtMs' in input ? input.receivedAtMs - T0 * 1000 : 0)),
-    ).toEqual([-1_800_000, -600_000]);
-    // Sin el dataset del segmento 0 del log vencido, lo que sigue al hueco ya no está.
-    const gap = await catalogOf(reader, [recent]);
+        .filter((input) => 'receivedAtMs' in input)
+        .map((input) => `${input.kind}:${String(input.receivedAtMs - T0 * 1000)}`),
+    ).toEqual([
+      'session:-3600000',
+      'offer:-3600000',
+      'quote:-1800000',
+      'rejection:-1700000',
+      'quote:-600000',
+      'session:-300000',
+    ]);
+    // Sin el dataset del segmento 0 de las cotizaciones vencidas, lo que sigue al hueco ya no está.
+    const gap = await catalogOf(reader, [schedules, recent]);
     await expect(
       new WarmupReader({ capture: logs, catalog: gap, datasets: reader }).prepare(
         definitionWith(),
