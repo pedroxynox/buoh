@@ -703,7 +703,8 @@ export const SCHEMA_COPY_TIMEOUT_MS = 10_000;
  * Lo que pasó con la copia de los esquemas en una ejecución: `read`, `loaded` si la copia se cargó,
  * o el motivo por el que no (`not_found`, `too_large`, `timeout`, un motivo de carga de la release,
  * como `archive_sha256_mismatch`, o el código del almacenamiento); y `write`, `null` si no se
- * escribió, `stored` si la descarga quedó guardada, o el motivo por el que no.
+ * escribió (la copia se cargó, la lectura no respondió en su plazo o la descarga falló), `stored`
+ * si la descarga quedó guardada, o el motivo por el que no.
  */
 export interface SchemaCopyOutcome {
   readonly read: string;
@@ -741,8 +742,9 @@ function copyFailure(error: unknown, signal: AbortSignal): string {
  * SHA-256 fijado y lo abre con las mismas comprobaciones que una descarga (`openSchemaArchive`):
  * así una ejecución no depende de GitHub. Si la copia falta, no responde o no pasa esas
  * comprobaciones, descarga el archivo de la release, con su plazo, y si la descarga lo carga, lo
- * guarda en la copia con la escritura verificada. Un fallo de la copia nunca hace fallar la carga:
- * solo lo dice `schema_copy`, que es `null` sin `copy`.
+ * guarda en la copia con la escritura verificada, salvo si la lectura no respondió en su plazo. Un
+ * fallo de la copia nunca hace fallar la carga: solo lo dice `schema_copy`, que es `null` sin
+ * `copy`.
  */
 export async function loadBatchSchemas(
   deps: Pick<BatchDependencies, 'expected' | 'fetch' | 'scheduler' | 'schemaUrl'>,
@@ -802,8 +804,13 @@ export async function loadBatchSchemas(
       status: 'failed',
     };
   }
-  if (copy === null || read === null || !download.ok) {
+  if (copy === null || read === null) {
     return { schema_copy: null, schemas: result.schemas, status: 'loaded' };
+  }
+  // Una copia que no respondió en su plazo tampoco respondería a la escritura, que gastaría otros
+  // `SCHEMA_COPY_TIMEOUT_MS` del plazo del comando antes de pedir nada a Deriv.
+  if (read === 'timeout' || !download.ok) {
+    return { schema_copy: { read, write: null }, schemas: result.schemas, status: 'loaded' };
   }
   const { bytes } = download;
   const write = await withDeadline(deps.scheduler, SCHEMA_COPY_TIMEOUT_MS, (signal) =>

@@ -1,5 +1,5 @@
 import type { SourceEvent } from '@buoh/contracts';
-import { BATCH_SEGMENT_POLICY, BATCH_SOURCE_SCHEMA_OPERATIONS } from '@buoh/domain';
+import { BATCH_SEGMENT_POLICY, BATCH_SOURCE_SCHEMA_OPERATIONS, SOURCE_LIMITS } from '@buoh/domain';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -1019,7 +1019,22 @@ describe('batchCommand: la copia de los esquemas (ADR-0021 §3, precisión del P
     }
   });
 
-  it('una copia que no responde o que tarda más de 10 s: descarga la release y la guarda, sin el mensaje del error', async () => {
+  it('una copia mayor que el límite de ADR-0004 §7 no se lee entera: too_large, descarga la release y pide', async () => {
+    const copy = new MemoryObjectStore();
+    const oversized = new Uint8Array(SOURCE_LIMITS.schema_archive.maximum + 1);
+    oversized.set(BATCH_FIXTURE.archive);
+    await copy.putIfAbsent(KEY, oversized);
+    const env = world({ copy });
+    const { exitCode, line } = await env.run();
+    expect(exitCode).toBe(0);
+    expect(line?.['schema_copy']).toEqual({ read: 'too_large', write: 'too_large' });
+    expect(env.downloads.value).toBe(1);
+    // La escritura no sustituye la copia (comparada como Buffer: 5 MB elemento a elemento es lento).
+    expect(Buffer.from(copy.objects.get(KEY) ?? []).equals(Buffer.from(oversized))).toBe(true);
+    expect(env.sockets).toHaveLength(3);
+  });
+
+  it('una copia que no responde: descarga la release y la guarda, sin el mensaje del error; una que tarda más de 10 s, descarga sin escribirla', async () => {
     const copy = new MemoryObjectStore();
     copy.armNextGetFailure('ECONNRESET');
     const env = world({ copy });
@@ -1028,6 +1043,7 @@ describe('batchCommand: la copia de los esquemas (ADR-0021 §3, precisión del P
     expect(line?.['schema_copy']).toEqual({ read: 'ECONNRESET', write: 'stored' });
     expect(env.downloads.value).toBe(1);
 
+    const unwritten = new MemoryObjectStore();
     const silent: ObjectStore = {
       bucket: 'buoh-captura',
       get: (_key, _max, options) =>
@@ -1036,13 +1052,15 @@ describe('batchCommand: la copia de los esquemas (ADR-0021 §3, precisión del P
             reject(new Error('secreto'));
           });
         }),
-      putIfAbsent: (key, bytes) => copy.putIfAbsent(key, bytes),
+      putIfAbsent: (key, bytes) => unwritten.putIfAbsent(key, bytes),
     };
     const slow = world({ copy: silent });
     const started = Date.parse(slow.clock.now());
     const result = await slow.run();
     expect(result.exitCode).toBe(0);
-    expect((result.line?.['schema_copy'] as { read: string } | undefined)?.read).toBe('timeout');
+    // La escritura no se intenta: gastaría otros 10 s del plazo del comando antes de pedir nada.
+    expect(result.line?.['schema_copy']).toEqual({ read: 'timeout', write: null });
+    expect(unwritten.objects.size).toBe(0);
     expect(slow.downloads.value).toBe(1);
     expect(Date.parse(slow.clock.now()) - started).toBeGreaterThanOrEqual(SCHEMA_COPY_TIMEOUT_MS);
     expect(slow.sockets.length).toBeGreaterThan(0);
