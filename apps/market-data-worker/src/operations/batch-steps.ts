@@ -68,9 +68,16 @@ const sequenceLineSchema = z.object({
   until: count,
 });
 
+/**
+ * Lo que pasó con la copia de los esquemas (`SchemaCopyOutcome`, precisión del PR de las
+ * cotizaciones de los lotes en ADR-0021 §3): dos códigos, o `null` sin copia.
+ */
+const schemaCopySchema = z.object({ read: code, write: code.nullable() }).nullable();
+
 /** La única línea de stdout de `batch` con salida 0 o 1. */
 const batchLineSchema = z.object({
   reason: code.optional(),
+  schema_copy: schemaCopySchema,
   sequences: z.array(sequenceLineSchema),
   state: batchStateSchema,
   status: z.enum(['completed', 'failed']),
@@ -79,8 +86,8 @@ const batchLineSchema = z.object({
 /**
  * El paso de los lotes: si la ejecución lleva menos de `BATCH_START_LIMIT_MS`, lanza `batch --
  * --json --state <estado>` con el estado del informe más reciente del paso en los logs de R_100, o
- * el vacío, y guarda en el log activo de R_100 un informe con lo que hizo cada secuencia y el estado
- * nuevo. Con salida 1, el paso falla, y el estado nuevo
+ * el vacío, y guarda en el log activo de R_100 un informe con lo que hizo cada secuencia, el estado
+ * nuevo y lo que pasó con la copia de los esquemas. Con salida 1, el paso falla, y el estado nuevo
  * se guarda igual: el comando lo devuelve también cuando una secuencia falla. Sin una línea válida,
  * como con un proceso cortado por su plazo, el informe no lleva estado, y la ejecución siguiente
  * sigue con el anterior. Un estado guardado que no tiene la forma del comando para el paso sin
@@ -121,6 +128,7 @@ export async function batchStep(input: OperationsInput, startedAt: string): Prom
   }
   const value = line.data;
   const report: Record<string, JsonValue> = {
+    schema_copy: value.schema_copy,
     sequences: value.sequences,
     state: value.state as Record<string, JsonValue>,
   };

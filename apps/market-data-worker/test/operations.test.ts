@@ -5646,8 +5646,10 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     state: unknown,
     sequences: readonly unknown[] = ROUND_BATCH_SEQUENCES.map((item) => outcome(item.name)),
     status = 'completed',
+    schemaCopy: unknown = { read: 'loaded', write: null },
   ) =>
     JSON.stringify({
+      schema_copy: schemaCopy,
       schemas: { archive_sha256: 'a'.repeat(64), release: 'release-sintetica' },
       sequences,
       state,
@@ -5752,6 +5754,9 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     expect(stored).toMatchObject({
       row: {
         report: {
+          // Lo que pasó con la copia de los esquemas (precisión del PR de las cotizaciones de los
+          // lotes en ADR-0021 §3).
+          schema_copy: { read: 'loaded', write: null },
           sequences: ROUND_BATCH_SEQUENCES.map((item) => outcome(item.name)),
           state: STATE_1,
         },
@@ -5847,6 +5852,7 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
       stdout: JSON.stringify({
         detail: null,
         reason: 'schema_archive_unavailable',
+        schema_copy: { read: 'not_found', write: null },
         schemas: null,
         sequences: [],
         state: STATE_1,
@@ -5855,7 +5861,11 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
     }));
     const again = await run(db, schemas, { config: LOTES_CONFIG, nextId: idsFrom(100) });
     expect(again.lines.find((line) => line['step'] === 'batch')).toMatchObject({
-      report: { reason: 'schema_archive_unavailable', state: STATE_1 },
+      report: {
+        reason: 'schema_archive_unavailable',
+        schema_copy: { read: 'not_found', write: null },
+        state: STATE_1,
+      },
       status: 'failed',
     });
   });
@@ -5890,6 +5900,37 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
         },
         'batch_output_invalid',
       ],
+      // La copia de los esquemas solo pasa con dos códigos: ni un mensaje ni una línea sin ella.
+      [
+        {
+          exitCode: 0,
+          stdout: batchLine(STATE_1, undefined, 'completed', {
+            read: 'Objeto inexistente: esquemas/sha256/…',
+            write: null,
+          }),
+        },
+        'batch_output_invalid',
+      ],
+      [
+        {
+          exitCode: 0,
+          stdout: batchLine(STATE_1, undefined, 'completed', {
+            read: 'not_found',
+            write: 'Objeto excede el límite: esquemas/sha256/…',
+          }),
+        },
+        'batch_output_invalid',
+      ],
+      [
+        {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            ...(JSON.parse(batchLine(STATE_1)) as Record<string, unknown>),
+            schema_copy: undefined,
+          }),
+        },
+        'batch_output_invalid',
+      ],
     ];
     let id = 100;
     for (const [answer, reason] of cases) {
@@ -5902,6 +5943,19 @@ describe('los pasos de los lotes (ADR-0021 §3, precisión del PR 5c2 de su §9)
       expect(line?.['report'], reason).not.toHaveProperty('state');
     }
     expect(batchReports(db)).toHaveLength(1 + cases.length);
+  });
+
+  it('una línea sin copia de los esquemas (schema_copy: null) vale, y el informe lo guarda así', async () => {
+    const db = fakeDatabase({ loggedIn: loggedIn(), logs: [log(1)] });
+    const children = batchChildren(() => ({
+      exitCode: 0,
+      stdout: batchLine(STATE_1, undefined, 'completed', null),
+    }));
+    const { lines } = await run(db, children, { config: LOTES_CONFIG });
+    expect(lines.find((line) => line['step'] === 'batch')).toMatchObject({
+      report: { schema_copy: null, state: STATE_1 },
+      status: 'completed',
+    });
   });
 
   it('un estado guardado con otra forma para el paso sin lanzar batch (batch_state_invalid)', async () => {

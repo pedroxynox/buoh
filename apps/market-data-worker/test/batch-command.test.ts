@@ -1,8 +1,13 @@
 import type { SourceEvent } from '@buoh/contracts';
-import { BATCH_SEGMENT_POLICY, BATCH_SOURCE_SCHEMA_OPERATIONS } from '@buoh/domain';
+import { BATCH_SEGMENT_POLICY, BATCH_SOURCE_SCHEMA_OPERATIONS, SOURCE_LIMITS } from '@buoh/domain';
 import { describe, expect, it } from 'vitest';
 
-import { BATCH_DEADLINE_MS, BATCH_PACING_MS, batchCommand } from '../src/batch/command.js';
+import {
+  BATCH_DEADLINE_MS,
+  BATCH_PACING_MS,
+  batchCommand,
+  SCHEMA_COPY_TIMEOUT_MS,
+} from '../src/batch/command.js';
 import { derivBatchLogProfileRow } from '../src/deriv/batch-profile.js';
 import { batchProfileKindOf } from '../src/deriv/batch-rounds.js';
 import { DERIV_SOURCE } from '../src/deriv/profile.js';
@@ -23,6 +28,7 @@ import {
   type LogSequence,
 } from '../src/index.js';
 import type { LogReadiness } from '../src/log-cut.js';
+import type { ObjectStore } from '../src/ports.js';
 import { answer, AnsweringSocket, BATCH_FIXTURE, type Respond } from './support/batch-fixtures.js';
 import { uuid } from './support/connection-harness.js';
 import { catalogEntry, ManualClock, syntheticSchemaArchive } from './support/deriv-fixtures.js';
@@ -62,6 +68,10 @@ interface LogState {
 function world(
   options: {
     readonly busy?: readonly LogSequence[];
+    /** La copia de los esquemas; sin ella, el comando no tiene `openSchemaCopy`. */
+    readonly copy?: ObjectStore;
+    /** La descarga de la release; por defecto, responde con el archivo de la prueba. */
+    readonly fetch?: typeof fetch;
     /** Las secuencias cuyo bloqueo no responde, o cuyo log no se abre. */
     readonly broken?: Partial<Record<string, 'lock' | 'open' | 'reads'>>;
     /** Lo que salta el reloj de pared cuando se abre un log, como una apertura lenta. */
@@ -86,6 +96,9 @@ function world(
   const sockets: AnsweringSocket[] = [];
   const index = { value: 0 };
   const released: string[] = [];
+  const { copy } = options;
+  const copies = { closed: 0, opened: 0 };
+  const downloads = { value: 0 };
   const stateOf = (sequence: LogSequence): LogState | null => {
     const given = options.logs?.[sequence.name];
     if (given === null) {
@@ -124,8 +137,14 @@ function world(
       return socket;
     },
     expected: (options.fixture ?? BATCH_FIXTURE).expected,
-    fetch: () =>
-      Promise.resolve(new Response((options.fixture ?? BATCH_FIXTURE).archive, { status: 200 })),
+    fetch: (...args) => {
+      downloads.value += 1;
+      return options.fetch !== undefined
+        ? options.fetch(...args)
+        : Promise.resolve(
+            new Response((options.fixture ?? BATCH_FIXTURE).archive, { status: 200 }),
+          );
+    },
     nextId: () => uuid((id += 1)),
     now: clock.now,
     openLog: async (_config, _lock, log) => {
@@ -169,6 +188,19 @@ function world(
       };
     },
     scheduler: clock.scheduler,
+    ...(copy === undefined
+      ? {}
+      : {
+          openSchemaCopy: () => {
+            copies.opened += 1;
+            return {
+              close: () => {
+                copies.closed += 1;
+              },
+              objects: copy,
+            };
+          },
+        }),
   };
   /** Corre el comando hasta que termina, avanzando el reloj medio segundo cada vez. */
   const run = async (argv: readonly string[] = ['--json'], env: Record<string, string> = ENV) => {
@@ -186,7 +218,7 @@ function world(
         settled.stdout === null ? null : (JSON.parse(settled.stdout) as Record<string, unknown>),
     };
   };
-  return { clock, deps, released, run, sockets, storesOf };
+  return { clock, copies, deps, downloads, released, run, sockets, storesOf };
 }
 
 const sequencesOf = (line: Record<string, unknown> | null) =>
@@ -471,6 +503,7 @@ describe('batchCommand: el uso, la configuración y los esquemas', () => {
     expect(JSON.parse(result.stdout ?? '{}')).toEqual({
       detail: '404',
       reason: 'download_status',
+      schema_copy: null,
       schemas: null,
       sequences: [],
       state,
@@ -927,5 +960,147 @@ describe('batchCommand: el esquema de fuente de cada log (precisión del PR 5d2 
       status: 'failed',
     });
     expect(quotes.store.rows).toEqual([]);
+  });
+});
+
+describe('batchCommand: la copia de los esquemas (ADR-0021 §3, precisión del PR de las cotizaciones de los lotes)', () => {
+  const KEY = contentKey(BATCH_FIXTURE.expected.archive_sha256);
+  const failing = () => Promise.reject(Object.assign(new Error('secreto'), { code: 'ECONNRESET' }));
+  const requested = (line: Record<string, unknown> | null) =>
+    sequencesOf(line).map((item) => item['sent']);
+
+  it('sin copia, descarga la release, la guarda con su SHA-256 y pide; la ejecución siguiente la lee de la copia y pide aunque GitHub no responda', async () => {
+    const copy = new MemoryObjectStore();
+    const first = world({ copy });
+    const one = await first.run();
+    expect(one.exitCode).toBe(0);
+    expect(one.line?.['schema_copy']).toEqual({ read: 'not_found', write: 'stored' });
+    expect(first.downloads.value).toBe(1);
+    expect(copy.objects.get(KEY)).toEqual(BATCH_FIXTURE.archive);
+    expect([...copy.objects.keys()]).toEqual([KEY]);
+    expect(first.copies).toEqual({ closed: 1, opened: 1 });
+
+    // El caso del 2026-11-30 y del 2026-12-01: la descarga falla, y con la copia el paso pide igual.
+    const second = world({ copy, fetch: failing });
+    const two = await second.run();
+    expect(two.exitCode).toBe(0);
+    expect(two.line?.['status']).toBe('completed');
+    expect(two.line?.['schema_copy']).toEqual({ read: 'loaded', write: null });
+    expect(two.line?.['schemas']).toEqual({
+      archive_sha256: BATCH_FIXTURE.expected.archive_sha256,
+      release: BATCH_FIXTURE.expected.release,
+    });
+    expect(second.downloads.value).toBe(0);
+    expect(requested(two.line)).toEqual(requested(one.line));
+    expect(second.sockets).toHaveLength(3);
+    expect(second.copies).toEqual({ closed: 1, opened: 1 });
+  });
+
+  it('una copia con otros bytes no se usa: descarga la release, pide, y la escritura no la sustituye', async () => {
+    for (const bytes of [
+      new TextEncoder().encode('otros bytes'),
+      Uint8Array.from([...BATCH_FIXTURE.archive, 0]),
+    ]) {
+      const copy = new MemoryObjectStore();
+      await copy.putIfAbsent(KEY, bytes);
+      const env = world({ copy });
+      const { exitCode, line } = await env.run();
+      expect(exitCode).toBe(0);
+      expect(line?.['schema_copy']).toEqual({
+        read: 'archive_sha256_mismatch',
+        write:
+          bytes.byteLength > BATCH_FIXTURE.archive.byteLength
+            ? 'too_large'
+            : 'object_verification_failed',
+      });
+      expect(env.downloads.value).toBe(1);
+      expect(copy.objects.get(KEY)).toEqual(bytes);
+      expect(env.sockets).toHaveLength(3);
+    }
+  });
+
+  it('una copia mayor que el límite de ADR-0004 §7 no se lee entera: too_large, descarga la release y pide', async () => {
+    const copy = new MemoryObjectStore();
+    const oversized = new Uint8Array(SOURCE_LIMITS.schema_archive.maximum + 1);
+    oversized.set(BATCH_FIXTURE.archive);
+    await copy.putIfAbsent(KEY, oversized);
+    const env = world({ copy });
+    const { exitCode, line } = await env.run();
+    expect(exitCode).toBe(0);
+    expect(line?.['schema_copy']).toEqual({ read: 'too_large', write: 'too_large' });
+    expect(env.downloads.value).toBe(1);
+    // La escritura no sustituye la copia (comparada como Buffer: 5 MB elemento a elemento es lento).
+    expect(Buffer.from(copy.objects.get(KEY) ?? []).equals(Buffer.from(oversized))).toBe(true);
+    expect(env.sockets).toHaveLength(3);
+  });
+
+  it('una copia que no responde: descarga la release y la guarda, sin el mensaje del error; una que tarda más de 10 s, descarga sin escribirla', async () => {
+    const copy = new MemoryObjectStore();
+    copy.armNextGetFailure('ECONNRESET');
+    const env = world({ copy });
+    const { exitCode, line } = await env.run();
+    expect(exitCode).toBe(0);
+    expect(line?.['schema_copy']).toEqual({ read: 'ECONNRESET', write: 'stored' });
+    expect(env.downloads.value).toBe(1);
+
+    const unwritten = new MemoryObjectStore();
+    const silent: ObjectStore = {
+      bucket: 'buoh-captura',
+      get: (_key, _max, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('secreto'));
+          });
+        }),
+      putIfAbsent: (key, bytes) => unwritten.putIfAbsent(key, bytes),
+    };
+    const slow = world({ copy: silent });
+    const started = Date.parse(slow.clock.now());
+    const result = await slow.run();
+    expect(result.exitCode).toBe(0);
+    // La escritura no se intenta: gastaría otros 10 s del plazo del comando antes de pedir nada.
+    expect(result.line?.['schema_copy']).toEqual({ read: 'timeout', write: null });
+    expect(unwritten.objects.size).toBe(0);
+    expect(slow.downloads.value).toBe(1);
+    expect(Date.parse(slow.clock.now()) - started).toBeGreaterThanOrEqual(SCHEMA_COPY_TIMEOUT_MS);
+    expect(slow.sockets.length).toBeGreaterThan(0);
+  });
+
+  it('si la copia no se puede escribir, pide igual y lo dice', async () => {
+    const copy = new MemoryObjectStore();
+    copy.armNextPutFailure('AccessDenied');
+    const env = world({ copy });
+    const { exitCode, line } = await env.run();
+    expect(exitCode).toBe(0);
+    expect(line?.['schema_copy']).toEqual({ read: 'not_found', write: 'AccessDenied' });
+    expect(copy.objects.size).toBe(0);
+    expect(env.sockets).toHaveLength(3);
+  });
+
+  it('sin copia guardada y sin descarga, no pide nada: salida 1, con el motivo de la descarga y el de la copia', async () => {
+    const copy = new MemoryObjectStore();
+    const env = world({ copy, fetch: () => Promise.resolve(new Response('no', { status: 503 })) });
+    const state = { lotes_velas: { next: 3, round: '2026-11-25' } };
+    const { exitCode, line } = await env.run(['--json', '--state', JSON.stringify(state)]);
+    expect(exitCode).toBe(1);
+    expect(line).toEqual({
+      detail: '503',
+      reason: 'download_status',
+      schema_copy: { read: 'not_found', write: null },
+      schemas: null,
+      sequences: [],
+      state,
+      status: 'failed',
+    });
+    expect(copy.objects.size).toBe(0);
+    expect(env.sockets).toEqual([]);
+    expect(env.copies).toEqual({ closed: 1, opened: 1 });
+  });
+
+  it('sin openSchemaCopy, descarga en cada ejecución, como antes, con schema_copy null', async () => {
+    const env = world();
+    const { line } = await env.run();
+    expect(line?.['schema_copy']).toBeNull();
+    expect(env.downloads.value).toBe(1);
   });
 });
