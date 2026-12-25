@@ -1,3 +1,4 @@
+import { SHADOW_VERSIONS_MAX } from '@buoh/contracts';
 import { failureReason } from '@buoh/market-data-worker/lectura';
 
 import type { BatchFeed } from './batches.js';
@@ -16,7 +17,7 @@ import {
   type ServiceAlert,
   type ShadowService,
 } from './service.js';
-import { WarmupError, type WarmupReader } from './warmup.js';
+import type { WarmupReader } from './warmup.js';
 
 /**
  * Lo que corre el servicio del motor además de la captura (ADR-0026 §2; precisión del PR 3b2 de su
@@ -145,6 +146,10 @@ export class RegistrySync {
       if (!service.caughtUp(symbol) || !batches.caughtUp()) {
         return false;
       }
+      if (service.versionLifecycle().size >= SHADOW_VERSIONS_MAX) {
+        // El motor sigue como mucho 10 versiones (§1), y la API no promueve una undécima.
+        return fail('shadow_limit');
+      }
       schema = await this.evaluationSchema(checked);
     } catch (error) {
       return fail(failureReason(error));
@@ -159,10 +164,9 @@ export class RegistrySync {
       if (error instanceof WriteFailedError) {
         throw error;
       }
-      if (error instanceof RangeError) {
-        return fail('shadow_limit');
-      }
-      return fail(error instanceof WarmupError ? error.code : failureReason(error));
+      // El código de `WarmupError`, el de la lectura de una parte (`BacktestError`) o el de
+      // PostgreSQL o R2, sin su mensaje.
+      return fail(failureReason(error));
     }
   }
 
@@ -209,7 +213,7 @@ export class RegistrySync {
 
   /**
    * El esquema de fuente de la evaluación (precisión del PR 3b2): el de los datasets de la captura de
-   * su símbolo que tocan su ventana fuera de muestra, si es uno solo; si no, `null`.
+   * su símbolo que tocan su ventana fuera de muestra, `[desde, hasta)`, si es uno solo; si no, `null`.
    */
   private async evaluationSchema(source: ActivationSource): Promise<string | null> {
     const window = source.report.pre_registration.windows.out_of_sample;
@@ -221,7 +225,7 @@ export class RegistrySync {
           (dataset) =>
             dataset.event_from_ms !== null &&
             dataset.event_to_ms !== null &&
-            dataset.event_from_ms <= toMs &&
+            dataset.event_from_ms < toMs &&
             dataset.event_to_ms >= fromMs,
         )
         .map((dataset) => dataset.source_schema_sha256),

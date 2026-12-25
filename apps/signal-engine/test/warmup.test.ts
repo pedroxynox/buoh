@@ -256,12 +256,12 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     const id = pending.finish(Date.parse(activationAt));
     written.take(engine);
     // De los lotes se leyó del log lo que está en el segmento de su cursor: los dos registros de los
-    // horarios y la cotización de los 20 s; del log del símbolo, su primer evento, para su principio,
-    // y su cola, el segmento 1 hasta la activación.
+    // horarios y la cotización de los 20 s; del log del símbolo, solo su cola, el segmento 1 hasta la
+    // activación: su principio sale de su primer dataset.
     expect(logs.reads).toEqual([
       ...schedules.map(idOf),
       idOf(lateQuote),
-      ...[must(log.events[0]), ...log.events.slice(SEGMENT, prefix.length)].map(idOf),
+      ...log.events.slice(SEGMENT, prefix.length).map(idOf),
     ]);
     feeder.feed(log.events.slice(prefix.length));
     const shadow = written
@@ -276,111 +276,119 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     );
   });
 
-  it('a través de dos logs, la vista es la que da LiveSequence, con lo que retenía el primero', async () => {
-    const reader = new MemoryReader();
-    const first = new Log('019b76da-a800-7000-8000-1', 'R_100');
-    first.opened(A, null, at(0));
-    ticks(first, A, 1, 60);
-    // Un cierre no pedido y la reconexión, sin el resultado de su historia: la vista retiene los
-    // ticks siguientes del primer log, y los da con el primer evento del log siguiente.
-    first.closed(A, at(60, 500));
-    first.opened(B, A, at(70));
-    ticks(first, B, 71, 90);
-    const second = new Log('019b76da-a800-7000-8000-2', 'R_100');
-    second.opened(C, null, at(100));
-    ticks(second, C, 101, 200);
-    const published = segments(first.events).map((events, index) =>
-      publishLive(reader, [events], { first_segment: index, log_number: 1 }, PROFILE),
-    );
-    // Del segundo log solo está publicado su segmento 0.
-    published.push(
-      publishLive(
-        reader,
-        [second.events.slice(0, SEGMENT)],
-        { first_segment: 0, log_number: 2 },
-        PROFILE,
-      ),
-    );
-    const logs = new MemoryLogs();
-    logs.add('R_100', 1, first.events, SEGMENT);
-    logs.add('R_100', 2, second.events, SEGMENT);
-    const end = { log_number: 2, position: 9, segment_index: 2 };
+  it.each([
+    ['con los dos logs en PostgreSQL', true],
+    ['con el primero ya vencido, solo de sus datasets', false],
+  ])(
+    'a través de dos logs, %s, la vista es la que da LiveSequence, con lo que retenía el primero',
+    async (_name, kept) => {
+      const reader = new MemoryReader();
+      const first = new Log('019b76da-a800-7000-8000-1', 'R_100');
+      first.opened(A, null, at(0));
+      ticks(first, A, 1, 60);
+      // Un cierre no pedido y la reconexión, sin el resultado de su historia: la vista retiene los
+      // ticks siguientes del primer log, y los da con el primer evento del log siguiente.
+      first.closed(A, at(60, 500));
+      first.opened(B, A, at(70));
+      ticks(first, B, 71, 90);
+      const second = new Log('019b76da-a800-7000-8000-2', 'R_100');
+      second.opened(C, null, at(100));
+      ticks(second, C, 101, 200);
+      const published = segments(first.events).map((events, index) =>
+        publishLive(reader, [events], { first_segment: index, log_number: 1 }, PROFILE),
+      );
+      // Del segundo log solo está publicado su segmento 0.
+      published.push(
+        publishLive(
+          reader,
+          [second.events.slice(0, SEGMENT)],
+          { first_segment: 0, log_number: 2 },
+          PROFILE,
+        ),
+      );
+      const logs = new MemoryLogs();
+      if (kept) {
+        logs.add('R_100', 1, first.events, SEGMENT);
+      }
+      logs.add('R_100', 2, second.events, SEGMENT);
+      const end = { log_number: 2, position: 9, segment_index: 2 };
 
-    const warmup = await new WarmupReader({
-      capture: logs,
-      catalog: await catalogOf(reader, published),
-      datasets: reader,
-    }).prepare(definitionWith(), Date.parse(at(0)), { batches: new Map(), position: end });
-    const items = await collect(warmup.items);
+      const warmup = await new WarmupReader({
+        capture: logs,
+        catalog: await catalogOf(reader, published),
+        datasets: reader,
+      }).prepare(definitionWith(), Date.parse(at(0)), { batches: new Map(), position: end });
+      const items = await collect(warmup.items);
 
-    // Lo que da `LiveSequence` aplicando los dos logs evento a evento, con cada segmento cerrado.
-    const reference = LiveSequence.empty('R_100');
-    const expected: HostInput[] = [];
-    for (const [logNumber, events] of [
-      [1, first.events],
-      [2, second.events.slice(0, 2 * SEGMENT + 10)],
-    ] as const) {
-      events.forEach((event, index) => {
-        const place = {
-          log_number: logNumber,
-          position: index % SEGMENT,
-          segment_index: Math.floor(index / SEGMENT),
-        };
-        if (place.position === 0 && place.segment_index > 0) {
-          const lines = events
-            .slice((place.segment_index - 1) * SEGMENT, place.segment_index * SEGMENT)
-            .map((item) => `${canonicalJson(item)}\n`);
-          reference.closeSegment({
-            checkpoint: null,
-            event_count: SEGMENT,
+      // Lo que da `LiveSequence` aplicando los dos logs evento a evento, con cada segmento cerrado.
+      const reference = LiveSequence.empty('R_100');
+      const expected: HostInput[] = [];
+      for (const [logNumber, events] of [
+        [1, first.events],
+        [2, second.events.slice(0, 2 * SEGMENT + 10)],
+      ] as const) {
+        events.forEach((event, index) => {
+          const place = {
             log_number: logNumber,
-            logical_content_sha256: sha256Hex(lines.join('')),
-            segment_index: place.segment_index - 1,
-          });
-        }
-        if (place.position === 0 && place.segment_index === 0 && logNumber === 2) {
-          const size = first.events.length % SEGMENT || SEGMENT;
-          const last = Math.ceil(first.events.length / SEGMENT) - 1;
-          const lines = first.events
-            .slice(last * SEGMENT, last * SEGMENT + size)
-            .map((item) => `${canonicalJson(item)}\n`);
-          reference.closeSegment({
-            checkpoint: null,
-            event_count: size,
-            log_number: 1,
-            logical_content_sha256: sha256Hex(lines.join('')),
-            segment_index: last,
-          });
-        }
-        const step = reference.apply(readOf(event, place), PROFILE);
-        if (step.kind === 'applied') {
-          for (const item of step.items) {
-            if (item.kind === 'view') {
-              expected.push(item.input);
+            position: index % SEGMENT,
+            segment_index: Math.floor(index / SEGMENT),
+          };
+          if (place.position === 0 && place.segment_index > 0) {
+            const lines = events
+              .slice((place.segment_index - 1) * SEGMENT, place.segment_index * SEGMENT)
+              .map((item) => `${canonicalJson(item)}\n`);
+            reference.closeSegment({
+              checkpoint: null,
+              event_count: SEGMENT,
+              log_number: logNumber,
+              logical_content_sha256: sha256Hex(lines.join('')),
+              segment_index: place.segment_index - 1,
+            });
+          }
+          if (place.position === 0 && place.segment_index === 0 && logNumber === 2) {
+            const size = first.events.length % SEGMENT || SEGMENT;
+            const last = Math.ceil(first.events.length / SEGMENT) - 1;
+            const lines = first.events
+              .slice(last * SEGMENT, last * SEGMENT + size)
+              .map((item) => `${canonicalJson(item)}\n`);
+            reference.closeSegment({
+              checkpoint: null,
+              event_count: size,
+              log_number: 1,
+              logical_content_sha256: sha256Hex(lines.join('')),
+              segment_index: last,
+            });
+          }
+          const step = reference.apply(readOf(event, place), PROFILE);
+          if (step.kind === 'applied') {
+            for (const item of step.items) {
+              if (item.kind === 'view') {
+                expected.push(item.input);
+              }
             }
           }
-        }
-      });
-    }
-    expect(items.map((item: HostItem) => item.input)).toEqual(expected);
-    // Los retenidos del primer log llegan después de que empieza el segundo.
-    const firstOfSecond = expected.findIndex(
-      (item) => item.kind === 'view_tick' && item.place.logNumber === 2,
-    );
-    expect(
-      expected.some(
-        (item, index) =>
-          index < firstOfSecond &&
-          item.kind === 'view_tick' &&
-          item.place.logNumber === 1 &&
-          item.instantMs >= Date.parse(at(100)),
-      ),
-    ).toBe(true);
-    // Del log se leyeron el primer evento de cada log, para su principio, y la cola del segundo.
-    expect(logs.reads.length).toBe(2 + (2 * SEGMENT + 10 - SEGMENT));
-  });
+        });
+      }
+      expect(items.map((item: HostItem) => item.input)).toEqual(expected);
+      // Los retenidos del primer log llegan después de que empieza el segundo.
+      const firstOfSecond = expected.findIndex(
+        (item) => item.kind === 'view_tick' && item.place.logNumber === 2,
+      );
+      expect(
+        expected.some(
+          (item, index) =>
+            index < firstOfSecond &&
+            item.kind === 'view_tick' &&
+            item.place.logNumber === 1 &&
+            item.instantMs >= Date.parse(at(100)),
+        ),
+      ).toBe(true);
+      // Del log solo se leyó la cola del segundo: el principio de cada log sale de su primer dataset.
+      expect(logs.reads).toHaveLength(2 * SEGMENT + 10 - SEGMENT);
+    },
+  );
 
-  it('de los lotes, solo lo recibido desde un día antes de los indicadores, y la cotización antes que un rechazo con su misma recepción', async () => {
+  it('de los lotes, solo lo que le toca, recibido desde un día antes de los indicadores, y la cotización antes que un rechazo con su misma recepción', async () => {
     const logs = new MemoryLogs();
     logs.add(
       'R_100',
@@ -389,10 +397,20 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     );
     const old = sessionFrame(DAY, 'R_100', T0 - 2 * 86_400);
     const recent = sessionFrame(DAY, 'R_100', T0 - 3600);
-    logs.add('lotes_horarios', 1, [old, recent]);
+    // El horario de otro mercado no le toca a la versión (`hostRecordApplies`), y no se guarda.
+    const other = sessionFrame(DAY, 'frxXAUUSD', T0 - 3500);
+    logs.add('lotes_horarios', 1, [old, recent, other]);
     logs.add('lotes_cotizaciones', 1, [
-      rejectionFrame({ multiplier: 400, receivedSecond: T0 - 1800, symbol: 'R_100' }),
+      // El rechazo del multiplicador de la versión, con la misma recepción que su cotización.
+      rejectionFrame({ multiplier: 100, receivedSecond: T0 - 1800, symbol: 'R_100' }),
       quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' }),
+      // La cotización de otro multiplicador no le toca.
+      quoteFrame({
+        commission: '0.5',
+        multiplier: 400,
+        receivedSecond: T0 - 1700,
+        symbol: 'R_100',
+      }),
     ]);
     const warmup = await new WarmupReader({
       capture: logs,
@@ -406,7 +424,7 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
         ],
         [
           'lotes_cotizaciones',
-          { log_number: 1, position: 1, segment_index: 0, sequence: 'lotes_cotizaciones' },
+          { log_number: 1, position: 2, segment_index: 0, sequence: 'lotes_cotizaciones' },
         ],
       ]),
       position: { log_number: 1, position: 0, segment_index: 0 },

@@ -135,12 +135,11 @@ function liveDataset(schema = PROFILE.source_schema_sha256): PublishedDataset {
   };
 }
 
-async function setup() {
+async function setup(store = new MemoryStore()) {
   const logs = new MemoryLogs();
   const log = new Log('019b76da-a800-7000-8000-1', 'R_100').opened(A, null, at(0, 500));
   ticks(log, A, 1, 30);
   logs.add('R_100', 1, log.events);
-  const store = new MemoryStore();
   const alerts: ServiceAlert[] = [];
   const clock = { ms: Date.parse(at(31)) };
   const service = await ShadowService.open({
@@ -363,6 +362,64 @@ describe('RegistrySync (PR 3b2 de ADR-0026 §13)', () => {
     ]);
     expect(store.rows).toEqual([]);
     expect(service.versionLifecycle().size).toBe(0);
+  });
+});
+
+describe('RegistrySync tras un reinicio y con 10 versiones (PR 3b2 de ADR-0026 §13)', () => {
+  it('tras una fila registrada que no sale igual, no vuelve a aplicar las acciones registradas después', async () => {
+    const first = await setup();
+    const strategy = shadowDefinition();
+    const id = deriveStrategyVersionId(strategy);
+    const resume = event('active', at(33));
+    first.registry.versions = [
+      versionOf(strategy, [event('active', at(31)), event('paused', at(32)), resume]),
+    ];
+    first.registry.reports.set(String(PASSED.report['version_id']), PASSED);
+    await first.sync.sync();
+    await first.catchUp();
+    await first.sync.sync();
+    expect(inputs(first.store.rows).map((row) => row.input)).toEqual([
+      'activation',
+      'pause',
+      'resume',
+    ]);
+    // La fila de la pausa, registrada después del último estado, alterada en la base: el reinicio
+    // deja de comparar ahí, y la reanudación no se vuelve a aplicar.
+    const index = first.store.rows.findIndex((row) => 'input' in row && row.input === 'pause');
+    first.store.rows[index] = { ...must(first.store.rows[index]), row_sha256: 'f'.repeat(64) };
+    const second = await setup(first.store);
+    second.registry.versions = first.registry.versions;
+    second.registry.reports.set(String(PASSED.report['version_id']), PASSED);
+    expect(second.service.versionLifecycle().get(id)).toBe(resume.event_id);
+    const rows = first.store.rows.length;
+    await second.sync.sync();
+    expect(inputs(first.store.rows.slice(rows)).map((row) => row.input)).toEqual([]);
+    expect(
+      inputs(first.store.rows).filter(
+        (row) => row.input === 'integrity' && row.failed_check === 'replayed_row',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('no activa una undécima versión: avisa con shadow_limit', async () => {
+    const { alerts, catchUp, registry, service, sync } = await setup();
+    const strategies = Array.from({ length: 11 }, (_, index) => ({
+      ...shadowDefinition(),
+      strategy_id: `limite-${String(index).padStart(2, '0')}`,
+    }));
+    registry.versions = strategies.map((item) => versionOf(item, [event('active', at(31))]));
+    registry.reports.set(String(PASSED.report['version_id']), PASSED);
+    await sync.sync();
+    await catchUp();
+    await sync.sync();
+    expect(service.versionLifecycle().size).toBe(10);
+    expect(alerts).toEqual([
+      {
+        event: 'shadow_activation_failed',
+        reason: 'shadow_limit',
+        sequence: deriveStrategyVersionId(must(strategies[10])),
+      },
+    ]);
   });
 });
 

@@ -27,7 +27,8 @@
 // con su arranque: abre ese estado, retira una versión de R_100 y activa otra con `WarmupReader`, que
 // lee `--dias` días de ticks de R_100, uno por segundo, de un log sintético que se arma evento a
 // evento sin guardarlo, como la cola de un log de R2, y los pasa por partes al anfitrión, con las 10
-// versiones y las dos vistas en el techo. Comprueba el criterio en los tres: no más de 256 MB.
+// versiones y las dos vistas en el techo; y lee antes, de otro log así de `lotes_cotizaciones`, un
+// día más de cotizaciones, cada 30 minutos, de 40 contratos. Comprueba el criterio en los tres: no más de 256 MB.
 // Escribe un JSON en stdout. Salida 0 si se cumple, 1 si no y 2 con argumentos que no valen.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,7 +43,12 @@ import {
   sha256Hex,
   validateStrategyDefinition,
 } from '../../packages/contracts/dist/index.js';
-import { createPipelineProfile } from '../../packages/domain/dist/index.js';
+import {
+  BATCH_SOURCE_SCHEMA_OPERATIONS,
+  batchSourceSchemaBytes,
+  createBatchLogConfig,
+  createPipelineProfile,
+} from '../../packages/domain/dist/index.js';
 import { batchHostInput, ShadowEngine } from '../../apps/signal-engine/dist/index.js';
 import { snapshotJcs, WarmupReader } from '../../apps/signal-engine/dist/servicio.js';
 import { mergeHostInputs, prepareHost } from '../../packages/strategy-sdk/dist/index.js';
@@ -183,26 +189,88 @@ function warmupLog(profile) {
       segment_index: Math.floor(k / SEGMENT_EVENTS),
     };
   };
+  // Las cotizaciones: cada 30 minutos, desde un día antes del arranque, 40 contratos (MULTUP y
+  // MULTDOWN con 20 multiplicadores).
+  const CONTRACTS = 40;
+  const rounds = (days + 1) * 48;
+  const quoteAt = (k) => {
+    const round = Math.floor(k / CONTRACTS);
+    const index = k % CONTRACTS;
+    const received = T0 - (days + 1) * 86_400 + round * 1800;
+    const request = {
+      amount: 10,
+      basis: 'stake',
+      contract_type: index % 2 === 0 ? 'MULTUP' : 'MULTDOWN',
+      currency: 'USD',
+      multiplier: 20 + 20 * Math.floor(index / 2),
+      proposal: 1,
+      req_id: 4,
+      underlying_symbol: 'R_100',
+    };
+    const payload = `{"echo_req":${JSON.stringify(request)},"msg_type":"proposal","proposal":{"ask_price":10.00,"commission":0.36,"date_start":${String(received)},"id":"x","longcode":"x","multiplier":${String(request.multiplier)},"payout":0,"spot":100.25,"spot_time":${String(received)}},"req_id":4}`;
+    return {
+      connection_id: '019b76da-a800-7000-8000-00000000c000',
+      connector_version: 'deriv-options-lotes-1.0.0',
+      kind: 'raw_source_frame',
+      observation_id: `019b76da-a800-7000-8d00-${k.toString().padStart(12, '0')}`,
+      payload_utf8: payload,
+      raw_payload_sha256: sha256Hex(payload),
+      received_at_utc: new Date(received * 1000).toISOString(),
+      schema_version: '1.0.0',
+      source: 'deriv_options',
+    };
+  };
+  const logs = {
+    R_100: { at: eventAt, total },
+    lotes_cotizaciones: { at: quoteAt, total: rounds * CONTRACTS - 1 },
+  };
+  const rowAtOf = (sequence, k) => {
+    const event = logs[sequence].at(k);
+    const bytes = Buffer.from(canonicalJson(event), 'utf8');
+    return {
+      byte_length: bytes.byteLength,
+      event_id: event.kind === 'raw_source_frame' ? event.observation_id : event.event_id,
+      log_number: 1,
+      object_sha256: sha256Hex(bytes),
+      position: k % SEGMENT_EVENTS,
+      segment_index: Math.floor(k / SEGMENT_EVENTS),
+    };
+  };
+  const openSchema = Buffer.from(
+    '{"$schema":"http://json-schema.org/draft-04/schema#","type":"object"}',
+  );
+  const config = createBatchLogConfig({
+    quality_rule_version: '4.0.0',
+    source_schema_bytes: batchSourceSchemaBytes(
+      Object.fromEntries(
+        BATCH_SOURCE_SCHEMA_OPERATIONS.map((operation) => [operation, openSchema]),
+      ),
+    ),
+    source_schema_release: 'synthetic-v1',
+    trading_times_symbols: [],
+  });
   return {
     activeLog: () => Promise.resolve(1),
-    batchConfig: () => Promise.resolve(null),
+    batchConfig: () => Promise.resolve(config),
     closedSegment: () => Promise.resolve(null),
     end: rowAt(total),
+    quotes: rounds * CONTRACTS,
+    quotesEnd: rowAtOf('lotes_cotizaciones', rounds * CONTRACTS - 1),
     logs: () => Promise.resolve([1]),
     profile: () => Promise.resolve(profile),
-    readEvent: (_sequence, row) =>
+    readEvent: (sequence, row) =>
       Promise.resolve({
         ...row,
         bytes: Buffer.from(
-          canonicalJson(eventAt(row.segment_index * SEGMENT_EVENTS + row.position)),
+          canonicalJson(logs[sequence].at(row.segment_index * SEGMENT_EVENTS + row.position)),
           'utf8',
         ),
       }),
-    rowsAfter: (_sequence, _log, after, limit) => {
+    rowsAfter: (sequence, _log, after, limit) => {
       const from = after === null ? 0 : after.segment_index * SEGMENT_EVENTS + after.position + 1;
       const rows = [];
-      for (let k = Math.max(0, from); k <= total && rows.length < limit; k += 1) {
-        rows.push(rowAt(k));
+      for (let k = Math.max(0, from); k <= logs[sequence].total && rows.length < limit; k += 1) {
+        rows.push(rowAtOf(sequence, k));
       }
       return Promise.resolve(rows);
     },
@@ -235,7 +303,17 @@ async function activate(file) {
     catalog: { published: () => Promise.resolve([]) },
     datasets: { get: () => Promise.reject(new Error('sin datasets')) },
   }).prepare(definition, Date.parse(at(-days * 86_400)), {
-    batches: new Map(),
+    batches: new Map([
+      [
+        'lotes_cotizaciones',
+        {
+          log_number: 1,
+          position: log.quotesEnd.position,
+          segment_index: log.quotesEnd.segment_index,
+          sequence: 'lotes_cotizaciones',
+        },
+      ],
+    ]),
     position: { log_number: 1, position: log.end.position, segment_index: log.end.segment_index },
   });
   const records = recordsOf('R_100', 9);
@@ -272,6 +350,7 @@ async function activate(file) {
     JSON.stringify({
       duration_s: Math.round((Date.now() - started) / 100) / 10,
       items,
+      quotes_read: log.quotes,
       max_rss_mb: Math.round(rssMb * 10) / 10,
       versions: JSON.parse(json).versions.length,
     }),

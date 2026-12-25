@@ -1,13 +1,20 @@
 import type { DatasetManifest, SourceEvent, StrategyDefinition } from '@buoh/contracts';
-import { DataView, type BatchLogConfig, type PipelineProfile } from '@buoh/domain';
+import {
+  createPipelineProfile,
+  DataView,
+  type BatchLogConfig,
+  type PipelineProfile,
+} from '@buoh/domain';
 import {
   readDatasetManifest,
+  readDocument,
   readParts,
   type ObjectReader,
   type ReadableRole,
   type RoleRecords,
 } from '@buoh/backtest';
 import {
+  hostRecordApplies,
   mergeHostInputsAsync,
   prepareHost,
   type HostInput,
@@ -49,12 +56,15 @@ import { INDEX_PAGE_ROWS, READ_CONCURRENCY } from './service.js';
  * - **Los datos de su símbolo.** La vista de cada log de su secuencia, desde el segmento 0 del último
  *   log que empieza en `indicators_from_utc` o antes, hasta la posición de la secuencia del motor: de
  *   cada log, sus datasets, que van seguidos desde el segmento 0 (`dataset_log_ranges`), y después
- *   su cola, del log, con cada objeto comprobado con su fila. Al empezar el log siguiente, la vista
- *   del anterior da lo que retenía, como en `LiveSequence`.
+ *   su cola, del log, con cada objeto comprobado con su fila. De un log que ya no está, porque venció
+ *   (ADR-0018 §7), solo sus datasets, con el perfil de su manifiesto. Un log empieza en su primer
+ *   evento, el de su primer dataset o, sin él, el de su primera fila. Al empezar el log siguiente, la
+ *   vista del anterior da lo que retenía, como en `LiveSequence`.
  * - **Los registros de los lotes.** Los horarios, los contratos que se ofrecen, las cotizaciones y
- *   sus rechazos recibidos desde un día antes de `indicators_from_utc` hasta el cursor de cada log de
- *   los lotes, que el motor ya aplicó: de los datasets anteriores al segmento del cursor y, después,
- *   del log. Con ellos se arma también lo que se aplica hacia atrás (`prepareHost`).
+ *   sus rechazos que le tocan a la versión (`hostRecordApplies`), recibidos desde un día antes de
+ *   `indicators_from_utc` hasta el cursor de cada log de los lotes, que el motor ya aplicó: de los
+ *   datasets anteriores al segmento del cursor y, después, del log. Los demás no cambian nada para
+ *   ella, y no se guardan. Con ellos se arma también lo que se aplica hacia atrás (`prepareHost`).
  *
  * Los registros de los datasets salen de sus partes, cuyos SHA-256 comprueba `readParts`.
  */
@@ -227,6 +237,7 @@ export class WarmupReader {
         continue;
       }
       for (const record of await this.batchRecords(
+        definition,
         datasets,
         sequence,
         indicatorsFromMs - BATCH_MARGIN_MS,
@@ -241,7 +252,12 @@ export class WarmupReader {
       definition,
       [...records, ...quotes].map((item) => item.input),
     );
-    const first = await this.firstLog(symbol, indicatorsFromMs, point.position.log_number);
+    const first = await this.firstLog(
+      datasets,
+      symbol,
+      indicatorsFromMs,
+      point.position.log_number,
+    );
     let recordsUntilMs: number | null = null;
     for (const item of [...records, ...quotes]) {
       recordsUntilMs = Math.max(recordsUntilMs ?? 0, Date.parse(item.key[0]));
@@ -259,6 +275,7 @@ export class WarmupReader {
 
   /** Los registros de una secuencia de los lotes recibidos desde `fromMs` hasta su cursor. */
   private async batchRecords(
+    definition: StrategyDefinition,
     datasets: readonly PublishedDataset[],
     sequence: ShadowBatchSequence,
     fromMs: number,
@@ -276,7 +293,10 @@ export class WarmupReader {
       .sort((left, right) => left - right);
     const out: ShadowBatchRecord[] = [];
     const keep = (record: ShadowBatchRecord) => {
-      if (Date.parse(batchReceivedAt(record)) >= fromMs) {
+      if (
+        Date.parse(batchReceivedAt(record)) >= fromMs &&
+        hostRecordApplies(definition, batchHostInput(record))
+      ) {
         out.push(record);
       }
     };
@@ -353,16 +373,18 @@ export class WarmupReader {
 
   /**
    * El primer log del arranque: el último que empieza en `fromMs` o antes, bajando desde el de la
-   * posición, de uno en uno, con el instante de su primer evento, que se lee del log. Si uno no está
-   * o ninguno llega, el arranque no se puede armar.
+   * posición, de uno en uno. Si uno no está, ni en PostgreSQL ni en sus datasets, o ninguno llega, el
+   * arranque no se puede armar.
    */
-  private async firstLog(symbol: string, fromMs: number, lastLog: number): Promise<number> {
+  private async firstLog(
+    datasets: readonly PublishedDataset[],
+    symbol: string,
+    fromMs: number,
+    lastLog: number,
+  ): Promise<number> {
     const existing = new Set(await this.#deps.capture.logs(symbol));
     for (let logNumber = lastLog; logNumber >= 1; logNumber -= 1) {
-      if (!existing.has(logNumber)) {
-        break;
-      }
-      const start = await this.logStart(symbol, logNumber);
+      const start = await this.logStart(datasets, existing, symbol, logNumber);
       if (start === null) {
         break;
       }
@@ -376,12 +398,59 @@ export class WarmupReader {
     );
   }
 
-  /** El instante del primer evento del log, leído de su primera fila, o `null` sin ninguna. */
-  private async logStart(symbol: string, logNumber: number): Promise<number | null> {
+  /**
+   * El instante del primer evento del log: el del primer evento de su primer dataset o, si todavía no
+   * está publicado, el de su primera fila; `null` si no tiene ninguno de los dos.
+   */
+  private async logStart(
+    datasets: readonly PublishedDataset[],
+    existing: ReadonlySet<number>,
+    symbol: string,
+    logNumber: number,
+  ): Promise<number | null> {
+    const first = logDatasets(datasets, symbol, logNumber)[0];
+    if (first !== undefined) {
+      const manifest = await readDatasetManifest(this.#deps.datasets, first);
+      for await (const part of readParts(this.#deps.datasets, manifest, 'source_events')) {
+        const event = part.records[0];
+        if (event !== undefined) {
+          return Date.parse(eventInstant(event));
+        }
+      }
+      return null;
+    }
+    if (!existing.has(logNumber)) {
+      return null;
+    }
     for await (const { event } of this.logEvents(symbol, logNumber, -1, null, 1)) {
       return Date.parse(eventInstant(event));
     }
     return null;
+  }
+
+  /** El perfil de un log que ya no está, del manifiesto de su primer dataset, con su comprobación. */
+  private async datasetProfile(dataset: PublishedDataset): Promise<PipelineProfile> {
+    const reader = this.#deps.datasets;
+    const manifest = await readDatasetManifest(reader, dataset);
+    const core = manifest.manifest_core;
+    const quality = await readDocument(reader, manifest, 'quality_profile');
+    const schema = await readDocument(reader, manifest, 'source_schema');
+    let profile: PipelineProfile;
+    try {
+      profile = createPipelineProfile({
+        connector_version: core.connector_version,
+        quality_profile_bytes: quality,
+        source_schema_bytes: schema,
+        source_schema_release: core.source_schema_release,
+      });
+    } catch {
+      throw new WarmupError(
+        'dataset_profile_mismatch',
+        `El perfil del dataset ${dataset.dataset_id} no se puede aplicar.`,
+      );
+    }
+    checkProfile(dataset, profile);
+    return profile;
   }
 
   /** La vista de los logs del símbolo, desde el segmento 0 de `firstLog` hasta `end`. */
@@ -392,8 +461,21 @@ export class WarmupReader {
     end: LogPosition,
   ): AsyncGenerator<HostInput> {
     let ended: { view: DataView; log: LogInfo } | null = null;
+    const existing = new Set(await this.#deps.capture.logs(symbol));
     for (let logNumber = firstLog; logNumber <= end.log_number; logNumber += 1) {
-      const profile = await this.#deps.capture.profile(symbol, logNumber);
+      const own = logDatasets(datasets, symbol, logNumber);
+      const kept = existing.has(logNumber);
+      const firstDataset = own[0];
+      if (!kept && firstDataset === undefined) {
+        throw new WarmupError(
+          'warmup_unavailable',
+          `El log ${String(logNumber)} de ${symbol} no está, ni sus datasets.`,
+        );
+      }
+      const profile =
+        kept || firstDataset === undefined
+          ? await this.#deps.capture.profile(symbol, logNumber)
+          : await this.datasetProfile(firstDataset);
       if (profile === null) {
         throw new WarmupError(
           'warmup_unavailable',
@@ -423,8 +505,8 @@ export class WarmupReader {
         return out;
       };
       let covered = -1;
-      for (const dataset of logDatasets(datasets, symbol, logNumber)) {
-        if (stop !== null && dataset.last_segment >= stop.segment_index) {
+      for (const dataset of own) {
+        if (kept && stop !== null && dataset.last_segment >= stop.segment_index) {
           break;
         }
         checkProfile(dataset, profile);
@@ -437,8 +519,11 @@ export class WarmupReader {
           }
         }
       }
-      for await (const { event, position } of this.logEvents(symbol, logNumber, covered, stop)) {
-        yield* apply(event, position.segment_index);
+      // De un log que ya no está, solo sus datasets.
+      if (kept) {
+        for await (const { event, position } of this.logEvents(symbol, logNumber, covered, stop)) {
+          yield* apply(event, position.segment_index);
+        }
       }
       ended = { log, view };
     }

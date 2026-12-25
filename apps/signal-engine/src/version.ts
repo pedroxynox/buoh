@@ -203,6 +203,8 @@ export class ShadowVersion {
   private expected: ShadowChainRow[] | null = null;
   private expectedPayloads: ReadonlyMap<number, ShadowBatchRecord> = new Map();
   private registeredHead: { next_number: number; last_row_sha256: string | null } | null = null;
+  /** La última acción de la API registrada desde el estado guardado, y si fue la retirada. */
+  private registeredAction: { lifecycle_event_id: string; retired: boolean } | null = null;
   private mismatch = false;
 
   private constructor(state: VersionState) {
@@ -583,6 +585,18 @@ export class ShadowVersion {
     this.expectedPayloads = payloads;
     this.registeredHead = registered;
     this.mismatch = false;
+    this.registeredAction = null;
+    for (const row of rows) {
+      if (
+        'input' in row &&
+        (row.input === 'pause' || row.input === 'resume' || row.input === 'retirement')
+      ) {
+        this.registeredAction = {
+          lifecycle_event_id: row.lifecycle_event_id,
+          retired: row.input === 'retirement',
+        };
+      }
+    }
   }
 
   /**
@@ -678,13 +692,27 @@ export class ShadowVersion {
     }
   }
 
+  /**
+   * Tras una fila distinta, la cadena sigue después de la última registrada, y la versión, con la
+   * última acción de la API registrada, aunque no se volvió a aplicar: así el registro no la vuelve a
+   * dar, y una retirada registrada la deja retirada (precisión del PR 3b2).
+   */
   private closeMismatch(nowMs: number, out: Outbox): void {
     if (!this.mismatch || this.registeredHead === null) {
       return;
     }
     this.mismatch = false;
-    this.state = { ...this.state, chain: this.registeredHead, group: null };
+    const action = this.registeredAction;
+    this.state = {
+      ...this.state,
+      chain: this.registeredHead,
+      group: null,
+      ...(action === null
+        ? {}
+        : { last_lifecycle_event_id: action.lifecycle_event_id, retired: action.retired }),
+    };
     this.registeredHead = null;
+    this.registeredAction = null;
     this.applyIntegrity('replayed_row', nowMs, out);
   }
 
