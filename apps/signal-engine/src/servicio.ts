@@ -17,6 +17,7 @@ export {
 export {
   SHADOW_LOCK_HEARTBEAT_MS,
   SHADOW_LOCK_NAME,
+  SHADOW_LOCK_QUERY_TIMEOUT_MS,
   SHADOW_LOCK_RETRY_MS,
   ShadowLock,
   shadowLockKey,
@@ -24,10 +25,12 @@ export {
 } from './lock.js';
 export {
   ACTIVE_LOG_CHECK_MS,
+  ALERT_REPEAT_MS,
   INDEX_PAGE_ROWS,
   POLL_INTERVAL_MS,
   READ_CONCURRENCY,
   ShadowService,
+  WriteFailedError,
   type ServiceAlert,
   type ShadowServiceDeps,
 } from './service.js';

@@ -36,7 +36,7 @@ export interface LogPosition {
 /**
  * Un evento del log, con su fila del índice y los bytes de su objeto, leído con una petición.
  * `bytes` es `null` si la respuesta no tenía el tamaño de la fila, y entonces no se leyó su cuerpo
- * (`getSized`, ADR-0026 §2).
+ * (`getSized`, ADR-0026 §2), o si el objeto no está: los dos dan `event_object_size`.
  */
 export interface LogEventRead extends LogPosition {
   readonly event_id: string;

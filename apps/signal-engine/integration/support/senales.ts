@@ -50,22 +50,25 @@ CREATE TABLE ${s}.chain_rows (
   )
 );
 
--- Las señales (SignalEvent), cada una de su entrar o de su fila de omisiones.
+-- Las señales (SignalEvent), cada una de su entrar o de su fila de omisiones, que cita por su número
+-- y su hash.
 CREATE TABLE ${s}.signal_events (
   signal_id text PRIMARY KEY CHECK (signal_id ~ '^sha256:[0-9a-f]{64}$'),
   strategy_version_id text NOT NULL,
   chain_number bigint NOT NULL,
+  row_sha256 text NOT NULL,
   signal_jcs text NOT NULL,
   ${utc('written_at_utc')},
-  FOREIGN KEY (strategy_version_id, chain_number)
-    REFERENCES ${s}.chain_rows (strategy_version_id, chain_number),
+  FOREIGN KEY (strategy_version_id, chain_number, row_sha256)
+    REFERENCES ${s}.chain_rows (strategy_version_id, chain_number, row_sha256),
+  CHECK ((signal_jcs::jsonb #>> '{decision,row_sha256}') IS NOT DISTINCT FROM row_sha256),
   CHECK ((signal_jcs::jsonb ->> 'signal_id') IS NOT DISTINCT FROM signal_id),
   CHECK ((signal_jcs::jsonb #>> '{strategy,version_id}') IS NOT DISTINCT FROM strategy_version_id),
   CHECK ((signal_jcs::jsonb #>> '{decision,chain_number}')::bigint IS NOT DISTINCT FROM chain_number)
 );
 
--- El estado del servicio de cada minuto (ShadowEngineStatus). Un minuto puede salir dos veces: al
--- parar y, tras volver, al terminar.
+-- El estado del servicio de cada minuto que terminó (ShadowEngineStatus), por su orden de escritura:
+-- el minuto no es la clave, porque el reloj del motor puede volver atrás.
 CREATE TABLE ${s}.engine_status (
   write_order bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   ${utc('minute_utc')},

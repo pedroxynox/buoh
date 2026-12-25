@@ -184,6 +184,7 @@ async function createLog(number: number): Promise<SourceEventLog> {
     schema: location.schema,
     sslMode: 'disable',
   });
+  pool.on('error', () => undefined);
   await migrate(pool);
   await ready(admin).query(`GRANT USAGE ON SCHEMA ${location.schema} TO ${ENGINE_USER}`);
   await ready(admin).query(
@@ -278,6 +279,8 @@ beforeAll(async () => {
   );
   await platform.query(`CREATE DATABASE ${DATABASE}`);
   admin = new pg.Pool({ ...worker.postgres, database: DATABASE, max: 2 });
+  // Al borrar la base al final, PostgreSQL cierra las conexiones libres (57P01): no es un fallo.
+  admin.on('error', () => undefined);
   await admin.query(senalesSql(SCHEMA));
   await admin.query(senalesGrantsSql(SCHEMA, ENGINE_USER));
   engine = new pg.Pool({
@@ -289,6 +292,7 @@ beforeAll(async () => {
     port: worker.postgres.port,
     user: ENGINE_USER,
   });
+  engine.on('error', () => undefined);
 });
 
 afterAll(async () => {
@@ -339,6 +343,9 @@ describe('la lectura de la captura (ADR-0026 §2)', () => {
     const wrong = await reader.readEvent('R_100', { ...first, byte_length: first.byte_length + 1 });
     expect(wrong.bytes).toBeNull();
     expect(Object.fromEntries(commands)).toEqual({ GetObjectCommand: 1 });
+    // Un objeto que falta es contenido que no pasa sus comprobaciones, como uno de otro tamaño.
+    const missing = await reader.readEvent('R_100', { ...first, object_sha256: 'e'.repeat(64) });
+    expect(missing.bytes).toBeNull();
   });
 
   it('da cada segmento cerrado con su punto de control, y null si sigue abierto', async () => {

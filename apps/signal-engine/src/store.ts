@@ -38,7 +38,8 @@ export interface SignalWrite {
   readonly signals: readonly SignalEvent[];
   /** El registro de cada entrada `batch_record`, por el SHA-256 de su JCS, para volver a aplicarla. */
   readonly records: ReadonlyMap<string, ShadowBatchRecord>;
-  readonly status: ShadowEngineStatus | null;
+  /** El estado de cada minuto que terminó, en orden. */
+  readonly statuses: readonly ShadowEngineStatus[];
   readonly state: EngineSnapshot | null;
 }
 
@@ -119,7 +120,7 @@ export class PostgresSignalStore implements SignalStore {
     if (
       batch.rows.length === 0 &&
       batch.signals.length === 0 &&
-      batch.status === null &&
+      batch.statuses.length === 0 &&
       batch.state === null
     ) {
       return;
@@ -135,19 +136,20 @@ export class PostgresSignalStore implements SignalStore {
         const parsed = signalEventSchema.parse(signal);
         await client.query(
           `INSERT INTO ${this.#schema}.signal_events
-             (signal_id, strategy_version_id, chain_number, signal_jcs, written_at_utc)
-           VALUES ($1, $2, $3, $4, $5)`,
+             (signal_id, strategy_version_id, chain_number, row_sha256, signal_jcs, written_at_utc)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
           [
             parsed.signal_id,
             parsed.strategy.version_id,
             parsed.decision.chain_number,
+            parsed.decision.row_sha256,
             canonicalJson(parsed as unknown as JsonValue),
             written,
           ],
         );
       }
-      if (batch.status !== null) {
-        const status = shadowEngineStatusSchema.parse(batch.status);
+      for (const item of batch.statuses) {
+        const status = shadowEngineStatusSchema.parse(item);
         await client.query(
           `INSERT INTO ${this.#schema}.engine_status (minute_utc, status_jcs, written_at_utc)
            VALUES ($1, $2, $3)`,

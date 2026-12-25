@@ -9,6 +9,7 @@ import {
   liveCheckpointVersionsSha256,
   liveSequenceOf,
   logLocation,
+  ObjectReadError,
   PostgresSourceLogStore,
   readLogQualityProfile,
   readStoredSourceSchema,
@@ -67,7 +68,10 @@ export interface CaptureSource {
     segmentIndex: number,
     profile: PipelineProfile,
   ): Promise<ClosedSegmentRead | null>;
-  /** El objeto del evento de la fila, con una petición: `bytes` es `null` si su tamaño no es el de la fila. */
+  /**
+   * El objeto del evento de la fila, con una petición: `bytes` es `null` si su tamaño no es el de la
+   * fila o si no está.
+   */
   readEvent(sequence: string, row: IndexRow): Promise<LogEventRead>;
 }
 
@@ -211,7 +215,17 @@ export class LogCapture implements CaptureSource {
 
   async readEvent(sequence: string, row: IndexRow): Promise<LogEventRead> {
     const objects = this.objects(locationOf(sequence, row.log_number));
-    const read = await objects.getSized(contentKey(row.object_sha256), row.byte_length);
+    let read: SizedRead;
+    try {
+      read = await objects.getSized(contentKey(row.object_sha256), row.byte_length);
+    } catch (error) {
+      // Un objeto que falta es contenido del log que no pasa sus comprobaciones, como uno de otro
+      // tamaño (ADR-0019 §8): no se aplica, y se vuelve a leer después.
+      if (error instanceof ObjectReadError && error.reason === 'not_found') {
+        return { ...row, bytes: null };
+      }
+      throw error;
+    }
     return { ...row, bytes: read.kind === 'bytes' ? read.bytes : null };
   }
 

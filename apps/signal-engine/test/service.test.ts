@@ -9,8 +9,9 @@ import {
 import type { PipelineProfile } from '@buoh/domain';
 import { describe, expect, it } from 'vitest';
 
-import type { EngineSnapshot, RegisteredRows } from '../src/index.js';
+import type { EngineSnapshot, RegisteredRows, ShadowBatchRecord } from '../src/index.js';
 import {
+  snapshotJcs,
   INDEX_PAGE_ROWS,
   ShadowService,
   type CaptureSource,
@@ -49,6 +50,10 @@ class MemoryCapture implements CaptureSource {
   readonly closedRows = new Map<number, number>();
   active = 1;
   failReads = false;
+  /** Lo que pasa al buscar el log activo, como un evento que llega entre dos consultas. */
+  onActiveLog: (() => void) | null = null;
+  /** Los eventos cuyo objeto se leyó. */
+  readonly read = new Set<string>();
 
   add(log: number, events: readonly SourceEvent[]): void {
     this.logs.set(log, [...(this.logs.get(log) ?? []), ...events]);
@@ -82,6 +87,7 @@ class MemoryCapture implements CaptureSource {
   }
 
   activeLog(): Promise<number | null> {
+    this.onActiveLog?.();
     return Promise.resolve(this.active);
   }
 
@@ -143,6 +149,7 @@ class MemoryCapture implements CaptureSource {
     if (event === undefined) {
       return Promise.reject(new Error('sin evento'));
     }
+    this.read.add(row.event_id);
     return Promise.resolve(readOf(event, row));
   }
 }
@@ -153,29 +160,48 @@ class MemoryStore implements SignalStore {
   readonly signals: SignalEvent[] = [];
   readonly statuses: ShadowEngineStatus[] = [];
   readonly states: StoredState[] = [];
-  writes = 0;
+  readonly payloads = new Map<string, ShadowBatchRecord>();
+  failWrites = false;
+  lastMs: number | null = null;
 
   write(batch: SignalWrite, writtenAtMs: number): Promise<void> {
+    if (this.failWrites) {
+      return Promise.reject(Object.assign(new Error('sin base'), { code: '57P01' }));
+    }
     if (
       batch.rows.length === 0 &&
       batch.signals.length === 0 &&
-      batch.status === null &&
+      batch.statuses.length === 0 &&
       batch.state === null
     ) {
       return Promise.resolve();
     }
-    this.writes += 1;
-    this.rows.push(...batch.rows);
-    this.signals.push(...batch.signals);
-    if (batch.status !== null) {
-      this.statuses.push(batch.status);
+    for (const row of batch.rows) {
+      const last = this.rows
+        .filter((item) => item.strategy_version_id === row.strategy_version_id)
+        .at(-1);
+      // La clave foránea de la cadena: cada fila cita la anterior.
+      if ((last?.row_sha256 ?? null) !== row.previous_row_sha256) {
+        return Promise.reject(Object.assign(new Error('cadena'), { code: '23503' }));
+      }
+      this.rows.push(row);
+      if ('input' in row && row.input === 'batch_record') {
+        const record = batch.records.get(row.record.record_sha256);
+        if (record === undefined) {
+          return Promise.reject(new TypeError('sin registro'));
+        }
+        this.payloads.set(`${row.strategy_version_id}:${String(row.chain_number)}`, record);
+      }
     }
+    this.signals.push(...batch.signals);
+    this.statuses.push(...batch.statuses);
     if (batch.state !== null) {
       this.states.push({
         saved_at_ms: writtenAtMs,
-        snapshot: JSON.parse(JSON.stringify(batch.state)) as EngineSnapshot,
+        snapshot: JSON.parse(snapshotJcs(batch.state)) as EngineSnapshot,
       });
     }
+    this.lastMs = writtenAtMs;
     return Promise.resolve();
   }
 
@@ -183,8 +209,25 @@ class MemoryStore implements SignalStore {
     return Promise.resolve(this.states.at(-1) ?? null);
   }
 
-  registeredSince(): Promise<RegisteredRows> {
-    return Promise.reject(new Error('sin reinicio en estas pruebas'));
+  registeredSince(versionId: string, fromNumber: number): Promise<RegisteredRows> {
+    const rows = this.rows.filter((row) => row.strategy_version_id === versionId);
+    const last = rows.at(-1);
+    const since = rows.filter((row) => row.chain_number >= fromNumber);
+    const payloads = new Map<number, ShadowBatchRecord>();
+    for (const row of since) {
+      const record = this.payloads.get(`${versionId}:${String(row.chain_number)}`);
+      if (record !== undefined) {
+        payloads.set(row.chain_number, record);
+      }
+    }
+    return Promise.resolve({
+      head:
+        last === undefined
+          ? { last_row_sha256: null, next_number: 0 }
+          : { last_row_sha256: last.row_sha256, next_number: last.chain_number + 1 },
+      payloads,
+      rows: since,
+    });
   }
 
   latestStatus(): Promise<ShadowEngineStatus | null> {
@@ -192,7 +235,7 @@ class MemoryStore implements SignalStore {
   }
 
   lastWrittenAt(): Promise<number | null> {
-    return Promise.resolve(null);
+    return Promise.resolve(this.lastMs);
   }
 }
 
@@ -246,6 +289,10 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     expect(alerts).toEqual([
       { event: 'shadow_capture_read_failed', reason: 'InternalError', sequence: 'R_100' },
     ]);
+    // El mismo fallo no se vuelve a avisar antes de un minuto.
+    clock.ms = Date.parse(at(20, 200));
+    await service.step();
+    expect(alerts).toHaveLength(1);
     expect(JSON.stringify(alerts)).not.toContain('example');
     expect(decisions(store.rows).at(-1)).toBe('detener:data_stale');
     capture.failReads = false;
@@ -300,5 +347,114 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     expect(await service.step()).toBe('caught_up');
     const last = store.rows.at(-1);
     expect(last).toMatchObject({ decision: 'detener', cause: 'data_stale' });
+  });
+
+  it('si la escritura falla, lo que salió queda pendiente y no se aplica nada más hasta guardarlo', async () => {
+    const log = new Log('019b76da-a800-7000-8000-6', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 12);
+    const { alerts, capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1, 6));
+    store.failWrites = true;
+    clock.ms = Date.parse(at(6));
+    await service.step();
+    expect(alerts).toEqual([{ event: 'shadow_write_failed', reason: '57P01', sequence: null }]);
+    const written = store.rows.length;
+    // Mientras falla, ni lee ni aplica lo nuevo.
+    capture.add(1, log.events.slice(6));
+    clock.ms = Date.parse(at(13));
+    await service.step();
+    expect(store.rows).toHaveLength(written);
+    store.failWrites = false;
+    clock.ms = Date.parse(at(13, 200));
+    await service.step();
+    await service.step();
+    const chain = store.rows.filter((row) => row.strategy_version_id === id);
+    expect(chain.map((row) => row.chain_number)).toEqual(chain.map((_, index) => index));
+    expect(chain.length).toBeGreaterThan(written);
+  });
+
+  it('en el corte lee antes lo que llegó al log anterior, y pasa al log siguiente del suyo', async () => {
+    const log = new Log('019b76da-a800-7000-8000-7', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 8);
+    const { capture, clock, service } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1, 5));
+    clock.ms = Date.parse(at(5));
+    await service.step();
+    // El log 3 es el activo, y los últimos eventos del log 1 llegan entre las dos consultas.
+    const next = new Log('019b76da-a800-7000-8000-8', 'R_100').opened(A, null, at(9));
+    capture.add(2, next.events);
+    capture.add(3, new Log('019b76da-a800-7000-8000-9', 'R_100').opened(A, null, at(10)).events);
+    capture.active = 3;
+    capture.onActiveLog = () => {
+      capture.onActiveLog = null;
+      capture.add(1, log.events.slice(5));
+    };
+    for (let second = 11; second < 30; second += 1) {
+      clock.ms = Date.parse(at(second));
+      await service.step();
+    }
+    for (const event of [...log.events, ...next.events]) {
+      expect(
+        capture.read.has(event.kind === 'raw_source_frame' ? event.observation_id : event.event_id),
+      ).toBe(true);
+    }
+  });
+
+  it('un fallo de lectura en el reinicio no da filas distintas: lo vuelve a intentar en la vuelta siguiente', async () => {
+    const log = new Log('019b76da-a800-7000-8000-a', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 12);
+    const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1));
+    clock.ms = Date.parse(at(13));
+    await service.step();
+    const before = store.rows.filter((row) => row.strategy_version_id === id).length;
+    // Se cae sin parar; al volver, R2 no responde.
+    capture.failReads = true;
+    clock.ms = Date.parse(at(30));
+    const alerts: ServiceAlert[] = [];
+    const restarted = await ShadowService.open({
+      alert: (alert) => alerts.push(alert),
+      capture,
+      now: () => clock.ms,
+      store,
+    });
+    expect(restarted.restarting).toBe(true);
+    expect(alerts.map((alert) => alert.event)).toEqual(['shadow_capture_read_failed']);
+    capture.failReads = false;
+    clock.ms = Date.parse(at(31));
+    await restarted.step();
+    expect(restarted.restarting).toBe(false);
+    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+    expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'engine_unavailable',
+    ]);
+  });
+
+  it('sin el bloqueo no escribe nada y run termina con lock_lost', async () => {
+    const capture = new MemoryCapture();
+    const store = new MemoryStore();
+    let held = true;
+    capture.add(
+      1,
+      new Log('019b76da-a800-7000-8000-b', 'R_100').opened(A, null, at(0, 500)).events,
+    );
+    const service = await ShadowService.open({
+      capture,
+      held: () => held,
+      now: () => Date.parse(at(1)),
+      store,
+    });
+    service.follow('R_100');
+    await service.step();
+    held = false;
+    await expect(
+      service.activate(activationOf(definition(), { apiAt: at(1) }), []),
+    ).rejects.toMatchObject({ name: 'WriteFailedError', reason: 'lock_lost' });
+    expect(store.rows).toEqual([]);
+    const controller = new AbortController();
+    expect(await service.run({ signal: controller.signal, sleep: () => Promise.resolve() })).toBe(
+      'lock_lost',
+    );
+    expect(store.rows).toEqual([]);
   });
 });
