@@ -834,6 +834,12 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
       return draining;
     }
     draining = (async () => {
+      // Cede antes de mirar. Sin este `await`, una vuelta que no llega a ningún otro, como la del
+      // arranque, con la API todavía sin sus migraciones comprobadas, correría entera dentro de la
+      // llamada, y su `finally` quitaría `draining` antes de que la asignación lo pusiera: la
+      // promesa ya resuelta se quedaría en `draining`, y cada vuelta siguiente la devolvería sin
+      // mirar la cola.
+      await Promise.resolve();
       try {
         const skipped = new Set<string>();
         let seen: number;
