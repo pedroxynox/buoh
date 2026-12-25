@@ -261,6 +261,61 @@ export class S3ObjectStore implements ObjectStore {
   }
 
   /**
+   * Los bytes de la clave con una sola petición `GetObject`, sin `HeadObject`, para el objeto de un
+   * evento del log cuyo tamaño da su fila del índice (`byteLength`): el motor de señales lee así cada
+   * evento (ADR-0026 §2; precisión de ADR-0019 §8). Compara el tamaño de la respuesta
+   * (`ContentLength`) con `byteLength` antes de leer el cuerpo: si no es el mismo, no lo lee y da
+   * `size_mismatch`; si el cuerpo trae más bytes que `byteLength`, también. El SHA-256 lo comprueba
+   * quien lee. `ObjectReadError` (`not_found`) si no existe. La señal, como en `get`.
+   */
+  async getSized(
+    key: string,
+    byteLength: number,
+    options?: ObjectRequestOptions,
+  ): Promise<SizedRead> {
+    if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
+      throw new TypeError('El tamaño esperado es un entero no negativo.');
+    }
+    const stored = this.keyPrefix + key;
+    const signals = [this.#readSignal?.(), options?.signal].filter(
+      (item): item is AbortSignal => item !== undefined,
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    try {
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
+      const object = await this.#client.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: stored }),
+        signal === undefined ? undefined : { abortSignal: signal },
+      );
+      const body = object.Body as
+        (AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void }) | undefined;
+      if (object.ContentLength !== byteLength) {
+        body?.destroy?.();
+        return { kind: 'size_mismatch' };
+      }
+      const bytes =
+        body === undefined ? new Uint8Array() : await readCapped(body, byteLength, stored, signal);
+      return bytes.byteLength === byteLength ? { bytes, kind: 'bytes' } : { kind: 'size_mismatch' };
+    } catch (error) {
+      if (error instanceof ObjectReadError) {
+        if (error.reason === 'too_large') {
+          return { kind: 'size_mismatch' };
+        }
+        throw error;
+      }
+      if (statusOf(error) === 404) {
+        throw new ObjectReadError('not_found', stored);
+      }
+      if (signal?.aborted === true) {
+        throw abortReason(signal);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * El tamaño en bytes del objeto de la clave, solo con `HeadObject`, sin leer su cuerpo, o `null` si
    * no existe. La usa la API para comprobar que existen las partes de una lista de
    * `buoh-investigacion` (ADR-0023 §6). Con `readSignal`, la petición lleva una señal nueva, y si se
@@ -420,6 +475,13 @@ export class S3ObjectStore implements ObjectStore {
     this.#client.destroy();
   }
 }
+
+/**
+ * Lo que da `getSized`: los bytes del objeto, con el tamaño esperado, o `size_mismatch` si su tamaño
+ * no es ese, sin su cuerpo.
+ */
+export type SizedRead =
+  { readonly kind: 'bytes'; readonly bytes: Uint8Array } | { readonly kind: 'size_mismatch' };
 
 /** Un objeto de `S3ObjectStore.list`. */
 export interface ListedObject {

@@ -11,19 +11,27 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./servicio": {
+      "types": "./dist/servicio.d.ts",
+      "import": "./dist/servicio.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@buoh/contracts": "workspace:*",
     "@buoh/domain": "workspace:*",
-    "@buoh/strategy-sdk": "workspace:*"
+    "@buoh/market-data-worker": "workspace:*",
+    "@buoh/strategy-sdk": "workspace:*",
+    "pg": "8.23.1"
   },
   "devDependencies": {
-    "@buoh/backtest": "workspace:*"
+    "@buoh/backtest": "workspace:*",
+    "@types/pg": "8.23.1"
   }
 }

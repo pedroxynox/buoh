@@ -30,6 +30,7 @@ export {
   S3ObjectStore,
   type ListedObject,
   type S3Timeouts,
+  type SizedRead,
 } from './s3/object-store.js';
 export type { MetadataStore, ObjectStore } from './ports.js';
 

@@ -339,6 +339,71 @@ describe('S3ObjectStore con una señal por lectura (ADR-0019 §8)', () => {
   });
 });
 
+describe('S3ObjectStore.getSized: el objeto de un evento con una sola petición (ADR-0026 §2)', () => {
+  const KEY = `sha256/${'b'.repeat(64)}`;
+  const bytes = new Uint8Array([7, 8, 9, 10]);
+
+  it('pide solo GetObject bajo el prefijo y da los bytes cuando el tamaño es el de la fila', async () => {
+    const { client, sent } = fakeClient(() => ({ Body: body(bytes), ContentLength: 4 }));
+    const store = new S3ObjectStore(client, 'buoh-captura', 'logs/000003/');
+    expect(await store.getSized(KEY, 4)).toEqual({ bytes, kind: 'bytes' });
+    expect(sent).toEqual([{ key: `logs/000003/${KEY}`, type: GetObjectCommand.name }]);
+  });
+
+  it('con otro tamaño no lee el cuerpo: lo corta y da size_mismatch', async () => {
+    let destroyed = 0;
+    let read = 0;
+    const stream = {
+      destroy: () => {
+        destroyed += 1;
+      },
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          read += 1;
+          return Promise.resolve({ done: true, value: undefined });
+        },
+      }),
+    };
+    const { client } = fakeClient(() => ({ Body: stream, ContentLength: 5 }));
+    expect(await new S3ObjectStore(client, 'b').getSized(KEY, 4)).toEqual({
+      kind: 'size_mismatch',
+    });
+    expect(destroyed).toBe(1);
+    expect(read).toBe(0);
+  });
+
+  it('un cuerpo con más o con menos bytes que su ContentLength también es size_mismatch', async () => {
+    for (const sent of [new Uint8Array(9), new Uint8Array(2)]) {
+      const { client } = fakeClient(() => ({ Body: body(sent), ContentLength: 4 }));
+      expect(await new S3ObjectStore(client, 'b').getSized(KEY, 4)).toEqual({
+        kind: 'size_mismatch',
+      });
+    }
+  });
+
+  it('un objeto que no existe es not_found; otro error y un tamaño inválido rechazan', async () => {
+    const missing = fakeClient(() => {
+      throw notFound();
+    });
+    await expect(new S3ObjectStore(missing.client, 'b').getSized(KEY, 4)).rejects.toMatchObject({
+      name: 'ObjectReadError',
+      reason: 'not_found',
+    });
+    const { store } = storeAnswering(() => errorResponse(500, 'InternalError'));
+    await expect(store.getSized(KEY, 4)).rejects.toBeInstanceOf(S3ServiceException);
+    await expect(store.getSized(KEY, -1)).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it('con readSignal, la petición lleva su señal; ya abortada, no pide nada', async () => {
+    const controller = new AbortController();
+    controller.abort(new Error('plazo'));
+    const { client, sent } = fakeClient(() => ({ Body: body(bytes), ContentLength: 4 }));
+    const store = new S3ObjectStore(client, 'b', '', { readSignal: () => controller.signal });
+    await expect(store.getSized(KEY, 4)).rejects.toThrow('plazo');
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('S3ObjectStore.head: solo la cabecera de un objeto (PR 3c de ADR-0023 §14)', () => {
   const KEY = `temporal/${'a'.repeat(64)}`;
 

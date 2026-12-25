@@ -22,6 +22,7 @@ import {
 } from '../ingestion/status.js';
 import type { OperationalStore } from '../operational/registry.js';
 import type { ObjectStore } from '../ports.js';
+import type { SizedRead } from '../s3/object-store.js';
 import type {
   ClosedSegmentFinder,
   ClosedSourceSegment,
@@ -68,6 +69,19 @@ export class InMemoryObjectStore implements ObjectStore {
       return Promise.reject(new ObjectReadError('too_large', key));
     }
     return Promise.resolve(Uint8Array.from(stored));
+  }
+
+  /** Como `S3ObjectStore.getSized`: los bytes si tienen `byteLength`, o `size_mismatch`. */
+  getSized(key: string, byteLength: number): Promise<SizedRead> {
+    const stored = this.objects.get(key);
+    if (stored === undefined) {
+      return Promise.reject(new ObjectReadError('not_found', key));
+    }
+    return Promise.resolve(
+      stored.byteLength === byteLength
+        ? { bytes: Uint8Array.from(stored), kind: 'bytes' }
+        : { kind: 'size_mismatch' },
+    );
   }
 }
 

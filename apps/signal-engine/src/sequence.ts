@@ -33,12 +33,16 @@ export interface LogPosition {
   readonly position: number;
 }
 
-/** Un evento del log, con su fila del índice y los bytes de su objeto, leído con una petición. */
+/**
+ * Un evento del log, con su fila del índice y los bytes de su objeto, leído con una petición.
+ * `bytes` es `null` si la respuesta no tenía el tamaño de la fila, y entonces no se leyó su cuerpo
+ * (`getSized`, ADR-0026 §2).
+ */
 export interface LogEventRead extends LogPosition {
   readonly event_id: string;
   readonly byte_length: number;
   readonly object_sha256: string;
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array | null;
 }
 
 /** Un segmento cerrado (`closed_source_segments`) y su punto de control, si lo hay. */
@@ -267,6 +271,16 @@ export class LiveSequence {
     return this.closedSinceSave;
   }
 
+  /** Si se quedó en un evento cuyo objeto no pasó sus comprobaciones. */
+  halted(): boolean {
+    return this.halt !== null;
+  }
+
+  /** El último segmento cerrado del log activo, o `null`. */
+  lastClosedSegment(): number | null {
+    return this.closedSegment;
+  }
+
   resetClosedSegments(): void {
     this.closedSinceSave = 0;
   }
@@ -298,29 +312,31 @@ export class LiveSequence {
     ) {
       throw new TypeError('El segmento anterior se cierra antes del primer evento del siguiente.');
     }
+    const bytes = read.bytes;
     const failed: ObjectCheck | null =
-      read.bytes.byteLength !== read.byte_length
+      bytes?.byteLength !== read.byte_length
         ? 'event_object_size'
-        : sha256Hex(read.bytes) !== read.object_sha256
+        : sha256Hex(bytes) !== read.object_sha256
           ? 'event_object_sha256'
           : null;
-    if (failed !== null) {
+    if (failed !== null || bytes === null) {
       const position = {
         log_number: read.log_number,
         position: read.position,
         segment_index: read.segment_index,
       };
       const checks = new Set(this.halt?.checks ?? []);
-      checks.add(failed);
+      const check = failed ?? 'event_object_size';
+      checks.add(check);
       this.halt = { checks: [...checks].sort(), position };
-      return { check: failed, kind: 'integrity' };
+      return { check, kind: 'integrity' };
     }
     this.halt = null;
     const items: SequenceItem[] = [];
     let event: SourceEvent | null = null;
     let line: string | null = null;
     try {
-      line = decoder.decode(read.bytes);
+      line = decoder.decode(bytes);
       const parsed = sourceEventSchema.parse(JSON.parse(line));
       if (canonicalJson(parsed) === line && eventIdOf(parsed) === read.event_id) {
         event = parsed;

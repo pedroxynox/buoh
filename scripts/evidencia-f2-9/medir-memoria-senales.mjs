@@ -1,7 +1,10 @@
 // Evidencia de memoria del núcleo del motor de señales `shadow` (ADR-0026 §10 y §12; precisión del
 // PR 3a de su §13). No es un comando del producto: usa las librerías compiladas de
 // `apps/signal-engine`, `packages/strategy-sdk`, `packages/domain` y `packages/contracts`, sin red,
-// base ni almacenamiento, con datos sintéticos y ningún precio de Deriv.
+// base ni almacenamiento, con datos sintéticos y ningún precio de Deriv. Desde el PR 3b1, los dos
+// procesos cargan también la ruta del servicio (`@buoh/signal-engine/servicio`), con los clientes de
+// PostgreSQL y de R2, y arman el estado como lo guarda `PostgresSignalStore` (`snapshotJcs`), sin
+// abrir ninguna conexión.
 //
 // Uso, desde la raíz del repositorio, con todo compilado (`pnpm run build`) y Node 24.22.0:
 //
@@ -37,6 +40,7 @@ import {
 } from '../../packages/contracts/dist/index.js';
 import { createPipelineProfile } from '../../packages/domain/dist/index.js';
 import { batchHostInput, ShadowEngine } from '../../apps/signal-engine/dist/index.js';
+import { snapshotJcs } from '../../apps/signal-engine/dist/servicio.js';
 import { mergeHostInputs, prepareHost } from '../../packages/strategy-sdk/dist/index.js';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -81,7 +85,7 @@ function reopen(file) {
     JSON.parse(json),
     new Map(['R_100', 'frxXAUUSD'].map((symbol) => [symbol, profileOf(symbol)])),
   );
-  const same = canonicalJson(restored.snapshot()) === json;
+  const same = snapshotJcs(restored.snapshot()) === json;
   const rssMb = (process.resourceUsage().maxRSS * 1024) / MB;
   process.stdout.write(JSON.stringify({ max_rss_mb: Math.round(rssMb * 10) / 10, same }));
   process.exit(0);
@@ -378,9 +382,9 @@ for (const { events, feeder } of feeders) {
 const out = engine.takeOutput();
 rows += out.rows.length;
 signals += out.signals.length;
-// Lo que hace el servicio al guardar su estado: la foto y su JCS.
+// Lo que hace el servicio al guardar su estado: la foto y su JCS (`PostgresSignalStore`).
 const snapshot = engine.snapshot();
-const json = canonicalJson(snapshot);
+const json = snapshotJcs(snapshot);
 globalThis.gc?.();
 const heap = getHeapStatistics();
 const serviceRssMb = (process.resourceUsage().maxRSS * 1024) / MB;
