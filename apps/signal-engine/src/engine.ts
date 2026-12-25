@@ -173,6 +173,11 @@ export class ShadowEngine {
     return [...this.versions.keys()].sort();
   }
 
+  /** La secuencia de una versión que sigue, o `null`. */
+  versionSequence(versionId: string): string | null {
+    return this.versions.get(versionId)?.sequence ?? null;
+  }
+
   /**
    * Activa una versión en la secuencia de su símbolo, en la posición en que está (§2): `warmup` es
    * lo que el anfitrión aplica antes, en el orden del backtest, desde `indicators_from_utc` hasta esa

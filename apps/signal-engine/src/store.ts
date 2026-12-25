@@ -20,6 +20,7 @@ import type { Pool, PoolClient } from 'pg';
 
 import type { EngineSnapshot, RegisteredRows } from './engine.js';
 import type { ShadowBatchRecord } from './records.js';
+import type { LogPosition } from './sequence.js';
 
 /**
  * Lo que el motor guarda en su esquema, `buoh_senales` (ADR-0026 §5 y §6; precisión del PR 3b1 de
@@ -32,9 +33,24 @@ import type { ShadowBatchRecord } from './records.js';
 /** El nombre del esquema del motor en producción. */
 export const SIGNALS_SCHEMA = 'buoh_senales';
 
+/**
+ * Una fila de la cadena con la posición del último evento que aplicó su secuencia al escribirla,
+ * fuera de su hash. No es la de la fila: una fila de omisiones lleva la de su primera omisión y se
+ * escribe después, con la decisión siguiente. El reinicio vuelve a aplicar hasta ahí (§5).
+ */
+export interface WrittenRow {
+  readonly row: ShadowChainRow;
+  readonly applied: LogPosition | null;
+}
+
+/** Lo registrado de una versión desde un número, con la mayor posición en que se escribió. */
+export interface StoredRows extends RegisteredRows {
+  readonly applied: LogPosition | null;
+}
+
 /** Lo que se escribe junto, en una transacción. */
 export interface SignalWrite {
-  readonly rows: readonly ShadowChainRow[];
+  readonly rows: readonly WrittenRow[];
   readonly signals: readonly SignalEvent[];
   /** El registro de cada entrada `batch_record`, por el SHA-256 de su JCS, para volver a aplicarla. */
   readonly records: ReadonlyMap<string, ShadowBatchRecord>;
@@ -52,8 +68,11 @@ export interface StoredState {
 export interface SignalStore {
   write(batch: SignalWrite, writtenAtMs: number): Promise<void>;
   latestState(): Promise<StoredState | null>;
-  /** Las filas de la versión desde `fromNumber`, en orden, con los registros de sus `batch_record`. */
-  registeredSince(versionId: string, fromNumber: number): Promise<RegisteredRows>;
+  /**
+   * Las filas de la versión desde `fromNumber`, en orden, con los registros de sus `batch_record` y
+   * la mayor posición aplicada al escribirlas.
+   */
+  registeredSince(versionId: string, fromNumber: number): Promise<StoredRows>;
   latestStatus(): Promise<ShadowEngineStatus | null>;
   /** La hora de la última escritura del motor, de cualquier tabla, o `null` sin ninguna (§5). */
   lastWrittenAt(): Promise<number | null>;
@@ -94,6 +113,16 @@ function recordOf(row: ShadowChainRow, recordJcs: string): ShadowBatchRecord {
   }
 }
 
+/** Si `left` va antes que `right` en el log. */
+function positionBefore(left: LogPosition, right: LogPosition): boolean {
+  return (
+    left.log_number < right.log_number ||
+    (left.log_number === right.log_number &&
+      (left.segment_index < right.segment_index ||
+        (left.segment_index === right.segment_index && left.position < right.position)))
+  );
+}
+
 function parseRow(jcs: string): ShadowChainRow {
   const value = JSON.parse(jcs) as Record<string, unknown>;
   const row = 'input' in value ? shadowInputSchema.parse(value) : shadowDecisionSchema.parse(value);
@@ -129,8 +158,8 @@ export class PostgresSignalStore implements SignalStore {
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
-      for (const row of batch.rows) {
-        await this.insertRow(client, row, batch.records, written);
+      for (const item of batch.rows) {
+        await this.insertRow(client, item, batch.records, written);
       }
       for (const signal of batch.signals) {
         const parsed = signalEventSchema.parse(signal);
@@ -175,7 +204,7 @@ export class PostgresSignalStore implements SignalStore {
 
   private async insertRow(
     client: PoolClient,
-    row: ShadowChainRow,
+    { applied, row }: WrittenRow,
     records: ReadonlyMap<string, ShadowBatchRecord>,
     written: string,
   ): Promise<void> {
@@ -190,8 +219,8 @@ export class PostgresSignalStore implements SignalStore {
     await client.query(
       `INSERT INTO ${this.#schema}.chain_rows
          (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs, record_jcs,
-          written_at_utc)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          applied_log_number, applied_segment_index, applied_position, written_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         row.strategy_version_id,
         row.chain_number,
@@ -199,6 +228,9 @@ export class PostgresSignalStore implements SignalStore {
         row.previous_row_sha256,
         canonicalJson(row as unknown as JsonValue),
         recordJcs,
+        applied?.log_number ?? null,
+        applied?.segment_index ?? null,
+        applied?.position ?? null,
         written,
       ],
     );
@@ -226,16 +258,36 @@ export class PostgresSignalStore implements SignalStore {
     };
   }
 
-  async registeredSince(versionId: string, fromNumber: number): Promise<RegisteredRows> {
-    const { rows } = await this.#pool.query<{ row_jcs: string; record_jcs: string | null }>(
-      `SELECT row_jcs, record_jcs FROM ${this.#schema}.chain_rows
+  async registeredSince(versionId: string, fromNumber: number): Promise<StoredRows> {
+    const { rows } = await this.#pool.query<{
+      row_jcs: string;
+      record_jcs: string | null;
+      applied_log_number: number | null;
+      applied_segment_index: number | null;
+      applied_position: number | null;
+    }>(
+      `SELECT row_jcs, record_jcs, applied_log_number, applied_segment_index, applied_position
+         FROM ${this.#schema}.chain_rows
         WHERE strategy_version_id = $1 AND chain_number >= $2
         ORDER BY chain_number`,
       [versionId, fromNumber],
     );
     const parsed: ShadowChainRow[] = [];
     const payloads = new Map<number, ShadowBatchRecord>();
+    let applied: LogPosition | null = null;
     for (const item of rows) {
+      if (
+        item.applied_log_number !== null &&
+        item.applied_segment_index !== null &&
+        item.applied_position !== null
+      ) {
+        const position = {
+          log_number: item.applied_log_number,
+          position: item.applied_position,
+          segment_index: item.applied_segment_index,
+        };
+        applied = applied === null || !positionBefore(position, applied) ? position : applied;
+      }
       const row = parseRow(item.row_jcs);
       if (row.strategy_version_id !== versionId) {
         throw new TypeError('La fila guardada es de otra versión.');
@@ -252,6 +304,7 @@ export class PostgresSignalStore implements SignalStore {
     );
     const last = head.rows[0];
     return {
+      applied,
       head:
         last === undefined
           ? { last_row_sha256: null, next_number: 0 }

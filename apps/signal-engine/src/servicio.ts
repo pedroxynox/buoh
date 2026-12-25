@@ -40,5 +40,7 @@ export {
   snapshotJcs,
   type SignalStore,
   type SignalWrite,
+  type StoredRows,
   type StoredState,
+  type WrittenRow,
 } from './store.js';

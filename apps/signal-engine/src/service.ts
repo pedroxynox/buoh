@@ -12,7 +12,7 @@ import type { CaptureSource, IndexCursor } from './capture.js';
 import { ShadowEngine, type EngineSnapshot, type RegisteredRows } from './engine.js';
 import { batchRecordRef, type ShadowBatchRecord } from './records.js';
 import type { LogEventRead, LogPosition } from './sequence.js';
-import type { SignalStore, SignalWrite } from './store.js';
+import type { SignalStore, SignalWrite, WrittenRow } from './store.js';
 import type { Activation, ApiAction } from './version.js';
 
 /**
@@ -81,7 +81,7 @@ interface Reading {
 
 /** Lo que sigue pendiente de guardar, en orden. */
 interface Pending {
-  readonly rows: ShadowChainRow[];
+  readonly rows: WrittenRow[];
   readonly signals: SignalEvent[];
   readonly records: Map<string, ShadowBatchRecord>;
   readonly statuses: ShadowEngineStatus[];
@@ -188,11 +188,14 @@ export class ShadowService {
       for (const row of rows.rows) {
         raise(version.sequence, row.log_position);
       }
+      // Hasta el evento que escribió la última: una fila de omisiones se escribe después de su
+      // posición, con la decisión siguiente.
+      raise(version.sequence, rows.applied);
     }
     const status = await deps.store.latestStatus();
     const saved = new Set(engine.sequenceIds());
     for (const item of status?.sequences ?? []) {
-      // Una secuencia que el estado guardado no tiene empieza de cero: no se vuelve a aplicar.
+      // Una secuencia que el estado guardado no tiene no recibe posición de reinicio.
       if (saved.has(item.sequence)) {
         raise(item.sequence, item.last_applied);
       }
@@ -410,6 +413,7 @@ export class ShadowService {
    */
   private async poll(sequence: string, target: LogPosition | null): Promise<boolean> {
     const reading = this.reading(sequence);
+    reading.blocked = false;
     try {
       return await this.pollReading(sequence, reading, target);
     } catch (error) {
@@ -610,7 +614,7 @@ export class ShadowService {
       state: null,
       statuses: [],
     };
-    pending.rows.push(...rows);
+    pending.rows.push(...rows.map((row) => this.written(row)));
     pending.signals.push(...signals);
     pending.statuses.push(...statuses);
     for (const [key, record] of this.#records) {
@@ -620,6 +624,12 @@ export class ShadowService {
     pending.state = state ?? pending.state;
     this.#pending = pending;
     await this.writePending();
+  }
+
+  /** La fila con la posición del último evento que aplicó la secuencia de su versión. */
+  private written(row: ShadowChainRow): WrittenRow {
+    const sequence = this.#engine.versionSequence(row.strategy_version_id);
+    return { applied: sequence === null ? null : this.#engine.sequencePosition(sequence), row };
   }
 
   /** Escribe lo pendiente; si falla, sigue pendiente y rechaza con `WriteFailedError`. */

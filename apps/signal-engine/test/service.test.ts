@@ -9,7 +9,8 @@ import {
 import type { PipelineProfile } from '@buoh/domain';
 import { describe, expect, it } from 'vitest';
 
-import type { EngineSnapshot, RegisteredRows, ShadowBatchRecord } from '../src/index.js';
+import type { EngineSnapshot, ShadowBatchRecord } from '../src/index.js';
+import type { LogPosition } from '../src/sequence.js';
 import {
   snapshotJcs,
   INDEX_PAGE_ROWS,
@@ -20,6 +21,7 @@ import {
   type ServiceAlert,
   type SignalStore,
   type SignalWrite,
+  type StoredRows,
   type StoredState,
 } from '../src/servicio.js';
 import type { ClosedSegmentRead, LogEventRead } from '../src/sequence.js';
@@ -33,6 +35,7 @@ import {
   PROFILE,
   must,
   readOf,
+  sessionRecord,
   ticks,
 } from './support/engine.js';
 
@@ -57,6 +60,8 @@ class MemoryCapture implements CaptureSource {
   readonly read = new Set<string>();
   /** Los eventos cuyo objeto falta. */
   readonly missing = new Set<string>();
+  /** Los eventos cuyo objeto tiene otros bytes, del mismo tamaño o de otro. */
+  readonly corrupt = new Map<string, 'same_size' | 'other_size'>();
   /** Los segmentos cerrados, `<log>:<segmento>`, cuya fila tiene otro hash lógico. */
   readonly badHash = new Set<string>();
   /** Si el perfil de los logs no es uno que el código arme. */
@@ -163,8 +168,27 @@ class MemoryCapture implements CaptureSource {
     }
     this.read.add(row.event_id);
     const read = readOf(event, row);
+    const corrupt = this.corrupt.get(row.event_id);
+    if (corrupt !== undefined) {
+      const bytes = Uint8Array.from(read.bytes);
+      bytes[0] = (bytes[0] ?? 0) ^ 1;
+      return Promise.resolve({
+        ...read,
+        bytes: corrupt === 'same_size' ? bytes : Uint8Array.of(...bytes, 32),
+      });
+    }
     return Promise.resolve(this.missing.has(row.event_id) ? { ...read, bytes: null } : read);
   }
+}
+
+/** Si `left` va después que `right` en el log. */
+function later(left: LogPosition, right: LogPosition): boolean {
+  return (
+    left.log_number > right.log_number ||
+    (left.log_number === right.log_number &&
+      (left.segment_index > right.segment_index ||
+        (left.segment_index === right.segment_index && left.position > right.position)))
+  );
 }
 
 /** Un almacén en memoria con lo que escribiría `PostgresSignalStore`. */
@@ -174,6 +198,7 @@ class MemoryStore implements SignalStore {
   readonly statuses: ShadowEngineStatus[] = [];
   readonly states: StoredState[] = [];
   readonly payloads = new Map<string, ShadowBatchRecord>();
+  readonly applied = new Map<string, LogPosition | null>();
   failWrites = false;
   lastMs: number | null = null;
 
@@ -189,7 +214,8 @@ class MemoryStore implements SignalStore {
     ) {
       return Promise.resolve();
     }
-    for (const row of batch.rows) {
+    for (const { applied, row } of batch.rows) {
+      this.applied.set(`${row.strategy_version_id}:${String(row.chain_number)}`, applied);
       const last = this.rows
         .filter((item) => item.strategy_version_id === row.strategy_version_id)
         .at(-1);
@@ -222,18 +248,24 @@ class MemoryStore implements SignalStore {
     return Promise.resolve(this.states.at(-1) ?? null);
   }
 
-  registeredSince(versionId: string, fromNumber: number): Promise<RegisteredRows> {
+  registeredSince(versionId: string, fromNumber: number): Promise<StoredRows> {
     const rows = this.rows.filter((row) => row.strategy_version_id === versionId);
     const last = rows.at(-1);
     const since = rows.filter((row) => row.chain_number >= fromNumber);
     const payloads = new Map<number, ShadowBatchRecord>();
+    let applied: LogPosition | null = null;
     for (const row of since) {
+      const position = this.applied.get(`${versionId}:${String(row.chain_number)}`) ?? null;
+      if (position !== null && (applied === null || later(position, applied))) {
+        applied = position;
+      }
       const record = this.payloads.get(`${versionId}:${String(row.chain_number)}`);
       if (record !== undefined) {
         payloads.set(row.chain_number, record);
       }
     }
     return Promise.resolve({
+      applied,
       head:
         last === undefined
           ? { last_row_sha256: null, next_number: 0 }
@@ -264,7 +296,10 @@ async function statusOf(
 }
 
 /** Un servicio sobre la captura y el almacén, con una versión activa tras los primeros eventos. */
-async function running(prefix: readonly SourceEvent[]) {
+async function running(
+  prefix: readonly SourceEvent[],
+  records: readonly ShadowBatchRecord[] = dayRecords(),
+) {
   const capture = new MemoryCapture();
   const store = new MemoryStore();
   const alerts: ServiceAlert[] = [];
@@ -280,8 +315,8 @@ async function running(prefix: readonly SourceEvent[]) {
   service.follow('R_100');
   await service.step();
   const strategy = definition();
-  const id = await service.activate(activationOf(strategy, { apiAt: at(1) }), []);
-  for (const record of dayRecords()) {
+  const id = await service.activate(activationOf(strategy, { apiAt: at(1), records }), []);
+  for (const record of records) {
     await service.applyBatch(record);
   }
   return { alerts, capture, clock, id, service, store };
@@ -627,4 +662,84 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     ]);
     expect(store.rows).toEqual([]);
   });
+
+  it('el reinicio vuelve a aplicar hasta el evento que escribió la última fila, no solo hasta su posición', async () => {
+    const log = new Log('019b76da-a800-7000-8000-2', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 14);
+    // El mercado cierra a los 6 s: el paso del tiempo de ese plazo lleva la posición del último
+    // tick anterior, y se escribe con el tick siguiente, que es durable (ADR-0024 §3).
+    const records = [sessionRecord('R_100', at(-3600), [[0, 6]]), ...dayRecords().slice(1)];
+    const { capture, clock, id, service, store } = await running(log.events.slice(0, 1), records);
+    capture.add(1, log.events.slice(1, 8));
+    clock.ms = Date.parse(at(7, 200));
+    await service.step();
+    const late = store.rows.filter((row) => {
+      const applied = store.applied.get(`${row.strategy_version_id}:${String(row.chain_number)}`);
+      return row.log_position !== null && applied?.position !== row.log_position.position;
+    });
+    process.stderr.write(
+      `ROWS ${store.rows.map((row) => `${'input' in row ? row.input : row.decision}@${String(row.log_position?.segment_index)}/${String(row.log_position?.position)} w@${String(store.applied.get(`${row.strategy_version_id}:${String(row.chain_number)}`)?.position)}`).join(' | ')}\n`,
+    );
+    expect(late.map((row) => ('input' in row ? row.input : row.decision))).toEqual(['time']);
+    expect(store.statuses).toEqual([]);
+    const before = store.rows.filter((row) => row.strategy_version_id === id).length;
+    // Se cae sin parar y sin ningún estado del minuto.
+    capture.read.clear();
+    clock.ms = Date.parse(at(20));
+    const restarted = await ShadowService.open({
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    expect(restarted.restarting).toBe(false);
+    // El reinicio volvió a aplicar hasta el tick que escribió el paso del tiempo.
+    const writer = must(log.events[6]);
+    expect(
+      capture.read.has(
+        writer.kind === 'raw_source_frame' ? writer.observation_id : writer.event_id,
+      ),
+    ).toBe(true);
+    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+    expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'engine_unavailable',
+    ]);
+  });
+
+  it.each(['same_size', 'other_size'] as const)(
+    'en el reinicio, un objeto con otros bytes (%s) tampoco llega al núcleo',
+    async (kind) => {
+      const log = new Log('019b76da-a800-7000-8000-4', 'R_100').opened(A, null, at(0, 500));
+      ticks(log, A, 1, 12);
+      const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+      capture.add(1, log.events.slice(1));
+      clock.ms = Date.parse(at(13));
+      await service.step();
+      const before = store.rows.filter((row) => row.strategy_version_id === id).length;
+      const bad = must(log.events[1]);
+      const badId = bad.kind === 'raw_source_frame' ? bad.observation_id : bad.event_id;
+      capture.corrupt.set(badId, kind);
+      clock.ms = Date.parse(at(30));
+      const alerts: ServiceAlert[] = [];
+      const restarted = await ShadowService.open({
+        alert: (alert) => alerts.push(alert),
+        capture,
+        held: () => true,
+        now: () => clock.ms,
+        store,
+      });
+      expect(restarted.restarting).toBe(true);
+      expect(alerts.map((alert) => alert.event)).toEqual(['shadow_restart_blocked']);
+      expect(store.rows.filter((row) => row.strategy_version_id === id)).toHaveLength(before);
+      // Con el objeto bueno, las filas salen iguales: solo queda la falta del motor.
+      capture.corrupt.delete(badId);
+      clock.ms = Date.parse(at(31));
+      await restarted.step();
+      expect(restarted.restarting).toBe(false);
+      const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+      expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+        'engine_unavailable',
+      ]);
+    },
+  );
 });

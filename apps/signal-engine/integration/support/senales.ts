@@ -32,8 +32,18 @@ CREATE TABLE ${s}.chain_rows (
   previous_row_sha256 text CHECK (previous_row_sha256 ~ '^[0-9a-f]{64}$'),
   row_jcs text NOT NULL,
   record_jcs text,
+  -- La posición del último evento que aplicó la secuencia al escribir la fila, fuera de su hash,
+  -- hasta la que vuelve a aplicar el reinicio: una fila de omisiones se escribe después de su
+  -- posición.
+  applied_log_number integer CHECK (applied_log_number >= 1),
+  applied_segment_index integer CHECK (applied_segment_index >= 0),
+  applied_position integer CHECK (applied_position >= 0),
   ${utc('written_at_utc')},
   PRIMARY KEY (strategy_version_id, chain_number),
+  CHECK (
+    (applied_log_number IS NULL) = (applied_segment_index IS NULL)
+    AND (applied_log_number IS NULL) = (applied_position IS NULL)
+  ),
   UNIQUE (strategy_version_id, chain_number, row_sha256),
   FOREIGN KEY (strategy_version_id, previous_number, previous_row_sha256)
     REFERENCES ${s}.chain_rows (strategy_version_id, chain_number, row_sha256),
