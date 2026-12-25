@@ -149,6 +149,20 @@ function fakeResearch(
         : Promise.reject(new ApiRequestError({ status: 401, code: 'unauthenticated' }));
     },
     datasets: () => Promise.resolve({ sequences: [] }),
+    datasetCoverage: () =>
+      Promise.resolve({
+        sequences: [
+          {
+            sequence: 'lotes_horarios',
+            data: 'records',
+            intervals: [
+              { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+            ],
+            last_in_interval: true,
+            last_published_at_utc: '2026-01-12T00:30:56.000Z',
+          },
+        ],
+      }),
     register: (input) => {
       calls.push({ register: input });
       return (
@@ -232,6 +246,37 @@ describe('las rutas del motor de investigación', () => {
     expect(lines.at(-1)).toMatchObject({ status: 200, account_id: PRINCIPAL.accountId });
   });
 
+  it('GET datasets de la versión 2 da también el último dataset de cada secuencia, con la misma credencial', async () => {
+    const { app, calls } = appWith();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v2/investigacion/datasets',
+      headers: BEARER,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      sequences: [
+        {
+          sequence: 'lotes_horarios',
+          data: 'records',
+          intervals: [
+            { first_log: 1, last_log: 1, dataset_count: 2, from_utc: null, to_utc: null },
+          ],
+          last_in_interval: true,
+          last_published_at_utc: '2026-01-12T00:30:56.000Z',
+        },
+      ],
+    });
+    expect(calls).toEqual([
+      { authenticate: { authorization: `Bearer ${TOKEN}`, address: '127.0.0.1' } },
+    ]);
+    expectError(
+      await app.inject({ method: 'GET', url: '/api/v2/investigacion/datasets' }),
+      401,
+      'unauthenticated',
+    );
+  });
+
   it('POST busquedas no pide Origin ni el token CSRF: 201 la primera vez y 200 si ya estaba', async () => {
     const created = appWith();
     const first = await created.app.inject({
@@ -263,6 +308,7 @@ describe('las rutas del motor de investigación', () => {
       const { app, calls } = appWith();
       for (const [method, url] of [
         ['GET', '/api/v1/investigacion/datasets'],
+        ['GET', '/api/v2/investigacion/datasets'],
         ['POST', '/api/v1/investigacion/busquedas'],
         ['GET', `/api/v1/investigacion/busquedas/${SEARCH_ID}`],
         ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],

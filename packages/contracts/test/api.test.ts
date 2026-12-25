@@ -49,6 +49,7 @@ import {
   RESEARCH_BACKTEST_VARIANTS,
   researchBacktestRegistrationSchema,
   researchBacktestSchema,
+  researchDatasetCoverageSchema,
   researchDatasetsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
@@ -1695,6 +1696,61 @@ describe('los mensajes del motor de investigación', () => {
       { sequences: [{ ...ticks, data: 'quotes' }] },
     ]) {
       expect(accepts(researchDatasetsSchema, broken), JSON.stringify(broken)).toBe(false);
+    }
+  });
+
+  it('la cobertura de la versión 2 suma, de cada secuencia, si su último dataset está en un tramo y cuándo se publicó', () => {
+    const interval = {
+      first_log: 1,
+      last_log: 2,
+      dataset_count: 3,
+      from_utc: null,
+      to_utc: null,
+    };
+    const records = {
+      sequence: 'lotes_horarios',
+      data: 'records',
+      intervals: [interval],
+      last_in_interval: true,
+      last_published_at_utc: '2026-01-12T00:30:56.000Z',
+    };
+    const ticks = {
+      sequence: 'R_100',
+      data: 'ticks',
+      intervals: [],
+      last_in_interval: false,
+      last_published_at_utc: '2026-01-12T00:00:00.000Z',
+    };
+    const value = { sequences: [ticks, records] };
+    expect(researchDatasetCoverageSchema.parse(value)).toEqual(value);
+    // La versión 1 no admite los campos nuevos, y la 2 los exige.
+    expect(accepts(researchDatasetsSchema, value)).toBe(false);
+    const without = (key: string) =>
+      Object.fromEntries(Object.entries(records).filter(([name]) => name !== key));
+    const withoutIn = without('last_in_interval');
+    const withoutAt = without('last_published_at_utc');
+    for (const broken of [
+      { sequences: [records, ticks] },
+      { sequences: [{ ...ticks, last_in_interval: true }] },
+      { sequences: [withoutIn] },
+      { sequences: [withoutAt] },
+      { sequences: [{ ...records, last_published_at_utc: '2026-01-12T00:30:56Z' }] },
+      {
+        sequences: [
+          {
+            ...records,
+            intervals: [
+              {
+                ...interval,
+                from_utc: '2026-01-01T00:00:00.000Z',
+                to_utc: '2026-01-02T00:00:00.000Z',
+              },
+            ],
+          },
+        ],
+      },
+    ]) {
+      expect(accepts(researchDatasetCoverageSchema, broken), JSON.stringify(broken)).toBe(false);
     }
   });
 });

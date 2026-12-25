@@ -347,15 +347,28 @@ def test_da_los_tramos_de_los_datasets() -> None:
                         "to_utc": "2026-11-02T00:00:00.000Z",
                     }
                 ],
+                "last_in_interval": True,
+                "last_published_at_utc": "2026-11-02T00:30:56.000Z",
             }
         ]
     }
-    api = FakeApi((200, datasets), (200, {"sequences": [{"sequence": "R_100"}]}))
+    # La forma de la versión 1, sin el último dataset, ya no vale.
+    old = {
+        "sequences": [
+            {
+                key: value
+                for key, value in datasets["sequences"][0].items()
+                if not key.startswith("last_")
+            }
+        ]
+    }
+    api = FakeApi((200, datasets), (200, {"sequences": [{"sequence": "R_100"}]}), (200, old))
     client = ac.ApiClient(api, TOKEN)
     assert client.datasets() == datasets
-    assert api.requests[0][:2] == ("GET", "/api/v1/investigacion/datasets")
-    with pytest.raises(ac.ApiUnavailableError):
-        client.datasets()
+    assert api.requests[0][:2] == ("GET", "/api/v2/investigacion/datasets")
+    for _ in range(2):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.datasets()
 
 
 def test_un_cuerpo_de_mas_de_64_kib_no_sale() -> None:
@@ -385,6 +398,10 @@ def test_el_transporte_solo_va_al_origen_de_su_configuracion() -> None:
         "/api/v1/investigacion/../datos/catalogo",
         "/api/v1/investigacion/./datasets",
         "/api/v1/investigacion/%2e%2e/datos/catalogo",
+        # De la versión 2, solo la de los datos.
+        "/api/v2/investigacion/busquedas",
+        "/api/v2/investigacion/datasets/",
+        "/api/v2/investigacion/datasets?x=1",
     ]:
         with pytest.raises(ValueError, match="rutas del motor"):
             transport.request("GET", path, headers={}, body=None)

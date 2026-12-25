@@ -1,0 +1,1905 @@
+{
+ "cases": [
+  {
+   "name": "todo-cubierto",
+   "description": "La historia hasta el tick anterior al primero en vivo, la captura desde su log 1 y los registros enteros. Los datos llegan al 2026-01-14 a las 06:00, pero el último dataset de los horarios, en el orden del log, se publicó el 2026-01-12 a las 00:30:56: la serie termina al principio de ese día. Hasta el principio del día de los datos, como antes, la API la rechaza.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": {
+    "period": {
+     "from_utc": "2026-01-04T00:00:00.000Z",
+     "to_utc": "2026-01-12T00:00:00.000Z"
+    },
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-06T00:00:00.000Z",
+      "to_utc": "2026-01-14T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  },
+  {
+   "name": "historia-sin-verificar-al-final",
+   "description": "El último dataset de la historia sin verificar: la historia no llega a su último dataset, así que no sigue a la captura, y la captura sola no cubre los 8 días. La API rechaza la serie con la historia.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": false,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-05T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": false,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": null,
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-04T00:00:00.000Z",
+      "to_utc": "2026-01-12T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  },
+  {
+   "name": "historia-con-un-log-sin-verificar-antes",
+   "description": "El primer log de la historia, sin verificar, antes del período: el tramo que toca el período empieza en el log 2 y llega al último dataset, así que la historia sigue a la captura.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": false,
+     "ticks": [
+      "2025-12-25T00:00:00.000Z",
+      "2025-12-31T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 2,
+        "last_log": 2,
+        "dataset_count": 1,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": {
+    "period": {
+     "from_utc": "2026-01-04T00:00:00.000Z",
+     "to_utc": "2026-01-12T00:00:00.000Z"
+    },
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "rejected": []
+  },
+  {
+   "name": "horarios-sin-verificar-al-final",
+   "description": "El último dataset de los horarios sin verificar: no van enteros en un tramo, y la entrada espera.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": false,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": false,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": null,
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-04T00:00:00.000Z",
+      "to_utc": "2026-01-12T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  },
+  {
+   "name": "final-fijo-despues-de-los-horarios",
+   "description": "Un final fijo, el 2026-01-13, después de la publicación del último dataset de los horarios: la entrada espera a la publicación siguiente.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": "2026-01-13T00:00:00.000Z",
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": null,
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-05T00:00:00.000Z",
+      "to_utc": "2026-01-13T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  },
+  {
+   "name": "final-fijo-el-dia-de-los-horarios",
+   "description": "Un final fijo, el 2026-01-12, el día de la publicación del último dataset de los horarios, antes de su hora: la serie termina ahí.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": "2026-01-12T00:00:00.000Z",
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": {
+    "period": {
+     "from_utc": "2026-01-04T00:00:00.000Z",
+     "to_utc": "2026-01-12T00:00:00.000Z"
+    },
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "rejected": []
+  },
+  {
+   "name": "historia-de-un-dia-sin-verificar",
+   "description": "La historia del horario de un día, sin verificar: no tiene todos sus datasets en un tramo, y la entrada espera.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": false,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [],
+      "last_in_interval": false,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": null,
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-04T00:00:00.000Z",
+      "to_utc": "2026-01-12T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  },
+  {
+   "name": "cotizaciones-con-un-log-que-falta",
+   "description": "Las cotizaciones sin su log 2: dos tramos, que no las llevan enteras, y la entrada espera.",
+   "datasets": [
+    {
+     "name": "HA",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-05T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "HB",
+     "sequence": "lotes_historia_r_100",
+     "log": 1,
+     "segments": [
+      1,
+      1
+     ],
+     "published_at_utc": "2026-01-09T03:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-06T00:00:00.000Z",
+      "2026-01-08T23:59:58.000Z"
+     ]
+    },
+    {
+     "name": "L1",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      0,
+      1
+     ],
+     "published_at_utc": "2026-01-12T11:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-09T00:00:00.000Z",
+      "2026-01-12T10:00:00.000Z"
+     ]
+    },
+    {
+     "name": "L2",
+     "sequence": "R_100",
+     "log": 1,
+     "segments": [
+      2,
+      2
+     ],
+     "published_at_utc": "2026-01-14T07:00:00.000Z",
+     "verified": true,
+     "ticks": [
+      "2026-01-12T10:00:02.000Z",
+      "2026-01-14T06:00:00.000Z"
+     ]
+    },
+    {
+     "name": "Q1",
+     "sequence": "lotes_cotizaciones",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-02T06:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "Q2",
+     "sequence": "lotes_cotizaciones",
+     "log": 3,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-20T00:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S1",
+     "sequence": "lotes_horarios",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-05T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "S2",
+     "sequence": "lotes_horarios",
+     "log": 2,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-12T00:30:56.000Z",
+     "verified": true,
+     "ticks": null
+    },
+    {
+     "name": "B1",
+     "sequence": "lotes_historia_horarios_b",
+     "log": 1,
+     "segments": [
+      0,
+      0
+     ],
+     "published_at_utc": "2026-01-01T12:00:00.000Z",
+     "verified": true,
+     "ticks": null
+    }
+   ],
+   "coverage": {
+    "sequences": [
+     {
+      "sequence": "R_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-09T00:00:00.000Z",
+        "to_utc": "2026-01-14T06:00:00.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-14T07:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_cotizaciones",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       },
+       {
+        "first_log": 3,
+        "last_log": 3,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-20T00:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_horarios_b",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 1,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-01T12:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_historia_r_100",
+      "data": "ticks",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 1,
+        "dataset_count": 2,
+        "from_utc": "2026-01-01T00:00:00.000Z",
+        "to_utc": "2026-01-08T23:59:58.000Z"
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-09T03:00:00.000Z"
+     },
+     {
+      "sequence": "lotes_horarios",
+      "data": "records",
+      "intervals": [
+       {
+        "first_log": 1,
+        "last_log": 2,
+        "dataset_count": 2,
+        "from_utc": null,
+        "to_utc": null
+       }
+      ],
+      "last_in_interval": true,
+      "last_published_at_utc": "2026-01-12T00:30:56.000Z"
+     }
+    ]
+   },
+   "entry": {
+    "days": {
+     "warmup": 1,
+     "train": 4,
+     "validation": 3
+    },
+    "end_utc": null,
+    "sequences": [
+     "R_100",
+     "lotes_cotizaciones",
+     "lotes_historia_horarios_b",
+     "lotes_historia_r_100",
+     "lotes_horarios"
+    ]
+   },
+   "expected": null,
+   "rejected": [
+    {
+     "period": {
+      "from_utc": "2026-01-04T00:00:00.000Z",
+      "to_utc": "2026-01-12T00:00:00.000Z"
+     },
+     "sequences": [
+      "R_100",
+      "lotes_cotizaciones",
+      "lotes_historia_horarios_b",
+      "lotes_historia_r_100",
+      "lotes_horarios"
+     ],
+     "reason": "datasets_not_covered"
+    }
+   ]
+  }
+ ]
+}

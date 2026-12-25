@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
 
-import { researchSearchSpecSchema, type ResearchSearchSpec } from '@buoh/contracts';
+import {
+  researchDatasetCoverageSchema,
+  researchSearchSpecSchema,
+  type ResearchSearchSpec,
+} from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
   ResearchSearchRejectedError,
+  researchDatasetCoverageOf,
   researchDatasetsOf,
   selectResearchDatasets,
   type ResearchStoredDataset,
@@ -278,6 +283,91 @@ describe('los tramos de cada secuencia (GET /api/v1/investigacion/datasets)', ()
         ],
       },
     ]);
+  });
+});
+
+describe('la cobertura de la versión 2 (GET /api/v2/investigacion/datasets)', () => {
+  it('suma a los tramos si el último dataset de cada secuencia está en uno y cuándo se publicó', () => {
+    // Q4, el último de las cotizaciones, sin verificar; S3, el último de los horarios, verificado.
+    const { all } = world({ verified: { Q4: false } });
+    const coverage = researchDatasetCoverageOf([...all].reverse());
+    expect(
+      coverage.sequences.map((item) => ({
+        sequence: item.sequence,
+        data: item.data,
+        last_in_interval: item.last_in_interval,
+        last_published_at_utc: item.last_published_at_utc,
+      })),
+    ).toEqual([
+      {
+        sequence: 'R_100',
+        data: 'ticks',
+        last_in_interval: true,
+        last_published_at_utc: day('01-01'),
+      },
+      {
+        sequence: 'frxXAUUSD',
+        data: 'ticks',
+        last_in_interval: true,
+        last_published_at_utc: day('01-01'),
+      },
+      {
+        sequence: 'lotes_cotizaciones',
+        data: 'records',
+        last_in_interval: false,
+        last_published_at_utc: day('01-12'),
+      },
+      {
+        sequence: 'lotes_historia_frxxauusd',
+        data: 'ticks',
+        last_in_interval: true,
+        last_published_at_utc: day('01-01'),
+      },
+      {
+        sequence: 'lotes_historia_r_100',
+        data: 'ticks',
+        last_in_interval: true,
+        last_published_at_utc: day('01-01'),
+      },
+      {
+        sequence: 'lotes_horarios',
+        data: 'records',
+        last_in_interval: true,
+        last_published_at_utc: day('01-10'),
+      },
+    ]);
+    expect(coverage.sequences.map((item) => item.intervals)).toEqual(
+      researchDatasetsOf(all).sequences.map((item) => item.intervals),
+    );
+    expect(researchDatasetCoverageSchema.parse(coverage)).toEqual(coverage);
+  });
+
+  it('el último en el orden del log, no el último publicado; y sin verificar, fuera del tramo', () => {
+    // La cola de un log detenido, publicada después del log siguiente.
+    const tail = dataset('lotes_horarios', 1, [1, 1], { published: day('01-09') });
+    const head = dataset('lotes_horarios', 1, [0, 0], { published: day('01-02') });
+    const next = dataset('lotes_horarios', 2, [0, 0], { published: day('01-05') });
+    expect(researchDatasetCoverageOf([tail, next, head]).sequences[0]).toMatchObject({
+      last_in_interval: true,
+      last_published_at_utc: day('01-05'),
+    });
+    const unverified = dataset('lotes_horarios', 2, [0, 0], {
+      published: day('01-05'),
+      verified: false,
+    });
+    expect(researchDatasetCoverageOf([head, tail, unverified]).sequences[0]).toMatchObject({
+      intervals: [{ first_log: 1, last_log: 1, dataset_count: 2 }],
+      last_in_interval: false,
+      last_published_at_utc: day('01-05'),
+    });
+    const alone = dataset('R_100', 1, [0, 0], {
+      ticks: [day('01-01'), day('01-02')],
+      verified: false,
+    });
+    expect(researchDatasetCoverageOf([alone]).sequences[0]).toMatchObject({
+      intervals: [],
+      last_in_interval: false,
+    });
   });
 });
 

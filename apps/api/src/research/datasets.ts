@@ -1,6 +1,7 @@
 import {
   RESEARCH_DATASET_SET_MAX,
   type LaboratoryEngine,
+  type ResearchDatasetCoverage,
   type ResearchDatasetManifest,
   type ResearchDatasetSet,
   type ResearchDatasets,
@@ -188,6 +189,32 @@ export function researchDatasetsOf(datasets: readonly ResearchStoredDataset[]): 
         sequence: name,
         data,
         intervals: intervalViews(groups.get(name) ?? [], data),
+      };
+    }),
+  };
+}
+
+/**
+ * La respuesta de `GET /api/v2/investigacion/datasets` (`ResearchDatasetCoverage`; precisión del PR
+ * de la agenda en ADR-0023 §14): la de `researchDatasetsOf` y, de cada secuencia, si su último
+ * dataset publicado, en el orden de su log y de sus segmentos, está en un tramo, y cuándo se
+ * publicó. Con ellos, el motor ve lo que piden `seriesJoins` (que la secuencia anterior de una
+ * serie termine en su último dataset) y `recordsSelection` (que los registros vayan enteros en un
+ * tramo y que el último se publicara en el final del período o después).
+ */
+export function researchDatasetCoverageOf(
+  datasets: readonly ResearchStoredDataset[],
+): ResearchDatasetCoverage {
+  const groups = bySequence(datasets);
+  return {
+    sequences: researchDatasetsOf(datasets).sequences.map((item) => {
+      // Solo están las secuencias con algún dataset publicado.
+      const group = groups.get(item.sequence) ?? [];
+      const last = group.at(-1);
+      return {
+        ...item,
+        last_in_interval: last !== undefined && intervalsOf(group).at(-1)?.datasets.at(-1) === last,
+        last_published_at_utc: last?.published_at_utc ?? '',
       };
     }),
   };

@@ -23,6 +23,7 @@ import {
   type ResearchBacktestRegistration,
   type ResearchCandidateFreeze,
   type ResearchCandidateFreezeRegistration,
+  type ResearchDatasetCoverage,
   type ResearchDatasets,
   type ResearchFamilyStats,
   type ResearchFreezeRejection,
@@ -44,7 +45,11 @@ import type { ApiKeys } from '../config.js';
 import { ApiRequestError, NOT_READY_FAILURE } from '../errors.js';
 import { withTransaction } from '../postgres/transaction.js';
 import { checkResearchBacktest, readDocument, ResearchBacktestRejectedError } from './backtests.js';
-import { researchDatasetsOf, selectResearchDatasets } from './datasets.js';
+import {
+  researchDatasetCoverageOf,
+  researchDatasetsOf,
+  selectResearchDatasets,
+} from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
 import { readFamily } from './family.js';
 import {
@@ -151,6 +156,11 @@ export interface ResearchService {
   }): Promise<ResearchPrincipal>;
   /** Los tramos de los datasets que puede usar el motor; `not_ready` sin la credencial de lectura. */
   datasets(): Promise<ResearchDatasets>;
+  /**
+   * Los tramos, con el último dataset de cada secuencia (`ResearchDatasetCoverage`); `not_ready` sin
+   * la credencial de lectura.
+   */
+  datasetCoverage(): Promise<ResearchDatasetCoverage>;
   /**
    * Registra una búsqueda de la cuenta (ADR-0023 §6), o devuelve la ya registrada con la misma
    * especificación, sin otra entrada. Lanza `ResearchSearchRejectedError`, `ApiRequestError` con
@@ -702,6 +712,12 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
 
     async datasets() {
       return researchDatasetsOf(await readResearchDatasets(requireReader(), deps.environment));
+    },
+
+    async datasetCoverage() {
+      return researchDatasetCoverageOf(
+        await readResearchDatasets(requireReader(), deps.environment),
+      );
     },
 
     async register({ principal, spec, requestId }) {

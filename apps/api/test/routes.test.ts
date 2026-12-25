@@ -131,6 +131,7 @@ describe('la tabla de rutas', () => {
       'GET /api/v1/laboratorio/busquedas/:id/repeticiones',
       'GET /api/v1/laboratorio/backtests/:id',
       'GET /api/v1/investigacion/datasets',
+      'GET /api/v2/investigacion/datasets',
       'POST /api/v1/investigacion/busquedas',
       'GET /api/v1/investigacion/busquedas/:id',
       'POST /api/v1/investigacion/busquedas/:id/resumen',

@@ -61,8 +61,23 @@ DATASET: Final = {
 
 
 def _coverage(to_ms: int = ds.START + 8 * DAY + 5 * HOUR) -> dict[str, Any]:
+    # La versión 2 de los datos: los registros enteros, publicados después del período.
     records: list[dict[str, Any]] = [
-        {"data": "records", "intervals": [], "sequence": name}
+        {
+            "data": "records",
+            "intervals": [
+                {
+                    "dataset_count": 2,
+                    "first_log": 1,
+                    "from_utc": None,
+                    "last_log": 1,
+                    "to_utc": None,
+                }
+            ],
+            "last_in_interval": True,
+            "last_published_at_utc": ds.iso(ds.START + 1000 * DAY),
+            "sequence": name,
+        }
         for name in ("lotes_cotizaciones", "lotes_horarios")
     ]
     ticks = {
@@ -76,6 +91,8 @@ def _coverage(to_ms: int = ds.START + 8 * DAY + 5 * HOUR) -> dict[str, Any]:
                 "to_utc": ds.iso(to_ms),
             }
         ],
+        "last_in_interval": True,
+        "last_published_at_utc": ds.iso(to_ms),
         "sequence": "R_100",
     }
     return {"sequences": [ticks, *records]}
