@@ -252,6 +252,17 @@ class MemoryStore implements SignalStore {
   }
 }
 
+/** El estado del servicio del minuto en curso, cuando termine: pasa el reloj al minuto siguiente. */
+async function statusOf(
+  service: ShadowService,
+  clock: { ms: number },
+  store: MemoryStore,
+): Promise<ShadowEngineStatus | undefined> {
+  clock.ms = (Math.floor(clock.ms / 60_000) + 1) * 60_000 + 1;
+  await service.step();
+  return store.statuses.at(-1);
+}
+
 /** Un servicio sobre la captura y el almacén, con una versión activa tras los primeros eventos. */
 async function running(prefix: readonly SourceEvent[]) {
   const capture = new MemoryCapture();
@@ -440,7 +451,6 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     await restarted.step();
     expect(restarted.restarting).toBe(false);
     const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
-    console.log(JSON.stringify(added));
     expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
       'engine_unavailable',
     ]);
@@ -505,7 +515,7 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     ).toHaveLength(1);
   });
 
-  it('en el reinicio, un objeto que ya no está detiene su secuencia: termina con replayed_row', async () => {
+  it('en el reinicio, un objeto que ya no está lo deja esperando, con su aviso, sin filas distintas', async () => {
     const log = new Log('019b76da-a800-7000-8000-e', 'R_100').opened(A, null, at(0, 500));
     ticks(log, A, 1, 12);
     const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
@@ -515,8 +525,51 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
     const before = store.rows.filter((row) => row.strategy_version_id === id).length;
     // El primer tick, el de la reanudación registrada después del estado guardado.
     const gone = must(log.events[1]);
-    capture.missing.add(gone.kind === 'raw_source_frame' ? gone.observation_id : gone.event_id);
+    const goneId = gone.kind === 'raw_source_frame' ? gone.observation_id : gone.event_id;
+    capture.missing.add(goneId);
     clock.ms = Date.parse(at(30));
+    const alerts: ServiceAlert[] = [];
+    const restarted = await ShadowService.open({
+      alert: (alert) => alerts.push(alert),
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    clock.ms = Date.parse(at(31));
+    await restarted.step();
+    expect(restarted.restarting).toBe(true);
+    expect(alerts).toEqual([
+      { event: 'shadow_restart_blocked', reason: 'object_check_failed', sequence: 'R_100' },
+    ]);
+    expect(store.rows.filter((row) => row.strategy_version_id === id)).toHaveLength(before);
+    // El objeto vuelve: las filas salen iguales y queda solo la falta del motor.
+    capture.missing.delete(goneId);
+    clock.ms = Date.parse(at(32));
+    await restarted.step();
+    expect(restarted.restarting).toBe(false);
+    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
+    expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'engine_unavailable',
+    ]);
+  });
+
+  it('en el reinicio, una secuencia que el estado guardado no tiene no recibe posición', async () => {
+    const log = new Log('019b76da-a800-7000-8000-1', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 4);
+    const { capture, clock, service, store } = await running(log.events.slice(0, 1));
+    capture.add(1, log.events.slice(1));
+    clock.ms = Date.parse(at(5));
+    await service.step();
+    const last = must(store.statuses.at(-1) ?? (await statusOf(service, clock, store)));
+    store.statuses.push({
+      ...last,
+      sequences: [
+        ...last.sequences,
+        { last_applied: { log_number: 9, position: 9, segment_index: 9 }, sequence: 'frxXAUUSD' },
+      ],
+    });
+    clock.ms = Date.parse(at(200));
     const restarted = await ShadowService.open({
       capture,
       held: () => true,
@@ -524,15 +577,6 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
       store,
     });
     expect(restarted.restarting).toBe(false);
-    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
-    // Lo registrado desde el objeto que falta no sale: es un incidente, y después la falta del motor.
-    expect(added.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
-      'integrity',
-      'engine_unavailable',
-    ]);
-    expect(added).toContainEqual(
-      expect.objectContaining({ failed_check: 'replayed_row', input: 'integrity' }),
-    );
   });
 
   it('durante el reinicio no activa ninguna versión', async () => {

@@ -1,4 +1,9 @@
-import type { ShadowChainRow, ShadowEngineStatus, SignalEvent } from '@buoh/contracts';
+import {
+  sha256Hex,
+  type ShadowChainRow,
+  type ShadowEngineStatus,
+  type SignalEvent,
+} from '@buoh/contracts';
 import type { PipelineProfile } from '@buoh/domain';
 import { failureReason } from '@buoh/market-data-worker/lectura';
 import type { HostItem } from '@buoh/strategy-sdk';
@@ -31,7 +36,7 @@ export const ALERT_REPEAT_MS = 60_000;
 
 /** Un aviso del servicio, con el código del error y sin su mensaje, que puede llevar el servidor (§10). */
 export interface ServiceAlert {
-  readonly event: 'shadow_capture_read_failed' | 'shadow_write_failed';
+  readonly event: 'shadow_capture_read_failed' | 'shadow_restart_blocked' | 'shadow_write_failed';
   /** La secuencia que no se pudo leer; `null` en una escritura. */
   readonly sequence: string | null;
   readonly reason: string;
@@ -70,6 +75,8 @@ interface Reading {
    * versiones se detienen por datos viejos; si se ponía al día, los sigue pasando lo durable (§2).
    */
   caughtUp: boolean;
+  /** Si en el reinicio se quedó ante un objeto que no pasa sus comprobaciones. */
+  blocked: boolean;
 }
 
 /** Lo que sigue pendiente de guardar, en orden. */
@@ -97,6 +104,15 @@ function later(left: LogPosition | null, right: LogPosition | null): LogPosition
     return left ?? right;
   }
   return before(left, right) ? right : left;
+}
+
+/** Si el objeto leído es el de su fila: su tamaño y su SHA-256, como los comprueba la secuencia. */
+function objectPasses(read: LogEventRead): boolean {
+  return (
+    read.bytes !== null &&
+    read.bytes.byteLength === read.byte_length &&
+    sha256Hex(read.bytes) === read.object_sha256
+  );
 }
 
 export class ShadowService {
@@ -148,6 +164,7 @@ export class ShadowService {
     const service = new ShadowService(engine, deps);
     for (const sequence of stored.snapshot.sequences) {
       service.#readings.set(sequence.sequence, {
+        blocked: false,
         caughtUp: false,
         log: sequence.log?.log_number ?? null,
         nextLogCheckMs: 0,
@@ -353,9 +370,10 @@ export class ShadowService {
 
   /**
    * Vuelve a aplicar lo durable de cada secuencia hasta su posición del reinicio, y cuando todas
-   * llegan, lo termina con la falta del motor (§5). Una secuencia que se queda en un evento cuyo
-   * objeto no pasa sus comprobaciones ya no llega: lo registrado después de él no sale, y es un
-   * incidente (`replayed_row`). Da si alguna avanzó.
+   * llegan, lo termina con la falta del motor (§5). Da si alguna avanzó. Una secuencia que se queda
+   * ante un evento cuyo objeto no pasa sus comprobaciones no se lo da al núcleo y lo deja esperando:
+   * lo registrado después salió de ese objeto cuando pasaba, así que el reinicio no termina sin él.
+   * Avisa (`shadow_restart_blocked`) y lo vuelve a leer en cada vuelta.
    */
   private async advanceRestart(): Promise<boolean> {
     const restart = this.#restart;
@@ -371,10 +389,11 @@ export class ShadowService {
         }
         moved = true;
       }
-      reached =
-        reached &&
-        (!before(this.#engine.sequencePosition(sequence), target) ||
-          this.#engine.sequenceHalted(sequence));
+      const arrived = !before(this.#engine.sequencePosition(sequence), target);
+      if (!arrived && this.reading(sequence).blocked) {
+        this.warn({ event: 'shadow_restart_blocked', reason: 'object_check_failed', sequence });
+      }
+      reached = reached && arrived;
     }
     if (reached) {
       this.#engine.endRestart(restart.unavailableFromMs, this.#deps.now());
@@ -409,7 +428,7 @@ export class ShadowService {
   private reading(sequence: string): Reading {
     let reading = this.#readings.get(sequence);
     if (reading === undefined) {
-      reading = { caughtUp: false, log: null, nextLogCheckMs: 0, profile: null };
+      reading = { blocked: false, caughtUp: false, log: null, nextLogCheckMs: 0, profile: null };
       this.#readings.set(sequence, reading);
     }
     return reading;
@@ -463,6 +482,10 @@ export class ShadowService {
       const page = rows.slice(start, start + READ_CONCURRENCY);
       const reads = await Promise.all(page.map((row) => capture.readEvent(sequence, row)));
       for (const read of reads) {
+        reading.blocked = target !== null && !objectPasses(read);
+        if (reading.blocked) {
+          return moved;
+        }
         const applied = await this.applyRead(sequence, read, profile);
         if (applied !== 'applied') {
           reading.caughtUp = true;
