@@ -138,8 +138,9 @@ export class ShadowService {
 
   /**
    * Abre el servicio desde su último estado guardado (§5) y empieza el reinicio: vuelve a aplicar lo
-   * durable desde la posición guardada de cada secuencia hasta la mayor entre sus filas registradas
-   * desde ese estado y su último estado del minuto, comparando cada fila con la registrada, y después
+   * durable desde la posición guardada de cada secuencia hasta la mayor entre las de sus filas
+   * registradas desde ese estado, la del último evento aplicado al escribir cada una y la de su
+   * último estado del minuto, comparando cada fila con la registrada, y después
    * guarda la falta del motor, desde su última escritura hasta su reloj. Si una lectura falla, el
    * reinicio sigue en las vueltas siguientes (`restarting`). Sin estado guardado, empieza sin
    * secuencias.

@@ -578,9 +578,15 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
       { event: 'shadow_restart_blocked', reason: 'object_check_failed', sequence: 'R_100' },
     ]);
     expect(store.rows.filter((row) => row.strategy_version_id === id)).toHaveLength(before);
+    // Una vuelta en que falla R2 no lee ningún objeto: avisa el fallo, no otra espera.
+    capture.failReads = true;
+    clock.ms = Date.parse(at(100));
+    await restarted.step();
+    expect(alerts.slice(1).map((alert) => alert.event)).toEqual(['shadow_capture_read_failed']);
+    capture.failReads = false;
     // El objeto vuelve: las filas salen iguales y queda solo la falta del motor.
     capture.missing.delete(goneId);
-    clock.ms = Date.parse(at(32));
+    clock.ms = Date.parse(at(101));
     await restarted.step();
     expect(restarted.restarting).toBe(false);
     const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before);
@@ -677,9 +683,6 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
       const applied = store.applied.get(`${row.strategy_version_id}:${String(row.chain_number)}`);
       return row.log_position !== null && applied?.position !== row.log_position.position;
     });
-    process.stderr.write(
-      `ROWS ${store.rows.map((row) => `${'input' in row ? row.input : row.decision}@${String(row.log_position?.segment_index)}/${String(row.log_position?.position)} w@${String(store.applied.get(`${row.strategy_version_id}:${String(row.chain_number)}`)?.position)}`).join(' | ')}\n`,
-    );
     expect(late.map((row) => ('input' in row ? row.input : row.decision))).toEqual(['time']);
     expect(store.statuses).toEqual([]);
     const before = store.rows.filter((row) => row.strategy_version_id === id).length;
@@ -742,4 +745,54 @@ describe('ShadowService (ADR-0026 §2 y §5; PR 3b1)', () => {
       ]);
     },
   );
+
+  it('el reinicio llega al evento que cerró una fila de omisiones con otra clave', async () => {
+    const log = new Log('019b76da-a800-7000-8000-5', 'R_100').opened(A, null, at(0, 500));
+    ticks(log, A, 1, 20);
+    const { capture, clock, id, service, store } = await running(log.events.slice(0, 1));
+    // Falta el objeto 3: la secuencia se queda en él, y el motor para.
+    const gone = must(log.events[3]);
+    const goneId = gone.kind === 'raw_source_frame' ? gone.observation_id : gone.event_id;
+    capture.missing.add(goneId);
+    capture.add(1, log.events.slice(1, 9));
+    clock.ms = Date.parse(at(9));
+    await service.step();
+    await service.stop();
+    // El objeto vuelve y el motor sigue en vivo, con las omisiones de su falta.
+    capture.missing.delete(goneId);
+    clock.ms = Date.parse(at(9, 500));
+    const second = await ShadowService.open({
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    capture.add(1, log.events.slice(9, 16));
+    for (let second_ = 10; second_ <= 15; second_ += 1) {
+      clock.ms = Date.parse(at(second_));
+      await second.step();
+    }
+    expect(store.statuses).toEqual([]);
+    const before = store.rows.filter((row) => row.strategy_version_id === id);
+    // La última fila registrada es de omisiones, y la escribió un evento posterior a su posición.
+    const last = must(before.at(-1));
+    expect('decision' in last && last.decision).toBe('omitir');
+    expect(store.applied.get(`${id}:${String(last.chain_number)}`)?.position ?? -1).toBeGreaterThan(
+      last.log_position?.position ?? -1,
+    );
+    // Se cae sin parar y sin ningún estado del minuto: las filas registradas salen iguales.
+    clock.ms = Date.parse(at(30));
+    const third = await ShadowService.open({
+      capture,
+      held: () => true,
+      now: () => clock.ms,
+      store,
+    });
+    expect(third.restarting).toBe(false);
+    const added = store.rows.filter((row) => row.strategy_version_id === id).slice(before.length);
+    expect(added.map((row) => ('input' in row ? row.input : row.decision))).not.toContain(
+      'integrity',
+    );
+    expect(added.at(-1)).toMatchObject({ input: 'engine_unavailable' });
+  });
 });
