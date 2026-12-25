@@ -9,8 +9,10 @@ import {
   type ContractQuote,
   type DataQualityIncident,
   type ShadowInput,
+  type SourceEvent,
   type TradingSession,
 } from '@buoh/contracts';
+import { deriveBatchLog, type BatchLogConfig } from '@buoh/domain';
 import type { HostInput } from '@buoh/strategy-sdk';
 
 /**
@@ -151,4 +153,45 @@ export function batchHostInput(value: ShadowBatchRecord): HostInput {
       };
     }
   }
+}
+
+/**
+ * Los registros que el motor toma de un evento de un log de los lotes (ADR-0026 §2; precisión del PR
+ * 3b2 de su §13), derivados con las reglas del log (ADR-0021 §4), como los de sus datasets: de los
+ * horarios, sus `TradingSession` y sus `ContractOffer`; de las cotizaciones, sus `ContractQuote` y
+ * sus rechazos (`contract_rejected`), como los lee el backtest (ADR-0024 §4). En el orden de cada
+ * clase, que deriva `deriveBatchLog`. Un evento de conexión no da ninguno.
+ */
+export function batchRecordsOf(
+  event: SourceEvent,
+  sequence: 'lotes_cotizaciones' | 'lotes_horarios',
+  logNumber: number,
+  config: BatchLogConfig,
+): ShadowBatchRecord[] {
+  const derived = deriveBatchLog([event], config);
+  const base = { log_number: logNumber, sequence };
+  if (sequence === 'lotes_horarios') {
+    return [
+      ...derived.sessions.map((record) => ({
+        ...base,
+        record,
+        record_class: 'trading_session' as const,
+      })),
+      ...derived.offers.map((record) => ({
+        ...base,
+        record,
+        record_class: 'contract_offer' as const,
+      })),
+    ];
+  }
+  return [
+    ...derived.quotes.map((record) => ({
+      ...base,
+      record,
+      record_class: 'contract_quote' as const,
+    })),
+    ...derived.incidents
+      .filter((record) => record.incident_type === 'contract_rejected')
+      .map((record) => ({ ...base, record, record_class: 'contract_rejected' as const })),
+  ];
 }

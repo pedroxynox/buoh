@@ -1,18 +1,25 @@
-import type { PipelineProfile } from '@buoh/domain';
+import { createBatchLogConfig, type BatchLogConfig, type PipelineProfile } from '@buoh/domain';
 import {
+  BATCH_QUOTES_SEQUENCE,
+  BATCH_SCHEDULES_SEQUENCE,
+  batchLogConfigOptions,
   checkStoredCheckpoint,
   contentKey,
   createDerivLogProfile,
   DERIV_SCHEMA_RELEASE,
   DERIV_SOURCE,
+  derivBatchLogProfileRow,
   findActiveLog,
+  listCaptureLogs,
   liveCheckpointVersionsSha256,
   liveSequenceOf,
   logLocation,
   ObjectReadError,
   PostgresSourceLogStore,
   readLogQualityProfile,
+  readStoredBatchSourceSchema,
   readStoredSourceSchema,
+  type BatchProfileKind,
   type ExpectedSchemaArchive,
   type LogLocation,
   type ObjectStore,
@@ -26,8 +33,23 @@ import type { ClosedSegmentRead, LogEventRead } from './sequence.js';
  * Lo que el motor lee de la captura (ADR-0026 §2; precisión del PR 3b1 de su §13): el log activo de
  * cada secuencia en vivo, el perfil de cada log, las filas de `source_event_index` posteriores a la
  * última aplicada, cada segmento cerrado con su punto de control y el objeto de cada evento, con una
- * sola petición `GetObject`. Solo lee: con el rol del motor, que no puede escribir los logs.
+ * sola petición `GetObject`. Solo lee: con el rol del motor, que no puede escribir los logs. Desde el
+ * PR 3b2 lee también los logs de los lotes de los horarios y de las cotizaciones, con sus reglas
+ * (`batchConfig`), y qué logs tiene cada secuencia (`logs`), para el arranque de cada versión.
  */
+
+/** Las secuencias de los lotes que lee el motor (ADR-0026 §2), con la clase de su perfil. */
+export const SHADOW_BATCH_SEQUENCES = ['lotes_horarios', 'lotes_cotizaciones'] as const;
+export type ShadowBatchSequence = (typeof SHADOW_BATCH_SEQUENCES)[number];
+
+const BATCH_KINDS: Readonly<Record<ShadowBatchSequence, BatchProfileKind>> = {
+  lotes_cotizaciones: 'quotes',
+  lotes_horarios: 'schedules',
+};
+
+export function isShadowBatchSequence(sequence: string): sequence is ShadowBatchSequence {
+  return (SHADOW_BATCH_SEQUENCES as readonly string[]).includes(sequence);
+}
 
 /** Una fila de `source_event_index`, con el log de su secuencia. */
 export interface IndexRow {
@@ -75,6 +97,18 @@ export interface CaptureSource {
   readEvent(sequence: string, row: IndexRow): Promise<LogEventRead>;
 }
 
+/** Lo que lee además el motor para los lotes y el arranque de cada versión (PR 3b2). */
+export interface LogSource extends CaptureSource {
+  /**
+   * Las reglas de los lotes de un log de los horarios o de las cotizaciones (ADR-0021 §4), con el
+   * esquema de fuente que guardó en él el paso de los lotes, o `null` si todavía no lo guardó.
+   * Rechaza si el log tiene otro perfil o otro esquema que los de este código y su release.
+   */
+  batchConfig(sequence: ShadowBatchSequence, logNumber: number): Promise<BatchLogConfig | null>;
+  /** Los números de los logs de la secuencia que se pueden leer, en orden. */
+  logs(sequence: string): Promise<readonly number[]>;
+}
+
 /** El almacén de los objetos de un log, que lee cada evento con una petición. */
 export type LogObjects = Pick<ObjectStore, 'get'> & {
   getSized(key: string, byteLength: number): Promise<SizedRead>;
@@ -92,12 +126,13 @@ export interface LogCaptureInput {
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** La captura de producción: PostgreSQL con el rol del motor y R2 con su token de solo lectura. */
-export class LogCapture implements CaptureSource {
+export class LogCapture implements LogSource {
   readonly #pool: Pool;
   readonly #objectsOf: (log: LogLocation) => LogObjects;
   readonly #release: ExpectedSchemaArchive;
   readonly #objects = new Map<string, LogObjects>();
   readonly #profiles = new Map<string, PipelineProfile>();
+  readonly #configs = new Map<string, BatchLogConfig>();
 
   constructor(input: LogCaptureInput) {
     this.#pool = input.pool;
@@ -115,6 +150,9 @@ export class LogCapture implements CaptureSource {
   }
 
   async profile(sequence: string, logNumber: number): Promise<PipelineProfile | null> {
+    if (isShadowBatchSequence(sequence)) {
+      throw new TypeError('Un log de los lotes no tiene perfil de la captura en vivo.');
+    }
     const location = locationOf(sequence, logNumber);
     const known = this.#profiles.get(location.schema);
     if (known !== undefined) {
@@ -140,6 +178,54 @@ export class LogCapture implements CaptureSource {
       }
     }
     throw new TypeError('El esquema de fuente guardado tiene un estado desconocido.');
+  }
+
+  async batchConfig(
+    sequence: ShadowBatchSequence,
+    logNumber: number,
+  ): Promise<BatchLogConfig | null> {
+    const location = locationOf(sequence, logNumber);
+    const known = this.#configs.get(location.schema);
+    if (known !== undefined) {
+      return known;
+    }
+    const kind = BATCH_KINDS[sequence];
+    const row = await readLogQualityProfile(this.#pool, location.schema);
+    const expected = derivBatchLogProfileRow(kind);
+    if (row === null) {
+      // El paso de los lotes todavía no preparó el log.
+      return null;
+    }
+    if (
+      row.profile_id !== expected.profile_id ||
+      row.quality_profile_sha256 !== expected.quality_profile_sha256
+    ) {
+      throw new TypeError(`El log ${location.schema} no tiene el perfil de sus lotes.`);
+    }
+    const stored = await readStoredBatchSourceSchema(this.objects(location), this.#release);
+    switch (stored.status) {
+      case 'missing':
+        return null;
+      case 'mismatch':
+        throw new TypeError(
+          `El log ${location.schema} no tiene el esquema de fuente de la release.`,
+        );
+      case 'found': {
+        const config = createBatchLogConfig({
+          ...batchLogConfigOptions(kind),
+          source_schema_bytes: stored.bytes,
+          source_schema_release: this.#release.release,
+        });
+        this.#configs.set(location.schema, config);
+        return config;
+      }
+    }
+    throw new TypeError('El esquema de fuente guardado tiene un estado desconocido.');
+  }
+
+  async logs(sequence: string): Promise<readonly number[]> {
+    const logs = await listCaptureLogs(this.#pool, DERIV_SOURCE, sequenceOf(sequence));
+    return logs.filter((log) => log.readable).map((log) => log.location.number);
   }
 
   async rowsAfter(
@@ -239,10 +325,17 @@ export class LogCapture implements CaptureSource {
   }
 }
 
+/** La secuencia de logs de un símbolo en vivo o de los lotes que lee el motor. */
 function sequenceOf(sequence: string) {
+  if (sequence === 'lotes_horarios') {
+    return BATCH_SCHEDULES_SEQUENCE;
+  }
+  if (sequence === 'lotes_cotizaciones') {
+    return BATCH_QUOTES_SEQUENCE;
+  }
   const found = liveSequenceOf(sequence);
   if (found === null) {
-    throw new TypeError(`${sequence} no es una secuencia en vivo.`);
+    throw new TypeError(`${sequence} no es una secuencia que lea el motor.`);
   }
   return found;
 }

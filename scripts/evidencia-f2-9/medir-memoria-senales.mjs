@@ -23,8 +23,12 @@
 // residente del proceso hasta ahí (`process.resourceUsage().maxRSS`), el montón de V8 después de
 // una recolección y el tamaño del estado. Después mide, en otro proceso con los mismos tamaños, lo
 // que hace el servicio al arrancar: abrir ese estado y volver a armarlo en JCS, que tiene que dar el
-// mismo. Comprueba el criterio en los dos: no más de 256 MB. Escribe un JSON en stdout. Salida 0 si
-// se cumple, 1 si no y 2 con argumentos que no valen.
+// mismo. Desde el PR 3b2 mide también, en un tercer proceso con los mismos tamaños, una activación
+// con su arranque: abre ese estado, retira una versión de R_100 y activa otra con `WarmupReader`, que
+// lee `--dias` días de ticks de R_100, uno por segundo, de un log sintético que se arma evento a
+// evento sin guardarlo, como la cola de un log de R2, y los pasa por partes al anfitrión, con las 10
+// versiones y las dos vistas en el techo. Comprueba el criterio en los tres: no más de 256 MB.
+// Escribe un JSON en stdout. Salida 0 si se cumple, 1 si no y 2 con argumentos que no valen.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +44,7 @@ import {
 } from '../../packages/contracts/dist/index.js';
 import { createPipelineProfile } from '../../packages/domain/dist/index.js';
 import { batchHostInput, ShadowEngine } from '../../apps/signal-engine/dist/index.js';
-import { snapshotJcs } from '../../apps/signal-engine/dist/servicio.js';
+import { snapshotJcs, WarmupReader } from '../../apps/signal-engine/dist/servicio.js';
 import { mergeHostInputs, prepareHost } from '../../packages/strategy-sdk/dist/index.js';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -66,7 +70,12 @@ const RETENTION = 16_000;
 let values;
 try {
   ({ values } = parseArgs({
-    options: { horas: { type: 'string' }, reabrir: { type: 'string' } },
+    options: {
+      activar: { type: 'string' },
+      dias: { type: 'string' },
+      horas: { type: 'string' },
+      reabrir: { type: 'string' },
+    },
   }));
 } catch (error) {
   process.stderr.write(`${String(error)}\n`);
@@ -75,6 +84,11 @@ try {
 const hours = Number(values.horas ?? '6');
 if (!Number.isInteger(hours) || hours < 0 || hours > 48) {
   process.stderr.write('--horas es un entero de 0 a 48.\n');
+  process.exit(2);
+}
+const days = Number(values.dias ?? '7');
+if (!Number.isInteger(days) || days < 1 || days > 30) {
+  process.stderr.write('--dias es un entero de 1 a 30.\n');
   process.exit(2);
 }
 
@@ -122,6 +136,147 @@ function profileOf(symbol) {
 
 if (values.reabrir !== undefined) {
   reopen(values.reabrir);
+}
+
+/**
+ * Un log sintético de R_100 de `days` días antes de T0, un tick por segundo en segmentos de 300
+ * eventos, que da cada fila y cada objeto sin guardarlos: el evento `k` sale de `k`.
+ */
+function warmupLog(profile) {
+  const total = days * 86_400;
+  const start = -days * 86_400;
+  const eventAt = (k) => {
+    if (k === 0) {
+      return {
+        connection_id: '019b76da-a800-7000-8000-00000000c000',
+        event_id: '019b76da-a800-7000-8c00-000000000000',
+        kind: 'connection_opened',
+        occurred_at_utc: at(start),
+        schema_version: '1.0.0',
+        source: 'synthetic',
+        supersedes_connection_id: null,
+      };
+    }
+    const quote = (1000 + (k % 2 === 1 ? 0.5 : 0) + (k % 7) / 100).toFixed(3);
+    const payload = `{"msg_type":"tick","tick":{"epoch":${String(T0 + start + k)},"pip_size":3,"quote":${quote},"symbol":"R_100"}}`;
+    return {
+      connection_id: '019b76da-a800-7000-8000-00000000c000',
+      connector_version: 'fixture-v1',
+      kind: 'raw_source_frame',
+      observation_id: `019b76da-a800-7000-8c00-${k.toString().padStart(12, '0')}`,
+      payload_utf8: payload,
+      raw_payload_sha256: sha256Hex(payload),
+      received_at_utc: at(start + k + 0.1),
+      schema_version: '1.0.0',
+      source: 'synthetic',
+    };
+  };
+  const rowAt = (k) => {
+    const bytes = Buffer.from(canonicalJson(eventAt(k)), 'utf8');
+    const event = eventAt(k);
+    return {
+      byte_length: bytes.byteLength,
+      event_id: event.kind === 'raw_source_frame' ? event.observation_id : event.event_id,
+      log_number: 1,
+      object_sha256: sha256Hex(bytes),
+      position: k % SEGMENT_EVENTS,
+      segment_index: Math.floor(k / SEGMENT_EVENTS),
+    };
+  };
+  return {
+    activeLog: () => Promise.resolve(1),
+    batchConfig: () => Promise.resolve(null),
+    closedSegment: () => Promise.resolve(null),
+    end: rowAt(total),
+    logs: () => Promise.resolve([1]),
+    profile: () => Promise.resolve(profile),
+    readEvent: (_sequence, row) =>
+      Promise.resolve({
+        ...row,
+        bytes: Buffer.from(
+          canonicalJson(eventAt(row.segment_index * SEGMENT_EVENTS + row.position)),
+          'utf8',
+        ),
+      }),
+    rowsAfter: (_sequence, _log, after, limit) => {
+      const from = after === null ? 0 : after.segment_index * SEGMENT_EVENTS + after.position + 1;
+      const rows = [];
+      for (let k = Math.max(0, from); k <= total && rows.length < limit; k += 1) {
+        rows.push(rowAt(k));
+      }
+      return Promise.resolve(rows);
+    },
+  };
+}
+
+/** La activación, en su propio proceso: el estado guardado, una retirada y una activación nueva. */
+async function activate(file) {
+  const profile = profileOf('R_100');
+  const restored = ShadowEngine.restore(
+    JSON.parse(readFileSync(file, 'utf8')),
+    new Map(['R_100', 'frxXAUUSD'].map((symbol) => [symbol, profileOf(symbol)])),
+  );
+  const retired = restored.versionIds().find((id) => restored.versionSequence(id) === 'R_100');
+  restored.applyAction(
+    retired,
+    {
+      api_recorded_at_utc: at(hours * 3600 + 3600),
+      kind: 'retirement',
+      lifecycle_event_id: '019b76da-a800-7000-8000-0000000f0001',
+    },
+    Date.parse(at(hours * 3600 + 3600)),
+  );
+  restored.takeOutput();
+  const log = warmupLog(profile);
+  const definition = definitionOf('R_100', profile, 7);
+  const started = Date.now();
+  const warmup = await new WarmupReader({
+    capture: log,
+    catalog: { published: () => Promise.resolve([]) },
+    datasets: { get: () => Promise.reject(new Error('sin datasets')) },
+  }).prepare(definition, Date.parse(at(-days * 86_400)), {
+    batches: new Map(),
+    position: { log_number: 1, position: log.end.position, segment_index: log.end.segment_index },
+  });
+  const records = recordsOf('R_100', 9);
+  const activatedAt = at(hours * 3600 + 3601);
+  const pending = restored.beginActivation(
+    {
+      api_recorded_at_utc: activatedAt,
+      context: {
+        definition,
+        evidence: {
+          approval_audit_event_id: '019b76da-a800-7000-8000-0000000e0001',
+          report_id: `sha256:${'e'.repeat(64)}`,
+        },
+        source_schema_sha256: profile.source_schema_sha256,
+      },
+      lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0099',
+      prelude: prepareHost(definition, records.map(batchHostInput)),
+      start: {
+        execution: { cost_scale: '1', latency_ms: 1000 },
+        indicators_from_utc: at(-days * 86_400),
+      },
+    },
+    warmup.recordsUntilMs,
+  );
+  let items = 0;
+  for await (const item of warmup.items) {
+    pending.add(item);
+    items += 1;
+  }
+  pending.finish(Date.parse(activatedAt));
+  const json = snapshotJcs(restored.snapshot());
+  const rssMb = (process.resourceUsage().maxRSS * 1024) / MB;
+  process.stdout.write(
+    JSON.stringify({
+      duration_s: Math.round((Date.now() - started) / 100) / 10,
+      items,
+      max_rss_mb: Math.round(rssMb * 10) / 10,
+      versions: JSON.parse(json).versions.length,
+    }),
+  );
+  process.exit(0);
 }
 
 const base = JSON.parse(
@@ -205,6 +360,10 @@ function recordsOf(symbol, n) {
       sequence: 'lotes_cotizaciones',
     },
   ];
+}
+
+if (values.activar !== undefined) {
+  await activate(values.activar);
 }
 
 /** Los eventos sintéticos de una secuencia, de uno en uno, sin guardarlos. */
@@ -403,14 +562,33 @@ const child = spawnSync(
   [...NODE_FLAGS, '--expose-gc', SELF, '--horas', String(hours), '--reabrir', file],
   { encoding: 'utf8', maxBuffer: 1024 * 1024 },
 );
+// La activación con su arranque, en un tercer proceso con los mismos tamaños (PR 3b2).
+const activation = spawnSync(
+  process.execPath,
+  [
+    ...NODE_FLAGS,
+    '--expose-gc',
+    SELF,
+    '--horas',
+    String(hours),
+    '--dias',
+    String(days),
+    '--activar',
+    file,
+  ],
+  { encoding: 'utf8', maxBuffer: 1024 * 1024 },
+);
 rmSync(directory, { force: true, recursive: true });
-if (child.status !== 0) {
+if (child.status !== 0 || activation.status !== 0) {
   process.stderr.write(child.stderr);
+  process.stderr.write(activation.stderr);
   process.exit(1);
 }
 const restart = JSON.parse(child.stdout);
+const activated = JSON.parse(activation.stdout);
 const reopened = restart.same === true;
 const report = {
+  activation: { days, ...activated },
   criterion_mb: LIMIT_MB,
   duration_s: Math.round((Date.now() - started) / 100) / 10,
   events: feeders.map(({ feeder }) => ({ events: feeder.events, sequence: feeder.sequence })),
@@ -423,6 +601,8 @@ const report = {
   passes:
     serviceRssMb <= LIMIT_MB &&
     restart.max_rss_mb <= LIMIT_MB &&
+    activated.max_rss_mb <= LIMIT_MB &&
+    activated.versions === 10 &&
     reopened &&
     retained.every((item) => item.retained === RETENTION - 1),
   reopened,

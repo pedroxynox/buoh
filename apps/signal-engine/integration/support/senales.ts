@@ -38,6 +38,10 @@ CREATE TABLE ${s}.chain_rows (
   applied_log_number integer CHECK (applied_log_number >= 1),
   applied_segment_index integer CHECK (applied_segment_index >= 0),
   applied_position integer CHECK (applied_position >= 0),
+  -- En una entrada batch_record leída de un log de los lotes, la posición de su evento en ese log,
+  -- también fuera de su hash: tras un reinicio, el motor no vuelve a leer los lotes antes de ella.
+  record_segment_index integer CHECK (record_segment_index >= 0),
+  record_position integer CHECK (record_position >= 0),
   ${utc('written_at_utc')},
   PRIMARY KEY (strategy_version_id, chain_number),
   CHECK (
@@ -53,6 +57,8 @@ CREATE TABLE ${s}.chain_rows (
   CHECK ((row_jcs::jsonb ->> 'row_sha256') IS NOT DISTINCT FROM row_sha256),
   CHECK ((row_jcs::jsonb ->> 'previous_row_sha256') IS NOT DISTINCT FROM previous_row_sha256),
   CHECK ((record_jcs IS NOT NULL) = ((row_jcs::jsonb ->> 'input') IS NOT DISTINCT FROM 'batch_record')),
+  CHECK ((record_segment_index IS NULL) = (record_position IS NULL)),
+  CHECK (record_segment_index IS NULL OR record_jcs IS NOT NULL),
   CHECK (
     record_jcs IS NULL
     OR encode(sha256(convert_to(record_jcs, 'UTF8')), 'hex')

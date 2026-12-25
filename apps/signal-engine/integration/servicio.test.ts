@@ -7,6 +7,7 @@ import {
   type ShadowChainRow,
   type SourceEvent,
 } from '@buoh/contracts';
+import { BATCH_SOURCE_SCHEMA_OPERATIONS } from '@buoh/domain';
 import {
   buildRawSourceFrame,
   createPool as createWorkerPool,
@@ -15,24 +16,32 @@ import {
   migrate,
 } from '@buoh/market-data-worker';
 import {
+  BATCH_QUOTES_SEQUENCE,
+  BATCH_SCHEDULES_SEQUENCE,
   contentKey,
   createDerivMeasurementProfileFromSourceSchema,
   createS3Client,
   DERIV_SCHEMA_RELEASE,
   DERIV_SOURCE,
+  derivBatchLogProfileRow,
   PostgresSourceLogStore,
   S3ObjectStore,
+  schemaEntryName,
   SOURCE_SCHEMA_ENTRY,
   SourceEventLog,
+  type BatchProfileKind,
   type ExpectedSchemaArchive,
 } from '@buoh/market-data-worker/lectura';
 import { prepareHost } from '@buoh/strategy-sdk';
 import pg, { type Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { offerFrame, quoteFrame, sessionFrame } from '../../backtest/test/support/records.js';
+import { DAY } from '../../backtest/test/support/scenario.js';
 import { checkpointRowsOf } from '../../market-data-worker/test/support/live-checkpoint-rows.js';
 import { batchHostInput } from '../src/index.js';
 import {
+  BatchFeed,
   LogCapture,
   PostgresSignalStore,
   ShadowLock,
@@ -87,10 +96,21 @@ const TICKS_SCHEMA = new TextEncoder().encode(
   }),
 );
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/**
+ * El esquema sintético de la respuesta de cada operación de los lotes, que no comprueba nada, como
+ * el de los datasets sintéticos de `apps/backtest` (PR 3b2).
+ */
+const OPEN_SCHEMA = new TextEncoder().encode(
+  '{"$schema":"http://json-schema.org/draft-04/schema#","type":"object"}',
+);
+const BATCH_ENTRIES = BATCH_SOURCE_SCHEMA_OPERATIONS.map((operation) =>
+  schemaEntryName(operation, 'response'),
+);
 const RELEASE: ExpectedSchemaArchive = {
   ...DERIV_SCHEMA_RELEASE,
   entries_sha256: {
     ...DERIV_SCHEMA_RELEASE.entries_sha256,
+    ...Object.fromEntries(BATCH_ENTRIES.map((entry) => [entry, sha256(OPEN_SCHEMA)])),
     [SOURCE_SCHEMA_ENTRY]: sha256(TICKS_SCHEMA),
   },
   release: 'synthetic-deriv-1',
@@ -202,6 +222,52 @@ async function createLog(number: number): Promise<SourceEventLog> {
   return writer;
 }
 
+/**
+ * Crea el log `number` de una secuencia de los lotes, como `buoh-operaciones`: sus migraciones, su
+ * perfil, los esquemas de respuesta de la release bajo su prefijo, y la lectura del rol del motor.
+ */
+async function createBatchLog(
+  kind: Extract<BatchProfileKind, 'quotes' | 'schedules'>,
+  number: number,
+): Promise<SourceEventLog> {
+  const location = logLocation(
+    number,
+    kind === 'schedules' ? BATCH_SCHEDULES_SEQUENCE : BATCH_QUOTES_SEQUENCE,
+  );
+  await ready(admin).query(`CREATE SCHEMA ${location.schema}`);
+  const pool = createWorkerPool({
+    ...worker.postgres,
+    database: DATABASE,
+    schema: location.schema,
+    sslMode: 'disable',
+  });
+  pool.on('error', () => undefined);
+  await migrate(pool);
+  const row = derivBatchLogProfileRow(kind);
+  await ready(admin).query(
+    `INSERT INTO ${location.schema}.log_quality_profile
+       (profile_id, quality_profile_sha256, run_id, assigned_at_utc)
+     VALUES ($1, $2, $3, $4)`,
+    [row.profile_id, row.quality_profile_sha256, id(), '2026-01-01T00:00:00.000Z'],
+  );
+  await ready(admin).query(`GRANT USAGE ON SCHEMA ${location.schema} TO ${ENGINE_USER}`);
+  await ready(admin).query(
+    `GRANT SELECT ON ALL TABLES IN SCHEMA ${location.schema} TO ${ENGINE_USER}`,
+  );
+  const objects = new S3ObjectStore(s3, worker.s3.bucket, location.prefix);
+  await objects.putIfAbsent(contentKey(sha256(OPEN_SCHEMA)), OPEN_SCHEMA, 'application/json');
+  const writer = await SourceEventLog.open({
+    objects,
+    source: DERIV_SOURCE,
+    store: new PostgresSourceLogStore(pool),
+    zlibVersion: process.versions.zlib,
+  });
+  batchPools.push(pool);
+  return writer;
+}
+
+const batchPools: Pool[] = [];
+
 /** Escribe los eventos, cierra un segmento cada `every` y escribe sus puntos de control, como `ingest`. */
 async function append(number: number, events: readonly SourceEvent[], every = 50): Promise<void> {
   const log = ready(logs.get(number));
@@ -298,6 +364,9 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const log of logs.values()) {
     await log.pool.end();
+  }
+  for (const pool of batchPools) {
+    await pool.end();
   }
   await engine?.end();
   await admin?.end();
@@ -490,6 +559,74 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     expect(chained.some((row) => row.log_position?.log_number === 2)).toBe(true);
     await service.stop();
     expect(await count('engine_states')).toBe(states + 2);
+    expect(alerts).toEqual([]);
+  });
+});
+
+describe('los logs de los lotes (ADR-0026 §2 y §3; PR 3b2)', () => {
+  it('los lee con sus reglas y su esquema, aplica sus registros con la posición de su evento y no los repite tras un reinicio', async () => {
+    const schedules = await createBatchLog('schedules', 1);
+    const quotes = await createBatchLog('quotes', 1);
+    for (const event of [sessionFrame(DAY, 'R_100', T0 + 500), offerFrame('R_100', T0 + 500)]) {
+      await schedules.append(event);
+    }
+    await quotes.append(
+      quoteFrame({ commission: '0.36', receivedSecond: T0 + 501, symbol: 'R_100' }),
+    );
+    const reader = capture();
+    expect(await reader.logs('lotes_horarios')).toEqual([1]);
+    expect(await reader.batchConfig('lotes_horarios', 1)).not.toBeNull();
+    const open = () =>
+      ShadowService.open({
+        alert: (alert) => alerts.push(alert),
+        capture: capture(),
+        held: () => true,
+        now: () => clock.ms,
+        store: new PostgresSignalStore(ready(engine), SCHEMA),
+      });
+    const service = await open();
+    await steps(service, 605, 0);
+    const before = (await chain(versionId)).length;
+    const feed = new BatchFeed({
+      alert: (alert) => alerts.push(alert),
+      capture: capture(),
+      now: () => clock.ms,
+      service,
+    });
+    commands.clear();
+    await feed.sync();
+    expect(feed.caughtUp()).toBe(true);
+    // Un GetObject por evento de los lotes, más los esquemas de los dos logs.
+    expect(commands.get('GetObjectCommand')).toBe(3 + 2 * BATCH_ENTRIES.length);
+    const { rows } = await ready(admin).query<{
+      record_jcs: string;
+      record_segment_index: number;
+      record_position: number;
+    }>(
+      `SELECT record_jcs, record_segment_index, record_position FROM ${SCHEMA}.chain_rows
+        WHERE strategy_version_id = $1 AND chain_number >= $2 AND record_jcs IS NOT NULL
+        ORDER BY chain_number`,
+      [versionId, before],
+    );
+    expect(rows.map((row) => [row.record_segment_index, row.record_position])).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 0],
+    ]);
+    await feed.sync();
+    const stopped = (await chain(versionId)).length;
+    // Una caída: el último estado guardado es de antes de los lotes, así que tras el reinicio el
+    // cursor sale de lo registrado, y los lotes no se vuelven a aplicar.
+    const reopened = await open();
+    await new BatchFeed({
+      alert: (alert) => alerts.push(alert),
+      capture: capture(),
+      now: () => clock.ms,
+      service: reopened,
+    }).sync();
+    const added = (await chain(versionId)).slice(stopped);
+    expect(added.filter((row) => 'input' in row && row.input === 'batch_record')).toEqual([]);
+    await reopened.stop();
     expect(alerts).toEqual([]);
   });
 });

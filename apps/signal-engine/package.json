@@ -19,19 +19,21 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "start": "node --max-semi-space-size=1 --max-old-space-size=256 dist/cli/senales.js",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@buoh/backtest": "workspace:*",
     "@buoh/contracts": "workspace:*",
     "@buoh/domain": "workspace:*",
     "@buoh/market-data-worker": "workspace:*",
     "@buoh/strategy-sdk": "workspace:*",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@buoh/backtest": "workspace:*",
     "@types/pg": "8.23.1"
   }
 }

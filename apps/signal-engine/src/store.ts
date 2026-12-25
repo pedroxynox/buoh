@@ -18,7 +18,7 @@ import {
 import pg from 'pg';
 import type { Pool, PoolClient } from 'pg';
 
-import type { EngineSnapshot, RegisteredRows } from './engine.js';
+import type { BatchCursor, EngineSnapshot, RegisteredRows } from './engine.js';
 import type { ShadowBatchRecord } from './records.js';
 import type { LogPosition } from './sequence.js';
 
@@ -41,11 +41,19 @@ export const SIGNALS_SCHEMA = 'buoh_senales';
 export interface WrittenRow {
   readonly row: ShadowChainRow;
   readonly applied: LogPosition | null;
+  /**
+   * En una entrada `batch_record` leída de un log de los lotes, la posición de su evento en su log,
+   * también fuera de su hash (precisión del PR 3b2): tras un reinicio, el cursor de los lotes no
+   * vuelve antes de ella. `null` o sin él en las demás.
+   */
+  readonly batch_event?: { readonly segment_index: number; readonly position: number } | null;
 }
 
 /** Lo registrado de una versión desde un número, con la mayor posición en que se escribió. */
 export interface StoredRows extends RegisteredRows {
   readonly applied: LogPosition | null;
+  /** El último evento de cada log de los lotes del que hay una entrada registrada, por secuencia. */
+  readonly batches: ReadonlyMap<string, BatchCursor>;
 }
 
 /** Lo que se escribe junto, en una transacción. */
@@ -204,7 +212,7 @@ export class PostgresSignalStore implements SignalStore {
 
   private async insertRow(
     client: PoolClient,
-    { applied, row }: WrittenRow,
+    { applied, batch_event: event = null, row }: WrittenRow,
     records: ReadonlyMap<string, ShadowBatchRecord>,
     written: string,
   ): Promise<void> {
@@ -219,8 +227,9 @@ export class PostgresSignalStore implements SignalStore {
     await client.query(
       `INSERT INTO ${this.#schema}.chain_rows
          (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs, record_jcs,
-          applied_log_number, applied_segment_index, applied_position, written_at_utc)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          applied_log_number, applied_segment_index, applied_position, record_segment_index,
+          record_position, written_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         row.strategy_version_id,
         row.chain_number,
@@ -231,6 +240,8 @@ export class PostgresSignalStore implements SignalStore {
         applied?.log_number ?? null,
         applied?.segment_index ?? null,
         applied?.position ?? null,
+        recordJcs === null ? null : (event?.segment_index ?? null),
+        recordJcs === null ? null : (event?.position ?? null),
         written,
       ],
     );
@@ -265,8 +276,11 @@ export class PostgresSignalStore implements SignalStore {
       applied_log_number: number | null;
       applied_segment_index: number | null;
       applied_position: number | null;
+      record_segment_index: number | null;
+      record_position: number | null;
     }>(
-      `SELECT row_jcs, record_jcs, applied_log_number, applied_segment_index, applied_position
+      `SELECT row_jcs, record_jcs, applied_log_number, applied_segment_index, applied_position,
+              record_segment_index, record_position
          FROM ${this.#schema}.chain_rows
         WHERE strategy_version_id = $1 AND chain_number >= $2
         ORDER BY chain_number`,
@@ -274,6 +288,7 @@ export class PostgresSignalStore implements SignalStore {
     );
     const parsed: ShadowChainRow[] = [];
     const payloads = new Map<number, ShadowBatchRecord>();
+    const batches = new Map<string, BatchCursor>();
     let applied: LogPosition | null = null;
     for (const item of rows) {
       if (
@@ -295,6 +310,23 @@ export class PostgresSignalStore implements SignalStore {
       if (item.record_jcs !== null) {
         payloads.set(row.chain_number, recordOf(row, item.record_jcs));
       }
+      if (
+        'input' in row &&
+        row.input === 'batch_record' &&
+        item.record_segment_index !== null &&
+        item.record_position !== null
+      ) {
+        const cursor = {
+          log_number: row.record.log_number,
+          position: item.record_position,
+          segment_index: item.record_segment_index,
+          sequence: row.record.sequence,
+        };
+        const known = batches.get(cursor.sequence);
+        if (known === undefined || positionBefore(known, cursor)) {
+          batches.set(cursor.sequence, cursor);
+        }
+      }
       parsed.push(row);
     }
     const head = await this.#pool.query<{ chain_number: string; row_sha256: string }>(
@@ -305,6 +337,7 @@ export class PostgresSignalStore implements SignalStore {
     const last = head.rows[0];
     return {
       applied,
+      batches,
       head:
         last === undefined
           ? { last_row_sha256: null, next_number: 0 }

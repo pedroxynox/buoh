@@ -143,7 +143,7 @@ function sameLogInfo(left: LogInfo, right: LogInfo): boolean {
 }
 
 /** El instante de un source event: la recepción de su frame o su ocurrencia (ADR-0024 §3). */
-function eventInstant(event: SourceEvent): string {
+export function eventInstant(event: SourceEvent): string {
   return event.kind === 'raw_source_frame' ? event.received_at_utc : event.occurred_at_utc;
 }
 
@@ -152,7 +152,7 @@ function eventIdOf(event: SourceEvent): string {
 }
 
 /** Un evento de la vista como entrada del anfitrión, como en el backtest (`viewInput`). */
-function viewInput(event: DataViewEvent, log: LogInfo, sequence: string): HostInput {
+export function viewInput(event: DataViewEvent, log: LogInfo, sequence: string): HostInput {
   const instantMs = Date.parse(event.instant_utc);
   if (event.kind === 'health') {
     return {
@@ -177,6 +177,33 @@ function viewInput(event: DataViewEvent, log: LogInfo, sequence: string): HostIn
     sourceTimeMs: Date.parse(event.event_time_utc),
     symbol: event.symbol,
   };
+}
+
+/**
+ * El source event de un objeto leído, con las comprobaciones de `LiveSequence.apply`: `object` si
+ * el objeto no es el de su fila (su tamaño o su SHA-256), `not_derivable` si su línea no es el source
+ * event JCS de su fila, o el evento (precisión del PR 3b2: el arranque lee así la cola del log).
+ */
+export function checkedEvent(
+  read: LogEventRead,
+): { readonly event: SourceEvent } | { readonly failed: ObjectCheck | 'not_derivable' } {
+  const bytes = read.bytes;
+  if (bytes?.byteLength !== read.byte_length) {
+    return { failed: 'event_object_size' };
+  }
+  if (sha256Hex(bytes) !== read.object_sha256) {
+    return { failed: 'event_object_sha256' };
+  }
+  try {
+    const line = decoder.decode(bytes);
+    const parsed = sourceEventSchema.parse(JSON.parse(line));
+    if (canonicalJson(parsed) === line && eventIdOf(parsed) === read.event_id) {
+      return { event: parsed };
+    }
+  } catch {
+    // Una línea que no es un source event: el log no se deriva.
+  }
+  return { failed: 'not_derivable' };
 }
 
 function follows(previous: LogPosition | null, next: LogPosition): boolean {
