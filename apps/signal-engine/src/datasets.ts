@@ -6,7 +6,8 @@ import type { Pool } from 'pg';
  * Los datasets publicados que lee el motor para el arranque de cada versión y para el esquema de su
  * evaluación (ADR-0026 §2; precisión del PR 3b2 de su §13), de `buoh_datasets`, con el rol del
  * motor, miembro de `buoh_lectura` (ADR-0020 §5): de la fuente de Deriv, del entorno del motor, con
- * su publicación activa, su rango en su log, sus instantes y el perfil y el esquema de su núcleo. No
+ * su publicación activa y su hora, su rango en su log, sus instantes y el perfil y el esquema de su
+ * núcleo. No
  * lee R2: los manifiestos y las partes los lee `apps/backtest` (`readDatasetManifest`), que comprueba
  * cada SHA-256.
  */
@@ -23,9 +24,14 @@ export interface PublishedDataset {
   readonly log_number: number;
   readonly first_segment: number;
   readonly last_segment: number;
-  /** El primer y el último instante de sus eventos, o `null` sin eventos. */
+  /**
+   * El primer y el último instante de sus ticks, o `null` sin ninguno, como en los de los lotes: su
+   * núcleo los saca de sus ticks normalizados.
+   */
   readonly event_from_ms: number | null;
   readonly event_to_ms: number | null;
+  /** La hora de su publicación activa: todo lo que tiene se recibió antes. */
+  readonly published_at_ms: number;
   readonly quality_profile_sha256: string;
   readonly source_schema_sha256: string;
   readonly manifest: {
@@ -46,6 +52,7 @@ interface Row {
   log_number: number;
   first_segment: number;
   last_segment: number;
+  published_at_utc: string;
   manifest_object_uri: string;
   manifest_document_sha256: string;
   manifest_object_bytes_sha256: string;
@@ -71,6 +78,7 @@ function datasetOf(row: Row): PublishedDataset {
     !isSha(row.manifest_object_bytes_sha256) ||
     !isSha(row.quality_profile_sha256) ||
     !isSha(row.source_schema_sha256) ||
+    !isUtc(row.published_at_utc) ||
     !span ||
     (row.event_from !== null && !isUtc(row.event_from)) ||
     (row.event_to !== null && !isUtc(row.event_to)) ||
@@ -94,6 +102,7 @@ function datasetOf(row: Row): PublishedDataset {
       manifest_key: key,
       manifest_object_bytes_sha256: row.manifest_object_bytes_sha256,
     },
+    published_at_ms: Date.parse(row.published_at_utc),
     quality_profile_sha256: row.quality_profile_sha256,
     sequence: row.sequence,
     source_schema_sha256: row.source_schema_sha256,
@@ -115,7 +124,7 @@ export class PostgresDatasetCatalog implements DatasetCatalog {
     try {
       ({ rows } = await this.#pool.query<Row>(
         `SELECT d.dataset_id, g.sequence, g.log_number, g.first_segment, g.last_segment,
-                r.manifest_object_uri, r.manifest_document_sha256, r.manifest_object_bytes_sha256,
+                r.published_at_utc, r.manifest_object_uri, r.manifest_document_sha256, r.manifest_object_bytes_sha256,
                 c.event_time_from_utc AS event_from, c.event_time_to_utc AS event_to,
                 c.quality_profile_sha256, c.source_schema_sha256
            FROM ${DATASETS_SCHEMA}.published_manifest_records r

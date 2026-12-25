@@ -147,10 +147,17 @@ export class MemoryLogs implements LogSource {
   }
 }
 
-/** Un catálogo en memoria con los datasets publicados, leídos de sus manifiestos. */
+/** La hora de publicación de los datasets sintéticos de `apps/backtest`. */
+export const PUBLISHED_AT_MS = Date.parse('2026-02-01T00:00:00.000Z');
+
+/**
+ * Un catálogo en memoria con los datasets publicados, leídos de sus manifiestos, con su hora de
+ * publicación, la de los datasets sintéticos u otra, por su identificador.
+ */
 export async function catalogOf(
   reader: ObjectReader,
   datasets: readonly SeriesDataset[],
+  publishedAt: ReadonlyMap<string, number> = new Map(),
 ): Promise<DatasetCatalog & { readonly items: PublishedDataset[] }> {
   const items: PublishedDataset[] = [];
   for (const dataset of datasets) {
@@ -164,6 +171,7 @@ export async function catalogOf(
       last_segment: dataset.last_segment,
       log_number: dataset.log_number,
       manifest: dataset.manifest,
+      published_at_ms: publishedAt.get(dataset.dataset_id) ?? PUBLISHED_AT_MS,
       quality_profile_sha256: core.quality_profile_sha256,
       sequence: dataset.sequence,
       source_schema_sha256: core.source_schema_sha256,

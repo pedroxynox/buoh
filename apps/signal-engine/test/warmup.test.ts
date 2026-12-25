@@ -250,7 +250,16 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
       warmup.recordsUntilMs,
     );
     expect(pending.instantMs).toBe(Date.parse(activationAt));
-    for await (const item of warmup.items) {
+    const items = await collect(warmup.items);
+    // Del arranque, los registros de los lotes que le tocan: el horario y la oferta del dataset de
+    // los horarios, y las dos cotizaciones; el rechazo de otro multiplicador no le toca.
+    expect(
+      items
+        .map((item) => item.input)
+        .filter((input) => 'receivedAtMs' in input)
+        .map((input) => `${input.kind}:${String(input.receivedAtMs - T0 * 1000)}`),
+    ).toEqual(['session:-3600000', 'offer:-3600000', 'quote:-1800000', 'quote:20000']);
+    for (const item of items) {
       pending.add(item);
     }
     const id = pending.finish(Date.parse(activationAt));
@@ -413,6 +422,66 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
       position: { log_number: 2, position: 5, segment_index: 0 },
     });
     await expect(collect(warmup.items)).rejects.toMatchObject({ code: 'warmup_unavailable' });
+  });
+
+  it('de los lotes, lee los datasets publicados desde el principio, salta los anteriores y no se arma con un hueco en un log vencido', async () => {
+    const reader = new MemoryReader();
+    const live = new Log('019b76da-a800-7000-8000-7', 'R_100').opened(A, null, at(0)).events;
+    const logs = new MemoryLogs();
+    logs.add('R_100', 1, live);
+    // El log 1 de las cotizaciones ya venció: solo están sus datasets, del segmento 0 y del 1.
+    const old = publishRecords(reader, {
+      segments: [
+        [quoteFrame({ commission: '0.36', receivedSecond: T0 - 9 * 86_400, symbol: 'R_100' })],
+      ],
+      sequence: 'lotes_cotizaciones',
+    });
+    const recent = publishRecords(reader, {
+      first_segment: 1,
+      segments: [[quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' })]],
+      sequence: 'lotes_cotizaciones',
+    });
+    logs.add('lotes_cotizaciones', 2, [
+      quoteFrame({ commission: '0.36', receivedSecond: T0 - 600, symbol: 'R_100' }),
+    ]);
+    const point = {
+      batches: new Map([
+        [
+          'lotes_cotizaciones',
+          { log_number: 2, position: 0, segment_index: 0, sequence: 'lotes_cotizaciones' },
+        ],
+      ]),
+      position: { log_number: 1, position: 0, segment_index: 0 },
+    };
+    const catalog = await catalogOf(
+      reader,
+      [old, recent],
+      new Map([[old.dataset_id, (T0 - 8 * 86_400) * 1000]]),
+    );
+    reader.reads.length = 0;
+    const warmup = await new WarmupReader({ capture: logs, catalog, datasets: reader }).prepare(
+      definitionWith(),
+      Date.parse(at(0)),
+      point,
+    );
+    // El dataset publicado antes del principio, menos el día de margen, ni se abre.
+    expect(reader.reads).not.toContain(old.manifest.manifest_key);
+    expect(reader.reads).toContain(recent.manifest.manifest_key);
+    expect(
+      (await collect(warmup.items))
+        .map((item) => item.input)
+        .filter((input) => input.kind === 'quote')
+        .map((input) => ('receivedAtMs' in input ? input.receivedAtMs - T0 * 1000 : 0)),
+    ).toEqual([-1_800_000, -600_000]);
+    // Sin el dataset del segmento 0 del log vencido, lo que sigue al hueco ya no está.
+    const gap = await catalogOf(reader, [recent]);
+    await expect(
+      new WarmupReader({ capture: logs, catalog: gap, datasets: reader }).prepare(
+        definitionWith(),
+        Date.parse(at(0)),
+        point,
+      ),
+    ).rejects.toMatchObject({ code: 'warmup_unavailable' });
   });
 
   it('de los lotes, solo lo que le toca, recibido desde un día antes de los indicadores, y la cotización antes que un rechazo con su misma recepción', async () => {

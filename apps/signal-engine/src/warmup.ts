@@ -309,13 +309,22 @@ export class WarmupReader {
               segment_index: cursor.segment_index,
             }
           : null;
+      const own = logDatasets(datasets, sequence, logNumber);
+      if (!existing.has(logNumber) && hasGap(datasets, own, sequence, logNumber)) {
+        throw new WarmupError(
+          'warmup_unavailable',
+          `Los datasets del log ${String(logNumber)} de ${sequence} tienen un hueco.`,
+        );
+      }
       let covered = -1;
-      for (const dataset of logDatasets(datasets, sequence, logNumber)) {
+      for (const dataset of own) {
         if (end !== null && dataset.last_segment >= end.segment_index) {
           break;
         }
         covered = dataset.last_segment;
-        if (dataset.event_to_ms === null || dataset.event_to_ms < fromMs) {
+        // Todo lo de un dataset se recibió antes de su publicación: uno publicado antes de `fromMs`
+        // no tiene nada que entre. Los de los lotes no tienen el rango de sus eventos en su núcleo.
+        if (dataset.published_at_ms < fromMs) {
           continue;
         }
         await this.datasetRecords(dataset, sequence, keep);
@@ -473,15 +482,7 @@ export class WarmupReader {
         );
       }
       // De un log vencido, sus datasets tienen que ir seguidos: lo que sigue a un hueco ya no está.
-      if (
-        !kept &&
-        datasets.some(
-          (item) =>
-            item.sequence === symbol &&
-            item.log_number === logNumber &&
-            item.first_segment > (own.at(-1)?.last_segment ?? -1),
-        )
-      ) {
+      if (!kept && hasGap(datasets, own, symbol, logNumber)) {
         throw new WarmupError(
           'warmup_unavailable',
           `Los datasets del log ${String(logNumber)} de ${symbol} tienen un hueco.`,
@@ -614,6 +615,20 @@ export class WarmupReader {
       cursor = { position: last.position, segment_index: last.segment_index };
     }
   }
+}
+
+/** Si el log tiene datasets después de un hueco: más allá de los que van seguidos desde el 0. */
+function hasGap(
+  datasets: readonly PublishedDataset[],
+  own: readonly PublishedDataset[],
+  sequence: string,
+  logNumber: number,
+): boolean {
+  const last = own.at(-1)?.last_segment ?? -1;
+  return datasets.some(
+    (item) =>
+      item.sequence === sequence && item.log_number === logNumber && item.first_segment > last,
+  );
 }
 
 /** Un dataset del log tiene su perfil y su esquema de fuente. */

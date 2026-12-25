@@ -320,6 +320,7 @@ describe('los datasets publicados de buoh_datasets (ADR-0026 §2; PR 3b2)', () =
           manifest_key: expect.stringMatching(/^datasets\/manifests\/sha256:/u) as string,
           manifest_object_bytes_sha256: 'c'.repeat(64),
         },
+        published_at_ms: Date.parse('2027-01-01T06:30:00.000Z'),
         quality_profile_sha256: 'a'.repeat(64),
         sequence: 'R_100',
         source_schema_sha256: 'd'.repeat(64),

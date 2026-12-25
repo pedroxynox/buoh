@@ -139,6 +139,7 @@ function liveDataset(schema = PROFILE.source_schema_sha256): PublishedDataset {
       manifest_key: 'datasets/manifests/x.json',
       manifest_object_bytes_sha256: 'b'.repeat(64),
     },
+    published_at_ms: Date.parse('2027-01-02T06:00:00.000Z'),
     quality_profile_sha256: PROFILE.quality_profile_sha256,
     sequence: 'R_100',
     source_schema_sha256: schema,
