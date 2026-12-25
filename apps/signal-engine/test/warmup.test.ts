@@ -388,6 +388,33 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     },
   );
 
+  it('de un log vencido con un hueco entre sus datasets, no se arma', async () => {
+    const reader = new MemoryReader();
+    const first = new Log('019b76da-a800-7000-8000-5', 'R_100');
+    first.opened(A, null, at(0));
+    ticks(first, A, 1, 100);
+    const second = new Log('019b76da-a800-7000-8000-6', 'R_100');
+    second.opened(C, null, at(110));
+    ticks(second, C, 111, 120);
+    // Del primer log, ya vencido, falta el dataset del segmento 1.
+    const published = segments(first.events)
+      .map((events, index) =>
+        publishLive(reader, [events], { first_segment: index, log_number: 1 }, PROFILE),
+      )
+      .filter((dataset) => dataset.first_segment !== 1);
+    const logs = new MemoryLogs();
+    logs.add('R_100', 2, second.events, SEGMENT);
+    const warmup = await new WarmupReader({
+      capture: logs,
+      catalog: await catalogOf(reader, published),
+      datasets: reader,
+    }).prepare(definitionWith(), Date.parse(at(0)), {
+      batches: new Map(),
+      position: { log_number: 2, position: 5, segment_index: 0 },
+    });
+    await expect(collect(warmup.items)).rejects.toMatchObject({ code: 'warmup_unavailable' });
+  });
+
   it('de los lotes, solo lo que le toca, recibido desde un día antes de los indicadores, y la cotización antes que un rechazo con su misma recepción', async () => {
     const logs = new MemoryLogs();
     logs.add(

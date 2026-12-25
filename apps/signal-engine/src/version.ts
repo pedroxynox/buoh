@@ -707,13 +707,15 @@ export class ShadowVersion {
       ...this.state,
       chain: this.registeredHead,
       group: null,
-      ...(action === null
-        ? {}
-        : { last_lifecycle_event_id: action.lifecycle_event_id, retired: action.retired }),
+      ...(action === null ? {} : { last_lifecycle_event_id: action.lifecycle_event_id }),
     };
     this.registeredHead = null;
     this.registeredAction = null;
+    // El incidente se guarda antes de la retirada, que dejaría la versión sin filas nuevas.
     this.applyIntegrity('replayed_row', nowMs, out);
+    if (action?.retired === true) {
+      this.state = { ...this.state, retired: true };
+    }
   }
 
   // -------------------------------------------------------------------------------------------

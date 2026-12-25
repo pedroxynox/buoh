@@ -318,9 +318,7 @@ export class WarmupReader {
         if (dataset.event_to_ms === null || dataset.event_to_ms < fromMs) {
           continue;
         }
-        for (const record of await this.datasetRecords(dataset, sequence)) {
-          keep(record);
-        }
+        await this.datasetRecords(dataset, sequence, keep);
       }
       if (!existing.has(logNumber)) {
         continue;
@@ -342,33 +340,35 @@ export class WarmupReader {
     return out;
   }
 
-  /** Los registros de un dataset de los lotes, como los lee el backtest (ADR-0024 §4). */
+  /**
+   * Los registros de un dataset de los lotes, como los lee el backtest (ADR-0024 §4), cada uno a
+   * `keep` según se lee, sin guardar el dataset entero.
+   */
   private async datasetRecords(
     dataset: PublishedDataset,
     sequence: ShadowBatchSequence,
-  ): Promise<ShadowBatchRecord[]> {
+    keep: (record: ShadowBatchRecord) => void,
+  ): Promise<void> {
     const reader = this.#deps.datasets;
     const manifest = await readDatasetManifest(reader, dataset);
     const base = { log_number: dataset.log_number, sequence };
-    const out: ShadowBatchRecord[] = [];
     if (sequence === 'lotes_horarios') {
       for await (const record of roleRecords(reader, manifest, 'trading_sessions')) {
-        out.push({ ...base, record, record_class: 'trading_session' });
+        keep({ ...base, record, record_class: 'trading_session' });
       }
       for await (const record of roleRecords(reader, manifest, 'contract_offers')) {
-        out.push({ ...base, record, record_class: 'contract_offer' });
+        keep({ ...base, record, record_class: 'contract_offer' });
       }
-      return out;
+      return;
     }
     for await (const record of roleRecords(reader, manifest, 'contract_quotes')) {
-      out.push({ ...base, record, record_class: 'contract_quote' });
+      keep({ ...base, record, record_class: 'contract_quote' });
     }
     for await (const record of roleRecords(reader, manifest, 'quality_incidents')) {
       if (record.incident_type === 'contract_rejected') {
-        out.push({ ...base, record, record_class: 'contract_rejected' });
+        keep({ ...base, record, record_class: 'contract_rejected' });
       }
     }
-    return out;
   }
 
   /**
@@ -470,6 +470,21 @@ export class WarmupReader {
         throw new WarmupError(
           'warmup_unavailable',
           `El log ${String(logNumber)} de ${symbol} no está, ni sus datasets.`,
+        );
+      }
+      // De un log vencido, sus datasets tienen que ir seguidos: lo que sigue a un hueco ya no está.
+      if (
+        !kept &&
+        datasets.some(
+          (item) =>
+            item.sequence === symbol &&
+            item.log_number === logNumber &&
+            item.first_segment > (own.at(-1)?.last_segment ?? -1),
+        )
+      ) {
+        throw new WarmupError(
+          'warmup_unavailable',
+          `Los datasets del log ${String(logNumber)} de ${symbol} tienen un hueco.`,
         );
       }
       const profile =

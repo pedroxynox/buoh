@@ -350,7 +350,7 @@ async function activate(file) {
     JSON.stringify({
       duration_s: Math.round((Date.now() - started) / 100) / 10,
       items,
-      quotes_read: log.quotes,
+      quotes_in_log: log.quotes,
       max_rss_mb: Math.round(rssMb * 10) / 10,
       versions: JSON.parse(json).versions.length,
     }),

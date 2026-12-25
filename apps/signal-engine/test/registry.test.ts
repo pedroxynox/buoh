@@ -9,7 +9,7 @@ import {
 import { prepareHost } from '@buoh/strategy-sdk';
 import { describe, expect, it } from 'vitest';
 
-import { batchHostInput } from '../src/index.js';
+import { batchHostInput, ShadowEngine, type EngineSnapshot } from '../src/index.js';
 import {
   actionOf,
   checkActivation,
@@ -25,7 +25,17 @@ import {
   type StrategyRegistry,
   type WarmupPoint,
 } from '../src/servicio.js';
-import { A, at, dayRecords, definition, Log, must, PROFILE, ticks } from './support/engine.js';
+import {
+  A,
+  at,
+  dayRecords,
+  definition,
+  engineWith,
+  Log,
+  must,
+  PROFILE,
+  ticks,
+} from './support/engine.js';
 import { MemoryLogs } from './support/logs.js';
 import { MemoryStore } from './support/service.js';
 
@@ -399,6 +409,58 @@ describe('RegistrySync tras un reinicio y con 10 versiones (PR 3b2 de ADR-0026 �
         (row) => row.input === 'integrity' && row.failed_check === 'replayed_row',
       ),
     ).toHaveLength(1);
+  });
+
+  it('si la última acción registrada es la retirada, guarda el incidente y deja la versión retirada', () => {
+    // En el servicio, la retirada se guarda con el estado, en la misma transacción; el núcleo la
+    // trata igual si llega registrada después del estado guardado.
+    const { engine, id } = engineWith();
+    const saved = JSON.parse(JSON.stringify(engine.snapshot())) as EngineSnapshot;
+    const pause = event('paused', at(2));
+    engine.applyAction(
+      id,
+      { ...must(actionOf(pause)), kind: 'pause', cause: 'owner_pause' },
+      Date.parse(at(2)),
+    );
+    const retirement = event('retired', at(3));
+    engine.applyAction(
+      id,
+      { ...must(actionOf(retirement)), kind: 'retirement' },
+      Date.parse(at(3)),
+    );
+    const registered = engine
+      .takeOutput()
+      .rows.map((row) =>
+        'input' in row && row.input === 'pause' ? { ...row, row_sha256: 'f'.repeat(64) } : row,
+      );
+    const last = must(registered.at(-1));
+    const restored = ShadowEngine.restore(saved, new Map([['R_100', PROFILE]]));
+    restored.beginRestart(
+      new Map([
+        [
+          id,
+          {
+            head: { last_row_sha256: last.row_sha256, next_number: last.chain_number + 1 },
+            payloads: new Map(),
+            rows: registered,
+          },
+        ],
+      ]),
+      Date.parse(at(4)),
+    );
+    restored.endRestart(Date.parse(at(3)), Date.parse(at(4)));
+    const rows = restored.takeOutput().rows;
+    // El incidente, después de la última fila registrada, y la detención que da, antes de retirarla.
+    expect(rows.map((row) => ('input' in row ? row.input : row.decision))).toEqual([
+      'integrity',
+      'detener',
+    ]);
+    expect(rows[0]).toMatchObject({
+      chain_number: last.chain_number + 1,
+      failed_check: 'replayed_row',
+    });
+    expect(restored.versionLifecycle().has(id)).toBe(false);
+    expect(restored.snapshot().versions).toEqual([]);
   });
 
   it('no activa una undécima versión: avisa con shadow_limit', async () => {
