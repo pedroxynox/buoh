@@ -204,6 +204,16 @@ const SHADOW: StrategyDefinition = {
   },
 };
 
+/** La promoción de `PUT`, que no es de demostración. */
+const PUT_SHADOW: StrategyDefinition = {
+  ...PUT,
+  execution_mode: 'shadow',
+  promoted_from: {
+    version_id: deriveStrategyVersionId(PUT),
+    evaluation_id: '01934f3a-7b2c-7d4e-9a11-112233445577',
+  },
+};
+
 const uuid = (n: number) => `019b76da-a800-7000-8000-${n.toString(16).padStart(12, '0')}`;
 
 function event(
@@ -236,7 +246,10 @@ const entry = (
   demonstration,
 });
 
-/** `MULT` es una candidata de demostración, y `SHADOW`, la versión de shadow que sale de ella. */
+/**
+ * `MULT` es una candidata de demostración, y `SHADOW`, la versión de shadow que sale de ella;
+ * `PUT_SHADOW`, la de shadow de `PUT`, no lo es.
+ */
 const VERSIONS: StrategyVersions = {
   versions: [
     entry(
@@ -244,6 +257,11 @@ const VERSIONS: StrategyVersions = {
       '2026-12-10T09:00:00.000Z',
       event(5, 'paused', 'account', 'owner_pause', '2026-12-11T10:00:00.000Z'),
       true,
+    ),
+    entry(
+      PUT_SHADOW,
+      '2026-12-09T12:00:00.000Z',
+      event(7, 'active', 'account', 'approved', '2026-12-09T12:00:00.000Z'),
     ),
     entry(
       CANDLES,
@@ -291,7 +309,7 @@ const DRAFT_DETAIL: StrategyVersion = {
 
 describe('las definiciones sintéticas son las válidas de los vectores', () => {
   it('cada una pasa la validación de los contratos', () => {
-    for (const definition of [MULT, CALL, PUT, CANDLES, SHADOW]) {
+    for (const definition of [MULT, CALL, PUT, CANDLES, SHADOW, PUT_SHADOW]) {
       expect(validateStrategyDefinition(definition).ok, definition.strategy_id).toBe(true);
     }
     // La identidad de `multup-r100-ticks` en `test-vectors/strategy-definition/v1/valid.json`.

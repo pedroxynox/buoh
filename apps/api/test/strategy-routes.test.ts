@@ -30,7 +30,8 @@ import {
 } from './support.js';
 
 // El registro de estrategias (ADR-0022 §10; PR 4 de su §13): `GET /api/v2/estrategias`, en
-// `/api/v2/` desde que suma la marca de demostración (ADR-0019 §6), y `GET /api/v1/estrategias/{id}`, con un registro y unas sesiones falsos. Las dos necesitan una
+// `/api/v2/` desde que suma la marca de demostración (ADR-0019 §6), y
+// `GET /api/v1/estrategias/{id}`, con un registro y unas sesiones falsos. Las dos necesitan una
 // sesión, solo leen la cuenta de la sesión y no renuevan la inactividad sin el token CSRF. Las
 // versiones salen de los vectores de StrategyDefinition, con su identificador calculado fuera de
 // packages/contracts. Las lecturas y las reglas de la base contra PostgreSQL están en
