@@ -31,7 +31,7 @@ import urllib3
 
 from buoh_research.contracts import ContractValidator, canonical_json, load_validator
 
-#: Las rutas del motor (ADR-0023 §5).
+#: Las rutas del motor (ADR-0023 §5), salvo la de `DATASETS_PATH`.
 API_PREFIX: Final = "/api/v1/investigacion/"
 #: La ruta de la versión 2 de los datos del motor, con el último dataset de cada secuencia
 #: (precisión del PR de la agenda en ADR-0023 §14).
