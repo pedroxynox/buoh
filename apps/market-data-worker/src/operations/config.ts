@@ -74,6 +74,12 @@ const operationsEnvironmentSchema = z.object({
    * lotes. Las del token van las cinco o ninguna (`BATCH_OBJECT_VARIABLES`).
    */
   BUOH_LOTES_POSTGRES_PASSWORD: rolePassword.optional(),
+  /**
+   * La contraseña de `buoh_senales` (ADR-0026 §10), que genera `preparar.sh` en el VPS de producción
+   * desde el PR 4 de su §13. Es opcional, como la de `buoh_publicacion`: con ella, el paso 1 crea el
+   * rol, migra `buoh_senales` y le da sus privilegios; sin ella, no toca el motor de señales.
+   */
+  BUOH_SENALES_POSTGRES_PASSWORD: rolePassword.optional(),
   BUOH_LOTES_S3_ACCESS_KEY_ID: nonEmpty.optional(),
   BUOH_LOTES_S3_BUCKET: bucket.optional(),
   BUOH_LOTES_S3_ENDPOINT: z.url().optional(),
@@ -189,6 +195,11 @@ export interface OperationsConfig {
    * no la tiene: entonces no toca `buoh_datasets` ni corren los pasos 6 y 7.
    */
   readonly publicationPassword: string | null;
+  /**
+   * La contraseña que debe tener `buoh_senales` (ADR-0026 §10), o `null` mientras el servicio no la
+   * tiene: entonces el paso 1 no crea el rol ni migra `buoh_senales`.
+   */
+  readonly signalsPassword: string | null;
   /** El almacenamiento de objetos con el token `salud`, sin prefijo: lo pone `data:health`. */
   readonly healthObjects: Omit<WorkerConfig['s3'], 'keyPrefix'>;
   /**
@@ -277,6 +288,7 @@ export function loadOperationsConfig(
     },
     publicationPassword: value.BUOH_PUBLICACION_POSTGRES_PASSWORD ?? null,
     sequences: value.BUOH_OPERACIONES_SIMBOLOS,
+    signalsPassword: value.BUOH_SENALES_POSTGRES_PASSWORD ?? null,
   };
 }
 
@@ -305,7 +317,9 @@ export function migrateEnvironment(
 /**
  * El entorno explícito del proceso de `db:migrate` de la API sobre el esquema `buoh_api`
  * (ADR-0019 §7): solo la credencial dueña, con los nombres `BUOH_POSTGRES_*` que lee la API, y el
- * rol dueño. No lleva la contraseña de `buoh_api` ni nada más del servicio.
+ * rol dueño. No lleva la contraseña de `buoh_api` ni nada más del servicio. Es también el de las
+ * migraciones de `buoh_datasets` (ADR-0020 §5) y de `buoh_senales` (ADR-0026 §6), que fijan su
+ * esquema.
  */
 export function apiMigrateEnvironment(config: OperationsConfig): Record<string, string> {
   return {

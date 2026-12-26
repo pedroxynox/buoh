@@ -47,8 +47,9 @@ readonly SECUENCIAS=(
   lotes_historia_horarios_b:buoh_lotes_historia_horarios_b_log_:lotes
 )
 # Lo que escribe en la base del VPS: copiar o quitar con algo de esto en marcha mezclaría escritores.
+# Desde el PR 4 de ADR-0026 §13, también el motor de señales, que escribe en buoh_senales.
 readonly ESCRITORES_BUOH=(buoh-ingesta@1.service buoh-ingesta@2.service buoh-operaciones.service
-  buoh-operaciones.timer buoh-api.service)
+  buoh-operaciones.timer buoh-api.service buoh-senales@1.service buoh-senales@2.service)
 readonly ESCRITORES_ENSAYO=(buoh-ensayo-ingesta.service buoh-ensayo-operaciones.service
   buoh-ensayo-operaciones.timer buoh-ensayo-api.service)
 # El formato de cada valor en el texto de una fila: el mismo en Render y en el VPS.
@@ -163,7 +164,7 @@ quieta() {
 # Los roles de buoh (ROLE_ATTRIBUTES en roles.ts). Son del clúster: los crea la primera ejecución de
 # buoh-operaciones, la del ensayo en buoh_ensayo, con las contraseñas del VPS.
 readonly ROLES=(buoh_dueno buoh_lectura buoh_ingesta buoh_salud buoh_agente buoh_lotes buoh_api
-  buoh_api_lectura buoh_publicacion)
+  buoh_api_lectura buoh_publicacion buoh_senales)
 
 con_privilegios() {
   # Sale con 0 si existen todos los roles de buoh: entonces copiar restaura también los privilegios

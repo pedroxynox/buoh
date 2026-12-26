@@ -1,0 +1,71 @@
+# El motor de señales shadow (ADR-0026 §1, §5 y §10; ADR-0028 §3 y «Relación con ADR anteriores»;
+# PR 4 de ADR-0026 §13): su entrada, apps/signal-engine/dist/cli/senales.js, con la orden de start de
+# su package.json, y solo PostgreSQL y R2. Lee la captura y los lotes con buoh_senales, miembro de
+# buoh_lectura, y el token senales, de solo lectura sobre buoh-captura, y escribe solo en
+# buoh_senales. Es una plantilla, como buoh-ingesta@: las instancias 1 y 2 se turnan en cada
+# despliegue del actualizador, y la nueva espera el bloqueo buoh:senales hasta que la vieja lo
+# suelta; solo la 1 se activa para el arranque. Lo instala infra/vps-produccion/preparar.sh sin
+# arrancarlo: lo arranca el agente cuando buoh-operaciones ya creó el rol y las tablas (runbook de
+# producción en el VPS, «El motor de señales»).
+[Unit]
+Description=buoh: motor de señales shadow (%i)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=exec
+User=buoh-senales
+Group=buoh-senales
+WorkingDirectory=/var/lib/buoh-produccion/actual
+# arrancar.sh pasa cada credencial a la variable de su nombre y da el commit en BUOH_GIT_COMMIT.
+# Node directamente, con los tamaños de V8 de su orden start, para que el SIGTERM llegue al motor.
+ExecStart=/usr/local/lib/buoh-produccion/arrancar.sh /var/lib/buoh-produccion/actual/node_modules/.bin/node --max-semi-space-size=1 --max-old-space-size=256 apps/signal-engine/dist/cli/senales.js
+Restart=always
+RestartSec=5s
+# Al recibir SIGTERM termina su vuelta, guarda su estado y suelta el bloqueo (ADR-0026 §5).
+KillSignal=SIGTERM
+TimeoutStopSec=60
+# La memoria del plan Starter de Render, sin intercambio (ADR-0028 §4); su máxima tiene que quedar
+# por debajo de 256 MB (F2-SHADOW-001), como en local, y en producción la mide el PR 6 de ADR-0026.
+MemoryMax=512M
+MemorySwapMax=0
+Environment=BUOH_DEPLOYMENT_ENVIRONMENT=production
+Environment=BUOH_POSTGRES_HOST=127.0.0.1
+Environment=BUOH_POSTGRES_PORT=5432
+Environment=BUOH_POSTGRES_DB=buoh
+Environment=BUOH_POSTGRES_USER=buoh_senales
+Environment=BUOH_POSTGRES_SSLMODE=require
+Environment=BUOH_S3_REGION=auto
+Environment=BUOH_S3_BUCKET=buoh-captura
+LoadCredentialEncrypted=BUOH_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-senales.cred
+LoadCredentialEncrypted=BUOH_S3_ENDPOINT:/etc/buoh-produccion/credenciales/r2-endpoint.cred
+LoadCredentialEncrypted=BUOH_S3_ACCESS_KEY_ID:/etc/buoh-produccion/credenciales/r2-senales-id.cred
+LoadCredentialEncrypted=BUOH_S3_SECRET_ACCESS_KEY:/etc/buoh-produccion/credenciales/r2-senales-secreto.cred
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Sin MemoryDenyWriteExecute: el JIT de V8 escribe y ejecuta en memoria.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

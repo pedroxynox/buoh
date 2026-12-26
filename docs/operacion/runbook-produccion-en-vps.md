@@ -22,6 +22,7 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones@` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
 | `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | los PR 3 y 4 |
+| `buoh-senales@` | el motor de señales `shadow`, con dos instancias que se turnan como la captura; lo arranca el agente («El motor de señales») | el PR 4 de ADR-0026 §13 |
 | `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de cada secuencia, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
 
 Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
@@ -106,9 +107,10 @@ Con ellas, nadie puede borrar ni reescribir una copia antes de tiempo, tampoco c
 | `api-vps` | **Object Read only** | `buoh-captura` |
 | `api-investigacion-vps` | **Object Read only** | `buoh-investigacion` |
 | `copias` | **Object Read & Write** | `buoh-copias` |
+| `senales` | **Object Read only** | `buoh-captura` |
 | `ensayo` | **Object Read & Write** | `buoh-ensayo` |
 
-Los permisos son los de los tokens de Render (runbook de ingesta, «Desplegar» y «Los lotes»; runbook del motor, paso 6). `ensayo` es temporal: se borra con su bucket al terminar el ensayo.
+Los permisos son los de los tokens de Render (runbook de ingesta, «Desplegar» y «Los lotes»; runbook del motor, paso 6). `senales`, el del motor de señales, nunca estuvo en Render y llega con el PR 4 de ADR-0026 §13 («El motor de señales»). `ensayo` es temporal: se borra con su bucket al terminar el ensayo.
 
 ## 5. Las claves de Render (unos 5 minutos)
 
@@ -136,7 +138,8 @@ El script instala PostgreSQL, pgBackRest, Caddy y pnpm; después pide, en este o
 5. las tres claves y las direcciones del motor, del paso 5;
 6. la **Ping URL** de cada vigilancia del paso 3: `operaciones`, `salud`, `web`, `copias`, `sistema`, `entrada del agente` y `actualizador`;
 7. después te muestra una sola vez la **clave de las copias**, que genera: guárdala con las claves del paso 5 y escribe `guardada`. Sin ella, ninguna copia se puede leer (ADR-0028 §8);
-8. por último, por `--ensayo`, el token `ensayo`.
+8. el token `senales`, desde el PR 4 de ADR-0026 §13 («El motor de señales»);
+9. por último, por `--ensayo`, el token `ensayo`.
 
 Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy y el actualizador («El actualizador»). Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
 
@@ -258,9 +261,32 @@ Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y 
 | `github_unavailable` | GitHub no respondió: lo reintenta en la vuelta siguiente, sin señal | nada, salvo que «actualizador» avise |
 | `failed <motivo>` | el estado del actualizador no es el suyo: no despliega nada | díselo al agente |
 
-**La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
+**La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4). Desde el PR 4 de ADR-0026 §13, el motor de señales se despliega igual, después de la captura, con `buoh-senales@` y su bloqueo `buoh:senales`; si no está en marcha, el actualizador no lo arranca.
 
 **Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon. Por ejemplo, desde el PR 5a de ADR-0025, el actualizador también vuelve a desplegar la API cuando cambia el backtest, que la API usa para repetir las estrategias congeladas (ADR-0028 §11): eso empieza la primera vez que repites `preparar.sh` después de fusionarlo.
+
+## El motor de señales
+
+`buoh-senales@` corre el motor de señales `shadow` ([ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md) §1, §5 y §10; PR 4 de su §13): sigue las versiones de estrategia que apruebas en la sección Laboratorio, con señales y posiciones imaginarias, sin enviar órdenes y sin conectarse a Deriv ni a ningún bróker. Mientras no hay ninguna versión aprobada, solo lee el registro de estrategias cada 10 segundos y los logs de los horarios y de las cotizaciones cada 30. Lee con el rol `buoh_senales`, que lee los logs y los datasets y solo escribe en su esquema, `buoh_senales`, y con el token `senales`, de solo lectura sobre `buoh-captura`. Su memoria máxima tiene que quedar por debajo de 256 MB (`F2-SHADOW-001`), dentro de su `MemoryMax=512M`: así es en local (ADR-0026 §13, precisiones de los PR 3a a 3b2), y en producción la mide el PR 6 de ADR-0026 §13.
+
+**Ponerlo en marcha.** La primera vez, en este orden:
+
+1. **El token** (tú, unos 5 minutos, antes de fusionar el PR 4). En Cloudflare, como en el paso 4: **Create Account API token**, con el nombre `senales`, el permiso **Object Read only**, **Apply to specific buckets only** con solo `buoh-captura`, **TTL** *Forever* y sin nada en **Client IP Address Filtering**. Deja abierta la página con su **Access Key ID** y su **Secret Access Key**: Cloudflare solo la muestra una vez. Con ese permiso, el motor puede leer la captura, los lotes y los datasets, y no puede escribir ni borrar nada en R2.
+2. **El actualizador, en pausa** (tú, en el VPS): `sudo systemctl stop buoh-actualizar.timer`. Así la versión del PR 4 la arma el actualizador nuevo, que compila también el motor. El que corre hoy no lo compila. Si la pausa dura más de una hora, te llega el correo de «actualizador», que se arregla solo con el punto 4.
+3. **La fusión** del PR 4, en GitHub.
+4. **`preparar.sh`** (tú, en el VPS, unos 5 minutos): en tu clon, `git fetch` y `git checkout <commit>`, con el commit de la fusión, y `sudo infra/vps-produccion/preparar.sh`. Te pide solo el token `senales`, sus dos valores, como en el paso 6, y genera la contraseña de `buoh_senales`. Instala la unidad del motor sin arrancarla, el actualizador nuevo y su regla de polkit, y vuelve a encender el actualizador. Cierra la página de Cloudflare cuando termine con `preparar.sh: listo con el commit`.
+5. **Lo que sigue solo.** Cuando CI termina en verde, el actualizador arma esa versión con el motor (`installed <commit>`), y la ejecución siguiente de `buoh-operaciones` crea el rol, aplica las migraciones de `buoh_senales` y le da sus privilegios: en su informe `roles_and_logs`, `senales_migrated` con `0001_senales.sql` y `passwords_set` con `buoh_senales`.
+6. **El arranque** (el agente, por SSH, en una sesión siguiente): comprueba que `actual` tiene `apps/signal-engine/dist/cli/senales.js` y el informe del punto 5, y arranca el motor con `sudo systemctl enable --now buoh-senales@1.service`. Después comprueba que el diario dice `shadow_lock_acquired` y ningún aviso que se repita, que «sistema» sigue en verde y su memoria máxima (`systemctl show -p MemoryPeak buoh-senales@1.service`), y lo registra en el PR siguiente, sin ningún secreto.
+
+Si te saltas el punto 2 y el actualizador viejo arma la versión antes del punto 4, el rol y las tablas llegan igual, porque `buoh-operaciones` aplica las migraciones con su propio código, pero el motor no se puede arrancar hasta que el actualizador nuevo arme otro commit, el de la fusión siguiente que cambie algo de lo que corre.
+
+**El diario.** `journalctl -u 'buoh-senales@*'`, sin `sudo`. Cada línea es un JSON con su `event` y, en un fallo, el código del error, nunca su mensaje: `shadow_lock_acquired`, al tomar el bloqueo; `shadow_stopped`, al parar bien; `shadow_lock_lost`, si pierde el bloqueo, y `shadow_failed`, si falla al arrancar, como sin el rol todavía, y en los dos systemd lo vuelve a arrancar a los 5 segundos; `shadow_config_invalid`, con los nombres de las variables; y los avisos del servicio, como `shadow_capture_read_failed`, `shadow_write_failed`, `shadow_registry_read_failed`, `shadow_batch_read_failed`, `shadow_activation_failed` o `shadow_restart_blocked`, cada uno como mucho una vez por minuto con la misma causa ([README del motor](../../apps/signal-engine/README.md); ADR-0026 §13, precisiones de los PR 3b1 y 3b2). Un aviso suelto de R2 o de PostgreSQL se arregla solo en la vuelta siguiente; uno que se repite durante más de 10 minutos, el agente lo investiga.
+
+**La vigilancia.** Desde que `buoh-senales@1` está activado para el arranque, «sistema», que mira cada hora, avisa si ninguna de sus dos instancias está en marcha. Un despliegue no la dispara, porque la nueva arranca antes de parar la vieja. Un motor que se reinicia sin parar solo avisa si en ese momento está entre dos arranques, así que el agente, cada vez que lee producción, mira también sus reinicios (`systemctl show -p Id -p NRestarts buoh-senales@1.service buoh-senales@2.service`): un reinicio suelto tras un fallo pasajero es normal, y un número que sube entre dos lecturas seguidas, con unos minutos entre ellas, es un bucle que investiga. Desde el PR 5 de ADR-0026 §13, la web muestra además su estado.
+
+**Pararlo.** `sudo systemctl disable --now buoh-senales@1.service buoh-senales@2.service`: termina su vuelta, guarda su estado y suelta el bloqueo, y «sistema» deja de vigilarlo. Al volver a arrancarlo sigue desde su último estado, y lo que no decidió a tiempo queda como omitido, con su causa (ADR-0026 §5). Pararlo así solo para el motor: ninguna versión cambia de estado.
+
+**Un reinicio bloqueado** (`shadow_restart_blocked`). Al arrancar, el motor vuelve a aplicar lo que ya había registrado y compara cada fila. Si el objeto de un evento de la captura ya no pasa sus comprobaciones, con su tamaño o su SHA-256 distintos de los de su fila, el motor espera, lo vuelve a leer en cada vuelta y avisa una vez por minuto, sin aplicar nada nuevo ni detener ninguna versión (ADR-0026 §13, precisión del PR 3b1, «El reinicio»). Si es un fallo de R2, se resuelve solo cuando la lectura vuelve a pasar. Si dura más de 10 minutos, el agente lo trata como un posible incidente de integridad ([seguridad y rigor](../gobierno/seguridad-y-rigor-cuantitativo.md) §7): no borra ni cambia nada de `buoh_senales`, del log ni de `buoh-captura`, compara el objeto con su fila y te presenta lo que encontró. Cómo seguir, por ejemplo desde un estado posterior, es una decisión tuya, y su cambio va en un PR.
 
 ## La historia de los horarios que faltan
 
@@ -329,7 +355,7 @@ Lo hace el agente una vez, en una entrada al VPS, después de que el actualizado
 
 **Antes del ensayo**, el VPS no tiene la base de producción, pero sí sus credenciales:
 
-1. Borra en Cloudflare los ocho tokens del paso 4 y crea otros.
+1. Borra en Cloudflare los tokens del paso 4 y crea otros.
 2. Las tres claves del paso 5 siguen vivas en Render, y se cambian allí también, con lo que eso implica: vuelves a dar de alta tu credencial con `restablecer` y se crea otra credencial del motor (ADR-0028 §7). El agente te da los pasos.
 3. Regenera la **Ping URL** de cada vigilancia en Healthchecks.io (**Settings** de cada una, **Change Ping URL**) y crea otra llave del agente.
 4. Reinstala el VPS desde el panel de OVHcloud y vuelve a prepararlo con este runbook. La clave de las copias es nueva: todavía no hay copias que leer con la anterior.
@@ -343,7 +369,7 @@ Lo hace el agente una vez, en una entrada al VPS, después de que el actualizado
 1. Revoca la llave y apaga el VPS desde el panel de OVHcloud: así deja de escribir en `buoh-captura` y en `buoh-copias`. La captura se pierde mientras tanto.
 2. Cambia las credenciales: los tokens de R2, con los mismos permisos; las tres claves del paso 5, con `restablecer` y otra credencial del motor; las **Ping URL**; la llave del agente; y, hasta el día 8, la credencial dueña de Render, con el paso 5 de arriba, porque abre la base a la que se vuelve atrás. La clave de las copias no cambia: sin ella no se pueden leer.
 3. Reinstala el VPS y vuelve a prepararlo con este runbook, con la clave de las copias que guardaste fuera.
-4. El agente restaura la base desde `buoh-copias` a un momento anterior a la entrada ajena (ADR-0028 §9). `copias.sh copias restaurar` restaura hasta el último WAL guardado, así que le añade ese momento a pgBackRest (`--type=time --target=<momento>`) y lo registra en el PR del incidente. Después arranca los servicios, como en los pasos 3 y 4 de «La mudanza». El bloqueo de `buoh-captura` y el de `buoh-copias` impiden que quien entró haya borrado lo capturado o las copias.
+4. El agente restaura la base desde `buoh-copias` a un momento anterior a la entrada ajena (ADR-0028 §9). `copias.sh copias restaurar` restaura hasta el último WAL guardado, así que le añade ese momento a pgBackRest (`--type=time --target=<momento>`) y lo registra en el PR del incidente. Después arranca los servicios, como en los pasos 3 y 4 de «La mudanza», y, si estaba en marcha, el motor de señales, como en el punto 6 de «El motor de señales»: con la base restaurada, sus migraciones ya están aplicadas, así que el informe `roles_and_logs` lleva `senales_migrated` vacío y `buoh_senales` en `passwords_set`, por su contraseña nueva. El bloqueo de `buoh-captura` y el de `buoh-copias` impiden que quien entró haya borrado lo capturado o las copias.
 
 ## Si algo falla al preparar
 
@@ -365,10 +391,10 @@ Borra todo lo de producción, por ejemplo si Deriv termina la relación (ADR-001
 
 1. En Cloudflare, quita las reglas de bloqueo de `buoh-captura` (runbook de ingesta, «Borrar», paso 1) y las de `buoh-copias` (`copias-wal` y `copias-carpetas`). Las copias guardan los logs borrados por la retención hasta 14 días más (ADR-0028 §9).
 2. En el panel de OVHcloud, borra el VPS. Con él se va su copia diaria del disco, que también tiene datos de Deriv.
-3. En Cloudflare, vacía y borra `buoh-captura` y `buoh-copias`, y borra los tokens `-vps` y `copias`.
+3. En Cloudflare, vacía y borra `buoh-captura` y `buoh-copias`, y borra los tokens `-vps`, `senales` y `copias`.
 4. Borra las vigilancias de Healthchecks.io y, en Kiro, los secretos `BUOH_AGENTE_*`.
 5. Avísale al agente, que registra el borrado en un PR.
 
 ## Si decides no seguir con la mudanza
 
-Antes de la mudanza, producción sigue entera en Render, y nada de esto la toca, salvo la credencial dueña de Render, que el VPS guarda desde el ensayo. Borrar el VPS la quita de allí, pero sigue valiendo en Render: el agente te recomienda rotarla (paso 5 de «Si alguien ajeno entró»), y decides tú, porque su primera rotación la aplazaste el 2026-11-17 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Rotación de la credencial dueña de PostgreSQL»). Para deshacerlo: borra el VPS en el panel de OVHcloud; en Cloudflare, quita las reglas de bloqueo de `buoh-copias` y `buoh-ensayo`, vacíalos y bórralos, y borra los ocho tokens del paso 4; borra las vigilancias de Healthchecks.io y los secretos `BUOH_AGENTE_VPS_*` de Kiro.
+Antes de la mudanza, producción sigue entera en Render, y nada de esto la toca, salvo la credencial dueña de Render, que el VPS guarda desde el ensayo. Borrar el VPS la quita de allí, pero sigue valiendo en Render: el agente te recomienda rotarla (paso 5 de «Si alguien ajeno entró»), y decides tú, porque su primera rotación la aplazaste el 2026-11-17 ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Rotación de la credencial dueña de PostgreSQL»). Para deshacerlo: borra el VPS en el panel de OVHcloud; en Cloudflare, quita las reglas de bloqueo de `buoh-copias` y `buoh-ensayo`, vacíalos y bórralos, y borra los tokens del paso 4; borra las vigilancias de Healthchecks.io y los secretos `BUOH_AGENTE_VPS_*` de Kiro.

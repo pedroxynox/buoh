@@ -34,6 +34,7 @@ for archivo in "$aqui"/systemd/*; do
   # Una plantilla se comprueba con una instancia: la de cada una en el VPS.
   case $nombre in
     buoh-ingesta@.service) unidades+=(buoh-ingesta@1.service) ;;
+    buoh-senales@.service) unidades+=(buoh-senales@1.service) ;;
     buoh-copias@.service) unidades+=(buoh-copias@full.service) ;;
     buoh-actualizar@.service) unidades+=(buoh-actualizar@revisar.service) ;;
     buoh-cerrojo@.service) unidades+=(buoh-cerrojo@render.service) ;;

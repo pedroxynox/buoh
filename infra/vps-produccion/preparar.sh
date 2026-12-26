@@ -13,11 +13,14 @@
 # su dueño, cerrada a internet; e instala las unidades de systemd y la regla de polkit del
 # actualizador. Arranca solo PostgreSQL, Caddy, el actualizador, que arma el código desde main, y
 # las vigilancias del sistema y de la entrada del agente: la captura, las operaciones, la API, la
-# vigilancia de la web y las copias no arrancan hasta la mudanza (§12).
+# vigilancia de la web y las copias no arrancan hasta la mudanza (§12). Desde el PR 4 de ADR-0026
+# §13 instala también el motor de señales, buoh-senales@, con su usuario, la contraseña de su rol y
+# el token senales, sin arrancarlo: lo arranca el agente (runbook, «El motor de señales»).
 #
 # Pide cada secreto en la terminal, sin mostrarlo ni pasarlo como argumento. Repetirlo no rompe
-# nada: no vuelve a pedir lo que ya existe, salvo las credenciales con --credenciales, el token del
-# ensayo con --ensayo y la credencial dueña de Render con --render (§8 y §12; PR 3 de §15). Con
+# nada: no vuelve a pedir lo que ya existe, salvo las credenciales con --credenciales, también el
+# token senales, el token del ensayo con --ensayo y la credencial dueña de Render con --render (§8 y
+# §12; PR 3 de §15). Con
 # --agente solo añade otra llave del agente, sin instalar nada más.
 set -euo pipefail
 umask 022
@@ -203,6 +206,7 @@ usuarios() {
   usuario buoh-ingesta
   usuario buoh-operaciones
   usuario buoh-api
+  usuario buoh-senales
   usuario buoh-vigilancia
   usuario buoh-actualizador
   usuario buoh-cerrojo
@@ -420,6 +424,29 @@ credenciales() {
   fi
 }
 
+senales() {
+  # El motor de señales (ADR-0026 §10; PR 4 de su §13), aparte de credenciales, para que un VPS ya
+  # preparado solo pida lo suyo: la contraseña de buoh_senales, que genera si falta y le pone
+  # buoh-operaciones, y el token senales de R2, si falta o con --credenciales.
+  local nombre visto identificador
+  [ -f "$CREDENCIALES/postgres-senales.cred" ] || generar postgres-senales
+  if [ -f "$CREDENCIALES/r2-senales-id.cred" ] && [ "$pedir_credenciales" = no ]; then
+    return
+  fi
+  aviso "el token senales de R2: Object Read only, solo para buoh-captura (runbook, «El motor de señales»)"
+  token_r2 senales
+  for nombre in "${TOKENS[@]}"; do
+    [ -f "$CREDENCIALES/r2-$nombre-id.cred" ] || continue
+    visto=$(systemd-creds decrypt --name= "$CREDENCIALES/r2-$nombre-id.cred" -)
+    if [ "$visto" = "$identificador" ]; then
+      # Sin él, la repetición siguiente lo vuelve a pedir.
+      rm -f "$CREDENCIALES/r2-senales-id.cred" "$CREDENCIALES/r2-senales-secreto.cred"
+      fallo "cada uso tiene su propio token de R2."
+    fi
+  done
+  visto=
+}
+
 ensayo() {
   if [ "$pedir_ensayo" = no ]; then
     return
@@ -550,6 +577,7 @@ carpetas
 llave_agente
 direccion
 credenciales
+senales
 ensayo
 render
 unidades

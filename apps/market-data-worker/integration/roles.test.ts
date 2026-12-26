@@ -686,6 +686,7 @@ describe('rotaciones de la credencial dueña como las de Render (PR 7c de ADR-00
         [POSTGRES_ROLES.ingest]: passwords.ingest,
       },
       publicationPassword: null,
+      signalsPassword: null,
     };
   }
 

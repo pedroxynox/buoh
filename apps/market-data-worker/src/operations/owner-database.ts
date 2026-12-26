@@ -9,9 +9,11 @@ import {
   ensureBatchRole,
   ensurePublicationRole,
   ensureRuntimeRoles,
+  ensureSignalsRole,
   grantApiPrivileges,
   grantDatasetsPrivileges,
   grantLogPrivileges,
+  grantSignalsPrivileges,
   POSTGRES_ROLES,
   setRolePassword,
   type LogWriterRole,
@@ -194,6 +196,13 @@ export interface OwnerDatabase {
   ensureBatchRole(): Promise<void>;
   /** Da sus privilegios en `buoh_datasets` (`grantDatasetsPrivileges`, ADR-0020 §5). */
   grantDatasetsPrivileges(): Promise<void>;
+  /**
+   * Crea el rol `buoh_senales`, miembro de `buoh_lectura`, o le vuelve a fijar sus atributos
+   * (`ensureSignalsRole`, ADR-0026 §10).
+   */
+  ensureSignalsRole(): Promise<void>;
+  /** Da sus privilegios en `buoh_senales` y en `buoh_api` (`grantSignalsPrivileges`, ADR-0026 §10). */
+  grantSignalsPrivileges(): Promise<void>;
   /**
    * El informe más reciente del paso que lleva su estado (`state`) en la tabla `operations_reports`
    * del log, el de mayor `report_id`, o `null` si no hay ninguno. Un informe sin estado, como el de un
@@ -431,8 +440,10 @@ export function openOwnerDatabase(
     ensureBatchRole: () => withClient((client) => ensureBatchRole(client)),
     ensurePublicationRole: () => withClient((client) => ensurePublicationRole(client)),
     ensureRuntimeRoles: () => withClient((client) => ensureRuntimeRoles(client)),
+    ensureSignalsRole: () => withClient((client) => ensureSignalsRole(client)),
     grantApiPrivileges: () => withClient((client) => grantApiPrivileges(client)),
     grantDatasetsPrivileges: () => withClient((client) => grantDatasetsPrivileges(client)),
+    grantSignalsPrivileges: () => withClient((client) => grantSignalsPrivileges(client)),
     grantLogPrivileges: (log, writer) =>
       withClient((client) => grantLogPrivileges(client, log.schema, writer)),
     batchLogSummary: (log) =>
