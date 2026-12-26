@@ -24,6 +24,8 @@ Si los commits nuevos cambian lo que corre un servicio (`SERVICES`, los `buildFi
 - la captura sin corte (§4): la otra instancia de `buoh-ingesta@` arranca y espera el bloqueo de su
   fuente; si sigue en marcha después de `OBSERVE_S`, la vieja recibe `SIGTERM`, y si no, se para la
   nueva y la vieja sigue (ADR-0018 §5);
+- el motor de señales, desde el PR 4 de ADR-0026 §13, igual: la otra instancia de `buoh-senales@`
+  arranca y espera el bloqueo `buoh:senales` (ADR-0026 §5);
 - la API, que se reinicia; si no sigue en marcha, vuelve a la versión anterior;
 - las operaciones no se reinician: su ejecución siguiente arranca de `actual`.
 
@@ -74,8 +76,10 @@ REQUIRED_CHECKS = ("verify:pr", "test:integration")
 ROOT = Path("/var/lib/buoh-produccion")
 
 #: Lo que vuelve a armar y desplegar cada servicio: el `buildFilter` que tenía en
-#: `render-datos.yaml` hasta el día 8 de la mudanza, sin `render-datos.yaml`, que era de Render. Las
-#: rutas que acaban en `/` son carpetas.
+#: `render-datos.yaml` hasta el día 8 de la mudanza, sin `render-datos.yaml`, que era de Render, y el
+#: del motor de señales, que nunca estuvo en Render (PR 4 de ADR-0026 §13): su app, las apps y los
+#: paquetes de los que depende y la raíz. Las operaciones aplican también las migraciones de
+#: `buoh_senales`, que son archivos del motor. Las rutas que acaban en `/` son carpetas.
 _ROOT_FILES = (
     "package.json",
     "pnpm-lock.yaml",
@@ -102,6 +106,7 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "packages/contracts/",
             "packages/domain/",
             "packages/strategy-sdk/",
+            "apps/signal-engine/migrations/",
             *_ROOT_FILES,
         ),
         (
@@ -110,6 +115,27 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "apps/api/test/",
             "apps/api/integration/",
             "apps/backtest/test/",
+            "packages/contracts/test/",
+            "packages/domain/test/",
+            "packages/strategy-sdk/test/",
+        ),
+    ),
+    "senales": (
+        (
+            "apps/signal-engine/",
+            "apps/backtest/",
+            "apps/market-data-worker/",
+            "packages/contracts/",
+            "packages/domain/",
+            "packages/strategy-sdk/",
+            *_ROOT_FILES,
+        ),
+        (
+            "apps/signal-engine/test/",
+            "apps/signal-engine/integration/",
+            "apps/backtest/test/",
+            "apps/market-data-worker/test/",
+            "apps/market-data-worker/integration/",
             "packages/contracts/test/",
             "packages/domain/test/",
             "packages/strategy-sdk/test/",
@@ -143,12 +169,19 @@ SERVICES: Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ),
     ),
 }
-#: Lo que instala y compila cada versión: los filtros de los tres servicios de Render.
-FILTERS = ("@buoh/market-data-worker...", "@buoh/api...", "@buoh/web...")
+#: Lo que instala y compila cada versión: los filtros de los tres servicios de Render y el del motor
+#: de señales.
+FILTERS = (
+    "@buoh/market-data-worker...",
+    "@buoh/api...",
+    "@buoh/web...",
+    "@buoh/signal-engine...",
+)
 INGEST = ("buoh-ingesta@1.service", "buoh-ingesta@2.service")
+SIGNALS = ("buoh-senales@1.service", "buoh-senales@2.service")
 API = "buoh-api.service"
 #: Las unidades que arrancan de `actual`: su versión no se quita mientras corren.
-WATCHED = (*INGEST, API, "buoh-operaciones.service")
+WATCHED = (*INGEST, *SIGNALS, API, "buoh-operaciones.service")
 #: Los cambios de `actual` que recuerda, y el margen, en segundos, alrededor del arranque de una
 #: unidad: guarda la última versión de antes del margen y todas las de dentro, porque las horas de
 #: systemd y las del estado van en segundos enteros.
@@ -821,16 +854,17 @@ class Updater:
     def _systemctl(self, verb: str, unit: str) -> bool:
         return self.runner.run(("systemctl", verb, unit), cwd=self.root, timeout_s=120.0)
 
-    def rotate_ingest(self) -> bool | None:
-        """La captura sin corte (ADR-0028 §4); `None` si no está en marcha."""
-        active = [unit for unit in INGEST if self._active(unit)]
+    def rotate(self, units: tuple[str, str]) -> bool | None:
+        """El despliegue sin corte de una plantilla con dos instancias que se turnan, la captura
+        (ADR-0028 §4) o el motor de señales (ADR-0026 §5); `None` si no está en marcha."""
+        active = [unit for unit in units if self._active(unit)]
         if not active:
             return None
         if len(active) != 1:
-            log("las dos instancias de buoh-ingesta@ están en marcha.")
+            log(f"las dos instancias de {units[0].split('@')[0]}@ están en marcha.")
             return False
         old = active[0]
-        new = INGEST[1] if old == INGEST[0] else INGEST[0]
+        new = units[1] if old == units[0] else units[0]
         if not self._systemctl("start", new) or not self._running(new):
             self._systemctl("stop", new)
             return False
@@ -877,9 +911,13 @@ class Updater:
         pending = set(state.pending)
         ok = True
         if "ingesta" in pending:
-            ok = self.rotate_ingest() is not False
+            ok = self.rotate(INGEST) is not False
             if ok:
                 pending.discard("ingesta")
+        if ok and "senales" in pending:
+            ok = self.rotate(SIGNALS) is not False
+            if ok:
+                pending.discard("senales")
         if ok and "api" in pending:
             ok = self.restart_api() is not False
             if ok:
@@ -889,8 +927,8 @@ class Updater:
                 state = self._switch(state, previous)
                 self.restart_api()
         if not ok:
-            # El VPS sigue con su versión (ADR-0028 §11). Una captura nueva que ya quedó en marcha
-            # sigue con la suya, y su versión se guarda mientras corra.
+            # El VPS sigue con su versión (ADR-0028 §11). Una captura o un motor nuevos que ya
+            # quedaron en marcha siguen con la suya, y su versión se guarda mientras corran.
             if previous is not None and state.published[-1][0] != previous:
                 state = self._switch(state, previous)
             state = replace(

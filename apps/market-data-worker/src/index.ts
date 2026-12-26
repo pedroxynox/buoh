@@ -133,10 +133,11 @@ export {
   LOG_MIGRATIONS,
   migrate,
   migrateDatasets,
-  migrateSequence,
+  migrateSignals,
   MigrationApplyError,
   MigrationIntegrityError,
   pendingMigrations,
+  SIGNALS_MIGRATIONS,
   type MigrateOptions,
   type MigrationSequence,
 } from './postgres/migrate.js';

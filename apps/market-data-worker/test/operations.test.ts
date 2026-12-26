@@ -3537,6 +3537,17 @@ describe('workerChildScript: el proceso de cada comando del worker (ADR-0018 §1
       timeoutMs: 120_000,
     });
   });
+
+  it('las migraciones de buoh_senales corren el CLI del worker, no uno del motor, con WORKER_NODE_FLAGS, 120 s de plazo y su memoria (PR 4 de ADR-0026 §13)', () => {
+    expect(workerChildScript('senales_migrate', [], env)).toEqual({
+      args: [],
+      env,
+      nodeFlags: WORKER_NODE_FLAGS,
+      reportMemory: true,
+      script: fileURLToPath(new URL('../src/cli/migrate-senales.js', import.meta.url)),
+      timeoutMs: 120_000,
+    });
+  });
 });
 
 // `LogLocation` se usa en los tipos de las bases falsas.

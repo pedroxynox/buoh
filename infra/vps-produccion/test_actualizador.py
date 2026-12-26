@@ -327,6 +327,54 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.system.units["buoh-ingesta@2.service"][0], "active")
         self.assertEqual(self.system.units["buoh-ingesta@1.service"][0], "inactive")
 
+    def test_el_motor_de_senales_se_despliega_sin_corte(self) -> None:
+        # PR 4 de ADR-0026 §13: como la captura, la otra instancia espera el bloqueo buoh:senales.
+        self.first()
+        self.system.start("buoh-senales@1.service")
+        self.github.merge(sha(2), ["apps/signal-engine/src/x.ts"])
+        self.updater.check()
+        self.assertEqual(
+            self.system.systemctl(),
+            [("start", "buoh-senales@2.service"), ("stop", "buoh-senales@1.service")],
+        )
+        self.assertEqual(self.current(), f"versiones/{sha(2)}")
+        # Un cambio del worker despliega primero la captura y después el motor.
+        self.system.start("buoh-ingesta@1.service")
+        self.github.merge(sha(3), ["apps/market-data-worker/src/x.ts"])
+        self.updater.check()
+        self.assertEqual(
+            self.system.systemctl()[-4:],
+            [
+                ("start", "buoh-ingesta@2.service"),
+                ("stop", "buoh-ingesta@1.service"),
+                ("start", "buoh-senales@1.service"),
+                ("stop", "buoh-senales@2.service"),
+            ],
+        )
+        # Su versión no se quita mientras corre.
+        self.assertIn(sha(3), self.state().installed)
+
+    def test_sin_el_motor_en_marcha_no_lo_arranca(self) -> None:
+        self.first()
+        self.github.merge(sha(2), ["apps/signal-engine/src/x.ts"])
+        self.updater.check()
+        self.assertEqual(self.system.systemctl(), [])
+        self.assertEqual(self.signal.sent[-1], (True, f"installed {sha(2)}"))
+
+    def test_un_motor_nuevo_que_no_arranca_se_para_y_sigue_el_viejo(self) -> None:
+        self.first()
+        self.system.start("buoh-senales@2.service")
+        self.system.crashes.add(sha(2))
+        self.github.merge(sha(2), ["apps/signal-engine/src/x.ts"])
+        self.updater.check()
+        self.assertEqual(
+            self.system.systemctl(),
+            [("start", "buoh-senales@1.service"), ("stop", "buoh-senales@1.service")],
+        )
+        self.assertEqual(self.system.units["buoh-senales@2.service"][0], "active")
+        self.assertEqual(self.current(), f"versiones/{sha(1)}")
+        self.assertEqual(self.signal.sent[-1], (False, f"deploy_failed {sha(2)}"))
+
     def test_la_api_se_reinicia_solo_si_cambia(self) -> None:
         self.first()
         self.system.start("buoh-ingesta@1.service")
@@ -517,16 +565,29 @@ class PiecesTest(unittest.TestCase):
     def test_los_servicios_de_cada_cambio(self) -> None:
         self.assertEqual(
             a.changed_services({"apps/market-data-worker/src/x.ts"}),
-            frozenset({"ingesta", "operaciones", "api"}),
+            frozenset({"ingesta", "operaciones", "api", "senales"}),
         )
         self.assertEqual(a.changed_services({"apps/api/src/x.ts"}), {"operaciones", "api"})
         self.assertEqual(a.changed_services({"apps/web/src/x.tsx"}), {"api"})
-        # La réplica de la API usa el backtest (ADR-0025 §6): sus cambios la vuelven a desplegar.
+        # La réplica de la API y el motor de señales usan el backtest (ADR-0025 §6; ADR-0026 §2):
+        # sus cambios los vuelven a desplegar.
         self.assertEqual(
             a.changed_services({"apps/backtest/src/x.ts", "packages/strategy-sdk/src/y.ts"}),
-            {"operaciones", "api"},
+            {"operaciones", "api", "senales"},
         )
         self.assertEqual(a.changed_services({"apps/backtest/test/x.ts"}), frozenset())
+        # El motor de señales (PR 4 de ADR-0026 §13); sus migraciones las aplican las operaciones.
+        self.assertEqual(a.changed_services({"apps/signal-engine/src/x.ts"}), {"senales"})
+        self.assertEqual(
+            a.changed_services({"apps/signal-engine/migrations/0002_x.sql"}),
+            {"operaciones", "senales"},
+        )
+        self.assertEqual(
+            a.changed_services(
+                {"apps/signal-engine/test/x.test.ts", "apps/signal-engine/integration/y.test.ts"}
+            ),
+            frozenset(),
+        )
         self.assertEqual(a.changed_services({"pnpm-lock.yaml"}), frozenset(a.SERVICES))
         self.assertEqual(
             a.changed_services({"apps/api/test/x.ts", "packages/domain/README.md", "infra/x"}),

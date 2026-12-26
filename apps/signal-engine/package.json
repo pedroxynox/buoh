@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "files": [
-    "dist",
-    "migrations"
+    "dist"
   ],
   "exports": {
     ".": {
@@ -20,7 +19,6 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "db:migrate": "node dist/cli/migrate.js",
     "start": "node --max-semi-space-size=1 --max-old-space-size=256 dist/cli/senales.js",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",

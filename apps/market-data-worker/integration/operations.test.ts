@@ -33,6 +33,7 @@ import {
   migrate,
   migrateCommand,
   migrateDatasets,
+  migrateSignals,
   openHealthStores,
   openLogDeletion,
   openLogObjects,
@@ -181,9 +182,8 @@ function operationsEnvironment(rotated: { agent?: string; health?: string } = {}
 
 /**
  * `db:migrate` y `data:health` en este proceso, con el entorno que les da el servicio. El
- * `db:migrate` de la API y el del motor de señales corren en su proceso, con el CLI compilado de
- * `apps/api` y de `apps/signal-engine` y el entorno que les da el servicio, salvo el cifrado, que el
- * servidor local no tiene: `test` y `disable`.
+ * `db:migrate` de la API corre en su proceso, con el CLI compilado de `apps/api` y el entorno que le
+ * da el servicio, salvo el cifrado, que el servidor local no tiene: `test` y `disable`.
  */
 /** El proceso de `batch` en este proceso, con los almacenes locales; lo pone la prueba del PR 5c2. */
 let batchChild: RunChild | null = null;
@@ -192,7 +192,7 @@ const inProcess: RunChild = async (child, args, env) => {
   if (child === 'batch' && batchChild !== null) {
     return batchChild(child, args, env);
   }
-  if (child === 'api_migrate' || child === 'senales_migrate') {
+  if (child === 'api_migrate') {
     return runNodeScript(
       workerChildScript(child, args, {
         ...env,
@@ -201,10 +201,12 @@ const inProcess: RunChild = async (child, args, env) => {
       }),
     );
   }
-  if (child === 'migrate' || child === 'datasets_migrate') {
+  if (child === 'migrate' || child === 'datasets_migrate' || child === 'senales_migrate') {
     const { exitCode, line } = await migrateCommand(env, {
       createPool: (postgres) => createPool(plain(postgres)),
-      migrate: child === 'migrate' ? migrate : migrateDatasets,
+      migrate: { datasets_migrate: migrateDatasets, migrate, senales_migrate: migrateSignals }[
+        child
+      ],
     });
     return { exitCode, stderr: '', stdout: `${line}\n`, timedOut: false } satisfies ChildResult;
   }
@@ -1855,7 +1857,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     }
   });
 
-  it('con la contraseña de buoh_senales (ADR-0026 §10; PR 4 de su §13), después de la API: el paso 1 crea el rol, miembro de buoh_lectura y de nada más, migra buoh_senales como buoh_dueno con el db:migrate del motor y le da SELECT e INSERT en sus tablas, SELECT en las del registro de buoh_api y nada más; lee los logs en vivo, los de los lotes y buoh_datasets, y buoh_lectura lee buoh_senales', async () => {
+  it('con la contraseña de buoh_senales (ADR-0026 §10; PR 4 de su §13), después de la API: el paso 1 crea el rol, miembro de buoh_lectura y de nada más, migra buoh_senales como buoh_dueno con las migraciones del motor y le da SELECT e INSERT en sus tablas, SELECT en las del registro de buoh_api y nada más; lee los logs en vivo, los de los lotes y buoh_datasets, y buoh_lectura lee buoh_senales', async () => {
     const roleOf = async () => {
       const { rows } = await ready(admin).query<{
         can_login: boolean;

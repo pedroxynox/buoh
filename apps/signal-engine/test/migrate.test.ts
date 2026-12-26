@@ -1,26 +1,32 @@
 import { readFileSync } from 'node:fs';
 
+import { fileURLToPath } from 'node:url';
+
 import {
   DATASETS_MIGRATIONS,
   LOG_MIGRATIONS,
   loadMigrations,
   SIGNALS_API_TABLES,
+  SIGNALS_MIGRATIONS,
   SIGNALS_SCHEMA as WORKER_SIGNALS_SCHEMA,
   SIGNALS_WRITE_TABLES,
 } from '@buoh/market-data-worker';
 import { describe, expect, it } from 'vitest';
 
-import { SIGNALS_MIGRATIONS } from '../src/migrate.js';
 import { SIGNALS_SCHEMA } from '../src/store.js';
 
-// Las migraciones de `buoh_senales` y los privilegios que da `buoh-operaciones` (ADR-0026 §6 y §10;
-// PR 4 de su §13) tienen que nombrar lo mismo que lee y escribe el motor: si una tabla nueva o una
-// lectura nueva de la API no está en las listas del worker, el rol no podría usarla en producción.
+// Las migraciones de `buoh_senales`, en `migrations/`, las aplica `buoh-operaciones` con el código del
+// worker (`SIGNALS_MIGRATIONS`), y sus privilegios los da su paso 1 (ADR-0026 §6 y §10; PR 4 de su
+// §13). Tienen que nombrar lo mismo que lee y escribe el motor: si una tabla nueva o una lectura nueva
+// de la API no está en las listas del worker, el rol no podría usarla en producción.
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('las migraciones de buoh_senales (PR 4 de ADR-0026 §13)', () => {
-  it('van en buoh_senales, el esquema del motor y el de los privilegios del worker, con su propia clave', () => {
+  it('son las de este paquete, en buoh_senales, el esquema del motor y el de los privilegios, con su propia clave', () => {
+    expect(fileURLToPath(SIGNALS_MIGRATIONS.directory)).toBe(
+      fileURLToPath(new URL('../migrations/', import.meta.url)),
+    );
     expect(SIGNALS_MIGRATIONS.schema).toBe(SIGNALS_SCHEMA);
     expect(WORKER_SIGNALS_SCHEMA).toBe(SIGNALS_SCHEMA);
     expect(SIGNALS_MIGRATIONS.lockKey).toBe(4_100_022);

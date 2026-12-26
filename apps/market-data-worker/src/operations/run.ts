@@ -346,8 +346,8 @@ async function prepareBatchRole(input: OperationsInput, failures: Report[]): Pro
 
 /**
  * El motor de señales (ADR-0026 §6 y §10; PR 4 de su §13): crea o ajusta `buoh_senales`, miembro de
- * `buoh_lectura`, migra `buoh_senales` con el `db:migrate` del motor, en un proceso aparte con solo
- * la credencial dueña, y da los privilegios de su rol en `buoh_senales` y en las tablas del registro
+ * `buoh_lectura`, migra `buoh_senales` con las migraciones del motor (`dist/cli/migrate-senales.js`),
+ * en un proceso aparte con solo la credencial dueña, y da los privilegios de su rol en `buoh_senales` y en las tablas del registro
  * de `buoh_api`, que por eso van después de la API. Anota los fallos y las migraciones aplicadas. Da
  * si el rol existe, para ponerle después su contraseña.
  */

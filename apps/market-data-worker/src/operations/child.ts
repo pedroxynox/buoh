@@ -64,9 +64,8 @@ export const CHILD_TIMEOUT_MS: Readonly<Record<WorkerChild, number>> = {
 };
 
 /**
- * El script de cada comando: los del worker en su `dist/cli/`, el de la API en `apps/api/dist/cli/`,
- * que `buoh-operaciones` compila desde el PR 6 de ADR-0019 §14, y el del motor de señales en
- * `apps/signal-engine/dist/cli/`, que compila desde el PR 4 de ADR-0026 §13.
+ * El script de cada comando: los del worker en su `dist/cli/`, y el de la API en `apps/api/dist/cli/`,
+ * que `buoh-operaciones` compila desde el PR 6 de ADR-0019 §14.
  */
 const CHILD_SCRIPTS: Readonly<Record<WorkerChild, URL>> = {
   api_migrate: new URL('../../../api/dist/cli/migrate.js', import.meta.url),
@@ -76,7 +75,7 @@ const CHILD_SCRIPTS: Readonly<Record<WorkerChild, URL>> = {
   migrate: new URL('../cli/migrate.js', import.meta.url),
   publish: new URL('../cli/publish-dataset.js', import.meta.url),
   replay: new URL('../cli/replay.js', import.meta.url),
-  senales_migrate: new URL('../../../signal-engine/dist/cli/migrate.js', import.meta.url),
+  senales_migrate: new URL('../cli/migrate-senales.js', import.meta.url),
 };
 
 /** Lo que se guarda, como mucho, de stdout y de stderr de un proceso. */

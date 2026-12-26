@@ -5,6 +5,7 @@ import pg, { type Pool } from 'pg';
 
 import { POSTGRES_IDENTIFIER } from '../config.js';
 import { DATASETS_SCHEMA } from '../datasets/location.js';
+import { SIGNALS_SCHEMA } from './roles.js';
 
 const MIGRATION_FILE = /^(\d{4})_[a-z0-9_]+\.sql$/u;
 
@@ -34,6 +35,20 @@ export const DATASETS_MIGRATIONS: MigrationSequence = {
   directory: new URL('../../migrations-datasets/', import.meta.url),
   lockKey: 4_100_021,
   schema: DATASETS_SCHEMA,
+};
+
+/**
+ * Las migraciones de `buoh_senales`, el esquema del motor de señales (ADR-0026 §6; PR 4 de su §13):
+ * su propia secuencia, siempre en ese esquema, que crean si no existe. Son del motor y viven en
+ * `apps/signal-engine/migrations/`, pero las aplica `buoh-operaciones` con este código, en un proceso
+ * aparte con la credencial dueña, como las de `buoh_datasets`: así no dependen de que la versión
+ * desplegada tenga compilado el motor, solo de que su árbol tenga esos archivos, como cualquier
+ * versión del actualizador. Su clave no es la de los logs, ni las de la API, ni la de los datasets.
+ */
+export const SIGNALS_MIGRATIONS: MigrationSequence = {
+  directory: new URL('../../../signal-engine/migrations/', import.meta.url),
+  lockKey: 4_100_022,
+  schema: SIGNALS_SCHEMA,
 };
 
 /**
@@ -165,12 +180,18 @@ export async function migrateDatasets(
 }
 
 /**
- * Aplica las migraciones pendientes de `sequence`, como `migrate` y `migrateDatasets`. La usan
- * también las de otro paquete con su propio esquema y su propia clave, como las de `buoh_senales`
- * del motor de señales (ADR-0026 §6; PR 4 de su §13), que corre `buoh-operaciones` en un proceso
- * aparte con la credencial dueña.
+ * Las migraciones de `buoh_senales` (ADR-0026 §6), como `migrateDatasets`, siempre en ese esquema:
+ * con `ownerRole`, el esquema, las tablas, la tabla de migraciones y la función de sus disparadores
+ * son de ese rol, sea cual sea el `search_path` del pool.
  */
-export async function migrateSequence(
+export async function migrateSignals(
+  pool: Pick<Pool, 'connect'>,
+  options: MigrateOptions = {},
+): Promise<{ applied: string[]; current: string[] }> {
+  return migrateSequence(pool, SIGNALS_MIGRATIONS, options);
+}
+
+async function migrateSequence(
   pool: Pick<Pool, 'connect'>,
   sequence: MigrationSequence,
   options: MigrateOptions,

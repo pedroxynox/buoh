@@ -1,6 +1,7 @@
 # Las operaciones de producción (ADR-0028 §3 y §4; ADR-0018 §11): la orden que tenía
 # buoh-operaciones en render-datos.yaml hasta el día 8 de la mudanza, con las mismas variables y el
-# commit en BUOH_GIT_COMMIT. La arranca buoh-operaciones.timer cada 5 minutos, una ejecución a la
+# commit en BUOH_GIT_COMMIT, más la contraseña de buoh_senales, que no existía en Render (PR 4 de
+# ADR-0026 §13). La arranca buoh-operaciones.timer cada 5 minutos, una ejecución a la
 # vez. Al terminar, bien o mal, arranca buoh-vigilar-operaciones@, que manda las señales de las
 # vigilancias «operaciones» y «salud» (§10): una instancia para cada caso, para que reciba el
 # resultado de la ejecución.
@@ -44,6 +45,7 @@ LoadCredentialEncrypted=BUOH_SALUD_POSTGRES_PASSWORD:/etc/buoh-produccion/creden
 LoadCredentialEncrypted=BUOH_AGENTE_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-agente.cred
 LoadCredentialEncrypted=BUOH_PUBLICACION_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-publicacion.cred
 LoadCredentialEncrypted=BUOH_LOTES_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-lotes.cred
+LoadCredentialEncrypted=BUOH_SENALES_POSTGRES_PASSWORD:/etc/buoh-produccion/credenciales/postgres-senales.cred
 LoadCredentialEncrypted=BUOH_SALUD_S3_ENDPOINT:/etc/buoh-produccion/credenciales/r2-endpoint.cred
 LoadCredentialEncrypted=BUOH_SALUD_S3_ACCESS_KEY_ID:/etc/buoh-produccion/credenciales/r2-salud-id.cred
 LoadCredentialEncrypted=BUOH_SALUD_S3_SECRET_ACCESS_KEY:/etc/buoh-produccion/credenciales/r2-salud-secreto.cred

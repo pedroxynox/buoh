@@ -5,7 +5,8 @@
 # entrada estándar, nunca como argumento.
 #
 #   vigilar.sh web        la web responde en https://<IPv4>/api/salud, con su certificado
-#   vigilar.sh sistema    el disco, la hora, un reinicio pendiente y, si está encendido, el cerrojo
+#   vigilar.sh sistema    el disco, la hora, un reinicio pendiente y, si están encendidos, el cerrojo
+#                         y el motor de señales
 #   vigilar.sh entrada    PAM, al abrir una sesión de SSH: avisa si es la del agente
 #   vigilar.sh salida     sin ninguna sesión del agente, vuelve a poner bien su vigilancia
 #   vigilar.sh reiniciar  reinicia si una actualización lo pide (buoh-reiniciar.timer)
@@ -86,6 +87,13 @@ sistema() {
       motivos+=("el cerrojo ($instancia) no retiene sus bloqueos")
     fi
   done
+  # El motor de señales (ADR-0026 §5; PR 4 de su §13), desde que se activa buoh-senales@1 para el
+  # arranque: en marcha una de sus dos instancias, que se turnan en cada despliegue. Uno que se
+  # reinicia sin parar está en «activating», que no cuenta.
+  if systemctl is-enabled --quiet buoh-senales@1.service 2>/dev/null &&
+    ! systemctl is-active --quiet buoh-senales@1.service buoh-senales@2.service; then
+    motivos+=("el motor de señales no está en marcha")
+  fi
   if [ "${#motivos[@]}" -eq 0 ]; then
     senal "$url" "" "sistema: disco al ${uso} %"
   else

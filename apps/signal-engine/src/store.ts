@@ -27,7 +27,7 @@ import type { LogPosition } from './sequence.js';
  * su §13): las filas de la cadena de cada versión, sus señales, el estado del servicio de cada minuto
  * y su propio estado. Las tablas son append-only, y cada escritura del motor va en una transacción:
  * lo que salió de un evento y, si toca, el estado de después. Sus migraciones, en `migrations/`, las
- * aplica `buoh-operaciones` desde el PR 4 (`migrate.ts`).
+ * aplica `buoh-operaciones` desde el PR 4, con el código del worker (`migrateSignals`).
  */
 
 /** El nombre del esquema del motor en producción. */

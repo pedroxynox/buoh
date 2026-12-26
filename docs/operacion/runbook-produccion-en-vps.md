@@ -22,6 +22,7 @@ Con el PR 1, el VPS queda preparado, pero producción sigue en Render. Desde el 
 | `buoh-vigilar-web.timer` y `buoh-vigilar-operaciones@` | las vigilancias «web», «operaciones» y «salud» | la mudanza |
 | las copias (`copias.sh copias activar`) | el WAL continuo y las copias diarias en `buoh-copias` | la mudanza |
 | `mudanza.sh` | copia la base de Render o algunos de sus esquemas, compara cada tabla y arma el ensayo («El ensayo») | los PR 3 y 4 |
+| `buoh-senales@` | el motor de señales `shadow`, con dos instancias que se turnan como la captura; lo arranca el agente («El motor de señales») | el PR 4 de ADR-0026 §13 |
 | `buoh-cerrojo@render.service` | el cerrojo: retiene en la base de Render los bloqueos de cada secuencia, en vivo y por lotes, para que nada escriba allí (ADR-0028 §12) | la mudanza, hasta el día 8 |
 
 Cada proceso de buoh corre con su propio usuario, sin inicio de sesión, con el aislamiento de las unidades del VPS del motor y `MemoryMax=512M`, la memoria de su plan de Render (ADR-0028 §4). `arrancar.sh` pasa cada credencial a la variable que lee el código y el commit de la versión a `BUOH_GIT_COMMIT`. La API recibe además `BUOH_API_HOST=127.0.0.1`, así que solo escucha en local (ADR-0028 §6).
@@ -106,9 +107,10 @@ Con ellas, nadie puede borrar ni reescribir una copia antes de tiempo, tampoco c
 | `api-vps` | **Object Read only** | `buoh-captura` |
 | `api-investigacion-vps` | **Object Read only** | `buoh-investigacion` |
 | `copias` | **Object Read & Write** | `buoh-copias` |
+| `senales` | **Object Read only** | `buoh-captura` |
 | `ensayo` | **Object Read & Write** | `buoh-ensayo` |
 
-Los permisos son los de los tokens de Render (runbook de ingesta, «Desplegar» y «Los lotes»; runbook del motor, paso 6). `ensayo` es temporal: se borra con su bucket al terminar el ensayo.
+Los permisos son los de los tokens de Render (runbook de ingesta, «Desplegar» y «Los lotes»; runbook del motor, paso 6). `senales`, el del motor de señales, nunca estuvo en Render y llega con el PR 4 de ADR-0026 §13 («El motor de señales»). `ensayo` es temporal: se borra con su bucket al terminar el ensayo.
 
 ## 5. Las claves de Render (unos 5 minutos)
 
@@ -136,7 +138,8 @@ El script instala PostgreSQL, pgBackRest, Caddy y pnpm; después pide, en este o
 5. las tres claves y las direcciones del motor, del paso 5;
 6. la **Ping URL** de cada vigilancia del paso 3: `operaciones`, `salud`, `web`, `copias`, `sistema`, `entrada del agente` y `actualizador`;
 7. después te muestra una sola vez la **clave de las copias**, que genera: guárdala con las claves del paso 5 y escribe `guardada`. Sin ella, ninguna copia se puede leer (ADR-0028 §8);
-8. por último, por `--ensayo`, el token `ensayo`.
+8. el token `senales`, desde el PR 4 de ADR-0026 §13 («El motor de señales»);
+9. por último, por `--ensayo`, el token `ensayo`.
 
 Al final cierra SSH y el cortafuegos, configura PostgreSQL y arranca Caddy y el actualizador («El actualizador»). Guarda las credenciales cifradas con `systemd-creds`; si el VPS no tiene TPM, lo dice, y la clave del cifrado queda en su disco, que solo lee `root`. Genera además las contraseñas nuevas de los roles de PostgreSQL. Termina con una línea que empieza por `preparar.sh: listo con el commit` y, debajo, la línea del secreto `BUOH_AGENTE_VPS_HUELLA`: la IPv4 y la llave del servidor, `ssh-ed25519 AAAA…`. Cópiala.
 
@@ -258,9 +261,32 @@ Con 7 días buenos y la restauración desde `buoh-copias` hecha (ADR-0028 §9 y 
 | `github_unavailable` | GitHub no respondió: lo reintenta en la vuelta siguiente, sin señal | nada, salvo que «actualizador» avise |
 | `failed <motivo>` | el estado del actualizador no es el suyo: no despliega nada | díselo al agente |
 
-**La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4).
+**La captura sin corte.** Con la captura en marcha, la otra instancia de `buoh-ingesta@`, la `1` o la `2`, arranca y espera el bloqueo de la fuente. Si a los 30 segundos sigue en marcha, la vieja para con `SIGTERM`, y el hueco dura unos segundos, como en Render (ADR-0028 §4). Desde el PR 4 de ADR-0026 §13, el motor de señales se despliega igual, después de la captura, con `buoh-senales@` y su bloqueo `buoh:senales`; si no está en marcha, el actualizador no lo arranca.
 
 **Destrabarlo.** Un rechazo puede ser una fusión que no hiciste, así que el agente lo investiga contigo antes. Si decides seguir, el agente instala el commit que revisó con `sudo systemctl start buoh-actualizar@<commit>.service`, sin preguntar a GitHub, y desde ahí el actualizador vuelve a seguir `main`. Lo que cambia en `infra/vps-produccion/` no lo instala el actualizador: lo instala `preparar.sh` desde tu clon. Por ejemplo, desde el PR 5a de ADR-0025, el actualizador también vuelve a desplegar la API cuando cambia el backtest, que la API usa para repetir las estrategias congeladas (ADR-0028 §11): eso empieza la primera vez que repites `preparar.sh` después de fusionarlo.
+
+## El motor de señales
+
+`buoh-senales@` corre el motor de señales `shadow` ([ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md) §1, §5 y §10; PR 4 de su §13): sigue las versiones de estrategia que apruebas en la sección Laboratorio, con señales y posiciones imaginarias, sin enviar órdenes y sin conectarse a Deriv ni a ningún bróker. Mientras no hay ninguna versión aprobada, solo lee el registro de estrategias cada 10 segundos y los logs de los horarios y de las cotizaciones cada 30. Lee con el rol `buoh_senales`, que lee los logs y los datasets y solo escribe en su esquema, `buoh_senales`, y con el token `senales`, de solo lectura sobre `buoh-captura`. Su memoria máxima no pasa de 256 MB (`F2-SHADOW-001`), dentro de su `MemoryMax=512M`.
+
+**Ponerlo en marcha.** La primera vez, en este orden:
+
+1. **El token** (tú, unos 5 minutos, antes de fusionar el PR 4). En Cloudflare, como en el paso 4: **Create Account API token**, con el nombre `senales`, el permiso **Object Read only**, **Apply to specific buckets only** con solo `buoh-captura`, **TTL** *Forever* y sin nada en **Client IP Address Filtering**. Deja abierta la página con su **Access Key ID** y su **Secret Access Key**: Cloudflare solo la muestra una vez. Con ese permiso, el motor puede leer la captura, los lotes y los datasets, y no puede escribir ni borrar nada en R2.
+2. **El actualizador, en pausa** (tú, en el VPS): `sudo systemctl stop buoh-actualizar.timer`. Así la versión del PR 4 la arma el actualizador nuevo, que compila también el motor. El que corre hoy no lo compila.
+3. **La fusión** del PR 4, en GitHub.
+4. **`preparar.sh`** (tú, en el VPS, unos 5 minutos): en tu clon, `git fetch` y `git checkout <commit>`, con el commit de la fusión, y `sudo infra/vps-produccion/preparar.sh`. Te pide solo el token `senales`, sus dos valores, como en el paso 6, y genera la contraseña de `buoh_senales`. Instala la unidad del motor sin arrancarla, el actualizador nuevo y su regla de polkit, y vuelve a encender el actualizador. Cierra la página de Cloudflare cuando termine con `preparar.sh: listo con el commit`.
+5. **Lo que sigue solo.** Cuando CI termina en verde, el actualizador arma esa versión con el motor (`installed <commit>`), y la ejecución siguiente de `buoh-operaciones` crea el rol, aplica las migraciones de `buoh_senales` y le da sus privilegios: en su informe `roles_and_logs`, `senales_migrated` con `0001_senales.sql` y `passwords_set` con `buoh_senales`.
+6. **El arranque** (el agente, por SSH, en una sesión siguiente): comprueba que `actual` tiene `apps/signal-engine/dist/cli/senales.js` y el informe del punto 5, y arranca el motor con `sudo systemctl enable --now buoh-senales@1.service`. Después comprueba que el diario dice `shadow_lock_acquired` y ningún aviso que se repita, que «sistema» sigue en verde y su memoria máxima (`systemctl show -p MemoryPeak buoh-senales@1.service`), y lo registra en el PR siguiente, sin ningún secreto.
+
+Si te saltas el punto 2 y el actualizador viejo arma la versión antes del punto 4, el rol y las tablas llegan igual, porque `buoh-operaciones` aplica las migraciones con su propio código, pero el motor no se puede arrancar hasta que el actualizador nuevo arme otro commit, el de la fusión siguiente que cambie algo de lo que corre.
+
+**El diario.** `journalctl -u 'buoh-senales@*'`, sin `sudo`. Cada línea es un JSON con su `event` y, en un fallo, el código del error, nunca su mensaje: `shadow_lock_acquired`, al tomar el bloqueo; `shadow_stopped`, al parar bien; `shadow_lock_lost`, si pierde el bloqueo, y `shadow_failed`, si falla al arrancar, como sin el rol todavía, y en los dos systemd lo vuelve a arrancar a los 5 segundos; `shadow_config_invalid`, con los nombres de las variables; y los avisos del servicio, como `shadow_capture_read_failed`, `shadow_write_failed`, `shadow_registry_read_failed`, `shadow_batch_read_failed`, `shadow_activation_failed` o `shadow_restart_blocked`, cada uno como mucho una vez por minuto con la misma causa ([README del motor](../../apps/signal-engine/README.md); ADR-0026 §13, precisiones de los PR 3b1 y 3b2). Un aviso suelto de R2 o de PostgreSQL se arregla solo en la vuelta siguiente; uno que se repite durante más de 10 minutos, el agente lo investiga.
+
+**La vigilancia.** Desde que `buoh-senales@1` está activado para el arranque, «sistema», que mira cada hora, avisa si ninguna de sus dos instancias está en marcha, también si una se reinicia sin parar. Un despliegue no la dispara, porque la nueva arranca antes de parar la vieja.
+
+**Pararlo.** `sudo systemctl disable --now buoh-senales@1.service buoh-senales@2.service`: termina su vuelta, guarda su estado y suelta el bloqueo, y «sistema» deja de vigilarlo. Al volver a arrancarlo sigue desde su último estado, y lo que no decidió a tiempo queda como omitido, con su causa (ADR-0026 §5). Pararlo así solo para el motor: ninguna versión cambia de estado.
+
+**Un reinicio bloqueado** (`shadow_restart_blocked`). Al arrancar, el motor vuelve a aplicar lo que ya había registrado y compara cada fila. Si el objeto de un evento de la captura ya no pasa sus comprobaciones, con su tamaño o su SHA-256 distintos de los de su fila, el motor espera, lo vuelve a leer en cada vuelta y avisa una vez por minuto, sin aplicar nada nuevo ni detener ninguna versión (ADR-0026 §13, precisión del PR 3b1, «El reinicio»). Si es un fallo de R2, se resuelve solo cuando la lectura vuelve a pasar. Si dura más de 10 minutos, el agente lo trata como un posible incidente de integridad ([seguridad y rigor](../gobierno/seguridad-y-rigor-cuantitativo.md) §7): no borra ni cambia nada de `buoh_senales`, del log ni de `buoh-captura`, compara el objeto con su fila y te presenta lo que encontró. Cómo seguir, por ejemplo desde un estado posterior, es una decisión tuya, y su cambio va en un PR.
 
 ## La historia de los horarios que faltan
 

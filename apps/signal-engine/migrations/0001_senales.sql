@@ -1,9 +1,10 @@
 -- F2.9 · Las tablas del motor de señales shadow en buoh_senales (ADR-0026 §6; precisión del PR 3b1
--- de su §13), que aplica buoh-operaciones con la credencial dueña desde el PR 4 (migrateSignals). Las
--- tablas son de buoh_dueno y append-only: el rol del motor, buoh_senales, solo inserta y lee, y los
--- disparadores rechazan UPDATE, DELETE y TRUNCATE, también al dueño. La base comprueba la cadena de
--- cada versión: cada fila cita por su número y su hash la anterior, y la primera, ninguna. Los nombres
--- van sin esquema: la migración corre con el search_path en buoh_senales.
+-- de su §13). Desde el PR 4 las aplica buoh-operaciones con la credencial dueña, con el código del
+-- worker (migrateSignals). Las tablas son de buoh_dueno y append-only: el rol del motor,
+-- buoh_senales, solo inserta y lee, y los disparadores rechazan UPDATE, DELETE y TRUNCATE, también
+-- al dueño. La base comprueba la cadena de cada versión: cada fila cita por su número y su hash la
+-- anterior, y la primera, ninguna. Los nombres van sin esquema: la migración corre con el
+-- search_path en buoh_senales.
 
 CREATE FUNCTION reject_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$

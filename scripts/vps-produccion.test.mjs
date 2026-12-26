@@ -103,7 +103,12 @@ const CREDENCIALES = '/etc/buoh-produccion/credenciales/';
 // Cada servicio de Render que se muda, con su unidad, su usuario y lo que solo tiene el VPS.
 const MUDADOS = {
   'buoh-ingesta': { unit: 'buoh-ingesta@.service', user: 'buoh-ingesta', extra: [] },
-  'buoh-operaciones': { unit: 'buoh-operaciones.service', user: 'buoh-operaciones', extra: [] },
+  // La contraseña de buoh_senales, que no existía en Render (PR 4 de ADR-0026 §13).
+  'buoh-operaciones': {
+    unit: 'buoh-operaciones.service',
+    user: 'buoh-operaciones',
+    extra: ['BUOH_SENALES_POSTGRES_PASSWORD'],
+  },
   // La variable que pone la API en 127.0.0.1 (ADR-0028 §6).
   'buoh-api': { unit: 'buoh-api.service', user: 'buoh-api', extra: ['BUOH_API_HOST'] },
 };
@@ -245,6 +250,10 @@ function preparedCredentials() {
     'api-motor-ips',
     // La credencial dueña de Render, temporal, de preparar.sh --render (ADR-0028 §8 y §12).
     'render-dueno',
+    // Las del motor de señales, de su función senales (PR 4 de ADR-0026 §13).
+    'postgres-senales',
+    'r2-senales-id',
+    'r2-senales-secreto',
   ]);
 }
 
@@ -299,7 +308,7 @@ test('la captura, las operaciones y la API corren la orden de Render, con su mem
   }
 });
 
-test('reciben las mismas variables que sus servicios de Render, y solo BUOH_API_HOST de más', () => {
+test('reciben las mismas variables que sus servicios de Render, y solo BUOH_API_HOST y la contraseña de buoh_senales de más', () => {
   const render = renderServices();
   for (const [name, { unit, extra }] of Object.entries(MUDADOS)) {
     const env = unitEnvironment(parseUnit(unit).get('Service'));
@@ -332,6 +341,63 @@ test('reciben las mismas variables que sus servicios de Render, y solo BUOH_API_
   assert.equal(
     unitEnvironment(parseUnit('buoh-api.service').get('Service')).get('BUOH_API_HOST'),
     '127.0.0.1',
+  );
+});
+
+test('el motor de señales: su unidad con dos instancias, solo PostgreSQL y R2, su rol y su token de solo lectura, sin arrancarlo (PR 4 de ADR-0026 §13)', () => {
+  const unit = parseUnit('buoh-senales@.service');
+  const service = unit.get('Service');
+  assert.equal(one(service, 'User'), 'buoh-senales');
+  assert.equal(one(service, 'WorkingDirectory'), '/var/lib/buoh-produccion/actual');
+  assert.equal(one(service, 'Type'), 'exec');
+  assert.equal(one(service, 'Restart'), 'always');
+  // El Starter de Render, sin intercambio, y el minuto de parada, como los demás (ADR-0028 §4).
+  assert.equal(one(service, 'MemoryMax'), '512M');
+  assert.equal(one(service, 'MemorySwapMax'), '0');
+  assert.equal(one(service, 'TimeoutStopSec'), '60');
+  assert.equal(one(service, 'KillSignal'), 'SIGTERM');
+  assert.equal(one(unit.get('Install'), 'WantedBy'), 'multi-user.target');
+  const env = unitEnvironment(service);
+  for (const [key, value] of Object.entries({
+    BUOH_DEPLOYMENT_ENVIRONMENT: 'production',
+    BUOH_POSTGRES_HOST: '127.0.0.1',
+    BUOH_POSTGRES_PORT: '5432',
+    BUOH_POSTGRES_DB: 'buoh',
+    BUOH_POSTGRES_USER: 'buoh_senales',
+    BUOH_POSTGRES_SSLMODE: 'require',
+    BUOH_S3_REGION: 'auto',
+    BUOH_S3_BUCKET: 'buoh-captura',
+    BUOH_POSTGRES_PASSWORD: `credencial ${CREDENCIALES}postgres-senales.cred`,
+    BUOH_S3_ENDPOINT: `credencial ${CREDENCIALES}r2-endpoint.cred`,
+    BUOH_S3_ACCESS_KEY_ID: `credencial ${CREDENCIALES}r2-senales-id.cred`,
+    BUOH_S3_SECRET_ACCESS_KEY: `credencial ${CREDENCIALES}r2-senales-secreto.cred`,
+  })) {
+    assert.equal(env.get(key), value, key);
+  }
+  // Ninguna dirección de Deriv ni de un bróker: la configuración del motor no las admite.
+  assert.deepEqual(
+    [...env.keys()].filter((key) => !/^BUOH_(?:DEPLOYMENT_ENVIRONMENT|POSTGRES_|S3_)/u.test(key)),
+    [],
+  );
+  // La contraseña la recibe también buoh-operaciones, que crea el rol.
+  assert.equal(
+    unitEnvironment(parseUnit('buoh-operaciones.service').get('Service')).get(
+      'BUOH_SENALES_POSTGRES_PASSWORD',
+    ),
+    `credencial ${CREDENCIALES}postgres-senales.cred`,
+  );
+  const script = read('infra/vps-produccion/preparar.sh');
+  assert.match(script, /^ {2}usuario buoh-senales$/mu);
+  const senales = /^senales\(\) \{\n([\s\S]*?)\n\}$/mu.exec(script)?.[1] ?? '';
+  assert.match(senales, /\|\| generar postgres-senales$/mu);
+  assert.match(senales, /^ {2}token_r2 senales$/mu);
+  assert.match(senales, /fallo "cada uso tiene su propio token de R2\."/u);
+  assert.match(script, /^credenciales\nsenales\nensayo\nrender\nunidades$/mu);
+  // preparar.sh no lo activa ni lo arranca: lo hace el agente (runbook, «El motor de señales»).
+  assert.doesNotMatch(script, /systemctl (?:enable|start|restart)[^\n]*buoh-senales/u);
+  assert.match(
+    read('infra/vps-produccion/vigilar.sh'),
+    /systemctl is-enabled --quiet buoh-senales@1\.service 2>\/dev\/null &&\n {4}! systemctl is-active --quiet buoh-senales@1\.service buoh-senales@2\.service; then/u,
   );
 });
 
@@ -1091,10 +1157,19 @@ test('el actualizador: su unidad, su calendario y su regla de polkit', () => {
     assert.ok(allowed('buoh-actualizador', unit, 'stop'), unit);
     assert.equal(allowed('buoh-actualizador', unit, 'restart'), false, unit);
   }
+  // El motor de señales se turna como la captura (PR 4 de ADR-0026 §13).
+  for (const unit of ['buoh-senales@1.service', 'buoh-senales@2.service']) {
+    assert.ok(allowed('buoh-actualizador', unit, 'start'), unit);
+    assert.ok(allowed('buoh-actualizador', unit, 'stop'), unit);
+    assert.equal(allowed('buoh-actualizador', unit, 'restart'), false, unit);
+  }
   assert.ok(allowed('buoh-actualizador', 'buoh-api.service', 'restart'));
   for (const [user, unit, verb, id] of [
     ['buoh-actualizador', 'buoh-api.service', 'stop'],
     ['buoh-actualizador', 'buoh-ingesta@3.service', 'start'],
+    ['buoh-actualizador', 'buoh-senales@3.service', 'start'],
+    ['buoh-actualizador', 'buoh-senales.service', 'start'],
+    ['buoh-senales', 'buoh-senales@1.service', 'start'],
     ['buoh-actualizador', 'buoh-operaciones.service', 'start'],
     ['buoh-actualizador', 'postgresql.service', 'restart'],
     [
@@ -1120,6 +1195,14 @@ test('el actualizador: su unidad, su calendario y su regla de polkit', () => {
   );
 });
 
+/**
+ * Lo que el actualizador arma además de lo que tenía Render: las migraciones de `buoh_senales`, que
+ * aplican las operaciones, y el motor de señales entero, que nunca estuvo en Render (PR 4 de
+ * ADR-0026 §13).
+ */
+const VPS_PATHS = { operaciones: ['apps/signal-engine/migrations/'] };
+const VPS_BUILDS = ['@buoh/signal-engine...'];
+
 test('el actualizador arma y despliega cada servicio con el buildFilter de Render, y pasa sus pruebas', () => {
   const dump = spawnSync(
     'python3',
@@ -1140,7 +1223,10 @@ test('el actualizador arma y despliega cada servicio con el buildFilter de Rende
   })) {
     const filter = renderBuildFilter(render);
     // Sin render-datos.yaml, que era de Render; el actualizador no despliega ningún .md.
-    assert.deepEqual(services[name][0], filter.paths.map(glob), name);
+    const paths = filter.paths.map(glob);
+    const root = paths.indexOf('package.json');
+    paths.splice(root, 0, ...(VPS_PATHS[name] ?? []));
+    assert.deepEqual(services[name][0], paths, name);
     assert.deepEqual(
       services[name][1],
       filter.ignored.filter((path) => path !== '**/*.md').map(glob),
@@ -1149,7 +1235,9 @@ test('el actualizador arma y despliega cada servicio con el buildFilter de Rende
     assert.ok(filter.ignored.includes('**/*.md'), name);
     filter.builds.forEach((item) => builds.add(item));
   }
+  VPS_BUILDS.forEach((item) => builds.add(item));
   assert.deepEqual([...filters].sort(), [...builds].sort());
+  assert.ok('senales' in services);
 
   const pruebas = spawnSync('python3', ['-m', 'unittest', '-q', 'test_actualizador'], {
     cwd: vps,
@@ -1268,6 +1356,8 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
     'buoh-ingesta@2.service',
     'buoh-operaciones.service',
     'buoh-operaciones.timer',
+    'buoh-senales@1.service',
+    'buoh-senales@2.service',
   ]);
   for (const order of ['copiar', 'quitar', 'latidos', 'devolver']) {
     const body =
@@ -1288,7 +1378,7 @@ test('mudanza.sh: copiar y quitar se niegan con un escritor en marcha, y el cerr
     ),
   };
   const names = [...attributes.matchAll(/^ {2}\[([A-Za-z_.]+)\]:/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 9);
+  assert.equal(names.length, 10);
   const listed =
     /^readonly ROLES=\(([^)]*)\)$/mu.exec(script)?.[1].split(/\s+/u).filter(Boolean) ?? [];
   assert.equal(listed.length, names.length);
@@ -1416,6 +1506,7 @@ function depsOf(dirs, kind) {
 const SERVICE_APPS = {
   ingesta: ['apps/market-data-worker'],
   operaciones: ['apps/market-data-worker', 'apps/api', 'apps/backtest'],
+  senales: ['apps/signal-engine', 'apps/backtest', 'apps/market-data-worker'],
   api: ['apps/api', 'apps/web', 'apps/market-data-worker', 'apps/backtest'],
 };
 
@@ -1435,10 +1526,22 @@ test('las unidades arrancan con los tamaños de V8 de node-flags.ts y los símbo
     start('buoh-api.service'),
     `${ARRANCAR} ${NODE} ${api.join(' ')} apps/api/dist/cli/serve.js`,
   );
+  // El motor de señales, con su orden start, desde su carpeta (PR 4 de ADR-0026 §13).
+  const signals = JSON.parse(read('apps/signal-engine/package.json')).scripts.start;
+  assert.match(
+    signals,
+    /^node --max-semi-space-size=1 --max-old-space-size=256 dist\/cli\/senales\.js$/u,
+  );
+  assert.equal(
+    start('buoh-senales@.service'),
+    `${ARRANCAR} ${NODE} ${signals.slice('node '.length).replace('dist/', 'apps/signal-engine/dist/')}`,
+  );
   for (const path of [
     'apps/market-data-worker/src/cli/ingest.ts',
     'apps/market-data-worker/src/cli/operations.ts',
+    'apps/market-data-worker/src/cli/migrate-senales.ts',
     'apps/api/src/cli/serve.ts',
+    'apps/signal-engine/src/cli/senales.ts',
   ]) {
     assert.ok(existsSync(join(root, path)), path);
   }
@@ -1476,6 +1579,10 @@ test('las unidades dan las variables de los esquemas del worker y de la API', ()
       'const operationsEnvironmentSchema',
     ).sort(),
   );
+  assert.deepEqual(
+    env('buoh-senales@.service'),
+    schemaKeys('apps/signal-engine/src/config.ts', 'const environmentSchema').sort(),
+  );
   const api = env('buoh-api.service');
   for (const key of [
     ...apiConfigVariables('RESEARCH_STORAGE_VARIABLES'),
@@ -1507,6 +1614,7 @@ test('el actualizador arma cada servicio con sus apps, los paquetes de los que d
       services[name][0],
       [
         ...[...apps, ...packages].map((dir) => `${dir}/`),
+        ...(VPS_PATHS[name] ?? []),
         'package.json',
         'pnpm-lock.yaml',
         'pnpm-workspace.yaml',

@@ -14,6 +14,7 @@ import {
   loadConfig,
   logLocation,
   migrate,
+  migrateSignals,
 } from '@buoh/market-data-worker';
 import {
   BATCH_QUOTES_SEQUENCE,
@@ -50,7 +51,6 @@ import {
   type ServiceAlert,
 } from '../src/servicio.js';
 import { at, dayRecords, definition, EVIDENCE, T0 } from '../test/support/engine.js';
-import { migrateSignals } from '../src/migrate.js';
 import { senalesGrantsSql } from './support/senales.js';
 
 /**
