@@ -435,6 +435,12 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.signal.sent[-1], (False, f"build_failed {sha(2)}"))
         self.updater.check()
         self.assertEqual(self.system.builds(), 2)
+        # La orden <commit> la vuelve a armar (runbook, «La compilación de uno en uno»).
+        self.system.build_fails = False
+        self.assertTrue(self.updater.install(sha(2)))
+        self.assertEqual(self.system.builds(), 3)
+        self.assertEqual(self.current(), f"versiones/{sha(2)}")
+        self.assertIsNone(self.state().failed)
 
     def test_github_sin_responder_no_manda_senal(self) -> None:
         self.first()
