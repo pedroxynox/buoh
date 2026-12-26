@@ -132,7 +132,10 @@ class FakeSystem:
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
             return True
-        if args[:2] == ("pnpm", "--filter=@buoh/market-data-worker...") and args[-2:] == (
+        if args[: len(a.BUILD_OPTIONS) + 1] == (
+            *a.BUILD_OPTIONS,
+            "--filter=@buoh/market-data-worker...",
+        ) and args[-2:] == (
             "run",
             "build",
         ):
@@ -216,6 +219,20 @@ class UpdaterTest(unittest.TestCase):
         self.assertIn("--frozen-lockfile", install)
         for item in a.FILTERS:
             self.assertIn(f"--filter={item}", install)
+        # La compilación, de un paquete en un paquete: con los cuatro filtros a la vez pasaba de su
+        # MemoryMax (ADR-0028 §11, precisión del PR de la compilación de uno en uno).
+        build = next(c for c in self.system.commands if c[-2:] == ("run", "build"))
+        self.assertEqual(
+            build,
+            (
+                "pnpm",
+                "--workspace-concurrency=1",
+                "--stream",
+                *(f"--filter={item}" for item in a.FILTERS),
+                "run",
+                "build",
+            ),
+        )
         self.assertTrue(any(c[:3] == ("git", "-c", "protocol.allow=never") for c in self.system.commands))
         # Antes de la mudanza no hay nada en marcha: no arranca ni reinicia nada.
         self.assertEqual(self.system.systemctl(), [])
@@ -418,6 +435,16 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.signal.sent[-1], (False, f"build_failed {sha(2)}"))
         self.updater.check()
         self.assertEqual(self.system.builds(), 2)
+        # La orden <commit> la vuelve a armar (runbook, «La compilación de uno en uno»).
+        self.system.build_fails = False
+        self.assertTrue(self.updater.install(sha(2)))
+        self.assertEqual(self.system.builds(), 3)
+        self.assertEqual(self.current(), f"versiones/{sha(2)}")
+        self.assertIsNone(self.state().failed)
+        # Y desde ahí vuelve a seguir main, sin armarla otra vez.
+        self.updater.check()
+        self.assertEqual(self.system.builds(), 3)
+        self.assertEqual(self.signal.sent[-1], (True, "unchanged"))
 
     def test_github_sin_responder_no_manda_senal(self) -> None:
         self.first()

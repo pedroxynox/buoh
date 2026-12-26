@@ -177,6 +177,11 @@ FILTERS = (
     "@buoh/web...",
     "@buoh/signal-engine...",
 )
+#: La compilación, de un paquete en un paquete (ADR-0028 §11, precisión del PR de la compilación de
+#: uno en uno): con los cuatro filtros a la vez, la web y los `tsc` de la API y del motor de señales
+#: pasaban juntos del `MemoryMax=2G` de la unidad, y systemd mataba la compilación (`oom-kill`).
+#: `--stream` deja en el registro el nombre de cada paquete que compila.
+BUILD_OPTIONS = ("pnpm", "--workspace-concurrency=1", "--stream")
 INGEST = ("buoh-ingesta@1.service", "buoh-ingesta@2.service")
 SIGNALS = ("buoh-senales@1.service", "buoh-senales@2.service")
 API = "buoh-api.service"
@@ -800,7 +805,7 @@ class Updater:
                 timeout_s=BUILD_TIMEOUT_S,
             )
             and self.runner.run(
-                ("pnpm", *filters, "run", "build"), cwd=directory, timeout_s=BUILD_TIMEOUT_S
+                (*BUILD_OPTIONS, *filters, "run", "build"), cwd=directory, timeout_s=BUILD_TIMEOUT_S
             )
         )
         if ok:
