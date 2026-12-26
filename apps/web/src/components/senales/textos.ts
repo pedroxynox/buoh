@@ -8,6 +8,7 @@ import type {
   ShadowEngineStatus,
   ShadowRegistryEntry,
   SignalEvent,
+  Signals,
   StrategyDefinition,
 } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
@@ -195,6 +196,16 @@ export function signalStatus(
     return { kind: 'retirada' };
   }
   return nowMs < Date.parse(signal.expires_utc) ? { kind: 'vigente' } : { kind: 'vencida' };
+}
+
+/**
+ * Si una lectura de las señales trae alguna emitida sin vencer en la hora de la lectura, que podría
+ * seguir vigente: Señales vuelve a pedir entonces las versiones, para saber si se retiró la suya.
+ */
+export function hasPendingSignal(signals: Signals): boolean {
+  return signals.signals.some(
+    (signal) => signal.emission === 'emitted' && signal.expires_utc > signals.read_at_utc,
+  );
 }
 
 /** La hora del servidor en este momento, desde la de la lectura y lo que pasó en el navegador. */

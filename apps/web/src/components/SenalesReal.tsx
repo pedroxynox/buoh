@@ -9,6 +9,7 @@ import { useNowMs } from './reloj';
 import { MotorDeSenalesView, type EngineState } from './senales/MotorDeSenales';
 import { definitionsOf } from './senales/Registro';
 import { SenalesView, type SignalsState } from './senales/Senales';
+import { hasPendingSignal } from './senales/textos';
 
 /** Cada cuánto se vuelven a pedir el estado del motor y las señales, con la página a la vista. */
 export const SIGNALS_REFRESH_MS = 30_000;
@@ -26,8 +27,8 @@ function failureOf(caught: unknown, fallback: string) {
  * al abrir la página el estado del motor de señales y las señales de las versiones de la cuenta, y
  * los vuelve a pedir cada 30 segundos con la página a la vista, sin el token CSRF, así que no renueva
  * la inactividad de la sesión, y sin sesión deja de pedirlos; pide las versiones de estrategia, para
- * nombrarlas y saber cuáles están retiradas, al abrir la página y con cada lectura que trae una señal
- * emitida sin vencer. Cuenta
+ * nombrarlas y saber cuáles están retiradas, con la primera lectura de las señales, otra vez mientras
+ * no las tiene, y con cada lectura que trae una señal emitida sin vencer (`hasPendingSignal`). Cuenta
  * cada segundo con la hora del navegador, desde la de la lectura de la API, para que una señal que
  * vence deje de estar vigente sin esperar a la lectura siguiente. No arranca, no para ni cambia nada:
  * las versiones se pausan, se reanudan y se retiran desde el Laboratorio. Sin sesión, invita a
@@ -52,12 +53,15 @@ export function SenalesReal() {
       }
     };
     // Los nombres de las versiones son una ayuda: sin ellos, cada versión lleva su identificador.
-    // Con su estado, la web sabe cuáles se retiraron, también en otra pestaña: los pide al abrir la
-    // página y con cada lectura que trae una señal emitida sin vencer, que podría seguir vigente.
+    // Con su estado, la web sabe cuáles se retiraron, también en otra pestaña: los pide con la primera
+    // lectura de las señales, otra vez mientras no los tiene, y con cada lectura que trae una señal
+    // emitida sin vencer, que podría seguir vigente.
+    let versionsRead = false;
     const readVersions = () => {
       api
         .strategyVersions()
         .then((versions) => {
+          versionsRead = true;
           if (active) {
             setDefinitions(definitionsOf(versions.versions));
             setRetired(
@@ -85,17 +89,13 @@ export function SenalesReal() {
         .signals()
         .then((data) => {
           if (active) setSignals({ kind: 'ready', data, receivedAtMs: Date.now() });
-          const pending = data.signals.some(
-            (signal) => signal.emission === 'emitted' && signal.expires_utc > data.read_at_utc,
-          );
-          if (active && pending) readVersions();
+          if (active && (!versionsRead || hasPendingSignal(data))) readVersions();
         })
         .catch((caught: unknown) => {
           stopIfSignedOut(caught);
           if (active) setSignals(failureOf(caught, 'No se pudieron cargar las señales.'));
         });
     };
-    readVersions();
     read();
     timer.handle = window.setInterval(() => {
       if (document.visibilityState !== 'hidden') {

@@ -51,6 +51,7 @@ import {
 import { SenalesView } from '../src/components/senales/Senales';
 import {
   entryText,
+  hasPendingSignal,
   serverNowMs,
   signalStatus,
   versionStateText,
@@ -431,6 +432,18 @@ describe('cuándo una señal es vigente (F2-SIGNAL-001)', () => {
       strategy: { ...OMITTED.strategy, version_id: `sha256:${'9'.repeat(64)}` },
     };
     expect(signalStatus(EMITTED, [other, EMITTED], expires - 1)).toEqual({ kind: 'vigente' });
+  });
+
+  it('una lectura con una señal emitida sin vencer pide otra vez las versiones', () => {
+    const at = (readAt: string, signals: readonly SignalEvent[]): Signals => ({
+      read_at_utc: readAt,
+      signals: [...signals],
+      truncated: false,
+    });
+    expect(hasPendingSignal(at('2027-01-20T00:00:05.000Z', [EMITTED]))).toBe(true);
+    expect(hasPendingSignal(at(EMITTED.expires_utc, [EMITTED]))).toBe(false);
+    expect(hasPendingSignal(at('2027-01-20T00:00:05.000Z', [OMITTED]))).toBe(false);
+    expect(hasPendingSignal(at('2027-01-20T00:00:05.000Z', []))).toBe(false);
   });
 
   it('cuenta desde la hora de la lectura de la API, con lo que pasó en el navegador', () => {
