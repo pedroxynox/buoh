@@ -73,6 +73,7 @@ const FIXTURE = JSON.parse(
   status: Record<string, unknown>;
   note: Record<string, unknown>;
   report: Record<string, unknown>;
+  report_1_1: Record<string, unknown>;
   summary: ResearchSearchSummary;
   search_id: string;
 };
@@ -1336,6 +1337,34 @@ describe('GET /api/v1/laboratorio/informes y /informes/{id}: los informes semana
       });
       expect(response.json()).toEqual({ object_sha256: name, report: null });
     }
+  });
+
+  it('un informe 1.1.0 se lee como uno 1.0.0, con sus reglas (ADR-0023 §14, precisión del PR del informe semanal)', async () => {
+    // Calculado con Python, con el JCS de `research/python`.
+    const sha256 = '59de4e6ccbf240673c97607ba3ca31ecfbbfe3c2305b716bb676b5c4ef48e7d9';
+    expect(researchDocumentSha256(FIXTURE.report_1_1 as never)).toBe(sha256);
+    const proposals = FIXTURE.report_1_1['proposals'] as Record<string, unknown>[];
+    const late = {
+      ...FIXTURE.report_1_1,
+      proposals: [{ ...proposals[0], frozen_at_utc: '2026-11-30T00:00:00.000Z' }],
+    };
+    const lateSha256 = researchDocumentSha256(late);
+    const bucket = memoryBucket();
+    bucket.put(LABORATORY_REPORT_PREFIX + sha256, statusBytes(FIXTURE.report_1_1), NOW);
+    bucket.put(LABORATORY_REPORT_PREFIX + lateSha256, statusBytes(late), NOW);
+    const { app } = appWith({ bucket });
+    const good = await app.inject({ method: 'GET', url: `${INFORMES}/${sha256}`, headers: COOKIE });
+    expect(laboratoryReportSchema.parse(good.json())).toEqual({
+      object_sha256: sha256,
+      report: FIXTURE.report_1_1,
+    });
+    // Una congelación fuera de su semana no cumple las reglas del informe.
+    const bad = await app.inject({
+      method: 'GET',
+      url: `${INFORMES}/${lateSha256}`,
+      headers: COOKIE,
+    });
+    expect(bad.json()).toEqual({ object_sha256: lateSha256, report: null });
   });
 
   it('un informe que no existe, o de una cuenta sin la credencial, es not_found', async () => {

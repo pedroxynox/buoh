@@ -12,6 +12,7 @@ import type {
 } from '@buoh/contracts';
 import { formatUtc } from '@buoh/prototype-data';
 import { spanishList, SYMBOL_NAMES } from './reglas';
+import { parityMismatchVersions } from './respuesta-motor';
 import { dataText, FILTER_NAMES, percentText } from './textos-motor';
 
 type Summary = NonNullable<LaboratorySearch['summary']>['summary'];
@@ -108,11 +109,12 @@ function controlSentence(series: SummarySeries): string | null {
  * Sin los filtros de la serie del mercado, en una búsqueda que puede congelar, sobre ticks de R_100
  * o del oro, resumida por el motor del PR 6b de ADR-0025, del 2026-12-23, o posterior: el motor los
  * calcula después del resumen, con la repetición de sus finalistas, si los estadísticos de su
- * familia llegan a tiempo, y no los guarda (ADR-0023 §14, precisión de ese PR). Se sabe que es de
- * ese motor si algún control salió calculado, porque el anterior los dejaba todos sin calcular.
+ * familia llegan a tiempo (ADR-0023 §14, precisión de ese PR). Desde el PR del informe semanal, los
+ * cuenta el informe semanal 1.1.0 de la semana en que los calcula. Se sabe que es de ese motor si
+ * algún control salió calculado, porque el anterior los dejaba todos sin calcular.
  */
 export const FILTERS_AFTER_SUMMARY =
-  'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+  'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo. Un informe semanal de la versión 1.1.0 dice cuántas finalistas pasaron cada uno; uno anterior no los guardaba. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
 
 /**
  * Lo mismo, cuando no se sabe qué motor la resumió: sin ningún control calculado, puede ser el
@@ -120,11 +122,16 @@ export const FILTERS_AFTER_SUMMARY =
  * versión del motor (`ENGINE_VERSION`) no cambió, así que el resumen no lo dice.
  */
 export const FILTERS_AFTER_OR_BEFORE =
-  'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
+  'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y un informe semanal de la versión 1.1.0 dice cuántas pasaron cada uno; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.';
 
-/** Sin los filtros de la serie del mercado, en una búsqueda que no puede congelar. */
+/**
+ * Sin los filtros de la serie del mercado, en una búsqueda que no puede congelar: hasta el PR del
+ * informe semanal, el motor no los calculaba; desde él, los calcula después del resumen, como en
+ * las que congelan, y las finalistas que los pasan son sus hallazgos (ADR-0023 §14, precisión de
+ * ese PR). El resumen no dice qué motor lo escribió.
+ */
 export const FILTERS_NOT_COMPUTED =
-  'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.';
+  'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y, como hallazgos, las que habría congelado sobre ticks de R_100 o del oro; uno anterior no los calculaba en estas búsquedas.';
 
 /**
  * Si una búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo (ADR-0023 §6;
@@ -234,15 +241,56 @@ function searchesSentence(report: Report): string {
   return `Esa semana el motor corrió ${counted(searches.length, 'búsqueda', 'búsquedas')}: ${spanishList(described)}, con ${counted(report.candidates_evaluated, 'candidata evaluada', 'candidatas evaluadas')} en total.`;
 }
 
-function controlsSentence(controls: Report['controls']): string {
+/** Desde cuándo la versión del informe no congela nada por sus controles, o `null`. */
+export function stoppedSince(report: Report): string | null {
+  return report.schema_version === '1.0.0' ? null : report.controls.stopped_since_utc;
+}
+
+function controlsSentence(report: Report): string {
+  const { controls } = report;
   const { approved, considered, engine_version: version } = controls;
   if (controls.failing) {
     return `Los controles fallan: ${String(approved)} de los últimos ${String(considered)} de la versión ${version} aprobaron alguna candidata sobre datos sin patrón, así que el motor no congela nada, de ningún mercado, hasta una versión nueva.`;
+  }
+  const stopped = stoppedSince(report);
+  if (stopped !== null) {
+    return `La versión ${version} sigue detenida desde el ${formatUtc(stopped)}: sus controles fallaron, y no congela nada, de ningún mercado, hasta una versión nueva, aunque de sus últimos ${String(considered)} controles solo ${String(approved)} ${approved === 1 ? 'aprobó' : 'aprobaron'} alguna candidata.`;
   }
   if (considered === 0) {
     return `Todavía no hay controles de la versión ${version} que contar.`;
   }
   return `Los controles no fallan: ${String(approved)} de los últimos ${String(considered)} de la versión ${version} ${approved === 1 ? 'aprobó' : 'aprobaron'} alguna candidata sobre datos sin patrón, y fallan con 4 o más.`;
+}
+
+/**
+ * Lo que propone: en la 1.1.0, las congelaciones que registró la API en la semana, con las de
+ * demostración aparte, que no tienen ventaja demostrada (`F2-SEARCH-001`).
+ */
+function proposalsSentences(report: Report): string[] {
+  const demonstrations =
+    report.schema_version === '1.0.0'
+      ? 0
+      : report.proposals.filter((item) => item.demonstration).length;
+  const proposed = report.proposals.length - demonstrations;
+  const after =
+    'pasa por la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario';
+  const sentences: string[] = [];
+  if (proposed === 0 && demonstrations === 0) {
+    sentences.push('No propone congelar ninguna estrategia.');
+  }
+  if (proposed > 0) {
+    sentences.push(
+      report.schema_version === '1.0.0'
+        ? `Propone congelar ${counted(proposed, 'candidata', 'candidatas')}: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.`
+        : `Congeló ${counted(proposed, 'candidata que pasó', 'candidatas que pasaron')} todos los filtros: una congelación no es evidencia ni una aprobación, y ${after}.`,
+    );
+  }
+  if (demonstrations > 0) {
+    sentences.push(
+      `Congeló ${counted(demonstrations, 'candidata de demostración', 'candidatas de demostración')}, sin ventaja demostrada: ninguna finalista de su búsqueda pasó todos los filtros, y sirve solo para probar el motor shadow; también ${after}.`,
+    );
+  }
+  return sentences;
 }
 
 /**
@@ -271,21 +319,27 @@ export function reportSentences(report: Report): string[] {
       `No dejó ninguna finalista en ${spanishList(report.not_found.map((item) => `${SYMBOL_NAMES[item.symbol]} con ${dataText(item.data)}`))}: no llegó a medir ninguna candidata en validación.`,
     );
   }
-  sentences.push(
-    report.proposals.length === 0
-      ? 'No propone congelar ninguna estrategia.'
-      : `Propone congelar ${counted(report.proposals.length, 'candidata', 'candidatas')}: una propuesta no es evidencia ni una aprobación, y pasa por la congelación, la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.`,
-  );
+  sentences.push(...proposalsSentences(report));
+  const filtered =
+    report.schema_version === '1.0.0'
+      ? 0
+      : report.searches.filter((search) => search.market_filters !== null).length;
+  if (filtered > 0) {
+    sentences.push(
+      `${filtered === 1 ? '1 búsqueda de la semana tiene' : `${String(filtered)} búsquedas de la semana tienen`} los filtros de su serie del mercado, calculados con la repetición de sus finalistas esa semana o antes: la tabla de búsquedas dice cuántas pasaron cada uno.`,
+    );
+  }
   if (report.not_live_findings.length > 0) {
     sentences.push(
       `Encontró ${counted(report.not_live_findings.length, 'candidata', 'candidatas')} en otros mercados o en velas, que no se congelan: solo se proponen las de los ticks de R_100 y del oro, lo que buoh captura en vivo.`,
     );
   }
-  sentences.push(controlsSentence(report.controls));
+  sentences.push(controlsSentence(report));
+  const mismatch = parityMismatchVersions(report);
   sentences.push(
-    report.parity_mismatch_versions.length === 0
+    mismatch.length === 0
       ? 'No registró ninguna diferencia de paridad con el evaluador de buoh.'
-      : `${report.parity_mismatch_versions.length === 1 ? 'La versión' : 'Las versiones'} ${spanishList(report.parity_mismatch_versions)} ${report.parity_mismatch_versions.length === 1 ? 'tuvo' : 'tuvieron'} diferencias de paridad con el evaluador de buoh: no se congela nada de ${report.parity_mismatch_versions.length === 1 ? 'ella' : 'ellas'}.`,
+      : `${mismatch.length === 1 ? 'La versión' : 'Las versiones'} ${spanishList(mismatch)} ${mismatch.length === 1 ? 'tuvo' : 'tuvieron'} diferencias de paridad con el evaluador de buoh: no se congela nada de ${mismatch.length === 1 ? 'ella' : 'ellas'} desde entonces.`,
   );
   if (report.inconsistent_searches.length > 0) {
     sentences.push(

@@ -21,6 +21,11 @@
   la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va siempre
   como `not_identified`: el motor no sabe por qué funciona una regla que encontró. La API
   comprueba todo otra vez y puede rechazarla; el motor sigue con la siguiente.
+- **Lo que cuenta el informe semanal** (ADR-0023 §14, precisión del PR del informe semanal): de
+  cada búsqueda repetida con sus filtros, en cualquier mercado, cuántas finalistas tienen sus
+  filtros y cuántas pasan cada uno (`market_filters`), y, en una búsqueda que no puede congelar,
+  las que habría congelado con lo mismo si fuera sobre ticks de R_100 o del oro (`findings`), que
+  son sus hallazgos.
 """
 
 import functools
@@ -61,7 +66,8 @@ class Clock(Protocol):
 
 
 def filters_apply(spec: Mapping[str, Any]) -> bool:
-    """Si la búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo."""
+    """Si la búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo. Los filtros
+    de su serie del mercado se calculan en todos los mercados."""
     market = spec["market"]
     return market["data"] == "ticks" and market["symbol"] in LIVE_SYMBOLS
 
@@ -197,30 +203,45 @@ def _backtests(
     return {name: cited[name] for name in names}
 
 
-def freeze_bodies(
-    spec: Mapping[str, Any],
-    summary: Mapping[str, Any],
-    plan: rp.ReplayPlan,
-    backtests: Sequence[rp.Backtest],
-    gate: Gate,
-) -> list[dict[str, Any]]:
-    """Las congelaciones que pide el motor de una búsqueda repetida con sus filtros, en el orden de
-    sus finalistas: las que pasan todos, o, si no pasa ninguna, la de demostración."""
-    controls = [{"result": item["control"], "role": item["role"]} for item in summary["series"][1:]]
-    pbo = summary["pbo"]
-    if (
-        not filters_apply(spec)
-        or plan.family_state != "ready"
-        or gate.closed
-        or (pbo is not None and Fraction(pbo) > _PBO_MAX)
-        or any(item["result"] == "not_computed" for item in controls)
-    ):
-        return []
-    validations = {
+def _validations(plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]) -> dict[int, str]:
+    return {
         item.candidate_number: item.backtest_id
         for item in backtests
         if item.window == "validation" and item.variant is None and not item.neighbor
     }
+
+
+def _filters_of(
+    plan: rp.ReplayPlan, validations: Mapping[int, str]
+) -> list[Mapping[str, Any] | None]:
+    """Los filtros de cada finalista del plan, en su orden, o `None` si no los tiene."""
+    return [plan.filters.get(validations.get(item.candidate_number, "")) for item in plan.finalists]
+
+
+def _eligible(
+    summary: Mapping[str, Any], plan: rp.ReplayPlan, gate: Gate
+) -> list[dict[str, Any]] | None:
+    """Los controles del resumen si la búsqueda puede dar algo, salvo por su mercado: repetida con
+    sus filtros, sin nada que detenga la versión del motor, con la PBO hasta 0,5 y con todos sus
+    controles calculados; si no, `None`."""
+    controls = [{"result": item["control"], "role": item["role"]} for item in summary["series"][1:]]
+    pbo = summary["pbo"]
+    if (
+        plan.family_state != "ready"
+        or gate.closed
+        or (pbo is not None and Fraction(pbo) > _PBO_MAX)
+        or any(item["result"] == "not_computed" for item in controls)
+    ):
+        return None
+    return controls
+
+
+def _ready(
+    plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]
+) -> list[tuple[rp.FinalistPlan, dict[str, str], Mapping[str, Any]]]:
+    """Las finalistas que se pueden citar, con sus repeticiones y sus filtros, y todas sus vecinas
+    con resultado."""
+    validations = _validations(plan, backtests)
     ready: list[tuple[rp.FinalistPlan, dict[str, str], Mapping[str, Any]]] = []
     for finalist in plan.finalists:
         cited = _backtests(plan, backtests, finalist.candidate_number)
@@ -232,6 +253,56 @@ def freeze_bodies(
         ):
             continue
         ready.append((finalist, cited, filters))
+    return ready
+
+
+def market_filters(
+    plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]
+) -> tuple[int, tuple[int, ...]] | None:
+    """Los filtros de la serie del mercado de una búsqueda repetida con ellos: cuántas finalistas
+    los tienen y cuántas de ellas pasan cada uno, en el orden de `RESEARCH_FILTERS`
+    (`evidence.FILTERS`); `None` si la repetición fue sin filtros."""
+    if plan.family_state != "ready":
+        return None
+    found = [item for item in _filters_of(plan, _validations(plan, backtests)) if item is not None]
+    return len(found), tuple(
+        sum(1 for item in found if name not in item["failed"]) for name in ef.FILTERS
+    )
+
+
+def findings(
+    spec: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    plan: rp.ReplayPlan,
+    backtests: Sequence[rp.Backtest],
+    gate: Gate,
+) -> list[tuple[int, str]]:
+    """Los hallazgos de una búsqueda que no puede congelar: las finalistas que habría congelado
+    con lo mismo sobre ticks de R_100 o del oro, por su número y su versión, en su orden. Una de
+    demostración no es un hallazgo."""
+    if filters_apply(spec) or _eligible(summary, plan, gate) is None:
+        return []
+    return [
+        (finalist.candidate_number, finalist.strategy_version_id)
+        for finalist, _cited, filters in _ready(plan, backtests)
+        if not filters["failed"]
+    ]
+
+
+def freeze_bodies(
+    spec: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    plan: rp.ReplayPlan,
+    backtests: Sequence[rp.Backtest],
+    gate: Gate,
+) -> list[dict[str, Any]]:
+    """Las congelaciones que pide el motor de una búsqueda repetida con sus filtros, en el orden de
+    sus finalistas: las que pasan todos, o, si no pasa ninguna, la de demostración."""
+    controls = _eligible(summary, plan, gate)
+    if not filters_apply(spec) or controls is None:
+        return []
+    pbo = summary["pbo"]
+    ready = _ready(plan, backtests)
 
     def body(
         finalist: rp.FinalistPlan,
@@ -264,21 +335,14 @@ def freeze_bodies(
             raise ValueError("El motor armó una congelación que no cumple su contrato.")
         return document
 
+    found = _filters_of(plan, _validations(plan, backtests))
     # «Si ninguna pasa» mira todas las finalistas con sus filtros, también las que no se pueden
     # citar: si alguna pasa, no hay de demostración.
-    if any(
-        found is not None and not found["failed"]
-        for found in (
-            plan.filters.get(validations.get(item.candidate_number, "")) for item in plan.finalists
-        )
-    ):
+    if any(item is not None and not item["failed"] for item in found):
         return [body(*item, False) for item in ready if not item[2]["failed"]]
     # Una finalista sin filtros, porque su encargo falló o lo que dejó `buoh-backtest` no valía,
     # puede haber pasado: sin saberlo, no hay de demostración.
-    if any(
-        plan.filters.get(validations.get(item.candidate_number, "")) is None
-        for item in plan.finalists
-    ):
+    if any(item is None for item in found):
         return []
     ranked = [
         (Fraction(item[2]["daily_sharpe"]["sharpe"]), -item[0].candidate_number, item)
@@ -328,9 +392,12 @@ class Evaluation:
         summary: Mapping[str, Any],
         plan: rp.ReplayPlan,
         backtests: Sequence[rp.Backtest],
+        on_frozen: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> list[Mapping[str, Any]]:
         """Pide cada congelación de `freeze_bodies` y da las registradas. Un rechazo de la API, que
-        ya cuenta `retry`, o el tope de la semana, que cuenta aquí, deja esa y sigue."""
+        ya cuenta `retry`, o el tope de la semana, que cuenta aquí, deja esa y sigue. Con
+        `on_frozen`, avisa con el cuerpo de cada una en cuanto la API la registra, antes de pedir la
+        siguiente."""
         gate = self.gate(spec["versions"]["engine"])
         registered: list[Mapping[str, Any]] = []
         for body in freeze_bodies(spec, summary, plan, backtests, gate):
@@ -342,6 +409,8 @@ class Evaluation:
                 self.retrying.on_error("api_rejected")
                 continue
             registered.append(found)
+            if on_frozen is not None:
+                on_frozen(body)
         return registered
 
     def _post(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:

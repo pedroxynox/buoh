@@ -79,6 +79,7 @@ const FIXTURE = JSON.parse(
   status: Json;
   note: Json;
   report: Json;
+  report_1_1: Json;
   summary: ResearchSearchSummary;
   search_id: string;
   summary_sha256: string;
@@ -221,6 +222,12 @@ const REPORT = {
   report: FIXTURE.report,
 } as unknown as LaboratoryReport;
 
+/** El informe 1.1.0 del ejemplo (ADR-0023 §14, precisión del PR del informe semanal). */
+const REPORT_1_1 = {
+  object_sha256: researchDocumentSha256(FIXTURE.report_1_1 as never),
+  report: FIXTURE.report_1_1,
+} as unknown as LaboratoryReport;
+
 const clone = <T,>(value: T): T => structuredClone(value);
 
 function edit(value: unknown, change: (copy: Json) => void): unknown {
@@ -288,9 +295,9 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
       expect(laboratoryReportsSchema.safeParse(sample).success).toBe(true);
       expect(readLaboratoryReports(sample)).toEqual(sample);
     }
-    for (const sample of [REPORT, { object_sha256: REPORT_SHA256, report: null }]) {
+    for (const sample of [REPORT, REPORT_1_1, { object_sha256: REPORT_SHA256, report: null }]) {
       expect(laboratoryReportSchema.safeParse(sample).success).toBe(true);
-      expect(readLaboratoryReport(sample, REPORT_SHA256)).toEqual(sample);
+      expect(readLaboratoryReport(sample, sample.object_sha256)).toEqual(sample);
     }
   });
 
@@ -741,6 +748,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
         read: (value) => readLaboratoryReport(value, idOf(value, 'object_sha256')) !== null,
         schema: laboratoryReportSchema,
         base: REPORT,
+      },
+      {
+        read: (value) => readLaboratoryReport(value, idOf(value, 'object_sha256')) !== null,
+        schema: laboratoryReportSchema,
+        base: REPORT_1_1,
       },
     ];
     let accepted = 0;

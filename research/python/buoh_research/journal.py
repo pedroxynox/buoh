@@ -2,11 +2,13 @@
 
 El registro guarda lo que el ciclo necesita recordar entre búsquedas: cada búsqueda que corrió, con
 su versión y el commit de la versión instalada que la corrió (ADR-0023 §9), su mercado, sus horas,
-su resultado, el SHA-256 de su resumen, sus candidatas evaluadas, sus finalistas y sus controles;
-los patrones del último estudio de cada mercado en cada semana; y hasta qué semana están escritos
-los informes. Con él, la agenda no vuelve a correr una búsqueda ya
-resumida, el informe semanal cuenta las búsquedas de su semana y los últimos 20 controles de la
-versión del motor (ADR-0025 §4), y un VPS reconstruido sigue donde estaba.
+su resultado, el SHA-256 de su resumen, sus candidatas evaluadas, sus finalistas y sus controles,
+y, de su repetición, los filtros de su serie del mercado, sus hallazgos y sus congelaciones, cada
+uno con su hora (ADR-0023 §14, precisión del PR del informe semanal); los patrones del último
+estudio de cada mercado en cada semana; y hasta qué semana están escritos los informes. Con él, la
+agenda no vuelve a correr una búsqueda ya resumida, el informe semanal cuenta las búsquedas de su
+semana y los últimos 20 controles de la versión del motor (ADR-0025 §4), y un VPS reconstruido
+sigue donde estaba.
 
 Va al disco del VPS, en `<state_dir>/registro.json`, y a `estado/` de `buoh-investigacion`, con su
 SHA-256 por nombre (ADR-0023 §7), cada vez que cambia una búsqueda, un estudio o un informe, y al
@@ -49,10 +51,14 @@ type ControlResult = Literal["approved", "not_approved", "not_computed"]
 FORMAT: Final = "buoh-research-journal"
 #: La 2 suma a cada búsqueda el commit de su versión (PR 5c de ADR-0023 §14); la 3, las versiones
 #: del motor con una diferencia de paridad (PR 5d de ADR-0024 §12); y la 4, las versiones con los
-#: controles fallando (PR 6b de ADR-0025 §15). Se lee también la 3, sin esas versiones, para que la
-#: versión del motor que llega con la 4 no pierda el registro.
-FORMAT_VERSION: Final = 4
-_READABLE_VERSIONS: Final = (3, 4)
+#: controles fallando (PR 6b de ADR-0025 §15); y la 5, de cada búsqueda, los filtros de su serie
+#: del mercado, sus hallazgos y sus congelaciones (PR del informe semanal). Se leen también la 3,
+#: sin esas versiones, y la 4, sin lo de la repetición, para que la versión del motor que llega con
+#: la 5 no pierda el registro.
+FORMAT_VERSION: Final = 5
+_READABLE_VERSIONS: Final = (3, 4, 5)
+#: Las que guardan el historial de los controles y las versiones que fallan.
+_HISTORY_VERSIONS: Final = (4, 5)
 PREFIX: Final = "estado/"
 DOCUMENT_MAX_BYTES: Final = 4 * 1024 * 1024
 #: Los objetos más nuevos de `estado/` en los que busca el registro un VPS reconstruido.
@@ -70,6 +76,8 @@ _STATUSES: Final[tuple[EntryStatus, ...]] = ("running", "completed", "interrupte
 _RESULTS: Final[tuple[ControlResult, ...]] = ("approved", "not_approved", "not_computed")
 #: Los controles, en el orden de sus series.
 _CONTROL_ROLES: Final = ("shuffled", "r_100")
+#: Los filtros de ADR-0025 §4 que cuenta cada búsqueda (`RESEARCH_FILTERS`).
+_FILTER_COUNT: Final = 5
 _SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
 _SHA256: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 _COMMIT: Final = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
@@ -88,6 +96,16 @@ _PATTERNS: Final[tuple[PatternName, ...]] = (
 
 class JournalError(Exception):
     """Un registro que no es el del motor."""
+
+
+@dataclass(frozen=True, slots=True)
+class Proposal:
+    """Una congelación que registró la API, con la hora del motor en que lo supo."""
+
+    candidate_number: int
+    strategy_version_id: str
+    demonstration: bool
+    frozen_ms: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,10 +130,34 @@ class SearchEntry:
     #: Si, ya resumida por este motor, sigue repitiendo sus finalistas en `apps/backtest` (PR 5d de
     #: ADR-0024 §12): el ciclo la sigue como a una en curso, y el informe la cuenta terminada.
     replaying: bool = False
+    #: Cuándo supo el motor los filtros de su serie del mercado, de su repetición, o `None` si no
+    #: los calculó: cuántas finalistas los tienen y cuántas pasan cada uno, en el orden de
+    #: `RESEARCH_FILTERS`, y sus hallazgos, por su número y su versión.
+    filtered_ms: int | None = None
+    market_filters: tuple[int, tuple[int, ...]] | None = None
+    findings: tuple[tuple[int, str], ...] = ()
+    #: Sus congelaciones, en el orden en que las registró la API.
+    proposals: tuple[Proposal, ...] = ()
 
     @property
     def done(self) -> bool:
         return self.status != "running"
+
+    @property
+    def end_ms(self) -> int:
+        """La última vez que corrió: su fin o su último lote, y lo último que supo de su
+        repetición."""
+        end = self.last_ms if self.finished_ms is None else self.finished_ms
+        return max(end, self.filtered_ms or 0, *(item.frozen_ms for item in self.proposals))
+
+    def evaluation(self) -> dict[str, Any]:
+        """Lo de su repetición, para conservarlo al rehacer la entrada."""
+        return {
+            "filtered_ms": self.filtered_ms,
+            "findings": self.findings,
+            "market_filters": self.market_filters,
+            "proposals": self.proposals,
+        }
 
 
 #: Los últimos controles calculados que cuenta la regla de ADR-0025 §4, y los aprobados con los que
@@ -200,12 +242,62 @@ class Journal:
         ]
         kept.sort(key=lambda entry: (-entry.last_ms, entry.search_id))
         self.searches = {entry.search_id: entry for entry in kept[:MAX_SEARCHES]}
+        for entry in list(self.searches.values()):
+            # Lo de su repetición solo sirve a los informes que faltan: una que ya no corre en
+            # ninguno lo deja, para que el registro no crezca con sus hallazgos.
+            if (
+                not entry.replaying
+                and entry.filtered_ms is not None
+                and entry.end_ms < self.reported_until_ms
+            ):
+                self.searches[entry.search_id] = replace(
+                    entry, filtered_ms=None, market_filters=None, findings=(), proposals=()
+                )
         self.studies = {
             key: study for key, study in self.studies.items() if key[0] >= self.reported_until_ms
         }
 
     def update(self, search_id: str, **changes: Any) -> None:
         self.searches[search_id] = replace(self.searches[search_id], **changes)
+
+    def record_filters(
+        self,
+        search_id: str,
+        now_ms: int,
+        market_filters: tuple[int, tuple[int, ...]],
+        findings: Iterable[tuple[int, str]],
+    ) -> bool:
+        """Guarda los filtros de la serie del mercado de una búsqueda y sus hallazgos, una vez:
+        una repetición que sigue tras un corte no los cambia. Dice si los guardó."""
+        entry = self.searches.get(search_id)
+        if entry is None or entry.filtered_ms is not None:
+            return False
+        self.update(
+            search_id,
+            filtered_ms=now_ms,
+            market_filters=market_filters,
+            findings=tuple(findings),
+        )
+        return True
+
+    def record_proposal(
+        self,
+        search_id: str,
+        now_ms: int,
+        candidate_number: int,
+        strategy_version_id: str,
+        demonstration: bool,
+    ) -> bool:
+        """Guarda una congelación de una búsqueda, una vez por candidata: la que la API devuelve
+        otra vez tras un corte conserva su hora. Dice si la guardó."""
+        entry = self.searches.get(search_id)
+        if entry is None or any(
+            item.candidate_number == candidate_number for item in entry.proposals
+        ):
+            return False
+        proposal = Proposal(candidate_number, strategy_version_id, demonstration, now_ms)
+        self.update(search_id, proposals=(*entry.proposals, proposal))
+        return True
 
 
 def _pattern_document(pattern: Pattern) -> dict[str, Any]:
@@ -231,6 +323,15 @@ def _search_document(entry: SearchEntry) -> dict[str, Any]:
         "finalists": entry.finalists,
         "finished_ms": entry.finished_ms,
         "last_ms": entry.last_ms,
+        "filtered_ms": entry.filtered_ms,
+        "findings": [[number, version] for number, version in entry.findings],
+        "market_filters": None
+        if entry.market_filters is None
+        else [entry.market_filters[0], list(entry.market_filters[1])],
+        "proposals": [
+            [item.candidate_number, item.strategy_version_id, item.demonstration, item.frozen_ms]
+            for item in entry.proposals
+        ],
         "replaying": entry.replaying,
         "search_id": entry.search_id,
         "started_ms": entry.started_ms,
@@ -300,26 +401,77 @@ def _choice[T: str](value: Any, options: tuple[T, ...]) -> T:
     raise JournalError("Un código del registro no es válido.")
 
 
-def _parse_search(value: Any) -> SearchEntry:
-    item = _object(
-        value,
-        {
-            "candidates_evaluated",
-            "controls",
-            "data",
-            "engine_commit",
-            "engine_version",
-            "finalists",
-            "finished_ms",
-            "last_ms",
-            "replaying",
-            "search_id",
-            "started_ms",
-            "status",
-            "summary_sha256",
-            "symbol",
-        },
+_EVALUATION_KEYS: Final = {"filtered_ms", "findings", "market_filters", "proposals"}
+
+
+def _parse_evaluation(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Lo de la repetición de una búsqueda de un registro 5."""
+    filtered, market, findings, proposals = (
+        item["filtered_ms"],
+        item["market_filters"],
+        item["findings"],
+        item["proposals"],
     )
+    if not isinstance(findings, list) or not isinstance(proposals, list):
+        raise JournalError("La repetición de una búsqueda del registro no es válida.")
+    parsed_market: tuple[int, tuple[int, ...]] | None = None
+    if market is not None:
+        if (
+            not isinstance(market, list)
+            or len(market) != 2
+            or not isinstance(market[1], list)
+            or len(market[1]) != _FILTER_COUNT
+        ):
+            raise JournalError("Los filtros de una búsqueda del registro no son válidos.")
+        measured = _int(market[0], 0, 1000)
+        parsed_market = (measured, tuple(_int(passed, 0, measured) for passed in market[1]))
+    parsed_findings: list[tuple[int, str]] = []
+    for found in findings:
+        if not isinstance(found, list) or len(found) != 2:
+            raise JournalError("Un hallazgo del registro no es válido.")
+        parsed_findings.append((_int(found[0]), _text(found[1], _SEARCH_ID)))
+    parsed_proposals: list[Proposal] = []
+    for found in proposals:
+        if not isinstance(found, list) or len(found) != 4 or not isinstance(found[2], bool):
+            raise JournalError("Una congelación del registro no es válida.")
+        parsed_proposals.append(
+            Proposal(_int(found[0]), _text(found[1], _SEARCH_ID), found[2], _int(found[3]))
+        )
+    numbers = [number for number, _version in parsed_findings]
+    frozen = [item.candidate_number for item in parsed_proposals]
+    if (
+        (filtered is None) != (parsed_market is None)
+        or (filtered is None and (parsed_findings or parsed_proposals))
+        or len(set(numbers)) != len(numbers)
+        or len(set(frozen)) != len(frozen)
+    ):
+        raise JournalError("La repetición de una búsqueda del registro no es coherente.")
+    return {
+        "filtered_ms": None if filtered is None else _int(filtered),
+        "findings": tuple(parsed_findings),
+        "market_filters": parsed_market,
+        "proposals": tuple(parsed_proposals),
+    }
+
+
+def _parse_search(value: Any, version: int = FORMAT_VERSION) -> SearchEntry:
+    keys = {
+        "candidates_evaluated",
+        "controls",
+        "data",
+        "engine_commit",
+        "engine_version",
+        "finalists",
+        "finished_ms",
+        "last_ms",
+        "replaying",
+        "search_id",
+        "started_ms",
+        "status",
+        "summary_sha256",
+        "symbol",
+    }
+    item = _object(value, keys | _EVALUATION_KEYS if version == FORMAT_VERSION else keys)
     controls = item["controls"]
     replaying = item["replaying"]
     if not isinstance(replaying, bool):
@@ -352,11 +504,14 @@ def _parse_search(value: Any) -> SearchEntry:
         controls=tuple(parsed_controls),
         engine_commit=None if commit is None else _text(commit, _COMMIT),
         replaying=replaying,
+        **(_parse_evaluation(item) if version == FORMAT_VERSION else {}),
     )
     if (
         (status == "running") != (entry.finished_ms is None)
         or (status in {"completed", "interrupted"}) != (entry.summary_sha256 is not None)
         or (replaying and entry.summary_sha256 is None)
+        or (entry.filtered_ms is not None and entry.summary_sha256 is None)
+        or (entry.market_filters is not None and entry.market_filters[0] > entry.finalists)
     ):
         raise JournalError("Una búsqueda del registro no es coherente.")
     return entry
@@ -413,7 +568,7 @@ def parse_journal(data: bytes) -> Journal:
         "written_at_utc",
     }
     version = document.get("format_version") if isinstance(document, dict) else None
-    if version == FORMAT_VERSION:
+    if version in _HISTORY_VERSIONS:
         keys |= {"control_history", "failing_controls"}
     item = _object(document, keys)
     if item["format"] != FORMAT or item["format_version"] not in _READABLE_VERSIONS:
@@ -448,11 +603,11 @@ def parse_journal(data: bytes) -> Journal:
                 raise JournalError(f"Una versión se repite en {what}.")
             found[engine] = _int(value[1])
     for value in searches:
-        entry = _parse_search(value)
+        entry = _parse_search(value, item["format_version"])
         if entry.search_id in journal.searches:
             raise JournalError("Una búsqueda se repite en el registro.")
         journal.searches[entry.search_id] = entry
-    if item["format_version"] == FORMAT_VERSION:
+    if item["format_version"] in _HISTORY_VERSIONS:
         _parse_history(item["control_history"], journal)
     else:
         # Un registro de la versión 3 no tiene el historial: sale de sus búsquedas.

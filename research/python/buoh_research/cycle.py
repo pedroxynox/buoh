@@ -483,12 +483,36 @@ class Engine:
         entry = self._finished_entry(spec, search_id, outcome, replaying=True)
         previous = self.journal.searches.get(search_id)
         if previous is not None and previous.replaying:
-            # Al seguirla, conserva la última vez que avanzó su repetición.
-            entry = replace(entry, last_ms=previous.last_ms)
+            # Al seguirla, conserva la última vez que avanzó su repetición y lo que supo de ella.
+            entry = replace(entry, last_ms=previous.last_ms, **previous.evaluation())
         self.journal.searches[search_id] = entry
         now = self.context.clock.now_ms()
         self.journal.record_controls(entry, now)
         self.journals.save(self.journal, now, upload=True)
+
+    def evaluated(
+        self,
+        search_id: str,
+        market_filters: tuple[int, tuple[int, ...]],
+        findings: Sequence[tuple[int, str]],
+    ) -> None:
+        """Los filtros de la serie del mercado y los hallazgos van al registro, con su hora, para el
+        informe semanal."""
+        now = self.context.clock.now_ms()
+        if self.journal.record_filters(search_id, now, market_filters, findings):
+            self.journals.save(self.journal, now, upload=True)
+
+    def frozen(self, search_id: str, body: Mapping[str, Any]) -> None:
+        """Una congelación registrada va al registro, con su hora, para el informe semanal."""
+        now = self.context.clock.now_ms()
+        if self.journal.record_proposal(
+            search_id,
+            now,
+            body["candidate_number"],
+            body["strategy_version_id"],
+            body["demonstration"],
+        ):
+            self.journals.save(self.journal, now, upload=True)
 
     def _mismatch(self) -> None:
         """Una repetición no dio las decisiones de Python: las congelaciones de la versión del motor
@@ -555,6 +579,10 @@ class Engine:
 
     def _finish(self, spec: Mapping[str, Any], search_id: str, outcome: SearchOutcome) -> None:
         entry = self._finished_entry(spec, search_id, outcome, replaying=False)
+        previous = self.journal.searches.get(search_id)
+        if previous is not None and previous.summary_sha256 == entry.summary_sha256:
+            # Conserva lo que supo de su repetición: sus filtros y sus congelaciones.
+            entry = replace(entry, **previous.evaluation())
         self.journal.searches[search_id] = entry
         now = self.context.clock.now_ms()
         self.journal.record_controls(entry, now)

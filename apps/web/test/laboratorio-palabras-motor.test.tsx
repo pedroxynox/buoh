@@ -57,10 +57,14 @@ const FIXTURE = JSON.parse(
   status: Record<string, unknown>;
   note: Record<string, unknown>;
   summary: ResearchSearchSummary;
-  report: ResearchWeeklyReport;
+  report: ReportV1;
+  report_1_1: ReportV11;
   search_id: string;
   summary_sha256: string;
 };
+
+type ReportV1 = Extract<ResearchWeeklyReport, { schema_version: '1.0.0' }>;
+type ReportV11 = Extract<ResearchWeeklyReport, { schema_version: '1.1.0' }>;
 
 const SEARCH_ID = FIXTURE.search_id;
 const OTHER_ID = `sha256:${'7'.repeat(64)}`;
@@ -246,10 +250,11 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
     noneMarket.filters = [];
     // Sin filtros: en una búsqueda que puede congelar, sobre ticks de R_100 o del oro, el motor los
     // calcula después del resumen desde el PR 6b de ADR-0025, que se sabe si algún control salió
-    // calculado; en las demás, nunca (ADR-0023 §14, precisión de ese PR).
+    // calculado; en las demás, desde el PR del informe semanal, y el informe 1.1.0 los cuenta
+    // (ADR-0023 §14, precisiones de esos PR).
     const freezable = summarySentences(none, { symbol: 'R_100', data: 'ticks' });
     expect(freezable).toContain(
-      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+      'El resumen no trae los filtros de la serie del mercado: el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo. Un informe semanal de la versión 1.1.0 dice cuántas finalistas pasaron cada uno; uno anterior no los guardaba. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
     expect(summarySentences(none, { symbol: 'frxXAUUSD', data: 'ticks' })).toEqual(freezable);
     const unknown = clone(none);
@@ -257,7 +262,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       if (series.role !== 'market') series.control = 'not_computed';
     }
     expect(summarySentences(unknown, { symbol: 'R_100', data: 'ticks' })).toContain(
-      'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y no los guarda; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
+      'El resumen no trae los filtros de la serie del mercado. Desde su versión del 23 de diciembre de 2026, el motor los calcula después, con la repetición de sus finalistas, si los estadísticos de su familia llegan a tiempo, y un informe semanal de la versión 1.1.0 dice cuántas pasaron cada uno; una versión anterior no los calculaba, y este resumen no dice cuál lo hizo. Los de una versión congelada que dependen de ella los vuelve a calcular buoh con su réplica, y su informe de evidencia los dice.',
     );
     for (const market of [
       { symbol: 'frxXAUUSD', data: 'deriv_candles' },
@@ -265,7 +270,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       { symbol: 'cryBTCUSD', data: 'ticks' },
     ] as const) {
       expect(summarySentences(none, market)).toContain(
-        'Los filtros de la serie del mercado no se calcularon en esta búsqueda: el motor solo los calcula en una búsqueda sobre ticks de R_100 o del oro, la única que puede congelar.',
+        'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y, como hallazgos, las que habría congelado sobre ticks de R_100 o del oro; uno anterior no los calculaba en estas búsquedas.',
       );
     }
   });
@@ -359,7 +364,7 @@ describe('el informe semanal en frases (punto 9)', () => {
   });
 
   it('una semana sin búsquedas, sin controles que contar ni patrones', () => {
-    const empty: ResearchWeeklyReport = {
+    const empty: ReportV1 = {
       ...clone(FIXTURE.report),
       searches: [],
       candidates_evaluated: 0,
@@ -383,7 +388,7 @@ describe('el informe semanal en frases (punto 9)', () => {
     if (completed === undefined || running === undefined) {
       throw new Error('El informe del ejemplo tiene dos búsquedas.');
     }
-    const bad: ResearchWeeklyReport = {
+    const bad: ReportV1 = {
       ...clone(FIXTURE.report),
       engine_versions: ['1.0.0', '1.1.0'],
       searches: [
@@ -407,13 +412,13 @@ describe('el informe semanal en frases (punto 9)', () => {
       'No propone congelar ninguna estrategia.',
       'Encontró 2 candidatas en otros mercados o en velas, que no se congelan: solo se proponen las de los ticks de R_100 y del oro, lo que buoh captura en vivo.',
       'Los controles fallan: 4 de los últimos 20 de la versión 1.0.0 aprobaron alguna candidata sobre datos sin patrón, así que el motor no congela nada, de ningún mercado, hasta una versión nueva.',
-      'Las versiones 1.0.0 y 1.1.0 tuvieron diferencias de paridad con el evaluador de buoh: no se congela nada de ellas.',
+      'Las versiones 1.0.0 y 1.1.0 tuvieron diferencias de paridad con el evaluador de buoh: no se congela nada de ellas desde entonces.',
       'La API marcó 1 búsqueda inconsistente: no pudo repetir sus cifras desde sus listas, y no se congela nada de su familia mientras se solape con ella.',
       'El estudio midió 2 patrones en la ventana de entrenamiento: describen los datos y no son evidencia ni una señal.',
     ]);
     const one = { ...bad, parity_mismatch_versions: ['1.1.0'] };
     expect(reportSentences(one)).toContain(
-      'La versión 1.1.0 tuvo diferencias de paridad con el evaluador de buoh: no se congela nada de ella.',
+      'La versión 1.1.0 tuvo diferencias de paridad con el evaluador de buoh: no se congela nada de ella desde entonces.',
     );
     const notFailing = { ...bad, controls: { ...bad.controls, approved: 1, failing: false } };
     expect(reportSentences(notFailing)).toContain(
@@ -426,7 +431,7 @@ describe('el informe semanal en frases (punto 9)', () => {
     if (completed === undefined || running === undefined) {
       throw new Error('El informe del ejemplo tiene dos búsquedas.');
     }
-    const onlyRunning: ResearchWeeklyReport = {
+    const onlyRunning: ReportV1 = {
       ...clone(FIXTURE.report),
       searches: [running],
       candidates_evaluated: running.candidates_evaluated,
@@ -438,7 +443,7 @@ describe('el informe semanal en frases (punto 9)', () => {
       'Esa semana el motor corrió 1 búsqueda: 1 en curso al cerrar la semana, con 1000 candidatas evaluadas en total.',
       'Ninguna acabó esa semana, así que todavía no hay finalistas que contar.',
     ]);
-    const none: ResearchWeeklyReport = {
+    const none: ReportV1 = {
       ...clone(FIXTURE.report),
       searches: [{ ...completed, finalists: 0 }, running],
       proposals: [],
@@ -446,6 +451,97 @@ describe('el informe semanal en frases (punto 9)', () => {
     expect(reportSentences(none)).toContain(
       'Las que acabaron no dejaron finalistas medidas en validación.',
     );
+  });
+
+  it('el informe 1.1.0 del ejemplo: lo que congeló, los filtros del mercado y lo que encontró', () => {
+    expect(reportSentences(FIXTURE.report_1_1)).toEqual([
+      'Esa semana el motor corrió 3 búsquedas: 2 terminadas y 1 en curso al cerrar la semana, con 71002 candidatas evaluadas en total.',
+      'Las que acabaron dejaron 3 finalistas, medidas en validación.',
+      'No dejó ninguna finalista en EUR/USD (frxEURUSD) con velas de Deriv: no llegó a medir ninguna candidata en validación.',
+      'Congeló 1 candidata que pasó todos los filtros: una congelación no es evidencia ni una aprobación, y pasa por la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.',
+      '2 búsquedas de la semana tienen los filtros de su serie del mercado, calculados con la repetición de sus finalistas esa semana o antes: la tabla de búsquedas dice cuántas pasaron cada uno.',
+      'Encontró 1 candidata en otros mercados o en velas, que no se congelan: solo se proponen las de los ticks de R_100 y del oro, lo que buoh captura en vivo.',
+      'Los controles no fallan: 0 de los últimos 2 de la versión 1.0.0 aprobaron alguna candidata sobre datos sin patrón, y fallan con 4 o más.',
+      'No registró ninguna diferencia de paridad con el evaluador de buoh.',
+      'El estudio midió 2 patrones en la ventana de entrenamiento: describen los datos y no son evidencia ni una señal.',
+    ]);
+  });
+
+  it('una versión detenida con sus aprobados fuera de los 20, una de demostración y la paridad con su hora', () => {
+    const [proposal] = FIXTURE.report_1_1.proposals;
+    if (proposal === undefined) {
+      throw new Error('El informe 1.1.0 del ejemplo tiene una propuesta.');
+    }
+    const report: ReportV11 = {
+      ...clone(FIXTURE.report_1_1),
+      engine_versions: ['0.9.0', '1.0.0'],
+      controls: {
+        engine_version: '1.0.0',
+        considered: 20,
+        approved: 1,
+        failing: false,
+        stopped_since_utc: '2026-11-28T12:00:00.000Z',
+      },
+      parity_mismatches: [{ engine_version: '0.9.0', found_at_utc: '2026-11-24T08:00:00.000Z' }],
+      proposals: [{ ...proposal, demonstration: true }],
+    };
+    expect(researchWeeklyReportSchema.safeParse(report).success).toBe(true);
+    const sentences = reportSentences(report);
+    expect(sentences).toContain(
+      'Congeló 1 candidata de demostración, sin ventaja demostrada: ninguna finalista de su búsqueda pasó todos los filtros, y sirve solo para probar el motor shadow; también pasa por la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.',
+    );
+    expect(sentences).not.toContain('No propone congelar ninguna estrategia.');
+    expect(sentences).toContain(
+      'La versión 1.0.0 sigue detenida desde el 28 nov 2026, 12:00:00 UTC: sus controles fallaron, y no congela nada, de ningún mercado, hasta una versión nueva, aunque de sus últimos 20 controles solo 1 aprobó alguna candidata.',
+    );
+    expect(sentences).toContain(
+      'La versión 0.9.0 tuvo diferencias de paridad con el evaluador de buoh: no se congela nada de ella desde entonces.',
+    );
+    const html = renderToStaticMarkup(
+      <InformeView
+        state={{
+          kind: 'ready',
+          readAtUtc: READ_AT,
+          data: { object_sha256: '5'.repeat(64), report },
+        }}
+      />,
+    );
+    expect(html).toContain('La versión sigue detenida');
+    expect(html).toContain('desde el 28 nov 2026, 12:00:00 UTC el motor no congela nada');
+    expect(html).toContain('Candidata de demostración, sin ventaja demostrada');
+    expect(html).toContain('en la versión 0.9.0, desde el 24 nov 2026, 08:00:00 UTC');
+  });
+
+  it('la tarjeta 1.1.0 da los filtros del mercado de cada búsqueda y la hora de cada congelación', () => {
+    const html = renderToStaticMarkup(
+      <InformeView
+        state={{
+          kind: 'ready',
+          readAtUtc: READ_AT,
+          data: { object_sha256: '5'.repeat(64), report: FIXTURE.report_1_1 },
+        }}
+      />,
+    );
+    expect(html).toContain('<th scope="col">Filtros del mercado</th>');
+    expect(html).toContain(
+      '1 con sus filtros: Costos ×1,5 y latencia de 2000 ms, 1; Sharpe deflactado, 1; Muestra mínima, 1; Vecinas, 1; Subventanas, 1',
+    );
+    expect(html).toContain('Sin calcular');
+    expect(html).toContain('<th scope="col">Congelada</th>');
+    expect(html).toContain('25 nov 2026, 10:00:00 UTC');
+    expect(html).toContain('Pasó todos los filtros');
+    // Un informe 1.0.0 no tiene esas columnas.
+    const old = renderToStaticMarkup(
+      <InformeView
+        state={{
+          kind: 'ready',
+          readAtUtc: READ_AT,
+          data: { object_sha256: '5'.repeat(64), report: FIXTURE.report },
+        }}
+      />,
+    );
+    expect(old).not.toContain('Filtros del mercado');
+    expect(old).not.toContain('Congelada');
   });
 
   it('el informe elegido empieza por sus frases', () => {

@@ -4,12 +4,13 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { HelpLink } from './Ayuda';
-import { reportSentences } from './palabras-motor';
+import { reportSentences, stoppedSince } from './palabras-motor';
 import { decimalText, spanishList, SYMBOL_NAMES } from './reglas';
-import { LABORATORY_REPORTS_MAX } from './respuesta-motor';
+import { LABORATORY_REPORTS_MAX, parityMismatchVersions } from './respuesta-motor';
 import {
   CONTROL_RESULT_NAMES,
   dataText,
+  FILTER_NAMES,
   intervalText,
   marketText,
   PATTERN_NAMES,
@@ -41,7 +42,22 @@ export type ReportState =
 export const REPORT_CARD_ID = 'laboratorio-informe';
 
 type Report = NonNullable<LaboratoryReport['report']>;
-type Proposal = Report['proposals'][number];
+type Candidate = Report['proposals'][number] | Report['not_live_findings'][number];
+type MarketFilters = Extract<
+  Report,
+  { schema_version: '1.1.0' }
+>['searches'][number]['market_filters'];
+
+/** Los filtros de la serie del mercado de una búsqueda, en palabras cortas, para su fila. */
+export function marketFiltersText(filters: MarketFilters): string {
+  if (filters === null) {
+    return 'Sin calcular';
+  }
+  const counts = filters.filters
+    .map((item) => `${FILTER_NAMES[item.filter]}, ${String(item.passed)}`)
+    .join('; ');
+  return `${String(filters.measured)} con sus filtros: ${counts}`;
+}
 
 function SessionLink({ show }: { readonly show: boolean }) {
   return show ? (
@@ -140,9 +156,10 @@ function ProposalsTable({
   items,
   empty,
 }: {
-  readonly items: readonly Proposal[];
+  readonly items: readonly Candidate[];
   readonly empty: string;
 }) {
+  const frozen = items.some((item) => 'frozen_at_utc' in item);
   if (items.length === 0) {
     return <p className="b-secondary">{empty}</p>;
   }
@@ -154,6 +171,12 @@ function ProposalsTable({
             <th scope="col">Búsqueda</th>
             <th scope="col">Candidata</th>
             <th scope="col">Versión de estrategia</th>
+            {frozen ? (
+              <>
+                <th scope="col">Congelada</th>
+                <th scope="col">Tipo</th>
+              </>
+            ) : null}
           </tr>
         </thead>
         <tbody>
@@ -162,6 +185,16 @@ function ProposalsTable({
               <td className="b-num w-small">{shortId(item.search_id)}</td>
               <td className="b-num w-small">{String(item.candidate_number)}</td>
               <td className="b-num w-small">{item.strategy_version_id}</td>
+              {'frozen_at_utc' in item ? (
+                <>
+                  <td className="b-num w-small">{formatUtc(item.frozen_at_utc)}</td>
+                  <td className="w-small">
+                    {item.demonstration
+                      ? 'Candidata de demostración, sin ventaja demostrada'
+                      : 'Pasó todos los filtros'}
+                  </td>
+                </>
+              ) : null}
             </tr>
           ))}
         </tbody>
@@ -178,6 +211,8 @@ function ReportDetail({
   readonly readAtUtc: string;
 }) {
   const { controls } = report;
+  const stopped = stoppedSince(report);
+  const mismatch = parityMismatchVersions(report);
   return (
     <div className="w-stack">
       <h3>{`Semana ${intervalText(report.week)}`}</h3>
@@ -191,6 +226,10 @@ function ReportDetail({
         <Callout tone="rojo" icon="alertTriangle" title="Los controles fallan">
           {`En la versión ${controls.engine_version}, ${String(controls.approved)} de sus últimos ${String(controls.considered)} controles aprobaron alguna candidata sobre datos sin patrón, y con 4 o más fallan: el motor no congela nada, de ningún mercado, hasta una versión nueva.`}
         </Callout>
+      ) : stopped !== null ? (
+        <Callout tone="rojo" icon="alertTriangle" title="La versión sigue detenida">
+          {`Los controles de la versión ${controls.engine_version} fallaron, y desde el ${formatUtc(stopped)} el motor no congela nada, de ningún mercado, hasta una versión nueva, aunque los aprobados ya hayan salido de sus últimos 20.`}
+        </Callout>
       ) : null}
       <DataMeta
         items={[
@@ -202,9 +241,11 @@ function ReportDetail({
           ],
           [
             'Diferencias de paridad',
-            report.parity_mismatch_versions.length === 0
+            mismatch.length === 0
               ? 'Ninguna'
-              : `en las versiones ${spanishList(report.parity_mismatch_versions)}: no se congela nada de ellas`,
+              : report.schema_version === '1.0.0'
+                ? `en las versiones ${spanishList(mismatch)}: no se congela nada de ellas`
+                : `${spanishList(report.parity_mismatches.map((item) => `en la versión ${item.engine_version}, desde el ${formatUtc(item.found_at_utc)}`))}: no se congela nada de ellas desde entonces`,
           ],
           [
             'Búsquedas inconsistentes',
@@ -229,6 +270,9 @@ function ReportDetail({
                 <th scope="col">Candidatas</th>
                 <th scope="col">Finalistas</th>
                 <th scope="col">Controles</th>
+                {report.schema_version === '1.1.0' ? (
+                  <th scope="col">Filtros del mercado</th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -250,6 +294,9 @@ function ReportDetail({
                           )
                           .join('; ')}
                   </td>
+                  {'market_filters' in search ? (
+                    <td className="w-small">{marketFiltersText(search.market_filters)}</td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
@@ -258,11 +305,20 @@ function ReportDetail({
       )}
       <h3>Lo que propone</h3>
       <ProposalsTable items={report.proposals} empty="Nada esta semana." />
+      {report.schema_version === '1.1.0' ? (
+        <p className="b-secondary w-small">
+          Son las congelaciones que registró la API esa semana, por la hora del motor. Una
+          congelación no es evidencia ni una aprobación: falta la prueba fuera de muestra y tu
+          decisión.
+        </p>
+      ) : null}
       <h3>Lo que encontró en otros mercados o en velas</h3>
       <ProposalsTable items={report.not_live_findings} empty="Nada esta semana." />
       <p className="b-secondary w-small">
         Lo que encuentre ahí no se congela: solo se proponen para congelar estrategias sobre los
-        ticks de R_100 y del oro, lo que buoh captura en vivo.
+        ticks de R_100 y del oro, lo que buoh captura en vivo. Un hallazgo es una finalista que el
+        motor habría congelado allí: pasó todos sus filtros, y nada de su búsqueda ni de la versión
+        del motor lo impedía.
       </p>
       <h3>Lo que no encontró</h3>
       {report.not_found.length === 0 ? (

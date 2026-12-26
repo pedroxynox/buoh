@@ -45,6 +45,7 @@ const fixtures = JSON.parse(
   list_sha256: string;
   note: Json;
   report: Json;
+  report_1_1: Json;
   rows: Json[];
   search_id: string;
   spec: ResearchSearchSpec;
@@ -119,6 +120,7 @@ describe('los ejemplos válidos', () => {
       fixtures.diagnostic,
     ],
     ['report', researchWeeklyReportSchema, 'research-weekly-report', fixtures.report],
+    ['report 1.1.0', researchWeeklyReportSchema, 'research-weekly-report', fixtures.report_1_1],
   ];
 
   it.each(cases)(
@@ -1200,6 +1202,183 @@ describe('ResearchWeeklyReport', () => {
     expect(rejected(researchWeeklyReportSchema, report({ patterns }))).toEqual([
       'patterns.1.other_symbol',
     ]);
+  });
+});
+
+describe('ResearchWeeklyReport 1.1.0', () => {
+  const report = (edit: (value: Json) => void = () => undefined) => {
+    const value = clone<Json>(fixtures.report_1_1);
+    edit(value);
+    return value;
+  };
+  const list = (value: Json, name: string) => value[name] as Json[];
+  const stopped =
+    (since: string | null, approved = 0) =>
+    (value: Json) => {
+      value['controls'] = {
+        engine_version: '1.0.0',
+        considered: 20,
+        approved,
+        failing: approved >= 4,
+        stopped_since_utc: since,
+      };
+    };
+
+  it('una versión detenida por sus controles lo sigue diciendo con sus aprobados fuera de los 20', () => {
+    expect(rejected(researchWeeklyReportSchema, report(stopped(null, 4)))).toEqual([
+      'controls.stopped_since_utc',
+    ]);
+    // Detenida antes de la congelación, no la pudo pedir; después, sí.
+    expect(
+      rejected(researchWeeklyReportSchema, report(stopped('2026-11-25T10:00:00.000Z'))),
+    ).toEqual(['proposals.0']);
+    expect(
+      researchWeeklyReportSchema.safeParse(report(stopped('2026-11-25T10:00:00.001Z', 4))).success,
+    ).toBe(true);
+  });
+
+  it('una diferencia de paridad detiene las congelaciones desde que se supo', () => {
+    const mismatch = (found: string, version = '1.0.0') =>
+      report((value) => {
+        value['engine_versions'] = ['0.9.0', '1.0.0'];
+        value['parity_mismatches'] = [{ engine_version: version, found_at_utc: found }];
+      });
+    for (const found of ['2026-11-24T00:00:00.000Z', '2026-11-25T10:00:00.000Z']) {
+      expect(rejected(researchWeeklyReportSchema, mismatch(found))).toEqual(['proposals.0']);
+    }
+    expect(researchWeeklyReportSchema.safeParse(mismatch('2026-11-25T10:00:00.001Z')).success).toBe(
+      true,
+    );
+    expect(
+      researchWeeklyReportSchema.safeParse(mismatch('2026-11-24T00:00:00.000Z', '0.9.0')).success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchWeeklyReportSchema,
+        report((value) => {
+          value['engine_versions'] = ['0.9.0', '1.0.0'];
+          value['parity_mismatches'] = [
+            { engine_version: '1.0.0', found_at_utc: '2026-11-29T00:00:00.000Z' },
+            { engine_version: '0.9.0', found_at_utc: '2026-11-29T00:00:00.000Z' },
+          ];
+        }),
+      ),
+    ).toEqual(['parity_mismatches']);
+  });
+
+  it('cada propuesta se congeló en la semana, de una búsqueda con sus filtros', () => {
+    for (const frozen of ['2026-11-22T23:59:59.999Z', '2026-11-30T00:00:00.000Z']) {
+      expect(
+        rejected(
+          researchWeeklyReportSchema,
+          report((value) => (at(list(value, 'proposals'), 0)['frozen_at_utc'] = frozen)),
+        ),
+      ).toEqual(['proposals.0.frozen_at_utc']);
+    }
+    expect(
+      rejected(
+        researchWeeklyReportSchema,
+        report((value) => (at(list(value, 'searches'), 0)['market_filters'] = null)),
+      ),
+    ).toEqual(['proposals.0']);
+    expect(
+      rejected(
+        researchWeeklyReportSchema,
+        report((value) => (at(list(value, 'searches'), 2)['market_filters'] = null)),
+      ),
+    ).toEqual(['not_live_findings.0']);
+  });
+
+  it('los filtros del mercado son de una búsqueda terminada y no cuentan de más', () => {
+    const filters = (edit: (search: Json) => void, index = 0) =>
+      rejected(
+        researchWeeklyReportSchema,
+        report((value) => {
+          edit(at(list(value, 'searches'), index));
+        }),
+      );
+    expect(
+      filters(
+        (search) =>
+          (search['market_filters'] = clone(
+            at(fixtures.report_1_1['searches'] as Json[], 0)['market_filters'] as Json,
+          )),
+        1,
+      ),
+    ).toEqual(['searches.1.market_filters']);
+    expect(filters((search) => ((search['market_filters'] as Json)['measured'] = 2))).toEqual([
+      'searches.0.market_filters',
+    ]);
+    expect(
+      filters((search) => {
+        const found = search['market_filters'] as { filters: Json[] };
+        found.filters.reverse();
+      }),
+    ).toEqual(['searches.0.market_filters']);
+    expect(
+      filters((search) => {
+        const found = search['market_filters'] as { measured: number; filters: Json[] };
+        at(found.filters, 4)['passed'] = 2;
+      }),
+    ).toEqual(['searches.0.market_filters']);
+  });
+
+  it('no propone ni encuentra más de las que pasan el filtro más estricto', () => {
+    const second = { search_id: `sha256:${'a'.repeat(64)}`, candidate_number: 4 };
+    expect(
+      rejected(
+        researchWeeklyReportSchema,
+        report((value) => {
+          list(value, 'not_live_findings').push({
+            ...second,
+            strategy_version_id: `sha256:${'6'.repeat(64)}`,
+          });
+        }),
+      ),
+    ).toEqual(['searches.2.market_filters']);
+  });
+
+  it('una candidata de demostración es la única propuesta de su búsqueda', () => {
+    const demonstration = (others: boolean) =>
+      report((value) => {
+        const proposals = list(value, 'proposals');
+        at(proposals, 0)['demonstration'] = true;
+        if (others) {
+          proposals.push({
+            ...at(proposals, 0),
+            candidate_number: 8,
+            demonstration: false,
+            strategy_version_id: `sha256:${'5'.repeat(64)}`,
+          });
+        }
+      });
+    expect(researchWeeklyReportSchema.safeParse(demonstration(false)).success).toBe(true);
+    expect(rejected(researchWeeklyReportSchema, demonstration(true))).toEqual([
+      'proposals.0',
+      'proposals.1',
+    ]);
+  });
+
+  it('cada versión lleva sus campos', () => {
+    const search = { ...at(fixtures.report_1_1['searches'] as Json[], 0) };
+    delete search['market_filters'];
+    expect(
+      researchWeeklyReportSchema.safeParse(
+        report((value) => {
+          list(value, 'searches')[0] = search;
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      researchWeeklyReportSchema.safeParse({ ...clone(fixtures.report), schema_version: '1.1.0' })
+        .success,
+    ).toBe(false);
+    expect(
+      researchWeeklyReportSchema.safeParse({
+        ...clone(fixtures.report_1_1),
+        schema_version: '1.0.0',
+      }).success,
+    ).toBe(false);
   });
 });
 

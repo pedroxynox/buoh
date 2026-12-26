@@ -649,6 +649,177 @@
       }
     ]
   },
+  "report_1_1": {
+    "schema_version": "1.1.0",
+    "week": {
+      "from_utc": "2026-11-23T00:00:00.000Z",
+      "to_utc": "2026-11-30T00:00:00.000Z"
+    },
+    "engine_versions": ["1.0.0"],
+    "searches": [
+      {
+        "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+        "engine_version": "1.0.0",
+        "symbol": "frxXAUUSD",
+        "data": "ticks",
+        "status": "completed",
+        "summary_sha256": "afd5a43d4e6adee5ac4592861ac84edfa7ae7dafc256ae3fe158ff4a058279f1",
+        "candidates_evaluated": 50002,
+        "finalists": 1,
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          },
+          {
+            "role": "r_100",
+            "result": "not_approved"
+          }
+        ],
+        "market_filters": {
+          "measured": 1,
+          "filters": [
+            {
+              "filter": "costs_and_latency",
+              "passed": 1
+            },
+            {
+              "filter": "deflated_sharpe",
+              "passed": 1
+            },
+            {
+              "filter": "min_sample",
+              "passed": 1
+            },
+            {
+              "filter": "neighbors",
+              "passed": 1
+            },
+            {
+              "filter": "subwindows",
+              "passed": 1
+            }
+          ]
+        }
+      },
+      {
+        "search_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "engine_version": "1.0.0",
+        "symbol": "frxEURUSD",
+        "data": "deriv_candles",
+        "status": "running",
+        "summary_sha256": null,
+        "candidates_evaluated": 1000,
+        "finalists": 0,
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_computed"
+          }
+        ],
+        "market_filters": null
+      },
+      {
+        "search_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "engine_version": "1.0.0",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "status": "completed",
+        "summary_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "candidates_evaluated": 20000,
+        "finalists": 2,
+        "controls": [
+          {
+            "role": "shuffled",
+            "result": "not_approved"
+          }
+        ],
+        "market_filters": {
+          "measured": 2,
+          "filters": [
+            {
+              "filter": "costs_and_latency",
+              "passed": 2
+            },
+            {
+              "filter": "deflated_sharpe",
+              "passed": 1
+            },
+            {
+              "filter": "min_sample",
+              "passed": 2
+            },
+            {
+              "filter": "neighbors",
+              "passed": 1
+            },
+            {
+              "filter": "subwindows",
+              "passed": 2
+            }
+          ]
+        }
+      }
+    ],
+    "candidates_evaluated": 71002,
+    "controls": {
+      "engine_version": "1.0.0",
+      "considered": 2,
+      "approved": 0,
+      "failing": false,
+      "stopped_since_utc": null
+    },
+    "parity_mismatches": [],
+    "inconsistent_searches": [],
+    "patterns": [
+      {
+        "pattern": "cross_market",
+        "symbol": "frxXAUUSD",
+        "other_symbol": "frxXAGUSD",
+        "bucket": null,
+        "window": {
+          "from_utc": "2025-12-08T00:00:00.000Z",
+          "to_utc": "2026-08-03T00:00:00.000Z"
+        },
+        "value": "0.812345",
+        "sample": 5000
+      },
+      {
+        "pattern": "hour_of_day",
+        "symbol": "frxXAUUSD",
+        "other_symbol": null,
+        "bucket": 14,
+        "window": {
+          "from_utc": "2025-12-08T00:00:00.000Z",
+          "to_utc": "2026-08-03T00:00:00.000Z"
+        },
+        "value": "-0.000120",
+        "sample": 240
+      }
+    ],
+    "proposals": [
+      {
+        "search_id": "sha256:04928baf96aca808ddcabe6b5b7a34fc677e4671bdd1128aea162f2deb1a2ba5",
+        "candidate_number": 7,
+        "strategy_version_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+        "demonstration": false,
+        "frozen_at_utc": "2026-11-25T10:00:00.000Z"
+      }
+    ],
+    "not_live_findings": [
+      {
+        "search_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "candidate_number": 3,
+        "strategy_version_id": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      }
+    ],
+    "not_found": [
+      {
+        "symbol": "frxEURUSD",
+        "data": "deriv_candles"
+      }
+    ]
+  },
   "diagnostic": {
     "schema_version": "1.0.0",
     "written_at_utc": "2026-11-24T12:00:00.000Z",

@@ -546,6 +546,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
         "data": "ticks",
         "engine_version": "1.0.0",
         "finalists": len(summary["finalists"]),
+        "market_filters": None,
         "search_id": search_id,
         "status": "completed",
         "summary_sha256": hashlib.sha256(canonical_json(summary)).hexdigest(),
@@ -557,6 +558,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
         "considered": 0,
         "engine_version": "1.0.0",
         "failing": False,
+        "stopped_since_utc": None,
     }
     assert first["patterns"]
     assert {pattern["symbol"] for pattern in first["patterns"]} == {"R_100"}
@@ -845,6 +847,48 @@ def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
     assert set(harness.api.registered) == {first}
 
 
+def test_los_filtros_y_las_congelaciones_van_al_informe_de_su_semana(harness: Harness) -> None:
+    """Precisión del PR del informe semanal en ADR-0023 §14: el ciclo guarda los filtros y cada
+    congelación con su hora, y cada lunes el informe 1.1.0 cuenta cada congelación en su semana;
+    la búsqueda, resumida la semana anterior, sale en las dos con sus filtros."""
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=1)
+    (search_id,) = harness.api.summaries
+    finalists = engine.journal.searches[search_id].finalists
+    assert finalists > 0
+    monday = rp.week_start(NOW) + rp.WEEK_MS
+    harness.clock.now = monday - 10 * 60_000
+    engine.evaluated(search_id, (finalists, (finalists,) * 5), [])
+    engine.frozen(
+        search_id,
+        {
+            "candidate_number": 0,
+            "demonstration": False,
+            "strategy_version_id": "sha256:" + "8" * 64,
+        },
+    )
+    harness.clock.now = monday + 60_000
+    engine.frozen(
+        search_id,
+        {
+            "candidate_number": 1,
+            "demonstration": False,
+            "strategy_version_id": "sha256:" + "9" * 64,
+        },
+    )
+    engine.tick(monday + rp.WEEK_MS + 5)
+    first, second = harness.bucket.documents("permanente/informes/", "research-weekly-report")
+    for report in (first, second):
+        assert load_validator("research-weekly-report").errors(report) == []
+        assert rp.report_rule_errors(report) == []
+        (item,) = report["searches"]
+        assert item["search_id"] == search_id
+        assert item["market_filters"]["measured"] == finalists
+    assert [item["candidate_number"] for item in first["proposals"]] == [0]
+    assert [item["candidate_number"] for item in second["proposals"]] == [1]
+    assert second["proposals"][0]["frozen_at_utc"] == ds.iso(monday + 60_000)
+
+
 def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: Harness) -> None:
     """El ciclo arma la repetición (PR 5d de ADR-0024 §12): comprueba otra vez los datasets antes
     del encargo, registra cada backtest y guarda en el registro si alguno no dio las decisiones de
@@ -873,7 +917,7 @@ def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: 
     assert fetched == [1, 1]
     assert all(job["version"] == commit for job in backtest.jobs)
     report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version="1.0.0")
-    assert report["parity_mismatch_versions"] == ["1.0.0"]
+    assert [item["engine_version"] for item in report["parity_mismatches"]] == ["1.0.0"]
 
 
 def test_con_su_resumen_registrado_una_busqueda_que_no_se_puede_repetir_se_da_por_hecha(
@@ -998,6 +1042,22 @@ def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandon
     assert entry.replaying and entry.status == "completed" and entry.summary_sha256 is not None
     saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
     assert saved.searches[entry.search_id] == entry
+    # Lo que supo de su repetición antes del corte, como sus filtros y una congelación, va al
+    # registro con su hora, y se conserva al seguirla y al terminarla (precisión del PR del
+    # informe semanal en ADR-0023 §14).
+    engine.evaluated(entry.search_id, (entry.finalists, (1, 1, 1, 1, 1)), [])
+    version = "sha256:" + "8" * 64
+    engine.frozen(
+        entry.search_id,
+        {"candidate_number": 0, "demonstration": False, "strategy_version_id": version},
+    )
+    evaluated = engine.journal.searches[entry.search_id]
+    assert evaluated.filtered_ms is not None
+    (proposal,) = evaluated.proposals
+    assert proposal == jn.Proposal(0, version, False, proposal.frozen_ms)
+    assert proposal.frozen_ms >= evaluated.filtered_ms
+    saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
+    assert saved.searches[entry.search_id] == evaluated
     # La vuelta siguiente la sigue, sin volver a buscar, y termina la repetición.
     loads = harness.loads
     rejected[0] = False
@@ -1006,6 +1066,7 @@ def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandon
     (done,) = engine.journal.searches.values()
     assert not done.replaying and done.summary_sha256 == entry.summary_sha256
     assert len(harness.api.backtests) == 6 * done.finalists
+    assert done.evaluation() == evaluated.evaluation()
 
     # Otra que sigue rechazada: a los 8 días sin avanzar, sigue en el registro sin repetir.
     stuck = jn.Journal(rp.week_start(NOW), rp.week_start(NOW))
