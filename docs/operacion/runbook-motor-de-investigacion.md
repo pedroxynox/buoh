@@ -205,7 +205,7 @@ git checkout <commit>
 sudo infra/vps-investigacion/preparar.sh
 ```
 
-No vuelve a pedir la configuración ni las credenciales (paso 8). Para el actualizador, arma la versión y pasa sus pruebas con las unidades nuevas, unos 15 minutos, vuelve a arrancar el motor y el actualizador, y termina con `preparar.sh: listo, con la versión`. El actualizador no vuelve a probar solo un commit que ya falló: por eso las pruebas las corre `preparar.sh`. Una búsqueda en curso sigue desde su último punto de control («Parar y volver a arrancar»). Si falla, sigue «Si algo falla al preparar».
+No vuelve a pedir la configuración ni las credenciales (paso 8). Detiene el actualizador, arma la versión y pasa sus pruebas con las unidades nuevas, unos 15 minutos, vuelve a arrancar el motor y el actualizador, y termina con `preparar.sh: listo, con la versión`. Sin repetirlo, el actualizador no vuelve a probar un commit que ya falló, aunque cambie la unidad. Una búsqueda en curso sigue desde su último punto de control («Parar y volver a arrancar»). Si falla, sigue «Si algo falla al preparar».
 
 ## Parar y volver a arrancar
 
