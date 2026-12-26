@@ -1522,98 +1522,183 @@ export const researchEngineDiagnosticSchema = researchEngineDiagnosticStructural
 
 export type ResearchEngineDiagnostic = z.infer<typeof researchEngineDiagnosticStructuralSchema>;
 
-const proposalSchema = z.strictObject({
+/**
+ * La versión 1.1.0 del informe semanal (ADR-0023 §14, precisión del PR del informe semanal): las
+ * congelaciones de la semana como propuestas, con su hora y si son de demostración, los hallazgos de
+ * los mercados que no se capturan en vivo, los filtros de la serie del mercado de cada búsqueda, la
+ * hora en que se detuvo la versión del motor por sus controles y la de cada diferencia de paridad.
+ * Los informes 1.0.0 ya escritos se siguen leyendo.
+ */
+export const RESEARCH_REPORT_SCHEMA_VERSION = '1.1.0';
+export const RESEARCH_REPORT_SCHEMA_VERSIONS = [
+  RESEARCH_SCHEMA_VERSION,
+  RESEARCH_REPORT_SCHEMA_VERSION,
+] as const;
+
+/** Una candidata del informe: una propuesta 1.0.0 o un hallazgo. */
+const findingSchema = z.strictObject({
   search_id: prefixedSha256Schema,
   candidate_number: nonNegativeIntegerSchema,
   strategy_version_id: prefixedSha256Schema,
 });
 
 /**
- * `ResearchWeeklyReport` 1.0.0 (ADR-0023 §10): el informe de cada lunes a las 00:00 UTC, en
- * `permanente/`, de la semana que termina. Un resultado negativo se muestra entero.
+ * Una propuesta 1.1.0: una congelación que registró la API, con la hora del motor en que la supo, y
+ * si es de una candidata de demostración, «sin ventaja demostrada» (`F2-SEARCH-001`).
+ */
+const proposalSchema = z.strictObject({
+  search_id: prefixedSha256Schema,
+  candidate_number: nonNegativeIntegerSchema,
+  strategy_version_id: prefixedSha256Schema,
+  demonstration: z.boolean(),
+  frozen_at_utc: utcTimestampMsSchema,
+});
+
+const reportSearchFields = {
+  search_id: prefixedSha256Schema,
+  engine_version: semverSchema,
+  symbol: z.enum(STRATEGY_SYMBOLS),
+  data: z.enum(['ticks', 'deriv_candles']),
+  status: z.enum(['running', 'completed', 'interrupted']),
+  /** El de su resumen, o `null` si sigue en curso. */
+  summary_sha256: sha256HexSchema.nullable(),
+  candidates_evaluated: countSchema,
+  finalists: countSchema,
+  controls: z
+    .array(
+      z.strictObject({
+        role: z.enum(['shuffled', 'r_100']),
+        result: z.enum(['approved', 'not_approved', 'not_computed']),
+      }),
+    )
+    .max(2),
+};
+
+/**
+ * Los filtros de la serie del mercado de una búsqueda (ADR-0025 §4), de su repetición, que el motor
+ * calcula después del resumen: cuántas finalistas tienen sus filtros (`measured`) y cuántas de ellas
+ * pasan cada uno, en el orden de `RESEARCH_FILTERS`. `null` si no se calcularon antes del fin de la
+ * semana.
+ */
+const marketFiltersSchema = z.strictObject({
+  measured: countSchema,
+  filters: z
+    .array(z.strictObject({ filter: z.enum(RESEARCH_FILTERS), passed: countSchema }))
+    .length(RESEARCH_FILTERS.length),
+});
+
+const reportControlsFields = {
+  engine_version: semverSchema,
+  considered: z.number().int().min(0).max(20),
+  approved: z.number().int().min(0).max(20),
+  failing: z.boolean(),
+};
+
+const reportFields = {
+  /** De un lunes a las 00:00 UTC al siguiente. */
+  week: intervalSchema,
+  engine_versions: z.array(semverSchema).min(1).max(16),
+  candidates_evaluated: countSchema,
+  /** Las búsquedas de la familia que la API marcó inconsistentes (ADR-0025 §3), en orden. */
+  inconsistent_searches: z.array(prefixedSha256Schema).max(500),
+  /** Los patrones del estudio, medidos en la ventana de entrenamiento; no son evidencia. */
+  patterns: z
+    .array(
+      z.strictObject({
+        pattern: z.enum(RESEARCH_PATTERNS),
+        symbol: z.enum(STRATEGY_SYMBOLS),
+        /** El otro mercado de `cross_market`; `null` en los demás. */
+        other_symbol: z.enum(STRATEGY_SYMBOLS).nullable(),
+        /** La hora, el día, el retardo o el régimen; `null` si el patrón no los tiene. */
+        bucket: z.number().int().min(0).max(1000).nullable(),
+        window: intervalSchema,
+        value: signedFixed6Schema,
+        sample: countSchema,
+      }),
+    )
+    .max(2000),
+  /** Los mercados y datos que estudió sin ninguna finalista. */
+  not_found: z
+    .array(
+      z.strictObject({
+        symbol: z.enum(STRATEGY_SYMBOLS),
+        data: z.enum(['ticks', 'deriv_candles']),
+      }),
+    )
+    .max(16),
+};
+
+/**
+ * `ResearchWeeklyReport` (ADR-0023 §10): el informe de cada lunes a las 00:00 UTC, en `permanente/`,
+ * de la semana que termina. Un resultado negativo se muestra entero. El motor escribe la 1.1.0 desde
+ * el PR del informe semanal; la 1.0.0 dejaba vacías las propuestas y los hallazgos.
  */
 export const researchWeeklyReportStructuralSchema = z
-  .strictObject({
-    schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
-    /** De un lunes a las 00:00 UTC al siguiente. */
-    week: intervalSchema,
-    engine_versions: z.array(semverSchema).min(1).max(16),
-    /** Las búsquedas que corrieron en la semana, por su identidad. */
-    searches: z
-      .array(
-        z.strictObject({
-          search_id: prefixedSha256Schema,
-          engine_version: semverSchema,
-          symbol: z.enum(STRATEGY_SYMBOLS),
-          data: z.enum(['ticks', 'deriv_candles']),
-          status: z.enum(['running', 'completed', 'interrupted']),
-          /** El de su resumen, o `null` si sigue en curso. */
-          summary_sha256: sha256HexSchema.nullable(),
-          candidates_evaluated: countSchema,
-          finalists: countSchema,
-          controls: z
-            .array(
-              z.strictObject({
-                role: z.enum(['shuffled', 'r_100']),
-                result: z.enum(['approved', 'not_approved', 'not_computed']),
-              }),
-            )
-            .max(2),
-        }),
-      )
-      .max(500),
-    candidates_evaluated: countSchema,
-    /** Los últimos 20 controles de la versión en uso, o los que haya (ADR-0025 §4). */
-    controls: z.strictObject({
-      engine_version: semverSchema,
-      considered: z.number().int().min(0).max(20),
-      approved: z.number().int().min(0).max(20),
-      failing: z.boolean(),
+  .discriminatedUnion('schema_version', [
+    z.strictObject({
+      schema_version: z.literal(RESEARCH_SCHEMA_VERSION),
+      ...reportFields,
+      /** Las búsquedas que corrieron en la semana, por su identidad. */
+      searches: z.array(z.strictObject(reportSearchFields)).max(500),
+      /** Los últimos 20 controles de la versión en uso, o los que haya (ADR-0025 §4). */
+      controls: z.strictObject(reportControlsFields),
+      /**
+       * Si una diferencia de paridad con `apps/backtest` detiene las congelaciones de la versión de
+       * `controls` (ADR-0024 §9).
+       */
+      parity_mismatch_versions: z.array(semverSchema).max(16),
+      /** Lo que propone para congelar, de los mercados que se capturan en vivo. */
+      proposals: z.array(findingSchema).max(100),
+      /** Lo que encontró en los mercados que no se capturan en vivo, que no se congela. */
+      not_live_findings: z.array(findingSchema).max(100),
     }),
-    /**
-     * Si una diferencia de paridad con `apps/backtest` detiene las congelaciones de la versión de
-     * `controls` (ADR-0024 §9).
-     */
-    parity_mismatch_versions: z.array(semverSchema).max(16),
-    /** Las búsquedas de la familia que la API marcó inconsistentes (ADR-0025 §3), en orden. */
-    inconsistent_searches: z.array(prefixedSha256Schema).max(500),
-    /** Los patrones del estudio, medidos en la ventana de entrenamiento; no son evidencia. */
-    patterns: z
-      .array(
-        z.strictObject({
-          pattern: z.enum(RESEARCH_PATTERNS),
-          symbol: z.enum(STRATEGY_SYMBOLS),
-          /** El otro mercado de `cross_market`; `null` en los demás. */
-          other_symbol: z.enum(STRATEGY_SYMBOLS).nullable(),
-          /** La hora, el día, el retardo o el régimen; `null` si el patrón no los tiene. */
-          bucket: z.number().int().min(0).max(1000).nullable(),
-          window: intervalSchema,
-          value: signedFixed6Schema,
-          sample: countSchema,
-        }),
-      )
-      .max(2000),
-    /** Lo que propone para congelar, de los mercados que se capturan en vivo. */
-    proposals: z.array(proposalSchema).max(100),
-    /** Lo que encontró en los mercados que no se capturan en vivo, que no se congela. */
-    not_live_findings: z.array(proposalSchema).max(100),
-    /** Los mercados y datos que estudió sin ninguna finalista. */
-    not_found: z
-      .array(
-        z.strictObject({
-          symbol: z.enum(STRATEGY_SYMBOLS),
-          data: z.enum(['ticks', 'deriv_candles']),
-        }),
-      )
-      .max(16),
-  })
+    z.strictObject({
+      schema_version: z.literal(RESEARCH_REPORT_SCHEMA_VERSION),
+      ...reportFields,
+      /**
+       * Las búsquedas que corrieron en la semana, con su repetición y sus congelaciones, por su
+       * identidad, cada una con los filtros de su serie del mercado.
+       */
+      searches: z
+        .array(
+          z.strictObject({ ...reportSearchFields, market_filters: marketFiltersSchema.nullable() }),
+        )
+        .max(500),
+      /**
+       * Los últimos 20 controles de la versión en uso, o los que haya (ADR-0025 §4), y desde cuándo
+       * esa versión no congela nada por sus controles, aunque sus aprobados ya hayan salido de los
+       * 20, o `null` si nunca fallaron.
+       */
+      controls: z.strictObject({
+        ...reportControlsFields,
+        stopped_since_utc: utcTimestampMsSchema.nullable(),
+      }),
+      /**
+       * Las versiones del motor con una diferencia de paridad con `apps/backtest` sabida antes del
+       * fin de la semana, con la hora en que se supo: desde ella, no congelan nada (ADR-0024 §9).
+       */
+      parity_mismatches: z
+        .array(z.strictObject({ engine_version: semverSchema, found_at_utc: utcTimestampMsSchema }))
+        .max(16),
+      /** Las congelaciones que registró la API en la semana, de los mercados que se capturan en vivo. */
+      proposals: z.array(proposalSchema).max(100),
+      /**
+       * Las finalistas de los mercados que no se capturan en vivo que pasaron todos los filtros en la
+       * semana, que no se congelan.
+       */
+      not_live_findings: z.array(findingSchema).max(100),
+    }),
+  ])
   .meta({ id: 'ResearchWeeklyReport', title: 'ResearchWeeklyReport' });
 
 const WEEK_MS = 7 * 86_400_000;
 
+type ReportShape = z.infer<typeof researchWeeklyReportStructuralSchema>;
+
 export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.superRefine(
-  (report, context) => {
+  (report: ReportShape, context) => {
     const issue = issuer(context);
+    const current = report.schema_version === RESEARCH_REPORT_SCHEMA_VERSION ? report : null;
     const from = new Date(report.week.from_utc);
     if (
       from.getUTCDay() !== 1 ||
@@ -1632,9 +1717,13 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
     if (!isSortedUnique(report.searches.map((item) => item.search_id))) {
       issue('searches va por search_id, sin repetirla.', ['searches']);
     }
+    const mismatchVersions =
+      report.schema_version === RESEARCH_SCHEMA_VERSION
+        ? report.parity_mismatch_versions
+        : report.parity_mismatches.map((item) => item.engine_version);
     const versions = [
       ...report.searches.map((item) => item.engine_version),
-      ...report.parity_mismatch_versions,
+      ...mismatchVersions,
       report.controls.engine_version,
     ];
     if (versions.some((version) => !report.engine_versions.includes(version))) {
@@ -1654,6 +1743,23 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
         issue('Los controles son los de su búsqueda, en orden.', ['searches', index, 'controls']);
       }
     });
+    current?.searches.forEach((item, index) => {
+      const filters = item.market_filters;
+      if (filters === null) {
+        return;
+      }
+      if (
+        item.status === 'running' ||
+        filters.filters.map((entry) => entry.filter).join() !== RESEARCH_FILTERS.join() ||
+        filters.measured > item.finalists ||
+        filters.filters.some((entry) => entry.passed > filters.measured)
+      ) {
+        issue(
+          'Los filtros del mercado son de una búsqueda terminada, en orden, y no cuentan más finalistas de las que tiene.',
+          ['searches', index, 'market_filters'],
+        );
+      }
+    });
     const total = report.searches.reduce((sum, item) => sum + item.candidates_evaluated, 0);
     if (total !== report.candidates_evaluated) {
       issue('candidates_evaluated suma las de sus búsquedas.', ['candidates_evaluated']);
@@ -1664,22 +1770,64 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
         'controls',
       ]);
     }
-    if (!isSortedUnique(report.parity_mismatch_versions)) {
-      issue('parity_mismatch_versions va en orden, sin repetir.', ['parity_mismatch_versions']);
+    if (
+      current !== null &&
+      current.controls.failing &&
+      current.controls.stopped_since_utc === null
+    ) {
+      issue('Con los controles fallando, la versión está detenida.', [
+        'controls',
+        'stopped_since_utc',
+      ]);
+    }
+    if (!isSortedUnique(mismatchVersions)) {
+      issue(
+        current === null
+          ? 'parity_mismatch_versions va en orden, sin repetir.'
+          : 'parity_mismatches va por versión, sin repetirla.',
+        [current === null ? 'parity_mismatch_versions' : 'parity_mismatches'],
+      );
     }
     // No se propone nada de una búsqueda inconsistente, de una versión con una diferencia de paridad
-    // ni, con los controles fallando, de su versión (ADR-0023 §6; ADR-0024 §9; ADR-0025 §3 y §4).
+    // ni de una versión detenida por sus controles (ADR-0023 §6; ADR-0024 §9; ADR-0025 §3 y §4). En
+    // la 1.1.0, la diferencia y la detención valen desde su hora: lo congelado antes se cuenta.
     const versionOf = new Map(report.searches.map((item) => [item.search_id, item.engine_version]));
-    report.proposals.forEach((item, index) => {
-      const version = versionOf.get(item.search_id);
-      if (
-        report.inconsistent_searches.includes(item.search_id) ||
-        (version !== undefined && report.parity_mismatch_versions.includes(version)) ||
-        (controls.failing && version === controls.engine_version)
-      ) {
-        issue('Esa búsqueda no puede proponer nada.', ['proposals', index]);
-      }
-    });
+    if (current === null) {
+      report.proposals.forEach((item, index) => {
+        const version = versionOf.get(item.search_id);
+        if (
+          report.inconsistent_searches.includes(item.search_id) ||
+          (version !== undefined && mismatchVersions.includes(version)) ||
+          (controls.failing && version === controls.engine_version)
+        ) {
+          issue('Esa búsqueda no puede proponer nada.', ['proposals', index]);
+        }
+      });
+    } else {
+      const found = new Map(
+        current.parity_mismatches.map((item) => [item.engine_version, item.found_at_utc]),
+      );
+      const stopped = current.controls.stopped_since_utc;
+      current.proposals.forEach((item, index) => {
+        const version = versionOf.get(item.search_id);
+        const mismatch = version === undefined ? undefined : found.get(version);
+        if (
+          current.inconsistent_searches.includes(item.search_id) ||
+          (mismatch !== undefined && mismatch <= item.frozen_at_utc) ||
+          (stopped !== null &&
+            version === current.controls.engine_version &&
+            stopped <= item.frozen_at_utc)
+        ) {
+          issue('Esa búsqueda no puede proponer nada.', ['proposals', index]);
+        }
+        if (
+          item.frozen_at_utc < current.week.from_utc ||
+          item.frozen_at_utc >= current.week.to_utc
+        ) {
+          issue('Una propuesta se congeló en la semana.', ['proposals', index, 'frozen_at_utc']);
+        }
+      });
+    }
     if (!isSortedUnique(report.inconsistent_searches)) {
       issue('inconsistent_searches va en orden, sin repetir.', ['inconsistent_searches']);
     }
@@ -1724,6 +1872,9 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
         }
       });
     }
+    if (current !== null) {
+      checkReportCandidates(current, issue);
+    }
     const markets = report.not_found.map((item) => `${item.symbol}:${item.data}`);
     if (!isSortedUnique(markets)) {
       issue('not_found va por mercado y datos, sin repetir.', ['not_found']);
@@ -1731,5 +1882,58 @@ export const researchWeeklyReportSchema = researchWeeklyReportStructuralSchema.s
   },
   WHEN_VALID,
 );
+
+/**
+ * Las propuestas y los hallazgos de un informe 1.1.0 frente a los filtros de su búsqueda: cada uno
+ * es de una búsqueda con sus filtros del mercado; una de demostración es la única propuesta de su
+ * búsqueda; y las demás no son más que las finalistas que pasan el filtro más estricto, porque
+ * pasan todos (ADR-0025 §4).
+ */
+function checkReportCandidates(
+  report: Extract<ReportShape, { schema_version: typeof RESEARCH_REPORT_SCHEMA_VERSION }>,
+  issue: Issue,
+): void {
+  const filtersOf = new Map(report.searches.map((item) => [item.search_id, item.market_filters]));
+  const passing = new Map<string, number>();
+  const demonstrations = new Set(
+    report.proposals.filter((item) => item.demonstration).map((item) => item.search_id),
+  );
+  for (const name of ['proposals', 'not_live_findings'] as const) {
+    report[name].forEach((item, index) => {
+      if ((filtersOf.get(item.search_id) ?? null) === null) {
+        issue('Una propuesta o un hallazgo es de una búsqueda con sus filtros del mercado.', [
+          name,
+          index,
+        ]);
+      }
+      const demonstration = 'demonstration' in item && item.demonstration;
+      if (!demonstration) {
+        passing.set(item.search_id, (passing.get(item.search_id) ?? 0) + 1);
+      }
+    });
+  }
+  report.proposals.forEach((item, index) => {
+    if (
+      demonstrations.has(item.search_id) &&
+      report.proposals.filter((other) => other.search_id === item.search_id).length > 1
+    ) {
+      issue('Una candidata de demostración es la única propuesta de su búsqueda.', [
+        'proposals',
+        index,
+      ]);
+    }
+  });
+  report.searches.forEach((item, index) => {
+    const count = passing.get(item.search_id) ?? 0;
+    const filters = item.market_filters;
+    if (filters !== null && count > Math.min(...filters.filters.map((entry) => entry.passed))) {
+      issue('No pasan todos los filtros más finalistas de las que pasan cada uno.', [
+        'searches',
+        index,
+        'market_filters',
+      ]);
+    }
+  });
+}
 
 export type ResearchWeeklyReport = z.infer<typeof researchWeeklyReportStructuralSchema>;

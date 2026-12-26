@@ -26,10 +26,13 @@
 
 Con la API de la evaluación (`ServiceContext.evaluation`; PR 6b de ADR-0025 §15), antes del
 resumen calcula los filtros de ADR-0025 §4 de cada control con la familia de la API
-(`buoh_research.freeze`), y su resultado va en el resumen. Después del resumen, en una búsqueda
-sobre ticks de R_100 o del oro, espera a que la API tenga los estadísticos de su familia, repite
-sus finalistas con sus vecinas y los filtros, y pide la congelación de las que los pasan, o de la
-de demostración. Las listas de una búsqueda con finalistas que se pueden congelar van a
+(`buoh_research.freeze`), y su resultado va en el resumen. Después del resumen, en cualquier
+mercado, espera a que la API tenga los estadísticos de su familia y repite sus finalistas con sus
+vecinas y los filtros; en una búsqueda sobre ticks de R_100 o del oro, pide después la congelación
+de las que los pasan, o de la de demostración. Los filtros de su serie del mercado, sus hallazgos,
+en las demás, y cada congelación registrada llegan al ciclo para el informe semanal
+(`SearchObserver.evaluated` y `SearchObserver.frozen`; precisión del PR del informe semanal en
+ADR-0023 §14). Las listas de una búsqueda con finalistas que se pueden congelar van a
 `permanente/`, y las demás a `temporal/` (ADR-0023 §6). El resumen, que dice dónde están, se
 registra antes de la repetición, así que van a `permanente/` las de una búsqueda que puede
 congelar con lo que se sabe entonces (`_location`): sobre ticks en vivo, con finalistas, con la
@@ -169,6 +172,20 @@ class SearchObserver(Protocol):
 
     def replaying(self, outcome: SearchOutcome) -> None:
         """El resumen de `outcome` está registrado, y la búsqueda repite sus finalistas."""
+        ...
+
+    def evaluated(
+        self,
+        search_id: str,
+        market_filters: tuple[int, tuple[int, ...]],
+        findings: Sequence[tuple[int, str]],
+    ) -> None:
+        """La repetición con los filtros terminó: cuántas finalistas de la serie del mercado tienen
+        sus filtros y cuántas pasan cada uno, y sus hallazgos, si la búsqueda no puede congelar."""
+        ...
+
+    def frozen(self, search_id: str, body: Mapping[str, Any]) -> None:
+        """La API registró la congelación de `body`."""
         ...
 
 
@@ -378,7 +395,7 @@ def _make_plan(
         responsible=context.responsible,
         processes=context.processes,
         work_dir=context.work_dir,
-        filters=context.evaluation is not None and fz.filters_apply(spec),
+        filters=context.evaluation is not None,
     )
     _save_plan(context, plan)
     return plan
@@ -512,8 +529,8 @@ def _replay(
             _await_family(plan, context)
         replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
         if context.evaluation is not None and plan.family_state == "ready":
-            context.evaluation.freeze(
-                spec, outcome.summary, plan, rp.finalist_backtests(spec, registration, plan)
+            _evaluate(
+                spec, registration, outcome, plan, context=context, evaluation=context.evaluation
             )
     except rp.DataUnavailableError:
         # Ya contado por quien lee los datos. La búsqueda está resumida: se da por hecha, y lo que
@@ -521,6 +538,34 @@ def _replay(
         pass
     context.checkpoints.discard(search_id)
     return outcome
+
+
+def _evaluate(
+    spec: Mapping[str, Any],
+    registration: Mapping[str, Any],
+    outcome: SearchOutcome,
+    plan: rp.ReplayPlan,
+    *,
+    context: ServiceContext,
+    evaluation: fz.Evaluation,
+) -> None:
+    """Con la repetición hecha con sus filtros: los filtros de la serie del mercado y los hallazgos
+    van al ciclo, y después cada congelación, en cuanto la API la registra."""
+    backtests = rp.finalist_backtests(spec, registration, plan)
+    observer = context.observer
+    counts = fz.market_filters(plan, backtests)
+    if observer is not None and counts is not None:
+        gate = evaluation.gate(spec["versions"]["engine"])
+        observer.evaluated(
+            plan.search_id, counts, fz.findings(spec, outcome.summary, plan, backtests, gate)
+        )
+    evaluation.freeze(
+        spec,
+        outcome.summary,
+        plan,
+        backtests,
+        None if observer is None else functools.partial(observer.frozen, plan.search_id),
+    )
 
 
 def run_registered_search(

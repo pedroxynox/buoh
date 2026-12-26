@@ -66,6 +66,9 @@ def _journal() -> jn.Journal:
         candidates_evaluated=1234,
         finalists=5,
         controls=(("shuffled", "not_computed"),),
+        filtered_ms=NOW - 900,
+        market_filters=(5, (5, 4, 3, 2, 1)),
+        proposals=(jn.Proposal(2, "sha256:" + "8" * 64, False, NOW - 800),),
     )
     running = "sha256:" + "3" * 64
     journal.searches[running] = jn.SearchEntry(
@@ -87,6 +90,27 @@ def _journal() -> jn.Journal:
     return journal
 
 
+def _older(data: bytes, version: int) -> bytes:
+    """El JCS de un registro como lo escribía la versión `version`: sin lo de la repetición de cada
+    búsqueda y, en la 3, sin el historial de los controles ni las versiones que fallan."""
+    document = json.loads(data)
+    for search in document["searches"]:
+        for key in ("filtered_ms", "findings", "market_filters", "proposals"):
+            del search[key]
+    if version == 3:
+        del document["control_history"], document["failing_controls"]
+    document["format_version"] = version
+    return canonical_json(document)
+
+
+def _without_evaluation(journal: jn.Journal) -> jn.Journal:
+    for entry in list(journal.searches.values()):
+        journal.searches[entry.search_id] = dataclasses.replace(
+            entry, filtered_ms=None, market_filters=None, findings=(), proposals=()
+        )
+    return journal
+
+
 def test_el_registro_sale_igual_de_su_jcs() -> None:
     journal = _journal()
     parsed = jn.parse_journal(jn.journal_document(journal, NOW))
@@ -100,9 +124,21 @@ def test_el_registro_sale_igual_de_su_jcs() -> None:
     "change",
     [
         # La versión 1 no llevaba el commit de cada búsqueda, y la 2, su paridad.
-        lambda text: text.replace(b'"format_version":4', b'"format_version":2'),
-        # La 3 no lleva los controles que fallan, y la 4 sí.
-        lambda text: text.replace(b'"format_version":4', b'"format_version":3'),
+        lambda text: text.replace(b'"format_version":5', b'"format_version":2'),
+        # La 3 no lleva los controles que fallan, y la 4, lo de la repetición; la 5, los dos.
+        lambda text: text.replace(b'"format_version":5', b'"format_version":3'),
+        lambda text: text.replace(b'"format_version":5', b'"format_version":4'),
+        lambda text: text.replace(
+            b'"filtered_ms":' + str(NOW - 900).encode(), b'"filtered_ms":null'
+        ),
+        lambda text: text.replace(b'"market_filters":[5,[5,4', b'"market_filters":[6,[6,4'),
+        lambda text: text.replace(b'"market_filters":[5,[5,4', b'"market_filters":[4,[5,4'),
+        lambda text: text.replace(b"[5,4,3,2,1]", b"[5,4,3,2]"),
+        # Dos congelaciones de la misma candidata.
+        lambda text: text.replace(
+            b'"proposals":[[2,', b'"proposals":[[2,"sha256:' + b"8" * 64 + b'",true,1],[2,'
+        ),
+        lambda text: text.replace(b'"sha256:8888', b'"sha256:x888', 1),
         lambda text: text.replace(b'"failing_controls":[["0.8.0",', b'"failing_controls":[["0.8",'),
         lambda text: text.replace(b'"failing_controls":[', b'"failing_controls":[["0.8.0",1],'),
         lambda text: text.replace(b'"parity_mismatches":[["0.9.0"', b'"parity_mismatches":[["0.9"'),
@@ -136,13 +172,61 @@ def test_un_registro_de_la_version_3_se_lee_sin_controles_que_fallan() -> None:
     journal = _journal()
     journal.failing_controls.clear()
     data = jn.journal_document(journal, NOW)
-    old = (
-        data.replace(b'"control_history":[],', b"")
-        .replace(b'"failing_controls":[],', b"")
-        .replace(b'"format_version":4', b'"format_version":3')
-    )
+    old = _older(data, 3)
     assert old != data
-    assert jn.parse_journal(old) == journal
+    assert jn.parse_journal(old) == _without_evaluation(journal)
+
+
+def test_un_registro_de_la_version_4_se_lee_sin_lo_de_la_repeticion() -> None:
+    """La versión del motor que trae la 5 lee el registro de la anterior (PR del informe
+    semanal): sus búsquedas quedan sin filtros, hallazgos ni congelaciones."""
+    journal = _journal()
+    found = jn.parse_journal(_older(jn.journal_document(journal, NOW), 4))
+    assert found == _without_evaluation(journal)
+    assert found.failing_controls == {"0.8.0": NOW - 300 * DAY}
+
+
+def test_guarda_los_filtros_y_las_congelaciones_de_una_busqueda_una_vez() -> None:
+    journal = _journal()
+    entry = journal.searches[SEARCH]
+    journal.searches[SEARCH] = dataclasses.replace(
+        entry, filtered_ms=None, market_filters=None, proposals=()
+    )
+    found = ((3, "sha256:" + "7" * 64),)
+    assert journal.record_filters(SEARCH, NOW, (5, (5, 5, 5, 5, 5)), found)
+    # Tras un corte, la repetición los vuelve a dar: conservan su hora.
+    assert not journal.record_filters(SEARCH, NOW + 1, (5, (0, 0, 0, 0, 0)), ())
+    assert not journal.record_filters("sha256:" + "4" * 64, NOW, (0, (0, 0, 0, 0, 0)), ())
+    assert journal.record_proposal(SEARCH, NOW + 2, 3, "sha256:" + "7" * 64, False)
+    assert not journal.record_proposal(SEARCH, NOW + 3, 3, "sha256:" + "7" * 64, False)
+    entry = journal.searches[SEARCH]
+    assert entry.filtered_ms == NOW
+    assert entry.market_filters == (5, (5, 5, 5, 5, 5))
+    assert entry.findings == found
+    assert entry.proposals == (jn.Proposal(3, "sha256:" + "7" * 64, False, NOW + 2),)
+    assert entry.end_ms == NOW + 2
+    assert jn.parse_journal(jn.journal_document(journal, NOW)) == journal
+
+
+def test_lo_de_la_repeticion_sale_del_registro_cuando_ya_no_va_en_ningun_informe() -> None:
+    journal = _journal()
+    journal.prune(NOW)
+    assert journal.searches[SEARCH].proposals != ()
+    # Con su semana informada, lo deja; una que sigue repitiendo, no.
+    journal.reported_until_ms = MONDAY + 7 * DAY
+    replaying = dataclasses.replace(
+        journal.searches[SEARCH], search_id="sha256:" + "5" * 64, replaying=True
+    )
+    journal.searches[replaying.search_id] = replaying
+    journal.prune(NOW)
+    assert journal.searches[SEARCH] == dataclasses.replace(
+        _journal().searches[SEARCH],
+        filtered_ms=None,
+        market_filters=None,
+        findings=(),
+        proposals=(),
+    )
+    assert journal.searches[replaying.search_id] == replaying
 
 
 def test_una_version_con_los_controles_fallando_queda_marcada() -> None:
@@ -268,12 +352,7 @@ def test_el_historial_de_un_registro_de_la_version_3_sale_de_sus_busquedas() -> 
             controls=(("shuffled", "approved"), ("r_100", "not_computed")),
         )
     data = jn.journal_document(journal, NOW)
-    old = (
-        data.replace(b'"control_history":[],', b"")
-        .replace(b'"failing_controls":[],', b"")
-        .replace(b'"format_version":4', b'"format_version":3')
-    )
-    found = jn.parse_journal(old)
+    found = jn.parse_journal(_older(data, 3))
     assert found.recent("1.0.0") == (4, 4)
     assert found.failing_controls == {"1.0.0": NOW}
     for broken in (

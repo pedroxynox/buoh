@@ -9,7 +9,7 @@ import gzip
 import hashlib
 import json
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -838,6 +838,17 @@ class Observer:
         assert outcome.registration is not None
         self.calls.append("replaying")
 
+    def evaluated(
+        self,
+        search_id: str,
+        market_filters: tuple[int, tuple[int, ...]],
+        findings: Sequence[tuple[int, str]],
+    ) -> None:
+        self.calls.append("evaluated")
+
+    def frozen(self, search_id: str, body: Mapping[str, Any]) -> None:
+        self.calls.append("frozen")
+
 
 def test_el_estado_sigue_la_busqueda_al_repetir_desde_su_resumen_guardado(
     tmp_path: Path, spec: dict[str, Any], market: se.SeriesData
@@ -933,6 +944,107 @@ class EvaluationApi:
         assert load_validator("research-candidate-freeze").errors(body) == []
         self.frozen.append(dict(body))
         return {"candidate_number": body["candidate_number"]}, True
+
+
+class Recorder(Observer):
+    """Lo que llega al ciclo de la repetición con los filtros, para el informe semanal."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.filters: list[tuple[str, tuple[int, tuple[int, ...]], list[tuple[int, str]]]] = []
+        self.frozen_bodies: list[tuple[str, int]] = []
+
+    def evaluated(
+        self,
+        search_id: str,
+        market_filters: tuple[int, tuple[int, ...]],
+        findings: Sequence[tuple[int, str]],
+    ) -> None:
+        self.filters.append((search_id, market_filters, list(findings)))
+
+    def frozen(self, search_id: str, body: Mapping[str, Any]) -> None:
+        self.frozen_bodies.append((search_id, body["candidate_number"]))
+
+
+def _evaluation_run(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[sv.SearchOutcome, EvaluationApi, ReplayHarness, Recorder]:
+    # La plantilla de `buoh-backtest` no da las decisiones de Python: aquí coinciden.
+    monkeypatch.setattr(
+        rp,
+        "parity_of",
+        lambda backtest, result: (
+            "not_compared"
+            if backtest.variant is not None or result["status"] != "completed"
+            else "match"
+        ),
+    )
+    harness = ReplayHarness(tmp_path, spec)
+    api = EvaluationApi(spec, harness.replay_api.summaries)
+    context = harness.context(Clock(START_MS, 20 * MINUTE))
+    evaluation = fz.Evaluation(
+        api=api,
+        retrying=context.retrying,
+        clock=context.clock,
+        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
+        mismatch=lambda _version: False,
+    )
+    recorder = Recorder()
+    outcome = sv.run_registered_search(
+        spec,
+        _loader(market),
+        dataclasses.replace(context, evaluation=evaluation, observer=recorder),
+    )
+    return outcome, api, harness, recorder
+
+
+def test_la_repeticion_con_los_filtros_avisa_al_ciclo_de_sus_filtros_y_sus_congelaciones(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Precisión del PR del informe semanal en ADR-0023 §14: los filtros de la serie del mercado
+    llegan antes que las congelaciones, y cada congelación, en cuanto la API la registra."""
+    _outcome, api, _harness, recorder = _evaluation_run(tmp_path, spec, market, monkeypatch)
+    count = len(reference.finalists)
+    # `buoh-backtest` falso da todos los filtros pasados.
+    assert recorder.filters == [(reference.search_id, (count, (count,) * 5), [])]
+    assert recorder.frozen_bodies == [
+        (reference.search_id, body["candidate_number"]) for body in api.frozen
+    ]
+    assert "replaying" in recorder.calls
+
+
+def test_en_un_mercado_que_no_se_congela_calcula_los_filtros_y_da_sus_hallazgos(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con un mercado que no se captura en vivo (aquí, R_100 tratado como uno de ellos), la
+    repetición espera a la familia y pide los filtros igual, no congela nada, y las finalistas que
+    los pasan son sus hallazgos."""
+    monkeypatch.setattr(fz, "filters_apply", lambda _spec: False)
+    outcome, api, harness, recorder = _evaluation_run(tmp_path, spec, market, monkeypatch)
+    assert {job["schema_version"] for job in harness.backtest.jobs} == {"1.1.0"}
+    assert all(job["filters"] is not None for job in harness.backtest.jobs)
+    assert api.frozen == [] and recorder.frozen_bodies == []
+    assert {item["list"]["location"] for item in outcome.summary["series"]} == {"temporal"}
+    count = len(reference.finalists)
+    freezable = reference.pbo_micros is None or reference.pbo_micros <= 500_000
+    assert recorder.filters == [
+        (
+            reference.search_id,
+            (count, (count,) * 5),
+            list(reference.finalists) if freezable else [],
+        )
+    ]
 
 
 def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(

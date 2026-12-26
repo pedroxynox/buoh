@@ -764,7 +764,7 @@ function isNote(value: unknown): value is Note {
   );
 }
 
-function isProposal(value: unknown): boolean {
+function isFinding(value: unknown): boolean {
   return (
     isStrict(value, ['search_id', 'candidate_number', 'strategy_version_id']) &&
     matches(SHA256_ID, value.search_id) &&
@@ -773,14 +773,32 @@ function isProposal(value: unknown): boolean {
   );
 }
 
-const REPORT_KEYS = [
+function isProposal(value: unknown): boolean {
+  return (
+    isStrict(value, [
+      'search_id',
+      'candidate_number',
+      'strategy_version_id',
+      'demonstration',
+      'frozen_at_utc',
+    ]) &&
+    matches(SHA256_ID, value.search_id) &&
+    isCount(value.candidate_number) &&
+    matches(SHA256_ID, value.strategy_version_id) &&
+    typeof value.demonstration === 'boolean' &&
+    isUtc(value.frozen_at_utc)
+  );
+}
+
+type ReportOf<V extends Report['schema_version']> = Extract<Report, { schema_version: V }>;
+
+const REPORT_COMMON_KEYS = [
   'schema_version',
   'week',
   'engine_versions',
   'searches',
   'candidates_evaluated',
   'controls',
-  'parity_mismatch_versions',
   'inconsistent_searches',
   'patterns',
   'proposals',
@@ -800,9 +818,10 @@ const REPORT_SEARCH_KEYS = [
   'controls',
 ] as const satisfies readonly (keyof Report['searches'][number])[];
 
-function isReportSearch(value: unknown): boolean {
+const CONTROLS_KEYS = ['engine_version', 'considered', 'approved', 'failing'] as const;
+
+function isReportSearchFields(value: Record<string, unknown>): boolean {
   return (
-    isStrict(value, REPORT_SEARCH_KEYS) &&
     matches(SHA256_ID, value.search_id) &&
     matches(SEMVER, value.engine_version) &&
     isKeyOf(SYMBOLS, value.symbol) &&
@@ -823,6 +842,22 @@ function isReportSearch(value: unknown): boolean {
   );
 }
 
+function isMarketFilters(value: unknown): boolean {
+  return (
+    isStrict(value, ['measured', 'filters']) &&
+    isCount(value.measured) &&
+    isListOf(
+      value.filters,
+      5,
+      5,
+      (item) =>
+        isStrict(item, ['filter', 'passed']) &&
+        isKeyOf(FILTERS, item.filter) &&
+        isCount(item.passed),
+    )
+  );
+}
+
 function isPattern(value: unknown): boolean {
   return (
     isStrict(value, ['pattern', 'symbol', 'other_symbol', 'bucket', 'window', 'value', 'sample']) &&
@@ -836,28 +871,24 @@ function isPattern(value: unknown): boolean {
   );
 }
 
-/** `ResearchWeeklyReport` 1.0.0, solo su forma. */
-function isReport(value: unknown): value is Report {
-  if (!isStrict(value, REPORT_KEYS)) {
-    return false;
-  }
-  const { controls } = value;
+function isControlsFields(value: Record<string, unknown>): boolean {
   return (
-    value.schema_version === '1.0.0' &&
+    matches(SEMVER, value.engine_version) &&
+    isInteger(value.considered, 0, 20) &&
+    isInteger(value.approved, 0, 20) &&
+    typeof value.failing === 'boolean'
+  );
+}
+
+/** Lo que comparten la 1.0.0 y la 1.1.0, sin las búsquedas, los controles y las candidatas. */
+function isReportCommon(value: Record<string, unknown>): boolean {
+  return (
     isInterval(value.week) &&
     isListOf(value.engine_versions, 1, 16, (item) => matches(SEMVER, item)) &&
-    isListOf(value.searches, 0, 500, isReportSearch) &&
     isCount(value.candidates_evaluated) &&
-    isStrict(controls, ['engine_version', 'considered', 'approved', 'failing']) &&
-    matches(SEMVER, controls.engine_version) &&
-    isInteger(controls.considered, 0, 20) &&
-    isInteger(controls.approved, 0, 20) &&
-    typeof controls.failing === 'boolean' &&
-    isListOf(value.parity_mismatch_versions, 0, 16, (item) => matches(SEMVER, item)) &&
     isListOf(value.inconsistent_searches, 0, 500, (item) => matches(SHA256_ID, item)) &&
     isListOf(value.patterns, 0, 2000, isPattern) &&
-    isListOf(value.proposals, 0, 100, isProposal) &&
-    isListOf(value.not_live_findings, 0, 100, isProposal) &&
+    isListOf(value.not_live_findings, 0, 100, isFinding) &&
     isListOf(
       value.not_found,
       0,
@@ -869,6 +900,65 @@ function isReport(value: unknown): value is Report {
     )
   );
 }
+
+/** `ResearchWeeklyReport` 1.0.0 o 1.1.0, solo su forma. */
+function isReport(value: unknown): value is Report {
+  if (isStrict(value, [...REPORT_COMMON_KEYS, 'parity_mismatch_versions'])) {
+    return (
+      value.schema_version === '1.0.0' &&
+      isReportCommon(value) &&
+      isListOf(
+        value.searches,
+        0,
+        500,
+        (item) => isStrict(item, REPORT_SEARCH_KEYS) && isReportSearchFields(item),
+      ) &&
+      isStrict(value.controls, CONTROLS_KEYS) &&
+      isControlsFields(value.controls) &&
+      isListOf(value.parity_mismatch_versions, 0, 16, (item) => matches(SEMVER, item)) &&
+      isListOf(value.proposals, 0, 100, isFinding)
+    );
+  }
+  if (!isStrict(value, [...REPORT_COMMON_KEYS, 'parity_mismatches'])) {
+    return false;
+  }
+  return (
+    value.schema_version === '1.1.0' &&
+    isReportCommon(value) &&
+    isListOf(
+      value.searches,
+      0,
+      500,
+      (item) =>
+        isStrict(item, [...REPORT_SEARCH_KEYS, 'market_filters']) &&
+        isReportSearchFields(item) &&
+        isNullOr(item.market_filters, isMarketFilters),
+    ) &&
+    isStrict(value.controls, [...CONTROLS_KEYS, 'stopped_since_utc']) &&
+    isControlsFields(value.controls) &&
+    isNullOr(value.controls.stopped_since_utc, isUtc) &&
+    isListOf(
+      value.parity_mismatches,
+      0,
+      16,
+      (item) =>
+        isStrict(item, ['engine_version', 'found_at_utc']) &&
+        matches(SEMVER, item.engine_version) &&
+        isUtc(item.found_at_utc),
+    ) &&
+    isListOf(value.proposals, 0, 100, isProposal)
+  );
+}
+
+/** Las versiones con una diferencia de paridad que nombra un informe, de las dos versiones. */
+export function parityMismatchVersions(report: Report): readonly string[] {
+  return report.schema_version === '1.0.0'
+    ? report.parity_mismatch_versions
+    : report.parity_mismatches.map((item) => item.engine_version);
+}
+
+export type ReportV1 = ReportOf<'1.0.0'>;
+export type ReportV11 = ReportOf<'1.1.0'>;
 
 /** Cada uno una vez y del más nuevo al más viejo por `time`. */
 function isUniqueNewestFirst<T>(

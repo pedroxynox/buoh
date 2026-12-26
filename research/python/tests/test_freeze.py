@@ -393,8 +393,13 @@ def test_pide_cada_congelacion_y_sigue_con_un_rechazo_o_con_el_tope_de_la_semana
         recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
         mismatch=lambda _version: False,
     )
-    registered = evaluation.freeze(SPEC, SUMMARY, plan, backtests)
+    announced: list[int] = []
+    registered = evaluation.freeze(
+        SPEC, SUMMARY, plan, backtests, lambda body: announced.append(body["candidate_number"])
+    )
     assert [item["candidate_number"] for item in registered] == [2]
+    # Solo la registrada, en cuanto la API la registra.
+    assert announced == [2]
     assert [body["candidate_number"] for body in api.frozen] == [2]
     # El rechazo, contado por `retry`, y el tope, sin esperar a la semana siguiente.
     assert codes == ["api_rejected", "api_rejected"]
@@ -467,3 +472,45 @@ def test_sin_de_demostracion_si_alguna_finalista_quedo_sin_filtros() -> None:
     )
     plan.filters[validation] = None
     assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
+
+
+CANDLES: Final = {**SPEC, "market": {"data": "deriv_candles", "symbol": "frxXAUUSD"}}
+
+
+def test_los_filtros_del_mercado_cuentan_las_finalistas_que_los_tienen() -> None:
+    """Para el informe semanal (precisión del PR del informe semanal en ADR-0023 §14): cuántas
+    finalistas tienen sus filtros y cuántas pasan cada uno, en el orden de `RESEARCH_FILTERS`."""
+    plan, backtests = _plan()
+    _filters(plan, backtests, 0, failed=["deflated_sharpe", "neighbors"])
+    _filters(plan, backtests, 1, failed=[])
+    validation = next(
+        item.backtest_id
+        for item in backtests
+        if item.candidate_number == 2 and item.window == "validation" and item.variant is None
+    )
+    plan.filters[validation] = None
+    assert fz.market_filters(plan, backtests) == (2, (2, 1, 2, 1, 2))
+    plan.family_state = "off"
+    assert fz.market_filters(plan, backtests) is None
+
+
+def test_en_un_mercado_que_no_se_congela_las_que_pasan_son_hallazgos() -> None:
+    plan, backtests = _plan()
+    _filters(plan, backtests, 0, failed=["neighbors"])
+    _filters(plan, backtests, 1, failed=[])
+    _filters(plan, backtests, 2, failed=[], neighbors=(100, None, 100))
+    finalist = plan.finalists[1]
+    assert fz.findings(CANDLES, SUMMARY, plan, backtests, OPEN) == [
+        (1, finalist.strategy_version_id)
+    ]
+    assert fz.freeze_bodies(CANDLES, SUMMARY, plan, backtests, OPEN) == []
+    # En un mercado que se congela, son propuestas, no hallazgos.
+    assert fz.findings(SPEC, SUMMARY, plan, backtests, OPEN) == []
+    # Lo que impide congelar impide también encontrar.
+    for gate in (fz.Gate(20, 4, False), fz.Gate(20, 0, True), fz.Gate(20, 0, False, True)):
+        assert fz.findings(CANDLES, SUMMARY, plan, backtests, gate) == []
+    assert fz.findings(CANDLES, {**SUMMARY, "pbo": "0.500001"}, plan, backtests, OPEN) == []
+    # Sin ninguna que pase, no hay de demostración entre los hallazgos.
+    for number in range(3):
+        _filters(plan, backtests, number, failed=["min_sample"], sharpe="0.500000")
+    assert fz.findings(CANDLES, SUMMARY, plan, backtests, OPEN) == []
