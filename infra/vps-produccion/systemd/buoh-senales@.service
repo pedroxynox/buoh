@@ -25,8 +25,8 @@ RestartSec=5s
 # Al recibir SIGTERM termina su vuelta, guarda su estado y suelta el bloqueo (ADR-0026 §5).
 KillSignal=SIGTERM
 TimeoutStopSec=60
-# La memoria del plan Starter de Render, sin intercambio (ADR-0028 §4); su máxima medida no pasa de
-# 256 MB (F2-SHADOW-001).
+# La memoria del plan Starter de Render, sin intercambio (ADR-0028 §4); su máxima tiene que quedar
+# por debajo de 256 MB (F2-SHADOW-001), como en local, y en producción la mide el PR 6 de ADR-0026.
 MemoryMax=512M
 MemorySwapMax=0
 Environment=BUOH_DEPLOYMENT_ENVIRONMENT=production

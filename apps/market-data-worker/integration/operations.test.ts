@@ -1947,7 +1947,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     expect(await asSignals(`SELECT count(*) FROM ${migrations}`)).toBeNull();
     expect(await privilege(migrations, 'INSERT')).toBe(false);
     expect(await asSignals(`CREATE TABLE ${SIGNALS_SCHEMA}.intrusa (x int)`)).toBe('42501');
-    // Un INSERT del motor que no es append-only falla en la base, también para el dueño.
+    // El motor inserta, y la tabla es append-only: el DELETE falla en la base, también para el dueño.
     expect(
       await asSignals(
         `INSERT INTO ${SIGNALS_SCHEMA}.engine_states (state_sha256, state_jcs, saved_at_utc)

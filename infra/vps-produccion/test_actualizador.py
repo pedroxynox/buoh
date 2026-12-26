@@ -351,8 +351,19 @@ class UpdaterTest(unittest.TestCase):
                 ("stop", "buoh-senales@2.service"),
             ],
         )
-        # Su versión no se quita mientras corre.
-        self.assertIn(sha(3), self.state().installed)
+
+    def test_guarda_la_version_del_motor_mientras_corre(self) -> None:
+        # Como la de la captura: las fusiones que solo cambian la web no lo despliegan, y su
+        # versión se queda aunque ya no sea una de las dos anteriores.
+        self.first()
+        self.system.start("buoh-senales@1.service")
+        for n in range(2, 6):
+            self.github.merge(sha(n), ["apps/web/src/x.tsx"])
+            self.updater.check()
+        self.assertEqual(self.system.systemctl(), [])
+        kept = sorted(p.name for p in (self.root / a.VERSIONS).iterdir())
+        self.assertEqual(kept, sorted([sha(1), sha(3), sha(4), sha(5)]))
+        self.assertEqual(self.state().installed, (sha(1), sha(3), sha(4), sha(5)))
 
     def test_sin_el_motor_en_marcha_no_lo_arranca(self) -> None:
         self.first()
