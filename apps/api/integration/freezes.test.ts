@@ -527,11 +527,12 @@ describe('la congelación contra PostgreSQL y el S3 local (ADR-0025 §5 y §7; P
       promotion: { min_trades: 30, wealth_threshold: '200', net_result: 'positive' },
       demonstration: false,
     });
-    // La versión en draft, con el motor como autor, en el registro de estrategias.
+    // La versión en draft, con el motor como autor, en el registro de estrategias, y no es de
+    // demostración, como su congelación.
     const { versions } = await listStrategyVersions(ready(api), pedro.accountId);
-    expect(versions.map((item) => [item.version_id, item.state.state])).toEqual([
-      [freeze.strategy_version_id, 'draft'],
-    ]);
+    expect(versions.map((item) => [item.version_id, item.state.state, item.demonstration])).toEqual(
+      [[freeze.strategy_version_id, 'draft', false]],
+    );
     const { rows: events } = await ready(admin).query<{
       state: string;
       actor: string;

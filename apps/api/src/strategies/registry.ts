@@ -44,16 +44,30 @@ function eventOf(row: EventColumns): StrategyLifecycleEvent {
   };
 }
 
-/** Las versiones de la cuenta, de la más nueva a la más vieja, con su último estado. */
+/**
+ * Las versiones de la cuenta, de la más nueva a la más vieja, con su último estado y si son de
+ * demostración: la marca de su congelación en `research_freezes` (migración `0010`) o, en una de
+ * `shadow`, la de la congelada de la que viene (`promoted_from_version_id`; ADR-0025 §11). Una
+ * versión sin congelación no es de demostración.
+ */
 export async function listStrategyVersions(
   client: Queryable,
   accountId: string,
 ): Promise<StrategyVersions> {
   const { rows } = await client.query<
-    EventColumns & { version_id: string; registered_at_utc: string; definition_jcs: string }
+    EventColumns & {
+      version_id: string;
+      registered_at_utc: string;
+      definition_jcs: string;
+      demonstration: boolean;
+    }
   >(
     `SELECT v.version_id, v.registered_at_utc, v.definition_jcs,
-            e.event_id, e.state, e.actor, e.reason, e.recorded_at_utc, e.audit_event_id
+            e.event_id, e.state, e.actor, e.reason, e.recorded_at_utc, e.audit_event_id,
+            COALESCE((SELECT f.demonstration FROM buoh_api.research_freezes f
+                       WHERE f.account_id = v.account_id
+                         AND f.version_id = COALESCE(v.promoted_from_version_id, v.version_id)),
+                     false) AS demonstration
        FROM buoh_api.strategy_versions v
        JOIN LATERAL (
          SELECT event_id, state, actor, reason, recorded_at_utc, audit_event_id
@@ -71,6 +85,7 @@ export async function listStrategyVersions(
       registered_at_utc: row.registered_at_utc,
       definition: JSON.parse(row.definition_jcs) as StrategyVersion['definition'],
       state: eventOf(row),
+      demonstration: row.demonstration,
     })),
     truncated: rows.length > STRATEGY_VERSIONS_MAX,
   };
@@ -111,7 +126,7 @@ export async function findStrategyVersion(
 }
 
 export interface StrategyRegistry {
-  /** Las versiones de la cuenta de la sesión (`GET /api/v1/estrategias`). */
+  /** Las versiones de la cuenta de la sesión (`GET /api/v2/estrategias`). */
   list(session: AuthenticatedSession): Promise<StrategyVersions>;
   /** Una versión de la cuenta de la sesión, o `null` (`GET /api/v1/estrategias/{id}`). */
   version(session: AuthenticatedSession, versionId: string): Promise<StrategyVersion | null>;

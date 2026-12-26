@@ -377,10 +377,10 @@ const DATOS_DATASETS_SECUENCIA = {
 
 const ESTRATEGIAS = {
   method: 'GET',
-  url: '/api/v1/estrategias',
+  url: '/api/v2/estrategias',
   operationId: 'getEstrategias',
   summary:
-    'Las versiones de estrategia de la cuenta de la sesión, de la más nueva a la más vieja, cada una con su definición y su último estado (ADR-0022 §10).',
+    'Las versiones de estrategia de la cuenta de la sesión, de la más nueva a la más vieja, cada una con su definición, su último estado y si es de demostración, o, en una de shadow, si lo es la congelada de la que viene (ADR-0022 §10; ADR-0025 §11).',
   querystring: NO_QUERY,
   responses: { 200: strategyVersionsSchema },
   errors: { 401: UNAUTHENTICATED, 503: NOT_READY },

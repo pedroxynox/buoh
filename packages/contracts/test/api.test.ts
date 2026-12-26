@@ -1780,11 +1780,12 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
   const drafted = event(1, 'draft', 'research_engine', '2026-11-29T10:00:00.000Z');
   const reviewed = event(2, 'reviewed', 'system', '2026-11-29T11:00:00.000Z');
   const active = event(3, 'active', 'account', '2026-11-29T12:00:00.000Z');
-  const entry = (item: typeof frozen, state: ReturnType<typeof event>) => ({
+  const entry = (item: typeof frozen, state: ReturnType<typeof event>, demonstration = false) => ({
     version_id: item.version_id,
     registered_at_utc: '2026-11-29T10:00:00.000Z',
     definition: item.definition,
     state,
+    demonstration,
   });
 
   it('StrategyLifecycleEvent: los cinco estados, los tres autores y un motivo en minúsculas', () => {
@@ -1801,14 +1802,26 @@ describe('el registro de estrategias (ADR-0022 §10)', () => {
     }
   });
 
-  it('StrategyVersions: cada versión con su identidad y un estado de su modo, sin repetirse', () => {
+  it('StrategyVersions: cada versión con su identidad, un estado de su modo y si es de demostración, sin repetirse', () => {
     const ok = {
       versions: [entry(promoted, active), entry(frozen, reviewed)],
       truncated: false,
     };
     expect(strategyVersionsSchema.parse(ok)).toEqual(ok);
+    // Una de demostración y la de shadow que sale de ella (ADR-0025 §11).
+    const demonstration = {
+      versions: [entry(promoted, active, true), entry(frozen, reviewed, true)],
+      truncated: false,
+    };
+    expect(strategyVersionsSchema.parse(demonstration)).toEqual(demonstration);
     expect(strategyVersionsSchema.safeParse({ versions: [], truncated: true }).success).toBe(true);
+    const withoutMark: Partial<ReturnType<typeof entry>> = entry(frozen, reviewed);
+    delete withoutMark.demonstration;
     for (const versions of [
+      // Sin la marca, o con otra cosa que un booleano.
+      [withoutMark],
+      [{ ...entry(frozen, reviewed), demonstration: null }],
+      [{ ...entry(frozen, reviewed), demonstration: 'true' }],
       [{ ...entry(frozen, reviewed), version_id: promoted.version_id }],
       [entry(frozen, active)],
       [entry(promoted, reviewed)],

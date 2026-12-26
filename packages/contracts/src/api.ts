@@ -1579,7 +1579,7 @@ export const STRATEGY_LIFECYCLE_STATES = [
 ] as const;
 /** Quién cambia el estado: la cuenta, el sistema (la API) o el motor de investigación. */
 export const STRATEGY_LIFECYCLE_ACTORS = ['account', 'system', 'research_engine'] as const;
-/** El tope de versiones de `GET /api/v1/estrategias`. */
+/** El tope de versiones de `GET /api/v2/estrategias`. */
 export const STRATEGY_VERSIONS_MAX = 100;
 /** El tope de eventos de `GET /api/v1/estrategias/{id}`. */
 export const STRATEGY_LIFECYCLE_EVENTS_MAX = 200;
@@ -1646,14 +1646,23 @@ function checkVersion(
 }
 
 /**
- * La respuesta de `GET /api/v1/estrategias` (ADR-0022 §10): las versiones de la cuenta de la sesión,
- * de la más nueva a la más vieja, cada una con su último estado, y `truncated` si quedaron fuera
- * otras más viejas.
+ * La respuesta de `GET /api/v2/estrategias` (ADR-0022 §10): las versiones de la cuenta de la sesión,
+ * de la más nueva a la más vieja, cada una con su último estado y si es de demostración, y
+ * `truncated` si quedaron fuera otras más viejas. `demonstration` es el de la congelación de la
+ * versión o, en una de `shadow`, el de la congelada de la que viene (ADR-0025 §11): la web la marca
+ * en la lista. Es la versión 2 del mensaje, que suma `demonstration`; la de `/api/v1/` ya no existe
+ * (ADR-0019 §6).
  */
 export const strategyVersionsSchema = z
   .strictObject({
     versions: z
-      .array(z.strictObject({ ...strategyVersionShape, state: strategyLifecycleEventSchema }))
+      .array(
+        z.strictObject({
+          ...strategyVersionShape,
+          state: strategyLifecycleEventSchema,
+          demonstration: z.boolean(),
+        }),
+      )
       .max(STRATEGY_VERSIONS_MAX),
     truncated: z.boolean(),
   })
