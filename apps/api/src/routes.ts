@@ -48,8 +48,14 @@ import {
   sessionInfoSchema,
   sessionLoginRequestSchema,
   sessionsClosedResultSchema,
+  signalsEngineEventsSchema,
+  signalsEngineSchema,
+  signalsSchema,
+  strategyActionRequestSchema,
+  strategyActionSchema,
   strategyDecisionRequestSchema,
   strategyDecisionSchema,
+  strategyEngineLogSchema,
   strategyEvidenceSchema,
   strategyVersionParamsSchema,
   strategyVersionSchema,
@@ -72,6 +78,7 @@ import {
   type LinkSecretRequest,
   type LinkUseRequest,
   type SessionLoginRequest,
+  type StrategyActionRequest,
   type StrategyDecisionRequest,
   type StrategyVersionParams,
 } from '@buoh/contracts';
@@ -110,6 +117,8 @@ import { ResearchFreezeRejectedError } from './research/freezes.js';
 import type { ResearchLaboratory } from './research/laboratory.js';
 import type { ResearchService } from './research/service.js';
 import { ResearchSummaryRejectedError } from './research/summaries.js';
+import type { SignalsReader } from './signals/reader.js';
+import { EngineStatusUnreadableError, StrategyActionRejectedError } from './strategies/actions.js';
 import { StrategyDecisionRejectedError } from './strategies/decision.js';
 import type { StrategyRegistry } from './strategies/registry.js';
 
@@ -439,6 +448,80 @@ const ESTRATEGIA_DECISION = {
     422: 'La API no aplica la decisión, con su motivo (decision_rejected): la versión ya se decidió, todavía no tiene su informe, no superó su criterio de promoción ni es de demostración, o ya hay 10 versiones en shadow.',
     503: NOT_READY,
   },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA_REGISTRO = {
+  method: 'GET',
+  url: '/api/v1/estrategias/:id/registro',
+  operationId: 'getEstrategiaRegistro',
+  summary:
+    'El registro del motor de señales de una versión de estrategia de la cuenta de la sesión, sin las entradas del paso del tiempo ni los registros de los lotes, de la fila más nueva a la más vieja, 200 como mucho, leído de buoh_senales con buoh_api_lectura; vacío si el motor todavía no la sigue (ADR-0026 §4 y §6).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  responses: { 200: strategyEngineLogSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA_ACCION = {
+  method: 'POST',
+  url: '/api/v1/estrategias/:id/accion',
+  operationId: 'postEstrategiaAccion',
+  summary:
+    'Pausa, reanuda o retira una versión en shadow de la cuenta de la sesión, tras la confirmación del propietario, con su texto, que reanudar y retirar exigen, un evento de su ciclo de vida y su entrada de auditoría; el motor de señales la aplica al leer el registro. Reanudar pide el último estado del motor, de los últimos 3 minutos, con la versión (ADR-0026 §4; ADR-0022 §10).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  body: strategyActionRequestSchema,
+  responses: { 200: strategyActionSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el cuerpo no es un StrategyActionRequest válido, como una reanudación sin texto (invalid_request).',
+    401: UNAUTHENTICATED,
+    403: CSRF,
+    404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    413: BODY_TOO_LARGE,
+    422: 'La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar o el motor registró uno desde el principio del minuto de ese estado, o el motor no la tiene detenida por una causa que vuelve solo a mano.',
+    503: 'Faltan las migraciones de la API o, para reanudar, la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const SIGNALS_NOT_READY =
+  'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).';
+
+const SENALES_MOTOR = {
+  method: 'GET',
+  url: '/api/v1/senales/motor',
+  operationId: 'getSenalesMotor',
+  summary:
+    'El último estado del motor de señales, el de un minuto que guardó al terminar, con solo las versiones de la cuenta de la sesión (null si todavía no guardó ninguno), y la hora de la lectura, leído de buoh_senales con buoh_api_lectura (ADR-0026 §6; F2-SHADOW-001).',
+  querystring: NO_QUERY,
+  responses: { 200: signalsEngineSchema },
+  errors: { 401: UNAUTHENTICATED, 503: SIGNALS_NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const SENALES = {
+  method: 'GET',
+  url: '/api/v1/senales',
+  operationId: 'getSenales',
+  summary:
+    'Las señales de las versiones en shadow de la cuenta de la sesión, emitidas y omitidas, de la más nueva a la más vieja, 100 como mucho, con la hora de la lectura, leídas de buoh_senales con buoh_api_lectura (ADR-0026 §6; F2-SIGNAL-001). Una señal no es una orden.',
+  querystring: NO_QUERY,
+  responses: { 200: signalsSchema },
+  errors: { 401: UNAUTHENTICATED, 503: SIGNALS_NOT_READY },
+} as const satisfies ApiRouteSpec;
+
+const SENALES_EVENTOS = {
+  method: 'GET',
+  url: '/api/v1/senales/eventos',
+  operationId: 'getSenalesEventos',
+  summary:
+    'Las activaciones, las detenciones, las vueltas, los incidentes de integridad, las faltas y las retiradas que registró el motor de señales para las versiones de la cuenta de la sesión, del más nuevo al más viejo, 200 como mucho, leídos de buoh_senales con buoh_api_lectura, para la Auditoría (ADR-0026 §4; F2-AUDIT-001).',
+  querystring: NO_QUERY,
+  responses: { 200: signalsEngineEventsSchema },
+  errors: { 401: UNAUTHENTICATED, 503: SIGNALS_NOT_READY },
 } as const satisfies ApiRouteSpec;
 
 const LABORATORY_R2_NOT_READY =
@@ -811,6 +894,11 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   ESTRATEGIA,
   ESTRATEGIA_INFORME,
   ESTRATEGIA_DECISION,
+  ESTRATEGIA_REGISTRO,
+  ESTRATEGIA_ACCION,
+  SENALES_MOTOR,
+  SENALES,
+  SENALES_EVENTOS,
   LABORATORIO_MOTOR,
   LABORATORIO_BUSQUEDAS,
   LABORATORIO_BUSQUEDA,
@@ -867,6 +955,11 @@ export interface ApiRouteDeps {
    * de otras rutas, sus rutas responden `not_ready`.
    */
   readonly laboratory?: ResearchLaboratory;
+  /**
+   * Las lecturas del motor de señales, con `buoh_api_lectura` (ADR-0026 §6; PR 5 de su §13), o
+   * `null` sin esa credencial o sin el servicio: entonces sus rutas responden `not_ready`.
+   */
+  readonly signals?: SignalsReader | null;
 }
 
 function requireReady(readiness: Readiness): void {
@@ -999,6 +1092,13 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
       throw new ApiRequestError(NOT_READY_FAILURE);
     }
     return deps.strategies;
+  };
+
+  const signals = (): SignalsReader => {
+    if (deps.signals === undefined || deps.signals === null) {
+      throw new ApiRequestError(NOT_READY_FAILURE);
+    }
+    return deps.signals;
   };
 
   const laboratory = (): ResearchLaboratory => {
@@ -1310,6 +1410,83 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           }
           throw error;
         }
+      },
+    },
+    {
+      ...ESTRATEGIA_REGISTRO,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as StrategyVersionParams;
+        const log = await signals().log(session.accountId, id);
+        if (log === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: log };
+      },
+    },
+    {
+      ...ESTRATEGIA_ACCION,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        requireCsrf(request, session, deps);
+        // Como la decisión, una acción del propietario renueva la inactividad, también si no se
+        // aplica (ADR-0019 §2).
+        await deps.sessions.renewActivity(session);
+        const { id } = request.params as StrategyVersionParams;
+        try {
+          const action = await strategies().act({
+            session,
+            versionId: id,
+            request: request.body as StrategyActionRequest,
+            requestId: request.id,
+          });
+          if (action === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: 200, body: action };
+        } catch (error) {
+          if (error instanceof StrategyActionRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'action_rejected',
+              reason: error.reason,
+            });
+          }
+          if (error instanceof EngineStatusUnreadableError) {
+            throw new ApiRequestError(NOT_READY_FAILURE);
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      ...SENALES_MOTOR,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await signals().engine(session.accountId) };
+      },
+    },
+    {
+      ...SENALES,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await signals().signals(session.accountId) };
+      },
+    },
+    {
+      ...SENALES_EVENTOS,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        return { status: 200, body: await signals().events(session.accountId) };
       },
     },
     {

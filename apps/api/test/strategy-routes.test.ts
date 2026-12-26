@@ -209,6 +209,7 @@ function fakeRegistry(
       );
       return data.decide === undefined ? Promise.resolve(APPROVED) : data.decide();
     },
+    act: () => Promise.reject(new Error('Las acciones se prueban en signals-routes.test.ts.')),
   };
 }
 
@@ -314,6 +315,7 @@ describe('GET /api/v2/estrategias (ADR-0022 §10; ADR-0025 §11)', () => {
         version: () => Promise.reject(failure),
         evidence: () => Promise.reject(failure),
         decide: () => Promise.reject(failure),
+        act: () => Promise.reject(failure),
       },
     });
     expectError(

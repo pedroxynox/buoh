@@ -101,6 +101,10 @@ import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-de
  *   (`RESEARCH_FREEZE_REJECTIONS`);
  * - `decision_rejected`: la API no aplica la aprobación o el rechazo del propietario, con su motivo
  *   (`STRATEGY_DECISION_REJECTIONS`).
+ *
+ * El de las acciones del propietario sobre una versión en `shadow` (ADR-0026 §4; PR 5 de su §13):
+ * - `action_rejected`: la API no aplica la pausa, la reanudación o la retirada, con su motivo
+ *   (`STRATEGY_ACTION_REJECTIONS`).
  */
 export const API_ERROR_CODES = [
   'invalid_request',
@@ -123,6 +127,7 @@ export const API_ERROR_CODES = [
   'backtest_rejected',
   'freeze_rejected',
   'decision_rejected',
+  'action_rejected',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -303,10 +308,38 @@ const decisionRejectedErrorSchema = z.strictObject({
 });
 
 /**
+ * Por qué la API no aplica una acción del propietario sobre una versión (ADR-0026 §4; PR 5 de su
+ * §13), en el orden en que se comprueban: `not_shadow`, la versión no está en `shadow`, sino
+ * congelada; `retired`, ya está retirada; `already_paused`, pausar una ya pausada;
+ * `engine_status_unavailable`, reanudar sin un estado del motor de señales de los últimos 3 minutos
+ * que nombre la versión; `integrity_pending`, reanudar con un incidente de integridad abierto cuya
+ * comprobación todavía no vuelve a pasar, o con uno que el motor escribió desde el principio del
+ * minuto de ese estado, que puede no haberlo visto; y `not_stopped`, reanudar una versión en
+ * `active` que el motor no tiene detenida por una causa que vuelve solo a mano.
+ */
+export const STRATEGY_ACTION_REJECTIONS = [
+  'not_shadow',
+  'retired',
+  'already_paused',
+  'engine_status_unavailable',
+  'integrity_pending',
+  'not_stopped',
+] as const;
+
+export const strategyActionRejectionSchema = z.enum(STRATEGY_ACTION_REJECTIONS);
+
+/** La API no aplica la acción del propietario, con su motivo (ADR-0026 §4). */
+const actionRejectedErrorSchema = z.strictObject({
+  code: z.literal('action_rejected'),
+  request_id: requestIdSchema,
+  reason: strategyActionRejectionSchema,
+});
+
+/**
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
  * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
  * `password_rejected`, `search_rejected`, `summary_rejected`, `backtest_rejected`,
- * `freeze_rejected` y `decision_rejected`, su motivo.
+ * `freeze_rejected`, `decision_rejected` y `action_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -319,6 +352,7 @@ export const apiErrorSchema = z
       backtestRejectedErrorSchema,
       freezeRejectedErrorSchema,
       decisionRejectedErrorSchema,
+      actionRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });
@@ -2454,6 +2488,7 @@ export type ResearchSearchSummaryRegistration = z.infer<
 export type StrategyLifecycleState = (typeof STRATEGY_LIFECYCLE_STATES)[number];
 export type StrategyLifecycleActor = (typeof STRATEGY_LIFECYCLE_ACTORS)[number];
 export type StrategyLifecycleEvent = z.infer<typeof strategyLifecycleEventSchema>;
+export type StrategyActionRejection = z.infer<typeof strategyActionRejectionSchema>;
 export type StrategyVersions = z.infer<typeof strategyVersionsSchema>;
 export type StrategyVersionEntry = StrategyVersions['versions'][number];
 export type StrategyVersion = z.infer<typeof strategyVersionSchema>;

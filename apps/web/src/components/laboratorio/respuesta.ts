@@ -254,7 +254,8 @@ function isNullableAmount(value: unknown): boolean {
   return value === null || matches(AMOUNT, value);
 }
 
-function isContract(value: unknown): boolean {
+/** Un contrato de Deriv de la definición (`strategyContractSchema`), también para las señales. */
+export function isContract(value: unknown): boolean {
   if (!isRecord(value)) {
     return false;
   }

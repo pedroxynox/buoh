@@ -5,6 +5,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LaboratorySearchBacktests } from '@buoh/contracts';
 import { PageHeader } from './AppShell';
 import { api, ApiCallError, describeFailure } from './auth/api';
+import {
+  AccionConfirmacionView,
+  ACTION_DIALOG_TITLE,
+  actionRequest,
+  SenalesVersionView,
+  type ActionDraft,
+  type EngineLogState,
+  type SignalsEngineState,
+} from './laboratorio/Acciones';
 import { HelpLink } from './laboratorio/Ayuda';
 import {
   BACKTEST_DIALOG_TITLE,
@@ -164,6 +173,8 @@ const loadReport = (id: string) => api.laboratoryReport(id);
 const loadVersions = () => api.strategyVersions();
 const loadVersion = (id: string) => api.strategyVersion(id);
 const loadEvidence = (id: string) => api.strategyEvidence(id);
+const loadSignalsEngine = () => api.signalsEngine();
+const loadEngineLog = (id: string) => api.strategyEngineLog(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
@@ -182,7 +193,12 @@ const loadEvidence = (id: string) => api.strategyEvidence(id);
  * 9 y 11). Al elegir una versión pide también su informe de evidencia (ADR-0025 §11, PR 7 de su
  * §15), y sus botones abren en la ventana flotante la confirmación de la aprobación o del rechazo:
  * solo al confirmarla manda la decisión, y después vuelve a pedir las versiones, la versión y su
- * informe. No arranca ni para nada. Sin sesión, invita a iniciarla.
+ * informe. Desde el PR 5 de ADR-0026 §13 pide también, al abrir la página y tras cada decisión o
+ * acción, el último estado del motor de señales, que marca en pausa una versión que el motor tiene
+ * detenida, y, al elegir una versión de shadow, su registro del motor; los botones de su tarjeta
+ * abren la confirmación de la pausa, la reanudación o la retirada, y solo al confirmarla manda la
+ * acción, con el token CSRF, y vuelve a pedir lo mismo que tras una decisión, también el registro. No
+ * arranca ni para nada. Sin sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
@@ -249,6 +265,15 @@ export function LaboratorioReal() {
     'No se pudo cargar la versión.',
   );
   const [evidence, selectEvidence] = useSelected(loadEvidence, 'No se pudo cargar el informe.');
+  const signalsEngine = useLoaded(
+    loadSignalsEngine,
+    'No se pudo cargar el estado del motor de señales.',
+    decided,
+  );
+  const [engineLog, selectEngineLog, , clearEngineLog] = useSelected(
+    loadEngineLog,
+    'No se pudo cargar el registro del motor.',
+  );
   // La evidencia de una versión de shadow es el informe de la congelada de la que viene, que dice
   // también si era una candidata de demostración (ADR-0025 §11).
   const listedVersions = versions.kind === 'ready' ? versions.data.versions : null;
@@ -257,8 +282,13 @@ export function LaboratorioReal() {
       const listed = listedVersions?.find((item) => item.version_id === id);
       selectVersion(id);
       selectEvidence(listed?.definition.promoted_from?.version_id ?? id);
+      if (listed?.definition.execution_mode === 'shadow') {
+        selectEngineLog(id);
+      } else {
+        clearEngineLog();
+      }
     },
-    [listedVersions, selectVersion, selectEvidence],
+    [listedVersions, selectVersion, selectEvidence, selectEngineLog, clearEngineLog],
   );
   // La decisión que se está confirmando, en la ventana flotante.
   const [draft, setDraft] = useState<DecisionDraft | null>(null);
@@ -300,6 +330,47 @@ export function LaboratorioReal() {
         });
       });
   }, [draft, chooseVersion]);
+
+  // La acción sobre una versión de shadow que se está confirmando, en la ventana flotante.
+  const [action, setAction] = useState<ActionDraft | null>(null);
+  const shownId = version.kind === 'ready' ? version.id : null;
+  const openAction = useCallback(
+    (name: ActionDraft['action']) => {
+      if (shownId !== null) {
+        setAction({ versionId: shownId, action: name, text: '', status: 'editing' });
+      }
+    },
+    [shownId],
+  );
+  const closeAction = useCallback(() => {
+    setAction((current) => (current?.status === 'sending' ? current : null));
+  }, []);
+  const writeActionText = useCallback((text: string) => {
+    setAction((current) =>
+      current === null || current.status === 'sending' ? current : { ...current, text },
+    );
+  }, []);
+  const confirmAction = useCallback(() => {
+    if (action === null || action.status === 'sending') {
+      return;
+    }
+    const sending: ActionDraft = { ...action, status: 'sending' };
+    setAction(sending);
+    api
+      .actOnStrategy(sending.versionId, actionRequest(sending))
+      .then(() => {
+        setAction(null);
+        setDecided((count) => count + 1);
+        chooseVersion(sending.versionId);
+      })
+      .catch((caught: unknown) => {
+        setAction({
+          ...sending,
+          status: 'error',
+          message: failureOf(caught, 'No se pudo aplicar la acción.').message,
+        });
+      });
+  }, [action, chooseVersion]);
 
   const searchState: SearchState =
     search.kind === 'loading' || search.kind === 'error'
@@ -345,6 +416,16 @@ export function LaboratorioReal() {
     evidence.id === draft.versionId &&
     evidence.data.evidence !== null
       ? evidence.data.evidence.report
+      : null;
+
+  const engineLogState: EngineLogState =
+    engineLog.kind === 'loading' || engineLog.kind === 'error'
+      ? { ...engineLog, versionId: engineLog.id }
+      : engineLog;
+  const engineState: SignalsEngineState = signalsEngine;
+  const actionVersion =
+    action !== null && version.kind === 'ready' && version.id === action.versionId
+      ? version.data
       : null;
 
   const hasReports = reports.kind === 'ready' && reports.data.reports.length > 0;
@@ -400,8 +481,37 @@ export function LaboratorioReal() {
       {hasReports || (reports.kind === 'error' && reportId !== null) ? (
         <InformeView state={reportState} />
       ) : null}
-      <VersionesView state={versions} selectedId={versionId} onSelect={chooseVersion} />
+      <VersionesView
+        state={versions}
+        selectedId={versionId}
+        onSelect={chooseVersion}
+        engine={signalsEngine.kind === 'ready' ? signalsEngine.data : null}
+      />
       {hasVersions ? <VersionView state={versionState} /> : null}
+      {hasVersions ? (
+        <SenalesVersionView
+          version={version.kind === 'ready' ? version.data : null}
+          engine={engineState}
+          log={engineLogState}
+          onAction={openAction}
+        />
+      ) : null}
+      <Ventana
+        open={action !== null && actionVersion !== null}
+        title={ACTION_DIALOG_TITLE}
+        onClose={closeAction}
+        actions={<HelpLink topic="estrategias" />}
+      >
+        {action !== null && actionVersion !== null ? (
+          <AccionConfirmacionView
+            draft={action}
+            version={actionVersion}
+            onText={writeActionText}
+            onConfirm={confirmAction}
+            onCancel={closeAction}
+          />
+        ) : null}
+      </Ventana>
       {hasVersions ? (
         <EvidenciaView state={evidenceState} version={shownVersion} onDecide={openDecision} />
       ) : null}
@@ -442,7 +552,9 @@ export function LaboratorioReal() {
             </li>
             <li>
               En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída
-              máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.
+              máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa. Una
+              detención por datos degradados vuelve sola; las demás, solo si el propietario la
+              reanuda desde esta sección, con un análisis escrito.
             </li>
             <li>
               Retirada: buoh la retira si no pasa la revisión, o el propietario la retira o la
@@ -457,14 +569,13 @@ export function LaboratorioReal() {
         >
           <ul className="b-secondary w-small w-stack">
             <li>
-              El motor shadow, que seguirá las versiones aprobadas con señales y posiciones
-              hipotéticas: llega con la entrega siguiente. Hasta entonces, una versión aprobada
-              queda activa en shadow sin que nada la siga.
+              Las posiciones hipotéticas de cada versión de shadow, con su comparación con lo
+              esperado y la deriva: llegan con el PR siguiente del motor de señales. Sus señales
+              están en la sección Señales.
             </li>
-            <li>Pausar, reanudar o retirar una versión de shadow: llegan con el motor shadow.</li>
             <li>
-              Las detenciones del motor shadow: quedan en su registro, y una versión detenida se
-              mostrará en pausa con su causa cuando llegue el motor.
+              La repetición de cada decisión del motor desde los datos publicados
+              (decisions:replay): llega después.
             </li>
           </ul>
         </Card>

@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import {
   canonicalJson,
   deriveStrategyVersionId,
+  SHADOW_MANUAL_STOP_CAUSES,
   type ShadowInput,
   type StrategyDefinition,
 } from '@buoh/contracts';
-import { prepareHost } from '@buoh/strategy-sdk';
+import { EVALUATOR_MANUAL_STOP_CAUSES, prepareHost } from '@buoh/strategy-sdk';
 import { describe, expect, it } from 'vitest';
 
 import { batchHostInput, ShadowEngine, type EngineSnapshot } from '../src/index.js';
@@ -216,6 +217,14 @@ describe('actionOf (ADR-0022 §10 y ADR-0026 §4)', () => {
       api_recorded_at_utc: at0,
       lifecycle_event_id: item.event_id,
     });
+  });
+});
+
+describe('las causas que levanta una reanudación (PR 5 de ADR-0026 §13)', () => {
+  it('son las del evaluador que vuelven solo a mano: la API las mira al reanudar una versión active', () => {
+    // La API admite reanudar una versión active solo si el motor la tiene detenida por una de
+    // SHADOW_MANUAL_STOP_CAUSES, y el evaluador vacía las suyas al aplicar la reanudación.
+    expect([...SHADOW_MANUAL_STOP_CAUSES].sort()).toEqual([...EVALUATOR_MANUAL_STOP_CAUSES].sort());
   });
 });
 

@@ -30,6 +30,7 @@ import { prepareReplica } from '../research/replica-plan.js';
 import { createResearchService } from '../research/service.js';
 import { STATISTICS_CHILD_VARIABLES } from '../research/statistics.js';
 import { apiRoutes } from '../routes.js';
+import { createSignalsReader } from '../signals/reader.js';
 import { createStrategyRegistry } from '../strategies/registry.js';
 import { serve, signalsOf } from '../serve.js';
 import { loadWebAssets } from '../web.js';
@@ -254,6 +255,10 @@ if (config !== undefined) {
       queue.notify();
     },
   });
+  // Las lecturas del motor de señales en buoh_senales, con buoh_api_lectura (ADR-0026 §6; PR 5 de su
+  // §13). Sin esa credencial, sus rutas responden not_ready, y reanudar una versión también.
+  const signals =
+    readerPool === null ? null : createSignalsReader({ pool, reader: readerPool, clock });
   // La exportación `out-api` de la web, junto a la API en el repositorio; `apps/web/out-api` desde
   // `apps/api/dist/cli/`. Sin ella, la API sirve solo JSON (el despliegue la compila, ADR-0019 §10).
   const web = loadWebAssets(fileURLToPath(new URL('../../../web/out-api/', import.meta.url)));
@@ -272,7 +277,13 @@ if (config !== undefined) {
       data,
       market,
       research,
-      strategies: createStrategyRegistry({ pool, clock, newId }),
+      strategies: createStrategyRegistry({
+        pool,
+        clock,
+        newId,
+        engine: signals,
+      }),
+      signals,
       laboratory: createResearchLaboratory({
         pool,
         reader: readerPool,

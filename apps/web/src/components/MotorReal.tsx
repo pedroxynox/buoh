@@ -1,23 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { MotorView } from './laboratorio/Motor';
 import { useLaboratoryEngine } from './laboratorio/store-motor';
-
-/** La hora del navegador cada segundo, para decir hace cuánto llegó el motor, sin pedir nada. */
-function useNowMs(): number | null {
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    const handle = window.setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(handle);
-    };
-  }, []);
-  return now;
-}
+import { useNowMs } from './reloj';
 
 /**
  * Motor de la web servida por la API (ADR-0032 §4): la tarjeta «Motor de investigación» que antes

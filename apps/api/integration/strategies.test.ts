@@ -39,6 +39,7 @@ const readingRegistry = (pool: Parameters<typeof createStrategyRegistry>[0]['poo
     newId: () => {
       throw new TypeError('Esta prueba no decide.');
     },
+    engine: null,
   });
 
 interface ValidCase {

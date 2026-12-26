@@ -1789,7 +1789,7 @@ const sessionOf = (owner: Account): AuthenticatedSession => ({
   lastActivityMs: 0,
 });
 
-const registry = () => createStrategyRegistry({ pool: ready(api), clock, newId });
+const registry = () => createStrategyRegistry({ pool: ready(api), clock, newId, engine: null });
 
 /** Una versión revisada con su prueba fuera de muestra terminada, con el resultado sintético. */
 async function tested(owner: Account, entries: number, demonstration = false): Promise<Revised> {

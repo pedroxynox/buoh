@@ -523,6 +523,153 @@
         }
       }
     },
+    "/api/v1/estrategias/{id}/accion": {
+      "post": {
+        "operationId": "postEstrategiaAccion",
+        "summary": "Pausa, reanuda o retira una versión en shadow de la cuenta de la sesión, tras la confirmación del propietario, con su texto, que reanudar y retirar exigen, un evento de su ciclo de vida y su entrada de auditoría; el motor de señales la aplica al leer el registro. Reanudar pide el último estado del motor, de los últimos 3 minutos, con la versión (ADR-0026 §4; ADR-0022 §10).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "pause",
+                      "resume",
+                      "retire"
+                    ]
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000,
+                        "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "action",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyAction"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el cuerpo no es un StrategyActionRequest válido, como una reanudación sin texto (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición no llega de la propia web: Origin, Sec-Fetch-Site o Content-Type (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la sesión no tiene esa versión (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 1 MiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar o el motor registró uno desde el principio del minuto de ese estado, o el motor no la tiene detenida por una causa que vuelve solo a mano.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o, para reanudar, la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/estrategias/{id}/decision": {
       "post": {
         "operationId": "postEstrategiaDecision",
@@ -778,6 +925,85 @@
           },
           "503": {
             "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/estrategias/{id}/registro": {
+      "get": {
+        "operationId": "getEstrategiaRegistro",
+        "summary": "El registro del motor de señales de una versión de estrategia de la cuenta de la sesión, sin las entradas del paso del tiempo ni los registros de los lotes, de la fila más nueva a la más vieja, 200 como mucho, leído de buoh_senales con buoh_api_lectura; vacío si el motor todavía no la sigue (ADR-0026 §4 y §6).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyEngineLog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la sesión no tiene esa versión (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2384,6 +2610,183 @@
         }
       }
     },
+    "/api/v1/senales": {
+      "get": {
+        "operationId": "getSenales",
+        "summary": "Las señales de las versiones en shadow de la cuenta de la sesión, emitidas y omitidas, de la más nueva a la más vieja, 100 como mucho, con la hora de la lectura, leídas de buoh_senales con buoh_api_lectura (ADR-0026 §6; F2-SIGNAL-001). Una señal no es una orden.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signals"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/senales/eventos": {
+      "get": {
+        "operationId": "getSenalesEventos",
+        "summary": "Las activaciones, las detenciones, las vueltas, los incidentes de integridad, las faltas y las retiradas que registró el motor de señales para las versiones de la cuenta de la sesión, del más nuevo al más viejo, 200 como mucho, leídos de buoh_senales con buoh_api_lectura, para la Auditoría (ADR-0026 §4; F2-AUDIT-001).",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsEngineEvents"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/senales/motor": {
+      "get": {
+        "operationId": "getSenalesMotor",
+        "summary": "El último estado del motor de señales, el de un minuto que guardó al terminar, con solo las versiones de la cuenta de la sesión (null si todavía no guardó ninguno), y la hora de la lectura, leído de buoh_senales con buoh_api_lectura (ADR-0026 §6; F2-SHADOW-001).",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsEngine"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sesion": {
       "post": {
         "operationId": "postSesion",
@@ -3397,6 +3800,37 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "action_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "not_shadow",
+                      "retired",
+                      "already_paused",
+                      "engine_status_unavailable",
+                      "integrity_pending",
+                      "not_stopped"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -3432,7 +3866,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -3551,7 +3986,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -3670,7 +4106,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -3789,7 +4226,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -3909,7 +4347,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4031,7 +4470,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4150,7 +4590,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4290,7 +4731,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4448,7 +4890,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4570,7 +5013,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4692,7 +5136,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4812,7 +5257,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -4929,7 +5375,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5067,7 +5514,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5191,7 +5639,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5333,7 +5782,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5452,7 +5902,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5574,7 +6025,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5699,7 +6151,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5818,7 +6271,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -5952,7 +6406,142 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "account"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_paused"
+              },
+              "reason": {
+                "type": "string",
+                "const": "paused"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "text",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -6085,7 +6674,8 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -6211,7 +6801,262 @@
                   "1.0.0",
                   "1.1.0",
                   "1.2.0",
-                  "1.3.0"
+                  "1.3.0",
+                  "1.4.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "account"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_resumed"
+              },
+              "reason": {
+                "type": "string",
+                "const": "resumed"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "text",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0",
+                  "1.4.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "account"
+              },
+              "action": {
+                "type": "string",
+                "const": "strategy_retired"
+              },
+              "reason": {
+                "type": "string",
+                "const": "retired"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF]*$"
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "text",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0",
+                  "1.4.0"
                 ]
               },
               "audit_event_id": {
@@ -15815,6 +16660,1309 @@
         "additionalProperties": false,
         "title": "SessionsClosedResult"
       },
+      "ShadowEngineStatus": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "engine_version": {
+            "type": "string",
+            "const": "shadow-engine-1.0.0"
+          },
+          "execution_mode": {
+            "type": "string",
+            "const": "shadow"
+          },
+          "minute_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "recorded_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "sequences": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "last_applied": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "log_number": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 999999
+                        },
+                        "segment_index": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 999999
+                        },
+                        "position": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": [
+                        "log_number",
+                        "segment_index",
+                        "position"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sequence",
+                "last_applied"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "delay_ms": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "decisions": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "mean": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "decisions",
+                  "mean",
+                  "max"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versions": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "strategy_version_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "running": {
+                  "type": "boolean"
+                },
+                "stop_causes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "connection_lost",
+                      "data_stale",
+                      "drift",
+                      "event_gap_unresolved",
+                      "health_not_healthy",
+                      "integrity_incident",
+                      "log_not_derivable",
+                      "max_drawdown",
+                      "owner_pause",
+                      "pending_continuity",
+                      "profile_mismatch",
+                      "schema_incompatible"
+                    ]
+                  }
+                },
+                "integrity_checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "check": {
+                        "type": "string",
+                        "enum": [
+                          "event_object_sha256",
+                          "event_object_size",
+                          "live_checkpoint",
+                          "replayed_row",
+                          "segment_logical_sha256"
+                        ]
+                      },
+                      "passes_again": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "check",
+                      "passes_again"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "strategy_version_id",
+                "running",
+                "stop_causes",
+                "integrity_checks"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "engine_version",
+          "execution_mode",
+          "minute_utc",
+          "recorded_at_utc",
+          "sequences",
+          "delay_ms",
+          "versions"
+        ],
+        "additionalProperties": false,
+        "title": "ShadowEngineStatus"
+      },
+      "ShadowRegistryEntry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "activation"
+              },
+              "lifecycle_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "indicators_from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "lifecycle_event_id",
+              "indicators_from_utc"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "pause"
+              },
+              "lifecycle_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "drift",
+                  "owner_pause"
+                ]
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "lifecycle_event_id",
+              "cause"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "resume"
+              },
+              "lifecycle_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "lifecycle_event_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "retirement"
+              },
+              "lifecycle_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "lifecycle_event_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "integrity"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "integrity_incident",
+                  "log_not_derivable"
+                ]
+              },
+              "failed_check": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "event_object_sha256",
+                      "event_object_size",
+                      "live_checkpoint",
+                      "replayed_row",
+                      "segment_logical_sha256"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "cause",
+              "failed_check"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "engine_unavailable"
+              },
+              "unavailable_from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "unavailable_until_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "unavailable_from_utc",
+              "unavailable_until_utc"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "entrar"
+              },
+              "purchase_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "signal_expires_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "purchase_utc",
+              "signal_expires_utc"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "salir"
+              },
+              "position_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "position_number"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "liquidar"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "exit_rule",
+                  "expiry",
+                  "max_duration",
+                  "stop_loss",
+                  "stop_out",
+                  "take_profit"
+                ]
+              },
+              "position_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "result_cents": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "cause",
+              "position_number",
+              "result_cents"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "omitir"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "candle_incomplete",
+                  "connection_lost",
+                  "contract_not_offered",
+                  "data_stale",
+                  "drift",
+                  "engine_unavailable",
+                  "event_gap_unresolved",
+                  "health_not_healthy",
+                  "integrity_incident",
+                  "log_not_derivable",
+                  "market_closed",
+                  "max_drawdown",
+                  "max_entries_per_day",
+                  "min_seconds_between_entries",
+                  "owner_pause",
+                  "pending_continuity",
+                  "profile_mismatch",
+                  "schedule_unknown",
+                  "schema_incompatible",
+                  "signal_expired",
+                  "signal_pending",
+                  "stop_loss_below_minimum",
+                  "take_profit_below_minimum"
+                ]
+              },
+              "omitted": {
+                "type": "string",
+                "enum": [
+                  "entrar",
+                  "salir"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "last_instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "cause",
+              "omitted",
+              "count",
+              "last_instant_utc"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "detener"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "connection_lost",
+                  "data_stale",
+                  "drift",
+                  "event_gap_unresolved",
+                  "health_not_healthy",
+                  "integrity_incident",
+                  "log_not_derivable",
+                  "max_drawdown",
+                  "owner_pause",
+                  "pending_continuity",
+                  "profile_mismatch",
+                  "schema_incompatible"
+                ]
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "cause"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "strategy_version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "chain_number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instant_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "reanudar"
+              },
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "data_policy_met",
+                  "owner_resume"
+                ]
+              }
+            },
+            "required": [
+              "strategy_version_id",
+              "chain_number",
+              "row_sha256",
+              "instant_utc",
+              "kind",
+              "cause"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "title": "ShadowRegistryEntry"
+      },
+      "SignalEvent": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "signal_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "strategy_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"
+              },
+              "semantic_version": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
+              "version_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "strategy_id",
+              "semantic_version",
+              "version_id"
+            ],
+            "additionalProperties": false
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "chain_number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "row_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "chain_number",
+              "row_sha256"
+            ],
+            "additionalProperties": false
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "chain_number": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "row_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "chain_number",
+                  "row_sha256"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "R_100",
+              "frxXAUUSD"
+            ]
+          },
+          "instant_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "last_instant_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "tick": {
+            "type": "object",
+            "properties": {
+              "sequence": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_]{1,64}$"
+              },
+              "log_number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999
+              },
+              "observation_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "source_time_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "sequence",
+              "log_number",
+              "observation_id",
+              "source_time_utc"
+            ],
+            "additionalProperties": false
+          },
+          "purchase_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "expires_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "contract": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "contract_type": {
+                    "type": "string",
+                    "enum": [
+                      "MULTUP",
+                      "MULTDOWN"
+                    ]
+                  },
+                  "max_duration_ms": {
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 86400000
+                  },
+                  "multiplier": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "stop_loss": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "take_profit": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?:[1-9][0-9]{0,5}(?:\\.[0-9]?[1-9])?|0\\.(?:0[1-9]|[1-9][1-9]?))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "contract_type",
+                  "max_duration_ms",
+                  "multiplier",
+                  "stop_loss",
+                  "take_profit"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "contract_type": {
+                    "type": "string",
+                    "enum": [
+                      "CALL",
+                      "PUT"
+                    ]
+                  },
+                  "duration": {
+                    "type": "object",
+                    "properties": {
+                      "duration": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 240
+                      },
+                      "duration_unit": {
+                        "type": "string",
+                        "enum": [
+                          "t",
+                          "s",
+                          "m"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "duration",
+                      "duration_unit"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "contract_type",
+                  "duration"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "condition": {
+            "type": "object",
+            "properties": {
+              "indicator_values": {
+                "minItems": 1,
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 400,
+                      "pattern": "^(?:-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])|0)$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "indicator_values"
+            ],
+            "additionalProperties": false
+          },
+          "quality": {
+            "type": "object",
+            "properties": {
+              "service_health": {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "healthy",
+                  "degraded",
+                  "recovering",
+                  "paused",
+                  "failed"
+                ]
+              },
+              "data_age_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tick_flags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "after_unrecorded",
+                    "delivery_delayed"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "service_health",
+              "data_age_ms",
+              "tick_flags"
+            ],
+            "additionalProperties": false
+          },
+          "execution_mode": {
+            "type": "string",
+            "const": "shadow"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "report_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "approval_audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            },
+            "required": [
+              "report_id",
+              "approval_audit_event_id"
+            ],
+            "additionalProperties": false
+          },
+          "emission": {
+            "type": "string",
+            "enum": [
+              "emitted",
+              "omitted"
+            ]
+          },
+          "omit_cause": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "candle_incomplete",
+                  "connection_lost",
+                  "contract_not_offered",
+                  "data_stale",
+                  "drift",
+                  "engine_unavailable",
+                  "event_gap_unresolved",
+                  "health_not_healthy",
+                  "integrity_incident",
+                  "log_not_derivable",
+                  "market_closed",
+                  "max_drawdown",
+                  "max_entries_per_day",
+                  "min_seconds_between_entries",
+                  "owner_pause",
+                  "pending_continuity",
+                  "profile_mismatch",
+                  "schedule_unknown",
+                  "schema_incompatible",
+                  "signal_expired",
+                  "signal_pending",
+                  "stop_loss_below_minimum",
+                  "take_profit_below_minimum"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "schema_version",
+          "signal_id",
+          "strategy",
+          "decision",
+          "entry",
+          "symbol",
+          "instant_utc",
+          "last_instant_utc",
+          "count",
+          "tick",
+          "purchase_utc",
+          "expires_utc",
+          "contract",
+          "condition",
+          "quality",
+          "execution_mode",
+          "evidence",
+          "emission",
+          "omit_cause"
+        ],
+        "additionalProperties": false,
+        "title": "SignalEvent"
+      },
+      "Signals": {
+        "type": "object",
+        "properties": {
+          "read_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "signals": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalEvent"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "read_at_utc",
+          "signals",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "title": "Signals"
+      },
+      "SignalsEngine": {
+        "type": "object",
+        "properties": {
+          "read_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowEngineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "read_at_utc",
+          "status"
+        ],
+        "additionalProperties": false,
+        "title": "SignalsEngine"
+      },
+      "SignalsEngineEvents": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShadowRegistryEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "events",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "title": "SignalsEngineEvents"
+      },
+      "StrategyAction": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "retire"
+            ]
+          },
+          "event": {
+            "$ref": "#/components/schemas/StrategyLifecycleEvent"
+          }
+        },
+        "required": [
+          "version_id",
+          "action",
+          "event"
+        ],
+        "additionalProperties": false,
+        "title": "StrategyAction"
+      },
       "StrategyDefinition": {
         "type": "object",
         "properties": {
@@ -16615,6 +18763,38 @@
         ],
         "additionalProperties": false,
         "title": "StrategyDefinition"
+      },
+      "StrategyEngineLog": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "read_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "rows": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShadowRegistryEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version_id",
+          "read_at_utc",
+          "rows",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "title": "StrategyEngineLog"
       },
       "StrategyEvidence": {
         "type": "object",

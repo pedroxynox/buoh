@@ -17,7 +17,8 @@ import {
 // `AuditEvent` (ADR-0019 §5 y §6; contratos de dominio, «AuditEvent»): la entrada de la auditoría
 // de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición. La 1.1.0
 // suma las del motor de investigación (ADR-0023 §5), y la 1.2.0, el registro de las repeticiones de
-// sus finalistas (ADR-0024 §10), y la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12).
+// sus finalistas (ADR-0024 §10), la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12), y
+// la 1.4.0, la pausa, la reanudación y la retirada de una versión en shadow (ADR-0026 §4).
 
 const require = createRequire(import.meta.url);
 const addFormats = require('ajv-formats') as FormatsPlugin;
@@ -219,6 +220,51 @@ const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
     schema_version: '1.3.0',
     text: null,
   },
+  strategy_paused: {
+    account_id: ACCOUNT,
+    action: 'strategy_paused',
+    actor: 'account',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SHADOW_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'paused',
+    request_id: REQUEST,
+    schema_version: '1.4.0',
+    text: null,
+  },
+  strategy_resumed: {
+    account_id: ACCOUNT,
+    action: 'strategy_resumed',
+    actor: 'account',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SHADOW_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'resumed',
+    request_id: REQUEST,
+    schema_version: '1.4.0',
+    text: 'La deriva era del corte de Deriv del martes; los datos volvieron a estar bien.',
+  },
+  strategy_retired: {
+    account_id: ACCOUNT,
+    action: 'strategy_retired',
+    actor: 'account',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SHADOW_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'retired',
+    request_id: REQUEST,
+    schema_version: '1.4.0',
+    text: 'Ya no sigue esta idea.',
+  },
   strategy_rejected: {
     account_id: ACCOUNT,
     action: 'strategy_rejected',
@@ -394,6 +440,9 @@ function rejectedPaths(value: unknown): string[] {
   return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
 }
 
+/** Las del propietario sobre una versión en `shadow`, de la 1.4.0 (ADR-0026 §4). */
+const F2_9_ACTIONS = ['strategy_paused', 'strategy_resumed', 'strategy_retired'] as const;
+
 const F2_8_ACTIONS: readonly string[] = [
   'oos_test_completed',
   'research_candidate_frozen',
@@ -427,8 +476,11 @@ describe('AuditEvent', () => {
       'session_closed',
       'session_started',
       'sessions_closed',
+      'strategy_paused',
       'strategy_promoted',
       'strategy_rejected',
+      'strategy_resumed',
+      'strategy_retired',
       'strategy_reviewed',
     ]);
     expect(auditActorSchema.options).toEqual([
@@ -458,7 +510,7 @@ describe('AuditEvent', () => {
       'strategy_rules',
       'strategy_version',
     ]);
-    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0', '1.2.0', '1.3.0']);
+    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0']);
     expect(Object.keys(ENTRIES).sort()).toEqual([...AUDIT_ACTIONS]);
   });
 
@@ -509,7 +561,8 @@ describe('AuditEvent', () => {
     expect(accepts(entry('session_started', { schema_version: '1.1.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.2.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.3.0' }))).toBe(true);
-    expect(accepts(entry('session_started', { schema_version: '1.4.0' }))).toBe(false);
+    expect(accepts(entry('session_started', { schema_version: '1.4.0' }))).toBe(true);
+    expect(accepts(entry('session_started', { schema_version: '1.5.0' }))).toBe(false);
     expect(accepts(entry('session_started', { audit_event_id: REQUEST }))).toBe(false);
     expect(accepts(entry('session_started', { occurred_at_utc: '2026-11-03T10:00:00Z' }))).toBe(
       false,
@@ -974,6 +1027,50 @@ describe('AuditEvent', () => {
     // La aprobación nombra la congelada y la de shadow; el rechazo, solo la suya.
     const promoted = ENTRIES.strategy_promoted['objects'] as Entry[];
     expect(rejectedPaths(entry('strategy_rejected', { objects: promoted }))).toEqual(['objects']);
+  });
+
+  it('lo de F2.9 solo existe en la 1.4.0, y lo de F2.8 vale también en ella', () => {
+    for (const action of F2_9_ACTIONS) {
+      for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0']) {
+        expect(
+          [...new Set(rejectedPaths(entry(action, { schema_version: version })))],
+          `${action} ${version}`,
+        ).toEqual(['schema_version']);
+      }
+    }
+    for (const action of F2_8_ACTIONS as (typeof AUDIT_ACTIONS)[number][]) {
+      expect(accepts(entry(action, { schema_version: '1.4.0' })), action).toBe(true);
+    }
+  });
+
+  it('la pausa, la reanudación y la retirada son de la cuenta, con su petición y la versión', () => {
+    for (const action of F2_9_ACTIONS) {
+      expect(accepts(entry(action, { request_id: null })), action).toBe(false);
+      expect(accepts(entry(action, { actor: 'system' })), action).toBe(false);
+      expect(accepts(entry(action, { reason: 'rejected' })), action).toBe(false);
+      // Sin la versión, o con otra más, no son los objetos de su acción.
+      expect(
+        rejectedPaths(entry(action, { objects: [{ id: ACCOUNT, kind: 'account' }] })),
+        action,
+      ).toEqual(['objects']);
+      expect(
+        rejectedPaths(
+          entry(action, {
+            objects: [
+              { id: ACCOUNT, kind: 'account' },
+              { id: SHADOW_VERSION, kind: 'strategy_version' },
+              { id: STRATEGY_VERSION, kind: 'strategy_version' },
+            ],
+          }),
+        ),
+        action,
+      ).toEqual(['objects']);
+    }
+    // La pausa lleva el texto si lo escribe; la reanudación y la retirada, siempre.
+    expect(accepts(entry('strategy_paused', { text: 'Me voy de viaje.' }))).toBe(true);
+    expect(accepts(entry('strategy_resumed', { text: null }))).toBe(false);
+    expect(accepts(entry('strategy_retired', { text: null }))).toBe(false);
+    expect(accepts(entry('strategy_resumed', { text: 'con \u202E dirección' }))).toBe(false);
   });
 
   it('su JSON Schema exportado acepta lo que acepta el runtime, y el esquema estructural no es público', () => {

@@ -1,6 +1,8 @@
 import {
   STRATEGY_LIFECYCLE_EVENTS_MAX,
   STRATEGY_VERSIONS_MAX,
+  type StrategyAction,
+  type StrategyActionRequest,
   type StrategyDecision,
   type StrategyDecisionRequest,
   type StrategyEvidence,
@@ -12,6 +14,8 @@ import type { Pool } from 'pg';
 
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import type { Queryable } from '../accounts/store.js';
+import type { SignalsReader } from '../signals/reader.js';
+import { actOnStrategy } from './actions.js';
 import { decideStrategy, readStrategyEvidence } from './decision.js';
 
 /**
@@ -21,7 +25,8 @@ import { decideStrategy, readStrategyEvidence } from './decision.js';
  * (ADR-0019 §4). La forma de lo que devuelven la comprueba el esquema de su ruta, así que una fila
  * guardada que no cumple su contrato es `internal`, nunca una respuesta a medias. Desde el PR 7 de
  * ADR-0025 §15, el registro da también el informe de evidencia de cada versión y aplica la decisión
- * del propietario (`decision.ts`).
+ * del propietario (`decision.ts`), y desde el PR 5 de ADR-0026 §13, sus acciones sobre una versión
+ * en `shadow` (`actions.ts`).
  */
 
 interface EventColumns {
@@ -147,17 +152,34 @@ export interface StrategyRegistry {
     readonly request: StrategyDecisionRequest;
     readonly requestId: string;
   }): Promise<StrategyDecision | null>;
+  /**
+   * Pausa, reanuda o retira una versión en `shadow` de la cuenta de la sesión, o `null` si la cuenta
+   * no la tiene (`POST /api/v1/estrategias/{id}/accion`); lanza `StrategyActionRejectedError` si no
+   * se aplica, y `EngineStatusUnreadableError` al reanudar sin la lectura del motor (`actions.ts`).
+   */
+  act(input: {
+    readonly session: AuthenticatedSession;
+    readonly versionId: string;
+    readonly request: StrategyActionRequest;
+    readonly requestId: string;
+  }): Promise<StrategyAction | null>;
 }
 
 export function createStrategyRegistry(deps: {
   readonly pool: Pick<Pool, 'query' | 'connect'>;
   readonly clock: () => number;
   readonly newId: () => string;
+  /**
+   * Las lecturas del motor de señales que mira la reanudación, con `buoh_api_lectura`; `null` sin
+   * esa credencial (`actions.ts`).
+   */
+  readonly engine: Pick<SignalsReader, 'latestIntegrityIncidentAt' | 'latestStatus'> | null;
 }): StrategyRegistry {
   return {
     list: (session) => listStrategyVersions(deps.pool, session.accountId),
     version: (session, versionId) => findStrategyVersion(deps.pool, session.accountId, versionId),
     evidence: (session, versionId) => readStrategyEvidence(deps.pool, session.accountId, versionId),
     decide: (input) => decideStrategy(deps, input),
+    act: (input) => actOnStrategy(deps, input),
   };
 }

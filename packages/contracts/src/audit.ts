@@ -19,11 +19,12 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
 /**
  * Versiones de `AuditEvent` con lector. Cada incremento que suma acciones sube el minor (plan de
  * Fase 2, §9); la 1.0.0 trae las de F2.3; la 1.1.0, las del motor de investigación (ADR-0023 §5); y
- * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10); y la
- * 1.3.0, las siete de F2.8 (ADR-0025 §12). Lo de cada versión vale en las siguientes. Otra versión
- * se rechaza.
+ * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10); la
+ * 1.3.0, las siete de F2.8 (ADR-0025 §12); y la 1.4.0, las tres de F2.9, la pausa, la reanudación y
+ * la retirada de una versión en `shadow` por el propietario (ADR-0026 §4). Lo de cada versión vale
+ * en las siguientes. Otra versión se rechaza.
  */
-export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'] as const;
+export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0'] as const;
 
 /**
  * El autor de una entrada: la cuenta de la sesión (`account`), la orden `cuenta` desde la consola
@@ -104,8 +105,8 @@ export const auditObjectSchema = z.union([
 ]);
 
 /**
- * Las acciones de la versión 1.3.0: las de F2.3 (ADR-0019 §5), las del motor y las de la evaluación
- * de F2.8 (ADR-0025 §12), en orden.
+ * Las acciones de la versión 1.4.0: las de F2.3 (ADR-0019 §5), las del motor, las de la evaluación
+ * de F2.8 (ADR-0025 §12) y las de F2.9 (ADR-0026 §4), en orden.
  */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
@@ -128,8 +129,11 @@ export const AUDIT_ACTIONS = [
   'session_closed',
   'session_started',
   'sessions_closed',
+  'strategy_paused',
   'strategy_promoted',
   'strategy_rejected',
+  'strategy_resumed',
+  'strategy_retired',
   'strategy_reviewed',
 ] as const;
 
@@ -152,8 +156,17 @@ const V1_3_ACTIONS: readonly string[] = [
   'strategy_reviewed',
 ];
 
-/** Las acciones cuyos objetos se comprueban uno por uno: las del motor y las de la evaluación. */
-const CHECKED_ACTIONS: readonly string[] = [...RESEARCH_ACTIONS, ...V1_3_ACTIONS];
+/**
+ * Las del propietario sobre una versión en `shadow` (ADR-0026 §4), que solo existen desde la 1.4.0:
+ * la pausa, la reanudación y la retirada.
+ */
+const V1_4_ACTIONS: readonly string[] = ['strategy_paused', 'strategy_resumed', 'strategy_retired'];
+
+/**
+ * Las acciones cuyos objetos se comprueban uno por uno: las del motor, las de la evaluación y las de
+ * F2.9.
+ */
+const CHECKED_ACTIONS: readonly string[] = [...RESEARCH_ACTIONS, ...V1_3_ACTIONS, ...V1_4_ACTIONS];
 
 /**
  * Las clases que solo nombran esas acciones: las de la investigación y las de la evaluación, también
@@ -510,6 +523,51 @@ const strategyRejectedSchema = z.strictObject({
   request_id: requestId,
 });
 
+/** El propietario pausó una versión en `shadow` (ADR-0026 §4), con su texto si lo escribe. */
+const strategyPausedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('account'),
+  action: z.literal('strategy_paused'),
+  reason: z.literal('paused'),
+  text: ownerTextSchema.nullable(),
+  objects,
+  request_id: requestId,
+});
+
+/**
+ * El propietario reanudó una versión en `shadow` (ADR-0026 §4), tras su pausa o una detención del
+ * motor que solo vuelve a mano, con el análisis escrito que la reanudación exige.
+ */
+const strategyResumedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('account'),
+  action: z.literal('strategy_resumed'),
+  reason: z.literal('resumed'),
+  text: ownerTextSchema,
+  objects,
+  request_id: requestId,
+});
+
+/** El propietario retiró una versión en `shadow` (ADR-0022 §10), con su motivo. */
+const strategyRetiredSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('account'),
+  action: z.literal('strategy_retired'),
+  reason: z.literal('retired'),
+  text: ownerTextSchema,
+  objects,
+  request_id: requestId,
+});
+
 export const auditEventStructuralSchema = z
   .discriminatedUnion('action', [
     accountEnrolledSchema,
@@ -532,8 +590,11 @@ export const auditEventStructuralSchema = z
     sessionClosedSchema,
     sessionStartedSchema,
     sessionsClosedSchema,
+    strategyPausedSchema,
     strategyPromotedSchema,
     strategyRejectedSchema,
+    strategyResumedSchema,
+    strategyRetiredSchema,
     strategyReviewedSchema,
   ])
   .meta({ id: 'AuditEvent', title: 'AuditEvent' });
@@ -565,8 +626,11 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
   research_family_computed: { research_search: 1, research_search_statistics: 1 },
   research_family_computed_failed: { research_search: 1 },
   research_freeze_rejected: { research_search: 1, strategy_rules: 1 },
+  strategy_paused: { strategy_version: 1 },
   strategy_promoted: { evidence_report: 1, strategy_version: 2 },
   strategy_rejected: { evidence_report: 1, strategy_version: 1 },
+  strategy_resumed: { strategy_version: 1 },
+  strategy_retired: { strategy_version: 1 },
   strategy_reviewed: { strategy_pre_registration: 1, strategy_replica: 1, strategy_version: 1 },
   strategy_reviewed_no_replica: { strategy_pre_registration: 1, strategy_version: 1 },
   research_backtest_registered: {
@@ -593,8 +657,9 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
  * - las acciones, los autores y las clases de objeto del motor, desde la versión 1.1.0, las de
- *   F2.7, desde la 1.2.0, y las de F2.8, solo en la 1.3.0, y esas clases, solo en sus acciones; cada
- *   acción del motor y de la evaluación, con la cuenta y exactamente sus objetos
+ *   F2.7, desde la 1.2.0, las de F2.8, desde la 1.3.0, y las de F2.9, solo en la 1.4.0, y esas
+ *   clases, solo en sus acciones; cada acción del motor, de la evaluación y de F2.9, con la cuenta y
+ *   exactamente sus objetos
  *   (`RESEARCH_OBJECTS`), y en `research_requests_rejected`, sin cuenta ni objetos solo con
  *   `unknown_credential`, y la ventana como la de `login_failures`;
  * - en `research_family_computed` y `strategy_reviewed`, el código solo con `failed`, y en
@@ -659,8 +724,11 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   const fromV1_3 =
     V1_3_ACTIONS.includes(event.action) ||
     event.objects.some((object) => V1_3_OBJECT_KINDS.includes(object.kind));
-  if (fromV1_3 && event.schema_version !== '1.3.0') {
+  if (fromV1_3 && event.schema_version !== '1.3.0' && event.schema_version !== '1.4.0') {
     issue('schema_version', 'Lo de F2.8 solo existe desde la versión 1.3.0.');
+  }
+  if (V1_4_ACTIONS.includes(event.action) && event.schema_version !== '1.4.0') {
+    issue('schema_version', 'Lo de F2.9 solo existe desde la versión 1.4.0.');
   }
   if (
     (event.action === 'research_family_computed' || event.action === 'strategy_reviewed') &&

@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { PageHeader } from './AppShell';
 import { EventosDeDatosView, type DataEventsState } from './auditoria/EventosDeDatos';
+import { EventosDelMotorView, type EngineEventsState } from './auditoria/EventosDelMotor';
 import { api, ApiCallError, describeFailure } from './auth/api';
 
 type State =
@@ -63,7 +64,7 @@ const withText = (label: string, text: string | null): string =>
 
 /**
  * Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10;
- * ADR-0025 §12).
+ * ADR-0025 §12; ADR-0026 §4).
  */
 export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
@@ -108,6 +109,12 @@ export function eventLabel(event: AuditEvent): string {
       return withText('Versión aprobada para shadow', event.text);
     case 'strategy_rejected':
       return withText('Versión rechazada', event.text);
+    case 'strategy_paused':
+      return withText('Versión de shadow pausada', event.text);
+    case 'strategy_resumed':
+      return withText('Versión de shadow reanudada', event.text);
+    case 'strategy_retired':
+      return withText('Versión de shadow retirada', event.text);
     case 'strategy_reviewed':
       return event.reason === 'failed'
         ? withCode('Revisión técnica fallida; la versión queda retirada', event.code)
@@ -156,12 +163,15 @@ function failureOf(caught: unknown, fallback: string) {
 
 /**
  * Auditoría de la web servida por la API (ADR-0019 §5 y §9): pide al abrir la página las entradas
- * reales de la cuenta y los eventos de datos de los logs, cada lista de la más nueva a la más vieja.
- * Las órdenes llegan en Fase 4, con su candado. Sin sesión, invita a iniciarla.
+ * reales de la cuenta, los eventos del motor de señales de sus versiones (ADR-0026 §4; PR 5 de su
+ * §13), con los nombres de sus versiones, y los eventos de datos de los logs, cada lista de la más
+ * nueva a la más vieja. Las órdenes llegan en Fase 4, con su candado. Sin sesión, invita a
+ * iniciarla.
  */
 export function AuditoriaReal() {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [dataState, setDataState] = useState<DataEventsState>({ kind: 'loading' });
+  const [engineState, setEngineState] = useState<EngineEventsState>({ kind: 'loading' });
 
   useEffect(() => {
     let active = true;
@@ -172,6 +182,18 @@ export function AuditoriaReal() {
       })
       .catch((caught: unknown) => {
         if (active) setState(failureOf(caught, 'No se pudo cargar la auditoría.'));
+      });
+    // Los nombres de las versiones son una ayuda: sin ellos, cada evento lleva su identificador.
+    Promise.all([api.signalsEngineEvents(), api.strategyVersions().catch(() => null)])
+      .then(([data, versions]) => {
+        if (active) setEngineState({ kind: 'ready', data, versions });
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setEngineState(
+            failureOf(caught, 'No se pudieron cargar los eventos del motor de señales.'),
+          );
+        }
       });
     api
       .dataEvents()
@@ -191,7 +213,7 @@ export function AuditoriaReal() {
       <PageHeader
         eyebrow="Auditoría"
         title="¿Qué pasó, cuándo y quién lo hizo?"
-        summary="Registros que solo crecen: nada se edita. Los eventos de la cuenta y las publicaciones de los datasets se guardan siempre, y los demás de datos, 30 días con su log."
+        summary="Registros que solo crecen: nada se edita. Los eventos de la cuenta, los del motor de señales y las publicaciones de los datasets se guardan siempre, y los demás de datos, 30 días con su log."
       />
 
       <Card title="Eventos de la cuenta" subtitle="Registro inmutable" headingLevel={2}>
@@ -238,6 +260,7 @@ export function AuditoriaReal() {
         )}
       </Card>
 
+      <EventosDelMotorView state={engineState} />
       <EventosDeDatosView state={dataState} />
 
       <PhaseLock

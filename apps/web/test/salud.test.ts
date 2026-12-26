@@ -1025,7 +1025,10 @@ describe('la marca «Datos ficticios» en la web servida por la API (concepto de
     ['/laboratorio/glosario/', false],
     ['/laboratorio/glosario', false],
     ['/laboratorio/otra/', true],
-    ['/senales/', true],
+    // Señales muestra el motor de señales y sus señales reales desde el PR 5 de ADR-0026 §13.
+    ['/senales/', false],
+    ['/senales', false],
+    ['/ejecucion/', true],
     ['/guia/', true],
     ['/_not-found', true],
     ['/auditoria/otra/', true],
