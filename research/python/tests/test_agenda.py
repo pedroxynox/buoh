@@ -640,10 +640,13 @@ def test_un_periodo_con_un_extremo_entre_la_historia_y_la_captura_espera() -> No
             ),
         )
 
-    # El principio del período, el 4.º día, cae en el hueco de 3 s.
-    joined = spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY)
-    assert joined is not None
-    assert joined["period"]["from_utc"] == ds.iso(ds.START + 4 * DAY)
+    # El principio del período es el 4.º día. Si la captura empieza justo ahí, la cubre sola, y la
+    # historia, que termina 2 s antes, sale de la serie.
+    live_only = spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY)
+    assert live_only is not None
+    assert live_only["period"]["from_utc"] == ds.iso(ds.START + 4 * DAY)
+    assert "lotes_historia_r_100" not in live_only["series"][0]["sequences"]
+    # Si empieza 1 s después, el principio cae en el hueco de 3 s.
     assert spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY + 1000) is None
     # El final, el 12.º día, por la publicación de los horarios, cae en el hueco.
     ends = ag.compose_spec(

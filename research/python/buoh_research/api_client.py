@@ -1,6 +1,7 @@
 """El cliente de la API del motor (ADR-0023 §5 y §6; PR 4d2 de su §14).
 
-Habla solo con las rutas de `/api/v1/investigacion/`, con la credencial del motor en
+Habla solo con las rutas de `/api/v1/investigacion/` y, desde el PR de la agenda de su §14, con
+`GET /api/v2/investigacion/datasets` (`DATASETS_PATH`), con la credencial del motor en
 `Authorization: Bearer`, y solo con el origen de su configuración: `UrllibTransport` abre su
 conexión con ese host y ese puerto, no sigue redirecciones ni reintenta (ADR-0023 §8). Nunca manda
 `Origin`, que la API rechaza en estas rutas.
