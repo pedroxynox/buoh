@@ -2893,6 +2893,90 @@
         }
       }
     },
+    "/api/v2/investigacion/datasets": {
+      "get": {
+        "operationId": "getInvestigacionDatasetsV2",
+        "summary": "Los tramos de los datasets publicados y verificados de cada secuencia que puede usar el motor de investigación, con si el último dataset de cada una está en un tramo y cuándo se publicó, leídos de buoh_datasets (ADR-0023 §4 y §5).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchDatasetCoverage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v3/datos/datasets": {
       "get": {
         "operationId": "getDatosDatasets",
@@ -12210,6 +12294,108 @@
         ],
         "additionalProperties": false,
         "title": "ResearchCandidateFreezeRegistration"
+      },
+      "ResearchDatasetCoverage": {
+        "type": "object",
+        "properties": {
+          "sequences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "data": {
+                  "type": "string",
+                  "enum": [
+                    "candles",
+                    "records",
+                    "ticks"
+                  ]
+                },
+                "intervals": {
+                  "maxItems": 10000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "first_log": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999
+                      },
+                      "last_log": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999
+                      },
+                      "dataset_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "from_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "to_utc": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "first_log",
+                      "last_log",
+                      "dataset_count",
+                      "from_utc",
+                      "to_utc"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "last_in_interval": {
+                  "type": "boolean"
+                },
+                "last_published_at_utc": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                }
+              },
+              "required": [
+                "sequence",
+                "data",
+                "intervals",
+                "last_in_interval",
+                "last_published_at_utc"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "sequences"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchDatasetCoverage"
       },
       "ResearchDatasetSet": {
         "type": "object",

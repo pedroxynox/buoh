@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "bytes": 50829,
+      "path": "coverage.json",
+      "sha256": "6d93e3f7e7884bc74e68a2ab9102d040713a7641d8a32dfaf735e9e45a317c0d"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "vector_id": "research-coverage-v1"
+}

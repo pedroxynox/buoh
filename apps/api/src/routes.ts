@@ -35,6 +35,7 @@ import {
   researchBacktestSchema,
   researchCandidateFreezeRegistrationSchema,
   researchCandidateFreezeSchema,
+  researchDatasetCoverageSchema,
   researchDatasetsSchema,
   researchFamilyParamsSchema,
   researchFamilyStatsSchema,
@@ -589,6 +590,28 @@ const INVESTIGACION_DATASETS = {
   },
 } as const satisfies ApiRouteSpec;
 
+/**
+ * La versión 2 de los datos del motor, con el último dataset de cada secuencia (precisión del PR de
+ * la agenda en ADR-0023 §14). La de `/api/v1/` sigue mientras el VPS del motor no instale la versión
+ * que pide esta: su motor valida la respuesta con su JSON Schema estricto (ADR-0019 §6).
+ */
+const INVESTIGACION_DATASETS_V2 = {
+  method: 'GET',
+  url: '/api/v2/investigacion/datasets',
+  operationId: 'getInvestigacionDatasetsV2',
+  summary:
+    'Los tramos de los datasets publicados y verificados de cada secuencia que puede usar el motor de investigación, con si el último dataset de cada una está en un tramo y cuándo se publicó, leídos de buoh_datasets (ADR-0023 §4 y §5).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  responses: { 200: researchDatasetCoverageSchema },
+  errors: {
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    429: RESEARCH_RATE_LIMITED,
+    503: RESEARCH_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 const INVESTIGACION_BUSQUEDAS = {
   method: 'POST',
   url: '/api/v1/investigacion/busquedas',
@@ -797,6 +820,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_REPETICIONES,
   LABORATORIO_BACKTEST,
   INVESTIGACION_DATASETS,
+  INVESTIGACION_DATASETS_V2,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
   INVESTIGACION_RESUMEN,
@@ -1390,6 +1414,11 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
       ...INVESTIGACION_DATASETS,
       authenticate: authenticateResearch,
       handler: async () => ({ status: 200, body: await research().datasets() }),
+    },
+    {
+      ...INVESTIGACION_DATASETS_V2,
+      authenticate: authenticateResearch,
+      handler: async () => ({ status: 200, body: await research().datasetCoverage() }),
     },
     {
       ...INVESTIGACION_BUSQUEDAS,

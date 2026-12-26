@@ -1,6 +1,7 @@
 """El cliente de la API del motor (ADR-0023 §5 y §6; PR 4d2 de su §14).
 
-Habla solo con las rutas de `/api/v1/investigacion/`, con la credencial del motor en
+Habla solo con las rutas de `/api/v1/investigacion/` y, desde el PR de la agenda de su §14, con
+`GET /api/v2/investigacion/datasets` (`DATASETS_PATH`), con la credencial del motor en
 `Authorization: Bearer`, y solo con el origen de su configuración: `UrllibTransport` abre su
 conexión con ese host y ese puerto, no sigue redirecciones ni reintenta (ADR-0023 §8). Nunca manda
 `Origin`, que la API rechaza en estas rutas.
@@ -30,8 +31,11 @@ import urllib3
 
 from buoh_research.contracts import ContractValidator, canonical_json, load_validator
 
-#: Las rutas del motor (ADR-0023 §5).
+#: Las rutas del motor (ADR-0023 §5), salvo la de `DATASETS_PATH`.
 API_PREFIX: Final = "/api/v1/investigacion/"
+#: La ruta de la versión 2 de los datos del motor, con el último dataset de cada secuencia
+#: (precisión del PR de la agenda en ADR-0023 §14).
+DATASETS_PATH: Final = "/api/v2/investigacion/datasets"
 #: El cuerpo de una petición del motor tiene 64 KiB como mucho (ADR-0023 §5).
 BODY_MAX_BYTES: Final = 64 * 1024
 #: Una respuesta, como mucho: un registro con 10 000 datasets ocupa unos 6,4 MiB.
@@ -145,7 +149,7 @@ class UrllibTransport:
         self, method: str, path: str, *, headers: Mapping[str, str], body: bytes | None
     ) -> Response:
         if (
-            not path.startswith(API_PREFIX)
+            not (path.startswith(API_PREFIX) or path == DATASETS_PATH)
             or "?" in path
             or "#" in path
             or "%" in path
@@ -258,10 +262,10 @@ class ApiClient:
         return response.status, document
 
     def datasets(self) -> Mapping[str, Any]:
-        """`GET /api/v1/investigacion/datasets`: los tramos de cada secuencia (`ResearchDatasets`).
-        Solo comprueba su JSON Schema."""
+        """`GET /api/v2/investigacion/datasets`: los tramos de cada secuencia, con su último dataset
+        (`ResearchDatasetCoverage`). Solo comprueba su JSON Schema."""
         _, document = self._call(
-            "GET", f"{API_PREFIX}datasets", None, frozenset({200}), "research-datasets"
+            "GET", DATASETS_PATH, None, frozenset({200}), "research-dataset-coverage"
         )
         return document  # type: ignore[no-any-return]
 

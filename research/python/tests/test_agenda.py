@@ -17,6 +17,7 @@ from buoh_research import evidence as ev
 from buoh_research import grammar as gr
 from scripts import datos_sinteticos as ds
 from scripts import medir_tiempos as mt
+from tests.vectors import check_manifest, read_json
 
 DAY: Final = ds.DAY
 HOUR: Final = ds.HOUR
@@ -59,23 +60,62 @@ def _interval(from_ms: int, to_ms: int, first_log: int = 1) -> dict[str, Any]:
     }
 
 
+#: Una publicación después de todos los períodos de las pruebas: los registros no limitan su final.
+LATE: Final = ds.iso(ds.START + 1000 * DAY)
+
+
+def _records(name: str, **changes: Any) -> dict[str, Any]:
+    """Una secuencia de registros entera, en un tramo desde su log 1, con su último dataset
+    publicado después de todos los períodos de las pruebas, o con `changes`."""
+    count = ag.CLOSED_RECORD_SEQUENCES.get(name, 2)
+    item = {
+        "data": "records",
+        "intervals": [
+            {
+                "dataset_count": count,
+                "first_log": 1,
+                "from_utc": None,
+                "last_log": 1,
+                "to_utc": None,
+            }
+        ],
+        "last_in_interval": True,
+        "last_published_at_utc": LATE,
+        "sequence": name,
+    }
+    item.update(changes)
+    return item
+
+
 def _coverage(
     *sequences: tuple[str, str, list[dict[str, Any]]],
     schedule_history: bool = True,
     schedule_day: bool = True,
+    records: dict[str, dict[str, Any]] | None = None,
+    last_out: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    records: list[tuple[str, str, list[dict[str, Any]]]] = [
-        ("lotes_cotizaciones", "records", []),
-        ("lotes_horarios", "records", []),
-    ]
+    """Lo que da `GET /api/v2/investigacion/datasets`: cada secuencia de datos con su último
+    dataset en su último tramo, salvo las de `last_out`, y los registros enteros, con los cambios
+    de `records`."""
+    names = ["lotes_cotizaciones", "lotes_horarios"]
     if schedule_history:
-        records.append(("lotes_historia_horarios", "records", []))
+        names.append("lotes_historia_horarios")
     if schedule_day:
-        records.append(("lotes_historia_horarios_b", "records", []))
+        names.append("lotes_historia_horarios_b")
+    changes = records or {}
     return {
         "sequences": [
-            {"data": data, "intervals": intervals, "sequence": name}
-            for name, data, intervals in [*sequences, *records]
+            *(
+                {
+                    "data": data,
+                    "intervals": intervals,
+                    "last_in_interval": bool(intervals) and name not in last_out,
+                    "last_published_at_utc": LATE,
+                    "sequence": name,
+                }
+                for name, data, intervals in sequences
+            ),
+            *(_records(name, **changes.get(name, {})) for name in names),
         ]
     }
 
@@ -151,8 +191,8 @@ def _at(text: str) -> int:
 
 
 #: La forma de los datos de producción que leyó el agente el 2026-12-24 a las 16:14 UTC con
-#: `GET /api/v1/investigacion/datasets`: la historia de cada símbolo hasta el tick anterior al
-#: primero en vivo, y la captura en vivo después.
+#: `GET /api/v1/investigacion/datasets`, antes de la versión 2: la historia de cada símbolo hasta
+#: el tick anterior al primero en vivo, y la captura en vivo después.
 _PRODUCTION: Final = (
     ("R_100", "ticks", [_interval(_at("2026-11-01T00:06:08Z"), _at("2026-12-24T12:02:24Z"))]),
     ("frxXAUUSD", "ticks", [_interval(_at("2026-11-25T05:09:43Z"), _at("2026-12-24T12:01:33Z"))]),
@@ -516,6 +556,262 @@ def test_una_secuencia_que_termina_justo_al_principio_del_periodo_lo_toca() -> N
     assert spec is not None
     assert spec["period"]["from_utc"] == ds.iso(ds.START + 12 * DAY)
     assert "lotes_historia_r_100" in spec["series"][0]["sequences"]
+
+
+#: Los vectores de la cobertura, que comprueba también
+#: `apps/api/test/research-coverage-vectors.test.ts` (ADR-0023 §14, precisión del PR de la
+#: agenda).
+COVERAGE_VECTORS: Final = "research-coverage/v1"
+COVERAGE_CASES: Final[list[dict[str, Any]]] = read_json(COVERAGE_VECTORS, "coverage.json")["cases"]
+
+
+def test_los_vectores_de_la_cobertura_son_los_de_su_manifiesto() -> None:
+    check_manifest(COVERAGE_VECTORS, ["coverage.json"])
+
+
+@pytest.mark.parametrize("case", COVERAGE_CASES, ids=[case["name"] for case in COVERAGE_CASES])
+def test_compone_la_serie_que_acepta_la_api_y_no_las_que_rechaza(case: dict[str, Any]) -> None:
+    """Con la cobertura de cada caso, la entrada compone la serie que la API acepta con esos
+    datasets o, si la API rechaza todas, espera."""
+    vector = case["entry"]
+    series = [{**item, "sequences": vector["sequences"]} for item in _entry()["series"]]
+    changes: dict[str, Any] = {"days": vector["days"], "series": series}
+    if vector["end_utc"] is not None:
+        changes["end_utc"] = vector["end_utc"]
+    entry = ag.parse_agenda(_agenda(_entry(**changes))).entries[0]
+    spec = ag.compose_spec(entry, case["coverage"])
+    expected = case["expected"]
+    if expected is None:
+        assert spec is None
+        return
+    assert spec is not None
+    assert spec["period"] == expected["period"]
+    assert [item["sequences"] for item in spec["series"]] == [expected["sequences"]] * 2
+    rejected = {(item["period"]["from_utc"], item["period"]["to_utc"]) for item in case["rejected"]}
+    assert (spec["period"]["from_utc"], spec["period"]["to_utc"]) not in rejected
+
+
+def test_una_historia_que_no_llega_a_su_ultimo_dataset_no_sigue_a_la_captura() -> None:
+    """La API pide que la historia llegue a su último dataset publicado (`seriesJoins`): con uno
+    sin verificar al final, o con un último tramo sin instantes, la serie empieza en la captura, y
+    si la captura sola cubre el período, la historia sale de la serie."""
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    history = ("lotes_historia_r_100", "ticks", [_interval(ds.START, ds.START + 6 * DAY)])
+    short = ("R_100", "ticks", [_interval(ds.START + 6 * DAY, ds.START + 8 * DAY + 5 * HOUR)])
+    assert ag.compose_spec(entry, _coverage(short, history)) is not None
+    assert (
+        ag.compose_spec(entry, _coverage(short, history, last_out=frozenset({history[0]}))) is None
+    )
+    empty_tail = (
+        history[0],
+        "ticks",
+        [*history[2], {**_interval(0, 0, first_log=3), "from_utc": None, "to_utc": None}],
+    )
+    assert ag.compose_spec(entry, _coverage(short, empty_tail)) is None
+    long = ("R_100", "ticks", [_interval(ds.START + 6 * DAY, ds.START + 20 * DAY + 5 * HOUR)])
+    spec = ag.compose_spec(entry, _coverage(long, history, last_out=frozenset({history[0]})))
+    assert spec is not None
+    assert spec["period"]["to_utc"] == ds.iso(ds.START + 20 * DAY)
+    assert "lotes_historia_r_100" not in spec["series"][0]["sequences"]
+
+
+def test_un_periodo_con_un_extremo_entre_la_historia_y_la_captura_espera() -> None:
+    """Si el período empieza o termina entre el último tick de la historia y el primero en vivo,
+    en la serie queda una sola de las dos, que no llega a ese extremo, y la API la rechaza: la
+    entrada espera (`bounds` en `selectResearchDatasets`)."""
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    published = {"lotes_horarios": {"last_published_at_utc": ds.iso(ds.START + 12 * DAY + HOUR)}}
+
+    def spec_with(history_to: int, live_from: int) -> dict[str, Any] | None:
+        return ag.compose_spec(
+            entry,
+            _coverage(
+                ("R_100", "ticks", [_interval(live_from, ds.START + 20 * DAY)]),
+                ("lotes_historia_r_100", "ticks", [_interval(ds.START - 10 * DAY, history_to)]),
+                records=published,
+            ),
+        )
+
+    # El principio del período es el 4.º día. Si la captura empieza justo ahí, la cubre sola, y la
+    # historia, que termina 2 s antes, sale de la serie.
+    live_only = spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY)
+    assert live_only is not None
+    assert live_only["period"]["from_utc"] == ds.iso(ds.START + 4 * DAY)
+    assert "lotes_historia_r_100" not in live_only["series"][0]["sequences"]
+    # Si empieza 1 s después, el principio cae en el hueco de 3 s.
+    assert spec_with(ds.START + 4 * DAY - 2000, ds.START + 4 * DAY + 1000) is None
+    # El final, el 12.º día, por la publicación de los horarios, cae en el hueco.
+    ends = ag.compose_spec(
+        entry,
+        _coverage(
+            ("R_100", "ticks", [_interval(ds.START + 12 * DAY + 1000, ds.START + 20 * DAY)]),
+            (
+                "lotes_historia_r_100",
+                "ticks",
+                [_interval(ds.START - 10 * DAY, ds.START + 12 * DAY - 2000)],
+            ),
+            records=published,
+        ),
+    )
+    assert ends is None
+
+
+def test_sin_final_fijo_la_serie_termina_como_tarde_el_dia_de_la_publicacion_de_los_horarios() -> (
+    None
+):
+    """La API pide que el último dataset de los horarios, en el orden del log, se publique en el
+    final del período o después: sin final fijo, la serie termina al principio de ese día, y la
+    misma entrada da la misma búsqueda hasta la publicación siguiente."""
+    entry = ag.parse_agenda(_agenda(_entry())).entries[0]
+
+    def spec_until(to_ms: int, published_ms: int) -> dict[str, Any]:
+        found = ag.compose_spec(
+            entry,
+            _coverage(
+                ("R_100", "ticks", [_interval(ds.START, to_ms)]),
+                records={"lotes_horarios": {"last_published_at_utc": ds.iso(published_ms)}},
+            ),
+        )
+        assert found is not None
+        return found
+
+    monday = ds.START + 14 * DAY
+    published = monday + 30 * 60_000 + 56_000
+    first = spec_until(monday + 5 * HOUR, published)
+    assert first["period"]["to_utc"] == ds.iso(monday)
+    later = spec_until(monday + 3 * DAY + 5 * HOUR, published)
+    assert ag.search_id_of(later) == ag.search_id_of(first)
+    following = spec_until(monday + 7 * DAY + 5 * HOUR, published + 7 * DAY)
+    assert following["period"]["to_utc"] == ds.iso(monday + 7 * DAY)
+    # Las cotizaciones también limitan, y los datos, si terminan antes.
+    found = ag.compose_spec(
+        entry,
+        _coverage(
+            ("R_100", "ticks", [_interval(ds.START, monday + 5 * HOUR)]),
+            records={"lotes_cotizaciones": {"last_published_at_utc": ds.iso(monday - DAY + 1)}},
+        ),
+    )
+    assert found is not None
+    assert found["period"]["to_utc"] == ds.iso(monday - DAY)
+
+
+@pytest.mark.parametrize(
+    ("name", "changes"),
+    [
+        ("lotes_horarios", {"last_in_interval": False}),
+        ("lotes_horarios", {"intervals": []}),
+        (
+            "lotes_cotizaciones",
+            {
+                "intervals": [
+                    {
+                        "dataset_count": 1,
+                        "first_log": 2,
+                        "from_utc": None,
+                        "last_log": 2,
+                        "to_utc": None,
+                    }
+                ]
+            },
+        ),
+        (
+            "lotes_cotizaciones",
+            {
+                "intervals": [
+                    {
+                        "dataset_count": 1,
+                        "first_log": 1,
+                        "from_utc": None,
+                        "last_log": 1,
+                        "to_utc": None,
+                    },
+                    {
+                        "dataset_count": 1,
+                        "first_log": 3,
+                        "from_utc": None,
+                        "last_log": 3,
+                        "to_utc": None,
+                    },
+                ]
+            },
+        ),
+        (
+            "lotes_historia_horarios",
+            {
+                "intervals": [
+                    {
+                        "dataset_count": 24,
+                        "first_log": 1,
+                        "from_utc": None,
+                        "last_log": 1,
+                        "to_utc": None,
+                    }
+                ]
+            },
+        ),
+    ],
+)
+def test_unos_registros_que_no_van_enteros_en_un_tramo_dejan_la_entrada_esperando(
+    name: str, changes: dict[str, Any]
+) -> None:
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_horarios"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series))).entries[0]
+    data = ("R_100", "ticks", [_interval(ds.START, ds.START + 9 * DAY)])
+    assert ag.compose_spec(entry, _coverage(data)) is not None
+    assert ag.compose_spec(entry, _coverage(data, records={name: changes})) is None
+
+
+def test_una_historia_de_registros_entera_no_limita_el_final() -> None:
+    """Una historia de registros no recibe nada más: su publicación, antes del período, no limita
+    el final, como en la API (`CLOSED_RECORD_SEQUENCES`)."""
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_horarios"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(_agenda(_entry(series=series, end_utc=ds.iso(ds.START + 9 * DAY))))
+    early = {"lotes_historia_horarios": {"last_published_at_utc": ds.iso(ds.START - DAY)}}
+    spec = ag.compose_spec(
+        entry.entries[0],
+        _coverage(("R_100", "ticks", [_interval(ds.START, ds.START + 20 * DAY)]), records=early),
+    )
+    assert spec is not None
+    assert spec["period"]["to_utc"] == ds.iso(ds.START + 9 * DAY)
+
+
+def test_con_un_final_fijo_dos_tramos_de_una_secuencia_en_el_periodo_dejan_un_hueco() -> None:
+    """La API rechaza una secuencia con más de un tramo en el período (`dataSelection`), aunque
+    otra secuencia de la serie lo cubra: el tramo siguiente de la historia no empieza en su log 1,
+    así que la serie empieza en él."""
+    series = [
+        {**item, "sequences": sorted([*item["sequences"], "lotes_historia_r_100"])}
+        for item in _entry()["series"]
+    ]
+    entry = ag.parse_agenda(
+        _agenda(_entry(series=series, end_utc=ds.iso(ds.START + 9 * DAY)))
+    ).entries[0]
+    live = ("R_100", "ticks", [_interval(ds.START + 6 * DAY, ds.START + 20 * DAY)])
+    whole = ("lotes_historia_r_100", "ticks", [_interval(ds.START, ds.START + 6 * DAY)])
+    assert ag.compose_spec(entry, _coverage(live, whole)) is not None
+    split = (
+        "lotes_historia_r_100",
+        "ticks",
+        [
+            _interval(ds.START, ds.START + 3 * DAY),
+            _interval(ds.START + 3 * DAY + 1, ds.START + 6 * DAY, first_log=4),
+        ],
+    )
+    assert ag.compose_spec(entry, _coverage(live, split)) is None
 
 
 #: Lo menos que cotiza el oro en `días` días UTC seguidos, en milisegundos, con los horarios de

@@ -1358,6 +1358,46 @@ export const researchDatasetsSchema = z
   })
   .meta({ id: 'ResearchDatasets', title: 'ResearchDatasets' });
 
+/**
+ * La respuesta de `GET /api/v2/investigacion/datasets` (ADR-0023 §4 y §5; precisión del PR de la
+ * agenda en su §14): la de `ResearchDatasets` y, de cada secuencia, lo que la agenda del motor
+ * necesita para no componer una búsqueda que la API rechaza (`datasets_not_covered`): si su último
+ * dataset publicado, en el orden de su log y de sus segmentos, está en un tramo
+ * (`last_in_interval`), que es entonces el último, y cuándo se publicó (`last_published_at_utc`).
+ * Sin tramos, `last_in_interval` es `false`.
+ */
+export const researchDatasetCoverageSchema = z
+  .strictObject({
+    sequences: z.array(
+      z.strictObject({
+        sequence: logSequenceNameSchema,
+        data: researchSequenceDataSchema,
+        intervals: z.array(researchDatasetsIntervalSchema).max(RESEARCH_DATASET_SET_MAX),
+        last_in_interval: z.boolean(),
+        last_published_at_utc: utcTimestampMsSchema,
+      }),
+    ),
+  })
+  .superRefine((value, context) => {
+    const issue = (message: string, path: readonly (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path: [...path] });
+    };
+    if (!isSortedUnique(value.sequences.map((item) => item.sequence))) {
+      issue('Las secuencias van por su nombre, sin repetir.', ['sequences']);
+    }
+    for (const [at, item] of value.sequences.entries()) {
+      checkIntervals(item.data, item.intervals, ['sequences', at, 'intervals'], context);
+      if (item.last_in_interval && item.intervals.length === 0) {
+        issue('Sin tramos, el último dataset no está en ninguno.', [
+          'sequences',
+          at,
+          'last_in_interval',
+        ]);
+      }
+    }
+  })
+  .meta({ id: 'ResearchDatasetCoverage', title: 'ResearchDatasetCoverage' });
+
 /** Un segmento de un log, desde 0, como `dataset_log_ranges.first_segment` y `last_segment`. */
 const researchSegmentSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -2389,6 +2429,7 @@ export type PreferencesRequest = z.infer<typeof preferencesRequestSchema>;
 export type ResearchSearchRejection = z.infer<typeof researchSearchRejectionSchema>;
 export type ResearchSequenceData = z.infer<typeof researchSequenceDataSchema>;
 export type ResearchDatasets = z.infer<typeof researchDatasetsSchema>;
+export type ResearchDatasetCoverage = z.infer<typeof researchDatasetCoverageSchema>;
 export type ResearchDatasetManifest = z.infer<typeof researchDatasetManifestSchema>;
 export type ResearchSearchRegistration = z.infer<typeof researchSearchRegistrationSchema>;
 export type ResearchSearch = z.infer<typeof researchSearchSchema>;

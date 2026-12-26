@@ -40,10 +40,31 @@ semana y, en cada semana empezada, con un día cerrado por un festivo y otro con
 (precisión del PR del arranque de la agenda en ADR-0023 §14). Una entrada de un símbolo sin sus
 horas en `MARKET_HOURS` no carga.
 
-La API decide si los datos cubren el período: si no, rechaza el registro (`datasets_not_covered`),
-y el motor lo vuelve a intentar en la vuelta siguiente. La agenda no reparte el presupuesto entre
-entradas: ADR-0023 §1 lo permite, según lo visto en entrenamiento, y llegará con un PR propio si
-hace falta.
+Desde el PR de la agenda (ADR-0023 §14, precisión de ese PR), la agenda lee los datos de
+`GET /api/v2/investigacion/datasets`, que da también, de cada secuencia, si su último dataset está
+en un tramo y cuándo se publicó, y no compone una búsqueda que la API rechazaría por ellos:
+
+- una secuencia de datos solo sigue a la anterior si el último tramo de la anterior termina en su
+  último dataset publicado y tiene instantes, como pide la API entre la historia y la captura en
+  vivo (`seriesJoins`): un dataset sin verificar al final de la historia deja un hueco hasta la
+  captura, y la serie empieza entonces en la captura;
+- las secuencias de datos que quedan en la serie, las que tocan su período, llegan a sus dos
+  extremos: un período que empieza o termina entre el último tick de la historia y el primero en
+  vivo deja una sola de las dos, que no llega a ese extremo, y la entrada espera;
+- cada secuencia de registros va entera en un solo tramo, desde su log 1 y hasta su último
+  dataset, y la serie no termina después de la publicación de ese dataset, que es semanal en
+  `lotes_horarios`: sin final fijo, termina como tarde al principio del día de esa publicación, y
+  con final fijo, la entrada espera a la publicación siguiente. Una historia de registros
+  (`CLOSED_RECORD_SEQUENCES`) no recibe nada más, así que no limita el final, pero tiene que tener
+  todos sus datasets.
+
+La API sigue decidiendo si los datos cubren el período: si no, rechaza el registro
+(`datasets_not_covered`), y el motor lo vuelve a intentar en la vuelta siguiente. No puede ver, como
+tampoco la API, si la historia publicada llega hasta el primer tick en vivo: lo comprueba el
+backtest.
+
+La agenda no reparte el presupuesto entre entradas: ADR-0023 §1 lo permite, según lo visto en
+entrenamiento, y llegará con un PR propio si hace falta.
 """
 
 import hashlib
@@ -317,6 +338,15 @@ def load_agenda(path: Path = AGENDA_PATH) -> Agenda:
     return parse_agenda(document)
 
 
+#: Las historias de registros, pedidas una vez y terminadas, con cuántos datasets tienen enteras,
+#: como `CLOSED_RECORD_SEQUENCES` de `apps/api/src/research/datasets.ts`: no limitan el final de la
+#: serie, pero tienen que estar enteras (contratos de dominio, «El conjunto»).
+CLOSED_RECORD_SEQUENCES: Final[Mapping[str, int]] = {
+    "lotes_historia_horarios": 25,
+    "lotes_historia_horarios_b": 1,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class _Interval:
     from_ms: int
@@ -335,6 +365,14 @@ def _intervals(item: Mapping[str, Any]) -> list[_Interval]:
     return sorted(found, key=lambda interval: (interval.from_ms, interval.to_ms))
 
 
+def _reaches_last(item: Mapping[str, Any]) -> bool:
+    """Si el último tramo de una secuencia de datos termina en su último dataset publicado y tiene
+    instantes: así lo elegido de ella llega a su último dataset, como pide la API a la secuencia
+    anterior de una serie (`seriesJoins`)."""
+    intervals = item["intervals"]
+    return bool(item["last_in_interval"]) and intervals[-1]["to_utc"] is not None
+
+
 def _block(
     sequences: Sequence[str],
     coverage: Mapping[str, Mapping[str, Any]],
@@ -342,8 +380,9 @@ def _block(
 ) -> _Interval | None:
     """El tramo de las secuencias de datos de una serie que llega al dataset más reciente o, con un
     período fijo (`period`), el de los tramos que lo tocan: una secuencia sin ninguno no entra en la
-    serie."""
-    chains: list[list[_Interval]] = []
+    serie. Una secuencia sigue a la anterior si empieza en su log 1 y la anterior llega hasta su
+    último dataset (`_reaches_last`)."""
+    chains: list[tuple[Mapping[str, Any], list[_Interval]]] = []
     for name in sequences:
         item = coverage.get(name)
         if item is None:
@@ -359,22 +398,36 @@ def _block(
                 continue
         if not intervals:
             return None
-        chains.append(intervals)
+        chains.append((item, intervals))
     if not chains:
         return None
-    chains.sort(key=lambda intervals: (intervals[0].from_ms, intervals[-1].to_ms))
-    last = chains[-1][-1]
+    chains.sort(key=lambda chain: (chain[1][0].from_ms, chain[1][-1].to_ms))
+    last = chains[-1][1][-1]
     from_ms, first_log = last.from_ms, last.first_log
-    for intervals in reversed(chains[:-1]):
+    for item, intervals in reversed(chains[:-1]):
         # La secuencia siguiente empieza en el segmento 0 de su log 1 y sigue a la anterior hasta
         # su último dataset (contratos de dominio, «El conjunto»).
-        if first_log != 1:
+        if first_log != 1 or not _reaches_last(item):
             break
         previous = intervals[-1]
         if previous.from_ms >= from_ms:
             break
         from_ms, first_log = previous.from_ms, previous.first_log
     return _Interval(from_ms, last.to_ms, first_log)
+
+
+def _records_limit(name: str, item: Mapping[str, Any]) -> tuple[bool, int | None]:
+    """Si una secuencia de registros cubre una serie y, si limita su final, hasta dónde: va entera
+    en un solo tramo, desde su log 1 y hasta su último dataset publicado, y la serie no termina
+    después de la publicación de ese último dataset, en el orden del log. Una historia de registros
+    no la limita, pero tiene todos sus datasets (`recordsSelection` de la API)."""
+    intervals = item["intervals"]
+    if len(intervals) != 1 or intervals[0]["first_log"] != 1 or not item["last_in_interval"]:
+        return False, None
+    closed = CLOSED_RECORD_SEQUENCES.get(name)
+    if closed is not None:
+        return intervals[0]["dataset_count"] == closed, None
+    return True, instant_ms(item["last_published_at_utc"])
 
 
 def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
@@ -384,6 +437,27 @@ def _touches(item: Mapping[str, Any], from_ms: int, to_ms: int) -> bool:
     return any(_overlaps(interval, from_ms, to_ms) for interval in _intervals(item))
 
 
+def _covers(
+    sequences: Sequence[str], coverage: Mapping[str, Mapping[str, Any]], from_ms: int, to_ms: int
+) -> bool:
+    """Si los tramos de las secuencias de datos que quedan en una serie, los que tocan el período,
+    llegan a sus dos extremos, como pide la API (`bounds` en `selectResearchDatasets`): un período
+    que empieza o termina entre el último tick de la historia y el primero en vivo deja en la serie
+    una sola de las dos, que no llega a ese extremo."""
+    touching = [
+        interval
+        for name in sequences
+        if coverage[name]["data"] in _DATA_KINDS
+        for interval in _intervals(coverage[name])
+        if _overlaps(interval, from_ms, to_ms)
+    ]
+    return (
+        bool(touching)
+        and min(interval.from_ms for interval in touching) <= from_ms
+        and max(interval.to_ms for interval in touching) >= to_ms
+    )
+
+
 def _overlaps(interval: _Interval, from_ms: int, to_ms: int) -> bool:
     """Si un tramo toca el período, con los extremos incluidos, como `dataSelection` de la API."""
     return interval.from_ms <= to_ms and interval.to_ms >= from_ms
@@ -391,20 +465,31 @@ def _overlaps(interval: _Interval, from_ms: int, to_ms: int) -> bool:
 
 def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> dict[str, Any] | None:
     """La especificación de `entry` con los datos de `coverage_document` (lo que da
-    `GET /api/v1/investigacion/datasets`), hasta su final fijo si lo tiene, o `None` si no hay datos
+    `GET /api/v2/investigacion/datasets`), hasta su final fijo si lo tiene, o `None` si no hay datos
     suficientes."""
     coverage = {item["sequence"]: item for item in coverage_document["sequences"]}
     fixed_ms = entry.end_ms
     period = None if fixed_ms is None else (fixed_ms - entry.total_days * DAY_MS, fixed_ms)
     blocks = []
+    limits: list[int] = []
     for series in entry.document["series"]:
         block = _block(series["sequences"], coverage, period)
         if block is None:
             return None
         blocks.append(block)
+        for name in series["sequences"]:
+            if coverage[name]["data"] in _DATA_KINDS:
+                continue
+            usable, limit = _records_limit(name, coverage[name])
+            if not usable:
+                return None
+            if limit is not None:
+                limits.append(limit)
     if fixed_ms is None:
-        end_ms = min(block.to_ms for block in blocks) // DAY_MS * DAY_MS
-    elif any(block.to_ms < fixed_ms for block in blocks):
+        end_ms = min([*(block.to_ms for block in blocks), *limits]) // DAY_MS * DAY_MS
+    elif any(block.to_ms < fixed_ms for block in blocks) or any(
+        limit < fixed_ms for limit in limits
+    ):
         return None
     else:
         end_ms = fixed_ms
@@ -420,6 +505,8 @@ def compose_spec(entry: AgendaEntry, coverage_document: Mapping[str, Any]) -> di
         }
         for item in entry.document["series"]
     ]
+    if not all(_covers(item["sequences"], coverage, from_ms, end_ms) for item in series):
+        return None
     spec = _spec(entry, from_ms, end_ms, series)
     errors = spec_errors(spec)
     if errors:
