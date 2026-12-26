@@ -25,8 +25,9 @@ function failureOf(caught: unknown, fallback: string) {
  * Señales de la web servida por la API (ADR-0026 §6; PR 5 de su §13; concepto de interfaz §19): pide
  * al abrir la página el estado del motor de señales y las señales de las versiones de la cuenta, y
  * los vuelve a pedir cada 30 segundos con la página a la vista, sin el token CSRF, así que no renueva
- * la inactividad de la sesión, y sin sesión deja de pedirlos; pide con ellos las versiones de
- * estrategia, para nombrarlas y saber cuáles están retiradas. Cuenta
+ * la inactividad de la sesión, y sin sesión deja de pedirlos; pide las versiones de estrategia, para
+ * nombrarlas y saber cuáles están retiradas, al abrir la página y con cada lectura que trae una señal
+ * emitida sin vencer. Cuenta
  * cada segundo con la hora del navegador, desde la de la lectura de la API, para que una señal que
  * vence deje de estar vigente sin esperar a la lectura siguiente. No arranca, no para ni cambia nada:
  * las versiones se pausan, se reanudan y se retiran desde el Laboratorio. Sin sesión, invita a
@@ -50,9 +51,10 @@ export function SenalesReal() {
         window.clearInterval(timer.handle);
       }
     };
-    const read = () => {
-      // Los nombres de las versiones son una ayuda: sin ellos, cada versión lleva su identificador.
-      // Con su estado, la web sabe cuáles se retiraron, también en otra pestaña.
+    // Los nombres de las versiones son una ayuda: sin ellos, cada versión lleva su identificador.
+    // Con su estado, la web sabe cuáles se retiraron, también en otra pestaña: los pide al abrir la
+    // página y con cada lectura que trae una señal emitida sin vencer, que podría seguir vigente.
+    const readVersions = () => {
       api
         .strategyVersions()
         .then((versions) => {
@@ -68,6 +70,8 @@ export function SenalesReal() {
           }
         })
         .catch(() => undefined);
+    };
+    const read = () => {
       api
         .signalsEngine()
         .then((data) => {
@@ -81,12 +85,17 @@ export function SenalesReal() {
         .signals()
         .then((data) => {
           if (active) setSignals({ kind: 'ready', data, receivedAtMs: Date.now() });
+          const pending = data.signals.some(
+            (signal) => signal.emission === 'emitted' && signal.expires_utc > data.read_at_utc,
+          );
+          if (active && pending) readVersions();
         })
         .catch((caught: unknown) => {
           stopIfSignedOut(caught);
           if (active) setSignals(failureOf(caught, 'No se pudieron cargar las señales.'));
         });
     };
+    readVersions();
     read();
     timer.handle = window.setInterval(() => {
       if (document.visibilityState !== 'hidden') {

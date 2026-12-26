@@ -108,7 +108,7 @@ const ACTION_REASONS: Readonly<Record<StrategyActionRejection, string>> = {
   engine_status_unavailable:
     'El motor de señales no dio su estado con esta versión en los últimos 3 minutos: para reanudarla, espera a que vuelva y lo dé.',
   integrity_pending:
-    'Sigue abierto un incidente de integridad cuya comprobación todavía no vuelve a pasar, o el motor registró uno en el minuto de su último estado: no se puede reanudar todavía. Si no vuelve a pasar, retírala.',
+    'Sigue abierto un incidente de integridad cuya comprobación todavía no vuelve a pasar, o el motor registró uno desde el principio del minuto de su último estado: no se puede reanudar todavía. Si no vuelve a pasar, retírala.',
   not_stopped:
     'El motor no la tiene detenida por una causa que vuelve a mano: si está detenida por datos degradados, vuelve sola cuando los datos cumplen su política.',
 };
