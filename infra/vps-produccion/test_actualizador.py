@@ -441,6 +441,10 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.system.builds(), 3)
         self.assertEqual(self.current(), f"versiones/{sha(2)}")
         self.assertIsNone(self.state().failed)
+        # Y desde ahí vuelve a seguir main, sin armarla otra vez.
+        self.updater.check()
+        self.assertEqual(self.system.builds(), 3)
+        self.assertEqual(self.signal.sent[-1], (True, "unchanged"))
 
     def test_github_sin_responder_no_manda_senal(self) -> None:
         self.first()
