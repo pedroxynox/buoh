@@ -241,7 +241,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Paridad',
-        help: 'Que la repetición con el evaluador de buoh dé las mismas decisiones que el motor; si no, esa versión no congela nada.',
+        help: 'Que la repetición con el evaluador de buoh dé las mismas decisiones que el motor; si no, esa versión no congela nada desde entonces.',
       },
       {
         term: 'Variante',
@@ -265,7 +265,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Propuesta',
-        help: 'Una finalista que el motor propone congelar; solo las hay de los ticks de R_100 y del oro.',
+        help: 'Una finalista que el motor congeló, o, en un informe 1.0.0, que propone congelar; solo las hay de los ticks de R_100 y del oro.',
       },
       {
         term: 'Prueba por apuestas',

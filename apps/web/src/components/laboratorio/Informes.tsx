@@ -316,8 +316,9 @@ function ReportDetail({
       <ProposalsTable items={report.not_live_findings} empty="Nada esta semana." />
       <p className="b-secondary w-small">
         Lo que encuentre ahí no se congela: solo se proponen para congelar estrategias sobre los
-        ticks de R_100 y del oro, lo que buoh captura en vivo. Un hallazgo es una finalista que pasó
-        todos los filtros de su búsqueda.
+        ticks de R_100 y del oro, lo que buoh captura en vivo. Un hallazgo es una finalista que el
+        motor habría congelado allí: pasó todos sus filtros, y nada de su búsqueda ni de la versión
+        del motor lo impedía.
       </p>
       <h3>Lo que no encontró</h3>
       {report.not_found.length === 0 ? (

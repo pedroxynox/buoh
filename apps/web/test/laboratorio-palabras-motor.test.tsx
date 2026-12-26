@@ -270,7 +270,7 @@ describe('el resultado de cada búsqueda en palabras (punto 8)', () => {
       { symbol: 'cryBTCUSD', data: 'ticks' },
     ] as const) {
       expect(summarySentences(none, market)).toContain(
-        'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y las que pasaron todos como hallazgos; uno anterior no los calculaba en estas búsquedas.',
+        'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y, como hallazgos, las que habría congelado sobre ticks de R_100 o del oro; uno anterior no los calculaba en estas búsquedas.',
       );
     }
   });
@@ -459,7 +459,7 @@ describe('el informe semanal en frases (punto 9)', () => {
       'Las que acabaron dejaron 3 finalistas, medidas en validación.',
       'No dejó ninguna finalista en EUR/USD (frxEURUSD) con velas de Deriv: no llegó a medir ninguna candidata en validación.',
       'Congeló 1 candidata que pasó todos los filtros: una congelación no es evidencia ni una aprobación, y pasa por la réplica y la revisión técnica de la API, la prueba fuera de muestra y la aprobación del propietario.',
-      'Calculó los filtros de la serie del mercado de 2 búsquedas, con la repetición de sus finalistas: la tabla de búsquedas dice cuántas pasaron cada uno.',
+      '2 búsquedas de la semana tienen los filtros de su serie del mercado, calculados con la repetición de sus finalistas esa semana o antes: la tabla de búsquedas dice cuántas pasaron cada uno.',
       'Encontró 1 candidata en otros mercados o en velas, que no se congelan: solo se proponen las de los ticks de R_100 y del oro, lo que buoh captura en vivo.',
       'Los controles no fallan: 0 de los últimos 2 de la versión 1.0.0 aprobaron alguna candidata sobre datos sin patrón, y fallan con 4 o más.',
       'No registró ninguna diferencia de paridad con el evaluador de buoh.',

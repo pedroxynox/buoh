@@ -131,7 +131,7 @@ export const FILTERS_AFTER_OR_BEFORE =
  * ese PR). El resumen no dice qué motor lo escribió.
  */
 export const FILTERS_NOT_COMPUTED =
-  'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y las que pasaron todos como hallazgos; uno anterior no los calculaba en estas búsquedas.';
+  'El resumen no trae los filtros de la serie del mercado. Esta búsqueda no puede congelar: solo se congela sobre ticks de R_100 o del oro. Un motor que escribe el informe semanal 1.1.0 los calcula igual después, con la repetición de sus finalistas, y ese informe cuenta cuántas pasaron cada uno y, como hallazgos, las que habría congelado sobre ticks de R_100 o del oro; uno anterior no los calculaba en estas búsquedas.';
 
 /**
  * Si una búsqueda puede congelar: sobre ticks de un mercado que se captura en vivo (ADR-0023 §6;
@@ -326,7 +326,7 @@ export function reportSentences(report: Report): string[] {
       : report.searches.filter((search) => search.market_filters !== null).length;
   if (filtered > 0) {
     sentences.push(
-      `Calculó los filtros de la serie del mercado de ${counted(filtered, 'búsqueda', 'búsquedas')}, con la repetición de sus finalistas: la tabla de búsquedas dice cuántas pasaron cada uno.`,
+      `${filtered === 1 ? '1 búsqueda de la semana tiene' : `${String(filtered)} búsquedas de la semana tienen`} los filtros de su serie del mercado, calculados con la repetición de sus finalistas esa semana o antes: la tabla de búsquedas dice cuántas pasaron cada uno.`,
     );
   }
   if (report.not_live_findings.length > 0) {

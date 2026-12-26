@@ -847,6 +847,48 @@ def test_con_otra_version_lista_no_empieza_busquedas_y_sale_al_tope_de_la_suya(
     assert set(harness.api.registered) == {first}
 
 
+def test_los_filtros_y_las_congelaciones_van_al_informe_de_su_semana(harness: Harness) -> None:
+    """Precisión del PR del informe semanal en ADR-0023 §14: el ciclo guarda los filtros y cada
+    congelación con su hora, y cada lunes el informe 1.1.0 cuenta cada congelación en su semana;
+    la búsqueda, resumida la semana anterior, sale en las dos con sus filtros."""
+    engine = harness.engine(_agenda("primera"))
+    engine.run(rounds=1)
+    (search_id,) = harness.api.summaries
+    finalists = engine.journal.searches[search_id].finalists
+    assert finalists > 0
+    monday = rp.week_start(NOW) + rp.WEEK_MS
+    harness.clock.now = monday - 10 * 60_000
+    engine.evaluated(search_id, (finalists, (finalists,) * 5), [])
+    engine.frozen(
+        search_id,
+        {
+            "candidate_number": 0,
+            "demonstration": False,
+            "strategy_version_id": "sha256:" + "8" * 64,
+        },
+    )
+    harness.clock.now = monday + 60_000
+    engine.frozen(
+        search_id,
+        {
+            "candidate_number": 1,
+            "demonstration": False,
+            "strategy_version_id": "sha256:" + "9" * 64,
+        },
+    )
+    engine.tick(monday + rp.WEEK_MS + 5)
+    first, second = harness.bucket.documents("permanente/informes/", "research-weekly-report")
+    for report in (first, second):
+        assert load_validator("research-weekly-report").errors(report) == []
+        assert rp.report_rule_errors(report) == []
+        (item,) = report["searches"]
+        assert item["search_id"] == search_id
+        assert item["market_filters"]["measured"] == finalists
+    assert [item["candidate_number"] for item in first["proposals"]] == [0]
+    assert [item["candidate_number"] for item in second["proposals"]] == [1]
+    assert second["proposals"][0]["frozen_at_utc"] == ds.iso(monday + 60_000)
+
+
 def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: Harness) -> None:
     """El ciclo arma la repetición (PR 5d de ADR-0024 §12): comprueba otra vez los datasets antes
     del encargo, registra cada backtest y guarda en el registro si alguno no dio las decisiones de
