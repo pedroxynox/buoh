@@ -1873,6 +1873,11 @@ describe('la aprobación y el rechazo del propietario, contra PostgreSQL (ADR-00
     const { versions } = await listStrategyVersions(ready(api), irene.accountId);
     const promoted = must(versions.find((item) => item.version_id === shadowId));
     expect(promoted.definition).toEqual(shadow);
+    // La lista marca la de demostración y la versión de shadow que sale de ella (ADR-0025 §11).
+    expect(promoted.demonstration).toBe(true);
+    expect(versions.find((item) => item.version_id === waiting.versionId)?.demonstration).toBe(
+      true,
+    );
     expect(promoted.definition.promoted_from).toEqual({
       version_id: waiting.versionId,
       evaluation_id: report.evaluation_id,

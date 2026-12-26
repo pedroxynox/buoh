@@ -444,65 +444,6 @@
         }
       }
     },
-    "/api/v1/estrategias": {
-      "get": {
-        "operationId": "getEstrategias",
-        "summary": "Las versiones de estrategia de la cuenta de la sesión, de la más nueva a la más vieja, cada una con su definición y su último estado (ADR-0022 §10).",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Respuesta correcta.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StrategyVersions"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/estrategias/{id}": {
       "get": {
         "operationId": "getEstrategia",
@@ -2882,6 +2823,65 @@
           },
           "503": {
             "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/estrategias": {
+      "get": {
+        "operationId": "getEstrategias",
+        "summary": "Las versiones de estrategia de la cuenta de la sesión, de la más nueva a la más vieja, cada una con su definición, su último estado y si es de demostración, o, en una de shadow, si lo es la congelada de la que viene (ADR-0022 §10; ADR-0025 §11).",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyVersions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato, también si trae parámetros de consulta que la ruta no admite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición necesita una sesión y no la trae o no vale (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -17266,13 +17266,17 @@
                 },
                 "state": {
                   "$ref": "#/components/schemas/StrategyLifecycleEvent"
+                },
+                "demonstration": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "version_id",
                 "registered_at_utc",
                 "definition",
-                "state"
+                "state",
+                "demonstration"
               ],
               "additionalProperties": false
             }

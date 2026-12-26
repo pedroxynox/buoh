@@ -226,7 +226,7 @@ describe('variante servida por la API (out-api)', () => {
     );
     expect(read(['laboratorio', 'index.html'])).not.toContain('w-chart');
     const calling = files(OUT_API, '.js').filter((script) =>
-      readFileSync(script, 'utf8').includes('/api/v1/estrategias'),
+      readFileSync(script, 'utf8').includes('/api/v2/estrategias'),
     );
     expect(calling.length).toBeGreaterThan(0);
   });

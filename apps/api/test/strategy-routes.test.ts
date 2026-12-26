@@ -29,7 +29,8 @@ import {
   useDeterminismGuards,
 } from './support.js';
 
-// El registro de estrategias (ADR-0022 §10; PR 4 de su §13): `GET /api/v1/estrategias` y
+// El registro de estrategias (ADR-0022 §10; PR 4 de su §13): `GET /api/v2/estrategias`, en
+// `/api/v2/` desde que suma la marca de demostración (ADR-0019 §6), y
 // `GET /api/v1/estrategias/{id}`, con un registro y unas sesiones falsos. Las dos necesitan una
 // sesión, solo leen la cuenta de la sesión y no renuevan la inactividad sin el token CSRF. Las
 // versiones salen de los vectores de StrategyDefinition, con su identificador calculado fuera de
@@ -74,7 +75,9 @@ const SESSION: AuthenticatedSession = {
   lastActivityMs: 0,
 };
 const COOKIE = { cookie: `${SESSION_COOKIE_NAME}=${SID}` };
-const LIST = '/api/v1/estrategias';
+const LIST = '/api/v2/estrategias';
+/** Las rutas de una versión siguen en `/api/v1/` (ADR-0019 §6). */
+const ONE = '/api/v1/estrategias';
 
 const drafted = {
   event_id: '01934f3a-7b2c-7d4e-8f60-00000000e001',
@@ -128,6 +131,7 @@ const promoted = {
   recorded_at_utc: '2026-11-29T12:00:00.000Z',
 } as const;
 
+/** La congelada, de demostración como su informe (`EVIDENCE`), y su versión de shadow. */
 const VERSIONS: StrategyVersions = {
   versions: [
     {
@@ -135,12 +139,14 @@ const VERSIONS: StrategyVersions = {
       registered_at_utc: '2026-11-29T12:00:00.000Z',
       definition: PROMOTED.definition,
       state: promoted,
+      demonstration: true,
     },
     {
       version_id: FROZEN.version_id,
       registered_at_utc: '2026-11-29T10:00:00.000Z',
       definition: FROZEN.definition,
       state: reviewed,
+      demonstration: true,
     },
   ],
   truncated: false,
@@ -232,7 +238,13 @@ function expectError(response: LightMyRequestResponse, status: number, code: str
   }
 }
 
-describe('GET /api/v1/estrategias (ADR-0022 §10)', () => {
+describe('GET /api/v2/estrategias (ADR-0022 §10; ADR-0025 §11)', () => {
+  it('la lista ya no responde en /api/v1/: su mensaje suma la marca de demostración (ADR-0019 §6)', async () => {
+    const { app, calls } = appWith();
+    expectError(await app.inject({ method: 'GET', url: ONE, headers: COOKIE }), 404, 'not_found');
+    expect(calls).not.toContain(`list:${ACCOUNT}`);
+  });
+
   it('con sesión devuelve las versiones de su cuenta, sin renovar la inactividad', async () => {
     const { app, calls, lines } = appWith();
     const response = await app.inject({ method: 'GET', url: LIST, headers: COOKIE });
@@ -334,7 +346,10 @@ describe('GET /api/v1/estrategias (ADR-0022 §10)', () => {
       },
       // La misma versión dos veces.
       { versions: [first, first], truncated: false },
-    ] as StrategyVersions[]) {
+      // Sin la marca de demostración, o con otra cosa que un booleano.
+      { versions: [{ ...first, demonstration: undefined }], truncated: false },
+      { versions: [{ ...first, demonstration: 'true' }], truncated: false },
+    ] as unknown as StrategyVersions[]) {
       const calls: string[] = [];
       const { app } = appWith({ strategies: fakeRegistry(calls, { list }) });
       expectError(await app.inject({ method: 'GET', url: LIST, headers: COOKIE }), 500, 'internal');
@@ -353,7 +368,7 @@ describe('GET /api/v1/estrategias (ADR-0022 §10)', () => {
 });
 
 describe('GET /api/v1/estrategias/{id} (ADR-0022 §10)', () => {
-  const url = `${LIST}/${FROZEN.version_id}`;
+  const url = `${ONE}/${FROZEN.version_id}`;
 
   it('con sesión devuelve la versión de su cuenta con su ciclo de vida', async () => {
     const { app, calls } = appWith();
@@ -373,7 +388,7 @@ describe('GET /api/v1/estrategias/{id} (ADR-0022 §10)', () => {
     for (const id of ['sha256:ABC', FROZEN.version_id.slice(7), `${FROZEN.version_id}0`]) {
       const { app, calls } = appWith();
       expectError(
-        await app.inject({ method: 'GET', url: `${LIST}/${id}`, headers: COOKIE }),
+        await app.inject({ method: 'GET', url: `${ONE}/${id}`, headers: COOKIE }),
         400,
         'invalid_request',
       );
@@ -402,7 +417,7 @@ describe('GET /api/v1/estrategias/{id} (ADR-0022 §10)', () => {
 });
 
 describe('GET /api/v1/estrategias/{id}/informe (ADR-0025 §11)', () => {
-  const url = `${LIST}/${FROZEN.version_id}/informe`;
+  const url = `${ONE}/${FROZEN.version_id}/informe`;
 
   it('con sesión devuelve el informe de la versión de su cuenta, sin renovar la inactividad', async () => {
     const { app, calls } = appWith();
@@ -427,7 +442,7 @@ describe('GET /api/v1/estrategias/{id}/informe (ADR-0025 §11)', () => {
     expectError(await app.inject({ method: 'GET', url, headers: COOKIE }), 404, 'not_found');
     const other = appWith();
     expectError(
-      await other.app.inject({ method: 'GET', url: `${LIST}/sha256:ABC/informe`, headers: COOKIE }),
+      await other.app.inject({ method: 'GET', url: `${ONE}/sha256:ABC/informe`, headers: COOKIE }),
       400,
       'invalid_request',
     );
@@ -461,7 +476,7 @@ describe('GET /api/v1/estrategias/{id}/informe (ADR-0025 §11)', () => {
 });
 
 describe('POST /api/v1/estrategias/{id}/decision (ADR-0025 §11)', () => {
-  const url = `${LIST}/${FROZEN.version_id}/decision`;
+  const url = `${ONE}/${FROZEN.version_id}/decision`;
   const SAME_ORIGIN = {
     origin: 'https://buoh.test',
     'sec-fetch-site': 'same-origin',

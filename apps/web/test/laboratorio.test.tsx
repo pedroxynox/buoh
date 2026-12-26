@@ -204,6 +204,16 @@ const SHADOW: StrategyDefinition = {
   },
 };
 
+/** La promoción de `PUT`, que no es de demostración. */
+const PUT_SHADOW: StrategyDefinition = {
+  ...PUT,
+  execution_mode: 'shadow',
+  promoted_from: {
+    version_id: deriveStrategyVersionId(PUT),
+    evaluation_id: '01934f3a-7b2c-7d4e-9a11-112233445577',
+  },
+};
+
 const uuid = (n: number) => `019b76da-a800-7000-8000-${n.toString(16).padStart(12, '0')}`;
 
 function event(
@@ -227,19 +237,31 @@ const entry = (
   definition: StrategyDefinition,
   registeredAtUtc: string,
   state: StrategyLifecycleEvent,
+  demonstration = false,
 ) => ({
   version_id: deriveStrategyVersionId(definition),
   registered_at_utc: registeredAtUtc,
   definition,
   state,
+  demonstration,
 });
 
+/**
+ * `MULT` es una candidata de demostración, y `SHADOW`, la versión de shadow que sale de ella;
+ * `PUT_SHADOW`, la de shadow de `PUT`, no lo es.
+ */
 const VERSIONS: StrategyVersions = {
   versions: [
     entry(
       SHADOW,
       '2026-12-10T09:00:00.000Z',
       event(5, 'paused', 'account', 'owner_pause', '2026-12-11T10:00:00.000Z'),
+      true,
+    ),
+    entry(
+      PUT_SHADOW,
+      '2026-12-09T12:00:00.000Z',
+      event(7, 'active', 'account', 'approved', '2026-12-09T12:00:00.000Z'),
     ),
     entry(
       CANDLES,
@@ -260,6 +282,7 @@ const VERSIONS: StrategyVersions = {
       MULT,
       '2026-12-06T09:00:00.000Z',
       event(1, 'reviewed', 'system', 'technical_review_passed', '2026-12-06T09:05:00.000Z'),
+      true,
     ),
   ],
   truncated: false,
@@ -286,7 +309,7 @@ const DRAFT_DETAIL: StrategyVersion = {
 
 describe('las definiciones sintéticas son las válidas de los vectores', () => {
   it('cada una pasa la validación de los contratos', () => {
-    for (const definition of [MULT, CALL, PUT, CANDLES, SHADOW]) {
+    for (const definition of [MULT, CALL, PUT, CANDLES, SHADOW, PUT_SHADOW]) {
       expect(validateStrategyDefinition(definition).ok, definition.strategy_id).toBe(true);
     }
     // La identidad de `multup-r100-ticks` en `test-vectors/strategy-definition/v1/valid.json`.
@@ -378,6 +401,16 @@ describe('las respuestas del registro, como el contrato', () => {
       }),
       withFirst((version) => {
         version.registered_at_utc = '2026-02-30T09:00:00.000Z';
+      }),
+      // La marca de demostración, siempre, y booleana.
+      withFirst((version) => {
+        Reflect.deleteProperty(version, 'demonstration');
+      }),
+      withFirst((version) => {
+        version.demonstration = null;
+      }),
+      withFirst((version) => {
+        version.demonstration = 'true';
       }),
       // Los estados de cada modo: una versión en shadow no es borrador, y una en disabled no es activa.
       withFirst((version) => {
@@ -1012,6 +1045,15 @@ describe('la vista del Laboratorio', () => {
     expect(html).toContain('PUT · 5 min');
     expect(html).toContain('Modo: Shadow');
     expect(html).toContain('Modo: Desactivado');
+    // La candidata de demostración y su versión de shadow llevan la marca; las demás, no.
+    expect(html.match(/Candidata de demostración, sin ventaja demostrada/gu)?.length).toBe(2);
+    const rows = html.split('<tr>').slice(2);
+    expect(rows.map((row) => row.includes('sin ventaja demostrada'))).toEqual(
+      VERSIONS.versions.map((version) => version.demonstration),
+    );
+    expect(html).toContain(
+      'Una candidata de demostración, y la versión de shadow que sale de ella, llevan su marca.',
+    );
     // Cada estado con su texto, quién lo puso y su motivo.
     for (const text of ['En pausa', 'Retirada', 'Revisada', 'Borrador']) {
       expect(html).toContain(text);
@@ -1172,7 +1214,7 @@ describe('las lecturas del registro, sin el token CSRF', () => {
   it('la lista: GET al mismo origen, sin cuerpo ni token; sin la forma del contrato, «unexpected»', async () => {
     const requests = stubFetch(200, VERSIONS);
     await expect(api.strategyVersions()).resolves.toEqual(VERSIONS);
-    expect(requests[0]?.path).toBe('/api/v1/estrategias');
+    expect(requests[0]?.path).toBe('/api/v2/estrategias');
     plainGet(requests[0]?.init);
     stubFetch(200, { ...VERSIONS, versions: [...VERSIONS.versions, VERSIONS.versions[0]] });
     await expect(api.strategyVersions()).rejects.toMatchObject({ failure: { code: 'unexpected' } });

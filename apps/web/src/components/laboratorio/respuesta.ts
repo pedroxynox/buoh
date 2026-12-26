@@ -1,5 +1,5 @@
 /**
- * La forma de las respuestas del registro de estrategias, `GET /api/v1/estrategias`
+ * La forma de las respuestas del registro de estrategias, `GET /api/v2/estrategias`
  * (`StrategyVersions`) y `GET /api/v1/estrategias/{id}` (`StrategyVersion`), comprobada en el
  * navegador antes de dibujarla (ADR-0022 §10 y §13; CONTRIBUTING, «Reglas de implementación»). Como
  * las de Datos y de la Auditoría, no usa los esquemas de `@buoh/contracts`, cuya entrada principal
@@ -134,6 +134,7 @@ const ENTRY_KEYS = [
   'registered_at_utc',
   'definition',
   'state',
+  'demonstration',
 ] as const satisfies readonly (keyof StrategyVersions['versions'][number])[];
 const DETAIL_KEYS = [
   'version_id',
@@ -405,7 +406,8 @@ export function readStrategyVersions(value: unknown): StrategyVersions | null {
         isUtc(item.registered_at_utc) &&
         isDefinition(item.definition) &&
         isEvent(item.state) &&
-        statesFitMode(item.definition, [item.state]),
+        statesFitMode(item.definition, [item.state]) &&
+        typeof item.demonstration === 'boolean',
     ) ||
     !Array.isArray(versions)
   ) {

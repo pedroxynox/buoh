@@ -318,11 +318,17 @@ describe('El registro de estrategias contra PostgreSQL (ADR-0022 §10)', () => {
     const list = await registry.list(sessionOf(ACCOUNT_A));
     expect(strategyVersionsSchema.parse(list)).toEqual(list);
     expect(list.truncated).toBe(false);
+    // Sin congelación, ninguna es de demostración, tampoco la de shadow (ADR-0025 §11).
     expect(
-      list.versions.map((item) => [item.version_id, item.state.state, item.state.reason]),
+      list.versions.map((item) => [
+        item.version_id,
+        item.state.state,
+        item.state.reason,
+        item.demonstration,
+      ]),
     ).toEqual([
-      [PROMOTED.version_id, 'active', 'promoted'],
-      [FROZEN.version_id, 'reviewed', 'technical_review_passed'],
+      [PROMOTED.version_id, 'active', 'promoted', false],
+      [FROZEN.version_id, 'reviewed', 'technical_review_passed', false],
     ]);
     expect(list.versions[1]?.definition).toEqual(FROZEN.definition);
 

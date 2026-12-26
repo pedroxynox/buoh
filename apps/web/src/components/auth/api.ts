@@ -274,7 +274,7 @@ export const api = {
    * como la salud. Una respuesta sin la forma de `StrategyVersions` es `unexpected`.
    */
   strategyVersions: async (): Promise<StrategyVersions> => {
-    const versions = readStrategyVersions(await request<unknown>('GET', '/api/v1/estrategias'));
+    const versions = readStrategyVersions(await request<unknown>('GET', '/api/v2/estrategias'));
     if (versions === null) {
       throw new ApiCallError({ code: 'unexpected' });
     }
