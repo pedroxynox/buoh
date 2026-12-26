@@ -194,6 +194,19 @@ La nota de cada minuto (`ResearchEngineNote`, desde el PR 1b de ADR-0027 §9) se
 - Si fallan las pruebas: `journalctl -u buoh-motor-probar -u 'buoh-motor-compilar@*' -n 200`, y se lo pasas al agente. El motor no arranca con una versión que no pasó sus pruebas.
 - Si SSH deja de dejarte entrar, por ejemplo tras cerrar SSH a solo llaves, entra por el **modo de rescate** (*rescue*) del VPS en el panel de OVHcloud, que te manda sus datos por correo, y sigue lo que te diga el agente.
 
+## Cambiar una unidad del VPS
+
+El actualizador del motor instala las versiones del código, pero no lo que cambia en `infra/vps-investigacion/`: las unidades de systemd, la regla de polkit y los scripts. Eso lo instala `preparar.sh` desde tu clon. Cuando el agente te diga que un PR fusionado cambia algo de ahí, por ejemplo `buoh-motor-compilar@.service` desde el PR de la compilación de uno en uno, entra en el VPS del motor con `ssh ubuntu@<IPv4>` y, con el commit que te dé el agente:
+
+```sh
+cd buoh
+git fetch
+git checkout <commit>
+sudo infra/vps-investigacion/preparar.sh
+```
+
+No vuelve a pedir la configuración ni las credenciales (paso 8). Arma la versión y pasa sus pruebas con las unidades nuevas, unos 15 minutos, y termina con `preparar.sh: listo, con la versión`. Si falla, sigue «Si algo falla al preparar».
+
 ## Parar y volver a arrancar
 
 ```sh

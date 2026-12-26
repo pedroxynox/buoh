@@ -14,8 +14,11 @@ User=buoh-compilador
 Group=buoh-compilador
 WorkingDirectory=/var/lib/buoh-actualizador/versiones/%i
 # pnpm no reinstala antes de correr un script (verify-deps-before-run), y Vitest no guarda su caché
-# en node_modules/, que no puede escribir.
-ExecStart=/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=@buoh/backtest... run build
+# en node_modules/, que no puede escribir. Los paquetes se compilan de uno en uno
+# (--workspace-concurrency=1): pnpm lanzaba a la vez los tsc de packages/domain y packages/strategy-sdk,
+# que juntos pasaban de MemoryMax y systemd mataba la unidad (ADR-0024 §9, precisión del PR de la
+# compilación de uno en uno).
+ExecStart=/usr/local/bin/pnpm --config.verify-deps-before-run=false --workspace-concurrency=1 --filter=@buoh/backtest... run build
 ExecStart=/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=@buoh/backtest run test --no-fs-module-cache
 CacheDirectory=buoh-compilador
 Environment=HOME=/var/cache/buoh-compilador

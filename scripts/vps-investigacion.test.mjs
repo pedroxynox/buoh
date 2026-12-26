@@ -248,7 +248,8 @@ test('apps/backtest se compila con un usuario que solo escribe su versión, y so
   assert.equal(one(service, 'ReadWritePaths'), '/var/lib/buoh-actualizador/versiones/%i');
   assert.equal(one(service, 'WorkingDirectory'), '/var/lib/buoh-actualizador/versiones/%i');
   assert.deepEqual(service.get('ExecStart'), [
-    `/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=${filter} run build`,
+    // De uno en uno: dos tsc a la vez pasaban de MemoryMax (ADR-0024 §9).
+    `/usr/local/bin/pnpm --config.verify-deps-before-run=false --workspace-concurrency=1 --filter=${filter} run build`,
     '/usr/local/bin/pnpm --config.verify-deps-before-run=false --filter=@buoh/backtest run test --no-fs-module-cache',
   ]);
   // La regla de polkit solo deja al actualizador arrancar esa plantilla, con un commit.
