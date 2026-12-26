@@ -483,7 +483,7 @@ const ESTRATEGIA_ACCION = {
     403: CSRF,
     404: 'La cuenta de la sesión no tiene esa versión (not_found).',
     413: BODY_TOO_LARGE,
-    422: 'La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar, o el motor no la tiene detenida por una causa que vuelve solo a mano.',
+    422: 'La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar o el motor registró uno desde el principio del minuto de ese estado, o el motor no la tiene detenida por una causa que vuelve solo a mano.',
     503: 'Faltan las migraciones de la API o, para reanudar, la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
   },
 } as const satisfies ApiRouteSpec;

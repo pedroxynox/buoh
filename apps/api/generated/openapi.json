@@ -638,7 +638,7 @@
             }
           },
           "422": {
-            "description": "La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar, o el motor no la tiene detenida por una causa que vuelve solo a mano.",
+            "description": "La API no aplica la acción, con su motivo (action_rejected): la versión no está en shadow o ya está retirada, ya está pausada, el motor de señales no dio su estado con ella en los últimos 3 minutos, un incidente de integridad sigue sin volver a pasar o el motor registró uno desde el principio del minuto de ese estado, o el motor no la tiene detenida por una causa que vuelve solo a mano.",
             "content": {
               "application/json": {
                 "schema": {

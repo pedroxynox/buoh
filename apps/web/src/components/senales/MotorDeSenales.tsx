@@ -93,7 +93,7 @@ function Status({
           [
             'Retraso del tick a la decisión',
             status.delay_ms === null
-              ? 'Sin decisiones en ese minuto'
+              ? 'Sin dato: no hubo decisiones en ese minuto, o el motor sigue también versiones de otras cuentas'
               : `${String(status.delay_ms.mean)} ms de media y ${String(status.delay_ms.max)} ms como mucho, en ${String(status.delay_ms.decisions)} decisiones`,
           ],
         ]}

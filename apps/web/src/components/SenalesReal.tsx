@@ -25,7 +25,7 @@ function failureOf(caught: unknown, fallback: string) {
  * Señales de la web servida por la API (ADR-0026 §6; PR 5 de su §13; concepto de interfaz §19): pide
  * al abrir la página el estado del motor de señales y las señales de las versiones de la cuenta, y
  * los vuelve a pedir cada 30 segundos con la página a la vista, sin el token CSRF, así que no renueva
- * la inactividad de la sesión, y sin sesión deja de pedirlos; pide una vez las versiones de
+ * la inactividad de la sesión, y sin sesión deja de pedirlos; pide con ellos las versiones de
  * estrategia, para nombrarlas y saber cuáles están retiradas. Cuenta
  * cada segundo con la hora del navegador, desde la de la lectura de la API, para que una señal que
  * vence deje de estar vigente sin esperar a la lectura siguiente. No arranca, no para ni cambia nada:
@@ -43,22 +43,6 @@ export function SenalesReal() {
 
   useEffect(() => {
     let active = true;
-    // Los nombres de las versiones son una ayuda: sin ellos, cada versión lleva su identificador.
-    api
-      .strategyVersions()
-      .then((versions) => {
-        if (active) {
-          setDefinitions(definitionsOf(versions.versions));
-          setRetired(
-            new Set(
-              versions.versions
-                .filter((version) => version.state.state === 'retired')
-                .map((version) => version.version_id),
-            ),
-          );
-        }
-      })
-      .catch(() => undefined);
     // Sin sesión deja de pedir: la página invita a iniciarla, como el Motor.
     const timer: { handle?: number } = {};
     const stopIfSignedOut = (caught: unknown) => {
@@ -67,6 +51,23 @@ export function SenalesReal() {
       }
     };
     const read = () => {
+      // Los nombres de las versiones son una ayuda: sin ellos, cada versión lleva su identificador.
+      // Con su estado, la web sabe cuáles se retiraron, también en otra pestaña.
+      api
+        .strategyVersions()
+        .then((versions) => {
+          if (active) {
+            setDefinitions(definitionsOf(versions.versions));
+            setRetired(
+              new Set(
+                versions.versions
+                  .filter((version) => version.state.state === 'retired')
+                  .map((version) => version.version_id),
+              ),
+            );
+          }
+        })
+        .catch(() => undefined);
       api
         .signalsEngine()
         .then((data) => {

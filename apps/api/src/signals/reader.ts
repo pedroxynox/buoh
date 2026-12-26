@@ -185,7 +185,7 @@ export function mergeNewest<T>(
  * El estado del motor con solo las versiones de la cuenta. El retraso del minuto suma las decisiones
  * de todas las versiones: si el motor sigue también las de otra cuenta, va en `null`, para que una
  * cuenta no vea cuántas decisiones tomaron las versiones de otra. Las secuencias son las de la
- * captura y los lotes, que no son de ninguna cuenta.
+ * captura en vivo que lee el motor, que no son de ninguna cuenta.
  */
 export function statusForAccount(
   status: ShadowEngineStatus,

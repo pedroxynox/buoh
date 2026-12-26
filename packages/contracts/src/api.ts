@@ -313,8 +313,9 @@ const decisionRejectedErrorSchema = z.strictObject({
  * congelada; `retired`, ya está retirada; `already_paused`, pausar una ya pausada;
  * `engine_status_unavailable`, reanudar sin un estado del motor de señales de los últimos 3 minutos
  * que nombre la versión; `integrity_pending`, reanudar con un incidente de integridad abierto cuya
- * comprobación todavía no vuelve a pasar; y `not_stopped`, reanudar una versión en `active` que el
- * motor no tiene detenida por una causa que vuelve solo a mano.
+ * comprobación todavía no vuelve a pasar, o con uno que el motor escribió desde el principio del
+ * minuto de ese estado, que puede no haberlo visto; y `not_stopped`, reanudar una versión en
+ * `active` que el motor no tiene detenida por una causa que vuelve solo a mano.
  */
 export const STRATEGY_ACTION_REJECTIONS = [
   'not_shadow',

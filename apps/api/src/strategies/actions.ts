@@ -191,8 +191,11 @@ export class EngineStatusUnreadableError extends Error {
  * `StrategyActionRejectedError` si no se aplica. Escribe el evento del ciclo de vida, de la cuenta,
  * con el estado y el motivo de `STRATEGY_ACTION_EVENTS`, y su entrada de auditoría (`AuditEvent`
  * 1.4.0), con el texto del propietario y como objetos la cuenta y la versión. Al reanudar, lee antes
- * el último estado del motor, fuera de la transacción, porque está en otro pool: si cambia entre
- * medias, el motor aplica la reanudación igual, y solo levanta lo que entonces vuelve a mano.
+ * el último estado del motor y la hora de su último incidente de integridad, fuera de la
+ * transacción, porque están en otro pool. El motor aplica la reanudación sin mirar sus
+ * comprobaciones: un incidente que registra después de esas lecturas y antes de aplicarla, como el
+ * de un reinicio que empieza en los 3 minutos de su último estado, se levanta con ella (ADR-0026 §13,
+ * precisión del PR 5; su cierre es del motor).
  */
 export async function actOnStrategy(
   deps: ActionDeps,
