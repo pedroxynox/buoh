@@ -26,8 +26,8 @@ import type { LogPosition } from './sequence.js';
  * Lo que el motor guarda en su esquema, `buoh_senales` (ADR-0026 §5 y §6; precisión del PR 3b1 de
  * su §13): las filas de la cadena de cada versión, sus señales, el estado del servicio de cada minuto
  * y su propio estado. Las tablas son append-only, y cada escritura del motor va en una transacción:
- * lo que salió de un evento y, si toca, el estado de después. Sus migraciones, que aplica
- * `buoh-operaciones`, llegan con el PR 4; hasta entonces las crean sus pruebas.
+ * lo que salió de un evento y, si toca, el estado de después. Sus migraciones, en `migrations/`, las
+ * aplica `buoh-operaciones` desde el PR 4 (`migrate.ts`).
  */
 
 /** El nombre del esquema del motor en producción. */

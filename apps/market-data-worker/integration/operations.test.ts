@@ -51,6 +51,10 @@ import {
   replayCommand,
   runNodeScript,
   S3ObjectStore,
+  SIGNALS_API_TABLES,
+  SIGNALS_ROLE,
+  SIGNALS_SCHEMA,
+  SIGNALS_WRITE_TABLES,
   SourceEventLog,
   SourceLock,
   withLog,
@@ -100,6 +104,7 @@ import { previousConnectionEvents } from '../test/support/recovery-harness.js';
 const DATABASE = 'buoh_integration_ops';
 const RENDER_USER = 'buoh_integration_ops_render';
 const TEST_ROLES = [
+  SIGNALS_ROLE,
   BATCH_ROLE,
   PUBLICATION_ROLE,
   ...LOGIN_ROLES,
@@ -124,6 +129,7 @@ const passwords = {
   publication: secret(),
   reader: secret(),
   render: secret(),
+  signals: secret(),
 };
 let local: WorkerConfig;
 let platform: Pool | undefined;
@@ -175,8 +181,9 @@ function operationsEnvironment(rotated: { agent?: string; health?: string } = {}
 
 /**
  * `db:migrate` y `data:health` en este proceso, con el entorno que les da el servicio. El
- * `db:migrate` de la API corre en su proceso, con el CLI compilado de `apps/api` y el entorno que le
- * da el servicio, salvo el cifrado, que el servidor local no tiene: `test` y `disable`.
+ * `db:migrate` de la API y el del motor de señales corren en su proceso, con el CLI compilado de
+ * `apps/api` y de `apps/signal-engine` y el entorno que les da el servicio, salvo el cifrado, que el
+ * servidor local no tiene: `test` y `disable`.
  */
 /** El proceso de `batch` en este proceso, con los almacenes locales; lo pone la prueba del PR 5c2. */
 let batchChild: RunChild | null = null;
@@ -185,7 +192,7 @@ const inProcess: RunChild = async (child, args, env) => {
   if (child === 'batch' && batchChild !== null) {
     return batchChild(child, args, env);
   }
-  if (child === 'api_migrate') {
+  if (child === 'api_migrate' || child === 'senales_migrate') {
     return runNodeScript(
       workerChildScript(child, args, {
         ...env,
@@ -1846,6 +1853,166 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
     } finally {
       await database.close();
     }
+  });
+
+  it('con la contraseña de buoh_senales (ADR-0026 §10; PR 4 de su §13), después de la API: el paso 1 crea el rol, miembro de buoh_lectura y de nada más, migra buoh_senales como buoh_dueno con el db:migrate del motor y le da SELECT e INSERT en sus tablas, SELECT en las del registro de buoh_api y nada más; lee los logs en vivo, los de los lotes y buoh_datasets, y buoh_lectura lee buoh_senales', async () => {
+    const roleOf = async () => {
+      const { rows } = await ready(admin).query<{
+        can_login: boolean;
+        create_role: boolean;
+        memberships: string[];
+        superuser: boolean;
+      }>(
+        `SELECT r.rolcanlogin AS can_login, r.rolcreaterole AS create_role, r.rolsuper AS superuser,
+                ARRAY(SELECT g.rolname::text FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                       WHERE m.member = r.oid ORDER BY g.rolname) AS memberships
+           FROM pg_roles r WHERE r.rolname = $1`,
+        [SIGNALS_ROLE],
+      );
+      return rows;
+    };
+    // Hasta aquí, sin su contraseña, el servicio no creó el rol ni el esquema.
+    expect(await roleOf()).toEqual([]);
+    const { rows: none } = await ready(admin).query(
+      'SELECT 1 FROM pg_namespace WHERE nspname = $1',
+      [SIGNALS_SCHEMA],
+    );
+    expect(none).toEqual([]);
+
+    const env = {
+      ...operationsEnvironment(),
+      BUOH_API_POSTGRES_PASSWORD: passwords.api,
+      BUOH_LOTES_POSTGRES_PASSWORD: passwords.batch,
+      BUOH_SENALES_POSTGRES_PASSWORD: passwords.signals,
+    };
+    const first = await operations(env);
+    expect(first.alerts).toEqual([]);
+    expect(first.step('roles_and_logs')).toMatchObject({
+      report: {
+        failures: [],
+        passwords_set: [SIGNALS_ROLE],
+        senales_migrated: ['0001_senales.sql'],
+      },
+      status: 'completed',
+    });
+    expect(await roleOf()).toEqual([
+      {
+        can_login: true,
+        create_role: false,
+        memberships: [POSTGRES_ROLES.reader],
+        superuser: false,
+      },
+    ]);
+    // El esquema, sus tablas y la tabla de migraciones, de buoh_dueno.
+    const { rows: owners } = await ready(admin).query<{ name: string; owner: string }>(
+      `SELECT nspname AS name, nspowner::regrole::text AS owner FROM pg_namespace WHERE nspname = $1
+        UNION ALL
+       SELECT tablename, tableowner FROM pg_tables WHERE schemaname = $1
+        ORDER BY name`,
+      [SIGNALS_SCHEMA],
+    );
+    expect(owners).toEqual(
+      [SIGNALS_SCHEMA, 'buoh_schema_migrations', ...SIGNALS_WRITE_TABLES]
+        .sort()
+        .map((name) => ({ name, owner: POSTGRES_ROLES.owner })),
+    );
+
+    const asSignals = (text: string) => sqlStateAs(SIGNALS_ROLE, passwords.signals, text);
+    const privilege = async (table: string, kind: string) => {
+      const { rows } = await ready(admin).query<{ allowed: boolean }>(
+        'SELECT has_table_privilege($1, $2, $3) AS allowed',
+        [SIGNALS_ROLE, table, kind],
+      );
+      return rows[0]?.allowed;
+    };
+    // En buoh_senales: lee e inserta en sus tablas, solo lee la de migraciones, y nada más.
+    for (const name of SIGNALS_WRITE_TABLES) {
+      const table = `${SIGNALS_SCHEMA}.${name}`;
+      const column = name === 'engine_states' ? 'saved_at_utc' : 'written_at_utc';
+      expect(await asSignals(`SELECT count(*) FROM ${table}`), table).toBeNull();
+      expect(await privilege(table, 'INSERT'), table).toBe(true);
+      for (const text of [
+        `UPDATE ${table} SET ${column} = ${column}`,
+        `DELETE FROM ${table}`,
+        `TRUNCATE ${table}`,
+        `ALTER TABLE ${table} ADD COLUMN intrusa int`,
+        `DROP TABLE ${table}`,
+      ]) {
+        expect(await asSignals(text), text).toBe('42501');
+      }
+    }
+    const migrations = `${SIGNALS_SCHEMA}.buoh_schema_migrations`;
+    expect(await asSignals(`SELECT count(*) FROM ${migrations}`)).toBeNull();
+    expect(await privilege(migrations, 'INSERT')).toBe(false);
+    expect(await asSignals(`CREATE TABLE ${SIGNALS_SCHEMA}.intrusa (x int)`)).toBe('42501');
+    // Un INSERT del motor que no es append-only falla en la base, también para el dueño.
+    expect(
+      await asSignals(
+        `INSERT INTO ${SIGNALS_SCHEMA}.engine_states (state_sha256, state_jcs, saved_at_utc)
+         VALUES (encode(sha256(convert_to('{}', 'UTF8')), 'hex'), '{}', '2026-12-26T00:00:00.000Z')`,
+      ),
+    ).toBeNull();
+    expect(
+      await sqlStateAs(
+        RENDER_USER,
+        passwords.render,
+        `DELETE FROM ${SIGNALS_SCHEMA}.engine_states`,
+      ),
+    ).toBe('23001');
+
+    // En buoh_api, solo leer las tablas del registro de estrategias y del informe de evidencia.
+    const { rows: apiTables } = await ready(admin).query<{ name: string }>(
+      "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'buoh_api' ORDER BY tablename",
+    );
+    expect(apiTables.length).toBeGreaterThan(SIGNALS_API_TABLES.length);
+    for (const { name } of apiTables) {
+      const table = `buoh_api.${name}`;
+      const readable = (SIGNALS_API_TABLES as readonly string[]).includes(name);
+      expect(await asSignals(`SELECT count(*) FROM ${table}`), table).toBe(
+        readable ? null : '42501',
+      );
+      expect(await privilege(table, 'INSERT'), table).toBe(false);
+    }
+    // Los logs en vivo y los de los lotes, y buoh_datasets, por buoh_lectura; sin escribir en ellos.
+    const active = await findActiveLog(ready(admin), { now: clock.now, source: DERIV_SOURCE });
+    if (active === null) {
+      throw new TypeError('Falta el log activo de R_100.');
+    }
+    const quotes = logLocation(1, BATCH_QUOTES_SEQUENCE).schema;
+    for (const schema of [active.schema, quotes]) {
+      for (const table of ['source_event_index', 'closed_source_segments', 'log_quality_profile']) {
+        expect(await asSignals(`SELECT count(*) FROM ${schema}.${table}`), schema).toBeNull();
+      }
+      expect(await privilege(`${schema}.source_event_index`, 'INSERT'), schema).toBe(false);
+    }
+    for (const table of ['datasets', 'published_manifest_records', 'dataset_log_ranges']) {
+      expect(await asSignals(`SELECT count(*) FROM ${DATASETS_SCHEMA}.${table}`), table).toBeNull();
+    }
+    expect(await privilege(`${DATASETS_SCHEMA}.datasets`, 'INSERT')).toBe(false);
+    // buoh_lectura lee buoh_senales: el agente y, por buoh_api_lectura, la API; buoh_api no.
+    for (const [user, password] of [
+      [POSTGRES_ROLES.agent, passwords.agent],
+      [POSTGRES_ROLES.health, passwords.health],
+    ] as const) {
+      expect(
+        await sqlStateAs(user, password, `SELECT count(*) FROM ${SIGNALS_SCHEMA}.chain_rows`),
+        user,
+      ).toBeNull();
+    }
+    expect(
+      await sqlStateAs(
+        API_ROLE,
+        passwords.api,
+        `SELECT count(*) FROM ${SIGNALS_SCHEMA}.chain_rows`,
+      ),
+    ).toBe('42501');
+
+    // La ejecución siguiente no cambia nada.
+    const second = await operations(env);
+    expect(second.step('roles_and_logs')).toMatchObject({
+      report: { failures: [], passwords_set: [], senales_migrated: [] },
+      status: 'completed',
+    });
   });
 
   it('el comando de los lotes (PR 5c1 de ADR-0021 §9) escribe con buoh_lotes en el log activo de cada secuencia, raw primero, con la política 2.0.0, y su estado sigue en la ejecución siguiente', async () => {

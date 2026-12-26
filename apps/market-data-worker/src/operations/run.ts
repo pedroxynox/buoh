@@ -10,6 +10,7 @@ import {
   LOGIN_ROLES,
   logWriterOf,
   PUBLICATION_ROLE,
+  SIGNALS_ROLE,
   type PasswordRole,
 } from '../postgres/roles.js';
 import { failureReason } from '../source-log/source-event-log.js';
@@ -212,7 +213,7 @@ function migrateFailure(stdout: string, exitCode: number | null, timedOut: boole
  */
 async function runMigrate(
   input: OperationsInput,
-  child: 'api_migrate' | 'datasets_migrate' | 'migrate',
+  child: 'api_migrate' | 'datasets_migrate' | 'migrate' | 'senales_migrate',
   env: Readonly<Record<string, string>>,
 ): Promise<{ readonly applied: string[] } | { readonly reason: string }> {
   let result: ChildResult;
@@ -344,6 +345,38 @@ async function prepareBatchRole(input: OperationsInput, failures: Report[]): Pro
 }
 
 /**
+ * El motor de señales (ADR-0026 §6 y §10; PR 4 de su §13): crea o ajusta `buoh_senales`, miembro de
+ * `buoh_lectura`, migra `buoh_senales` con el `db:migrate` del motor, en un proceso aparte con solo
+ * la credencial dueña, y da los privilegios de su rol en `buoh_senales` y en las tablas del registro
+ * de `buoh_api`, que por eso van después de la API. Anota los fallos y las migraciones aplicadas. Da
+ * si el rol existe, para ponerle después su contraseña.
+ */
+async function prepareSignals(
+  input: OperationsInput,
+  failures: Report[],
+  applied: string[],
+): Promise<boolean> {
+  try {
+    await input.database.ensureSignalsRole();
+  } catch (error) {
+    failures.push({ action: 'senales_role', reason: failureReason(error) });
+    return false;
+  }
+  const result = await runMigrate(input, 'senales_migrate', apiMigrateEnvironment(input.config));
+  if ('reason' in result) {
+    failures.push({ action: 'senales_migrate', reason: result.reason });
+    return true;
+  }
+  applied.push(...result.applied);
+  try {
+    await input.database.grantSignalsPrivileges();
+  } catch (error) {
+    failures.push({ action: 'senales_grant', reason: failureReason(error) });
+  }
+  return true;
+}
+
+/**
  * Paso 1 (ADR-0018 §11): crea y ajusta los roles; en cada secuencia de la configuración (ADR-0021
  * §1), aplica las migraciones pendientes a cada log que existe, cada uno con `db:migrate` en un
  * proceso aparte, le da su perfil si su símbolo tiene umbrales (`sequenceProfileRow`) y los
@@ -365,14 +398,20 @@ async function prepareBatchRole(input: OperationsInput, failures: Report[]): Pro
  * (`BATCH_SEQUENCES`) como los de las secuencias en vivo, cada uno con su perfil de los lotes y con
  * `buoh_lotes` como escritor, y le pone su contraseña. Si no puede crear el rol, no prepara esos
  * logs. Sin ella no toca nada de los lotes: así es en producción hasta el PR 5f.
+ *
+ * Con la de `buoh_senales` (ADR-0026 §10; PR 4 de su §13), después de la API y de los datasets,
+ * prepara el motor de señales (`prepareSignals`) y le pone su contraseña; el informe lleva entonces
+ * `senales_migrated`. Sin ella, no toca el motor.
  */
 async function rolesAndLogs(input: OperationsInput, runId: string): Promise<StepOutcome> {
   const { database } = input;
-  const { apiPassword, apiReaderPassword, batchPassword, publicationPassword } = input.config;
+  const { apiPassword, apiReaderPassword, batchPassword, publicationPassword, signalsPassword } =
+    input.config;
   const failures: Report[] = [];
   const migrated: Report[] = [];
   const apiMigrated: string[] = [];
   const datasetsMigrated: string[] = [];
+  const signalsMigrated: string[] = [];
   const passwordsSet: string[] = [];
   const passwordsUnchecked: string[] = [];
   const profilesAssigned: Report[] = [];
@@ -382,6 +421,7 @@ async function rolesAndLogs(input: OperationsInput, runId: string): Promise<Step
     report: {
       ...(apiPassword === null ? {} : { api_migrated: apiMigrated }),
       ...(publicationPassword === null ? {} : { datasets_migrated: datasetsMigrated }),
+      ...(signalsPassword === null ? {} : { senales_migrated: signalsMigrated }),
       failures,
       migrated,
       passwords_set: passwordsSet,
@@ -395,6 +435,7 @@ async function rolesAndLogs(input: OperationsInput, runId: string): Promise<Step
       migrated.length > 0 ||
       apiMigrated.length > 0 ||
       datasetsMigrated.length > 0 ||
+      signalsMigrated.length > 0 ||
       prepared.length > 0 ||
       profilesAssigned.length > 0 ||
       passwordsSet.length > 0,
@@ -479,6 +520,8 @@ async function rolesAndLogs(input: OperationsInput, runId: string): Promise<Step
   const apiReaderReady = apiReaderPassword !== null && (await prepareApiReader(input, failures));
   const publicationReady =
     publicationPassword !== null && (await prepareDatasets(input, failures, datasetsMigrated));
+  const signalsReady =
+    signalsPassword !== null && (await prepareSignals(input, failures, signalsMigrated));
   const passwords: (readonly [PasswordRole, string])[] = LOGIN_ROLES.map(
     (role) => [role, input.config.passwords[role]] as const,
   );
@@ -493,6 +536,9 @@ async function rolesAndLogs(input: OperationsInput, runId: string): Promise<Step
   }
   if (batchRoleReady) {
     passwords.push([BATCH_ROLE, batchPassword]);
+  }
+  if (signalsReady) {
+    passwords.push([SIGNALS_ROLE, signalsPassword]);
   }
   for (const [role, password] of passwords) {
     try {

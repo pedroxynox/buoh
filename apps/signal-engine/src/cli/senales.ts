@@ -5,8 +5,8 @@
  * bloqueo. Solo abre conexiones con PostgreSQL y con el almacenamiento S3-compatible; ningún
  * cliente de WebSocket ni de bróker, ni `node:child_process` (`test/no-network.test.ts`). Cada aviso
  * es una línea JSON en `stderr`, con el código del error y nunca su mensaje. Sale con 0 al parar, con
- * 1 si pierde el bloqueo o falla al arrancar, y con 2 con una configuración inválida. No está
- * desplegado: su servicio llega con el PR 4.
+ * 1 si pierde el bloqueo o falla al arrancar, y con 2 con una configuración inválida. Desde el PR 4,
+ * corre en el VPS de producción como `buoh-senales@` (`infra/vps-produccion/systemd/`).
  */
 import { createS3Client, S3ObjectStore, failureReason } from '@buoh/market-data-worker/lectura';
 import pg from 'pg';

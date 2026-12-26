@@ -50,7 +50,8 @@ import {
   type ServiceAlert,
 } from '../src/servicio.js';
 import { at, dayRecords, definition, EVIDENCE, T0 } from '../test/support/engine.js';
-import { senalesGrantsSql, senalesSql } from './support/senales.js';
+import { migrateSignals } from '../src/migrate.js';
+import { senalesGrantsSql } from './support/senales.js';
 
 /**
  * El servicio del motor contra PostgreSQL y el almacenamiento S3-compatible locales (ADR-0026 §12,
@@ -347,7 +348,8 @@ beforeAll(async () => {
   admin = new pg.Pool({ ...worker.postgres, database: DATABASE, max: 2 });
   // Al borrar la base al final, PostgreSQL cierra las conexiones libres (57P01): no es un fallo.
   admin.on('error', () => undefined);
-  await admin.query(senalesSql(SCHEMA));
+  expect((await migrateSignals(admin)).applied).toEqual(['0001_senales.sql']);
+  expect((await migrateSignals(admin)).applied).toEqual([]);
   await admin.query(senalesGrantsSql(SCHEMA, ENGINE_USER));
   engine = new pg.Pool({
     database: DATABASE,

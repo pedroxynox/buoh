@@ -215,6 +215,7 @@ describe('loadOperationsConfig (ADR-0018 §11)', () => {
       },
       publicationPassword: null,
       sequences: [R_100_SEQUENCE],
+      signalsPassword: null,
     });
   });
 
@@ -540,6 +541,10 @@ function fakeDatabase(state: {
       calls.push('roles');
       return answer('ensureRuntimeRoles', () => undefined);
     },
+    ensureSignalsRole: () => {
+      calls.push('senales_role');
+      return answer('ensureSignalsRole', () => undefined);
+    },
     grantApiPrivileges: () => {
       calls.push('api_grant');
       return answer('grantApiPrivileges', () => undefined);
@@ -547,6 +552,10 @@ function fakeDatabase(state: {
     grantDatasetsPrivileges: () => {
       calls.push('datasets_grant');
       return answer('grantDatasetsPrivileges', () => undefined);
+    },
+    grantSignalsPrivileges: () => {
+      calls.push('senales_grant');
+      return answer('grantSignalsPrivileges', () => undefined);
     },
     grantLogPrivileges: (target, writer) => {
       calls.push(`grant:${String(logKey(target))}`);
@@ -695,7 +704,10 @@ function fakeChildren(
       ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     const defaults: ChildResult =
-      child === 'migrate' || child === 'api_migrate' || child === 'datasets_migrate'
+      child === 'migrate' ||
+      child === 'api_migrate' ||
+      child === 'datasets_migrate' ||
+      child === 'senales_migrate'
         ? {
             exitCode: 0,
             stderr: '',
@@ -1378,6 +1390,155 @@ describe('runOperations: el esquema y el rol de la API en el paso 1 (ADR-0019 §
     const { lines } = await run(db, fakeChildren(), { config: API_CONFIG });
     expect(lines[0]).toMatchObject({
       report: { failures: [{ action: 'api_grant', reason: '42501' }] },
+      status: 'failed',
+    });
+  });
+});
+
+describe('runOperations: el esquema y el rol del motor de señales en el paso 1 (ADR-0026 §10)', () => {
+  const SIGNALS_PASSWORD = 'senales-sintetica-0123456789';
+  /** Con la de `buoh_api` y la de `buoh_senales`, como en producción desde el PR 4 de ADR-0026 §13. */
+  const SIGNALS_CONFIG = loadOperationsConfig({
+    ...ENV,
+    BUOH_API_POSTGRES_PASSWORD: API_PASSWORD,
+    BUOH_SENALES_POSTGRES_PASSWORD: SIGNALS_PASSWORD,
+  });
+  /** Los logs 1, escrito, y 2, vacío: el paso 1 no prepara ninguno. */
+  const ready = (
+    loggedIn: readonly string[] = ['buoh_ingesta', 'buoh_salud', 'buoh_agente', 'buoh_api'],
+  ) => fakeDatabase({ loggedIn: new Set(loggedIn), logs: [log(1, NOW), log(2)] });
+  const migrated = (child: string) =>
+    child === 'senales_migrate'
+      ? {
+          stdout: JSON.stringify({
+            applied: ['0001_senales.sql'],
+            current: ['0001_senales.sql'],
+            status: 'migrated',
+          }),
+        }
+      : {};
+
+  it('la contraseña de buoh_senales es opcional, con las reglas de las demás', () => {
+    expect(CONFIG.signalsPassword).toBeNull();
+    expect(SIGNALS_CONFIG.signalsPassword).toBe(SIGNALS_PASSWORD);
+    expect(() => loadOperationsConfig({ ...ENV, BUOH_SENALES_POSTGRES_PASSWORD: 'corta' })).toThrow(
+      expect.objectContaining({ variables: ['BUOH_SENALES_POSTGRES_PASSWORD'] }),
+    );
+  });
+
+  it('sin ella no toca el motor: ni el rol, ni sus migraciones, ni su contraseña', async () => {
+    const db = ready();
+    const children = fakeChildren();
+    const { lines } = await run(db, children, { config: API_CONFIG });
+    expect(
+      db.calls.filter((call) => call.startsWith('senales_') || call.endsWith('senales')),
+    ).toEqual([]);
+    expect(children.runs.map((item) => item.child)).not.toContain('senales_migrate');
+    expect(Object.keys(lines[0]?.['report'] as object)).not.toContain('senales_migrated');
+  });
+
+  it('con ella, después de la API crea el rol, migra buoh_senales en un proceso aparte con solo la credencial dueña, da los privilegios y pone la contraseña', async () => {
+    const db = ready();
+    const children = fakeChildren(migrated);
+    const { lines, result } = await run(db, children, { config: SIGNALS_CONFIG });
+    const roles = db.calls.filter((call) => /^(api|senales)_|^login:|^password:/u.test(call));
+    expect(roles).toEqual([
+      'api_role',
+      'api_grant',
+      'senales_role',
+      'senales_grant',
+      'login:buoh_ingesta',
+      'login:buoh_salud',
+      'login:buoh_agente',
+      'login:buoh_api',
+      'login:buoh_senales',
+      'password:buoh_senales',
+    ]);
+    const steps = children.runs.map((item) => item.child);
+    expect(steps.indexOf('senales_migrate')).toBeGreaterThan(steps.indexOf('api_migrate'));
+    const migrate = children.runs.find((item) => item.child === 'senales_migrate');
+    expect(migrate?.env).toEqual(apiMigrateEnvironment(SIGNALS_CONFIG));
+    expect(Object.values(migrate?.env ?? {})).not.toContain(SIGNALS_PASSWORD);
+    expect(result.status).toBe('completed');
+    expect(lines[0]).toMatchObject({
+      report: {
+        failures: [],
+        passwords_set: ['buoh_senales'],
+        senales_migrated: ['0001_senales.sql'],
+      },
+      status: 'completed',
+    });
+    expect(db.reports[0]?.row.report).toMatchObject({ senales_migrated: ['0001_senales.sql'] });
+  });
+
+  it('con todo hecho, solo comprueba su contraseña, y no guarda el informe del paso 1', async () => {
+    const db = ready(['buoh_ingesta', 'buoh_salud', 'buoh_agente', 'buoh_api', 'buoh_senales']);
+    const { lines } = await run(db, fakeChildren(), { config: SIGNALS_CONFIG });
+    expect(db.calls).toContain('login:buoh_senales');
+    expect(db.calls).not.toContain('password:buoh_senales');
+    expect(db.reports.map(({ row }) => row.step)).not.toContain('roles_and_logs');
+    expect(lines[0]).toMatchObject({
+      report: { failures: [], passwords_set: [], senales_migrated: [] },
+      status: 'completed',
+    });
+  });
+
+  it('sin el rol no migra buoh_senales ni le pone la contraseña; el paso termina failed y lo demás sigue', async () => {
+    const db = fakeDatabase({
+      fail: { ensureSignalsRole: coded('42501') },
+      loggedIn: new Set(['buoh_ingesta', 'buoh_salud', 'buoh_agente', 'buoh_api']),
+      logs: [log(1, NOW), log(2)],
+    });
+    const children = fakeChildren();
+    const { lines, result } = await run(db, children, { config: SIGNALS_CONFIG });
+    expect(children.runs.map((item) => item.child)).not.toContain('senales_migrate');
+    expect(db.calls).not.toContain('senales_grant');
+    expect(db.calls).not.toContain('login:buoh_senales');
+    expect(lines[0]).toMatchObject({
+      report: { failures: [{ action: 'senales_role', reason: '42501' }], senales_migrated: [] },
+      status: 'failed',
+    });
+    expect(lines.map((line) => line['step'])).toContain('space');
+    expect(result.status).toBe('failed');
+  });
+
+  it('si sus migraciones fallan, deja su motivo saneado, no da privilegios y le pone igual la contraseña', async () => {
+    const db = ready();
+    const children = fakeChildren((child) =>
+      child === 'senales_migrate'
+        ? {
+            exitCode: 1,
+            stdout: JSON.stringify({
+              code: 'MIGRATION_FAILED',
+              migration: '0001_senales.sql',
+              reason: '42501',
+              status: 'failed',
+            }),
+          }
+        : {},
+    );
+    const { lines } = await run(db, children, { config: SIGNALS_CONFIG });
+    expect(db.calls).not.toContain('senales_grant');
+    expect(db.calls).toContain('password:buoh_senales');
+    expect(lines[0]).toMatchObject({
+      report: {
+        failures: [{ action: 'senales_migrate', reason: '42501' }],
+        passwords_set: ['buoh_senales'],
+        senales_migrated: [],
+      },
+      status: 'failed',
+    });
+  });
+
+  it('si no le puede dar los privilegios, lo anota con su motivo saneado', async () => {
+    const db = fakeDatabase({
+      fail: { grantSignalsPrivileges: coded('42P01') },
+      loggedIn: new Set(['buoh_ingesta', 'buoh_salud', 'buoh_agente', 'buoh_api', 'buoh_senales']),
+      logs: [log(1, NOW), log(2)],
+    });
+    const { lines } = await run(db, fakeChildren(migrated), { config: SIGNALS_CONFIG });
+    expect(lines[0]).toMatchObject({
+      report: { failures: [{ action: 'senales_grant', reason: '42P01' }] },
       status: 'failed',
     });
   });

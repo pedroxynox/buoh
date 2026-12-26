@@ -27,8 +27,8 @@ export const LOG_MIGRATIONS: MigrationSequence = {
 
 /**
  * Las migraciones de `buoh_datasets` (ADR-0020 §5), su propia secuencia, siempre en ese esquema, que
- * crean si no existe. Su clave no es la de los logs (4 100 013) ni las de la API (4 100 019 y
- * 4 100 020).
+ * crean si no existe. Su clave no es la de los logs (4 100 013), ni las de la API (4 100 019 y
+ * 4 100 020), ni la de `buoh_senales` (4 100 022).
  */
 export const DATASETS_MIGRATIONS: MigrationSequence = {
   directory: new URL('../../migrations-datasets/', import.meta.url),
@@ -164,7 +164,13 @@ export async function migrateDatasets(
   return migrateSequence(pool, DATASETS_MIGRATIONS, options);
 }
 
-async function migrateSequence(
+/**
+ * Aplica las migraciones pendientes de `sequence`, como `migrate` y `migrateDatasets`. La usan
+ * también las de otro paquete con su propio esquema y su propia clave, como las de `buoh_senales`
+ * del motor de señales (ADR-0026 §6; PR 4 de su §13), que corre `buoh-operaciones` en un proceso
+ * aparte con la credencial dueña.
+ */
+export async function migrateSequence(
   pool: Pick<Pool, 'connect'>,
   sequence: MigrationSequence,
   options: MigrateOptions,

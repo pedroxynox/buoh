@@ -67,15 +67,27 @@ export const PUBLICATION_ROLE = 'buoh_publicacion';
  */
 export const BATCH_ROLE = 'buoh_lotes';
 /**
+ * El rol del motor de señales `shadow` (ADR-0026 §10; PR 4 de su §13), que inicia sesión y es
+ * miembro de `buoh_lectura`, del que hereda la lectura de los logs en vivo y de los lotes y de
+ * `buoh_datasets`: en `buoh_senales`, además, `SELECT` e `INSERT` en sus tablas
+ * (`SIGNALS_WRITE_TABLES`) y solo `SELECT` en la de migraciones; en `buoh_api`, solo `SELECT` en
+ * `SIGNALS_API_TABLES`, y nada más. Como los de la API, no es un rol de `LOGIN_ROLES`:
+ * `buoh-operaciones` solo lo crea cuando tiene su contraseña.
+ */
+export const SIGNALS_ROLE = 'buoh_senales';
+/** El esquema del motor de señales, del que es dueño `buoh_dueno` (ADR-0026 §6). */
+export const SIGNALS_SCHEMA = 'buoh_senales';
+/**
  * Los roles a los que `buoh-operaciones` pone contraseña: los de ejecución, los de la API, el de la
- * publicación y el de los lotes.
+ * publicación, el de los lotes y el del motor de señales.
  */
 export type PasswordRole =
   | LoginRole
   | typeof API_ROLE
   | typeof API_READER_ROLE
   | typeof PUBLICATION_ROLE
-  | typeof BATCH_ROLE;
+  | typeof BATCH_ROLE
+  | typeof SIGNALS_ROLE;
 
 /**
  * El escritor de un log (ADR-0021 §3): `buoh_ingesta` en los de las secuencias en vivo y
@@ -156,6 +168,29 @@ export const DATASETS_PUBLICATION_TABLES = [
  */
 export const DATASETS_OWNER_TABLES = ['dataset_verifications'] as const;
 
+/**
+ * Las tablas de `buoh_senales` en las que el motor lee e inserta (ADR-0026 §6; precisión del PR 3b1
+ * de su §13): las filas de la cadena, las señales, el estado de cada minuto y el estado del motor.
+ * Son append-only: sus disparadores rechazan `UPDATE`, `DELETE` y `TRUNCATE`, también al dueño.
+ */
+export const SIGNALS_WRITE_TABLES = [
+  'chain_rows',
+  'signal_events',
+  'engine_status',
+  'engine_states',
+] as const;
+
+/**
+ * Las tablas de `buoh_api` que lee el motor (ADR-0026 §10; precisión del PR 3b2 de su §13): el
+ * registro de estrategias y el informe de evidencia de cada versión congelada. Nada más de ese
+ * esquema.
+ */
+export const SIGNALS_API_TABLES = [
+  'strategy_versions',
+  'strategy_lifecycle_events',
+  'strategy_oos_tests',
+] as const;
+
 /** Una tabla de un esquema que no está en ninguna de las listas: hay que decidir sus privilegios. */
 export class UnclassifiedTableError extends TypeError {
   readonly table: string;
@@ -210,6 +245,7 @@ const ROLE_ATTRIBUTES = {
   [API_READER_ROLE]: 'LOGIN NOCREATEROLE',
   [PUBLICATION_ROLE]: 'LOGIN NOCREATEROLE',
   [BATCH_ROLE]: 'LOGIN NOCREATEROLE',
+  [SIGNALS_ROLE]: 'LOGIN NOCREATEROLE',
 } as const;
 
 /** Crea `role` con sus atributos o, si ya existe, se los vuelve a fijar. */
@@ -476,6 +512,70 @@ export async function grantDatasetsPrivileges(client: Client): Promise<void> {
   });
 }
 
+/**
+ * Crea el rol `buoh_senales` o, si ya existe, le vuelve a fijar sus atributos (ADR-0026 §10): inicia
+ * sesión y no crea roles. Lo hace miembro de `buoh_lectura`, del que hereda el uso de cada esquema de
+ * log, en vivo y de los lotes, y de `buoh_datasets` y `SELECT` en sus tablas. Lo crea `buoh_dueno`
+ * (`SET LOCAL ROLE`), que lo administra como a los demás, en una transacción. Necesita `buoh_dueno` y
+ * `buoh_lectura` (`ensureRuntimeRoles`). Sin contraseña: la pone `setRolePassword`. Es idempotente.
+ */
+export async function ensureSignalsRole(client: Client): Promise<void> {
+  await inTransaction(client, async () => {
+    await client.query(`SET LOCAL ROLE ${ident(POSTGRES_ROLES.owner)}`);
+    await ensureRole(client, SIGNALS_ROLE);
+    await client.query(`GRANT ${ident(POSTGRES_ROLES.reader)} TO ${ident(SIGNALS_ROLE)}`);
+  });
+}
+
+/**
+ * Da sus privilegios en `buoh_senales` y en `buoh_api` (ADR-0026 §10), en una transacción y como
+ * `buoh_dueno`, el dueño de sus tablas. Es idempotente.
+ * - `buoh_senales`: uso del esquema, `SELECT` e `INSERT` en `SIGNALS_WRITE_TABLES` y solo `SELECT`
+ *   en la tabla de migraciones. Nadie más que `buoh_dueno` puede actualizar, borrar, vaciar ni
+ *   cambiar el esquema de una tabla, y los disparadores rechazan las tres primeras también al dueño.
+ * - `buoh_lectura`: uso del esquema y `SELECT` en todas sus tablas, para el agente y, por
+ *   `buoh_api_lectura`, la API.
+ * - `buoh_api`: uso del esquema y `SELECT` en `SIGNALS_API_TABLES`, nada más.
+ *
+ * Necesita `buoh_senales` (`ensureSignalsRole`), las migraciones de `buoh_senales` y las de la API.
+ * Antes comprueba que cada tabla de `buoh_senales` esté en una de esas listas: una tabla nueva sin
+ * privilegios decididos lanza `UnclassifiedTableError` sin dar ninguno.
+ */
+export async function grantSignalsPrivileges(client: Client): Promise<void> {
+  const known = new Set<string>([MIGRATIONS_TABLE, ...SIGNALS_WRITE_TABLES]);
+  await inTransaction(client, async () => {
+    await client.query(`SET LOCAL ROLE ${ident(POSTGRES_ROLES.owner)}`);
+    const { rows } = await client.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables
+        WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name`,
+      [SIGNALS_SCHEMA],
+    );
+    const unknown = rows.find((row) => !known.has(row.table_name));
+    if (unknown !== undefined) {
+      throw new UnclassifiedTableError(unknown.table_name);
+    }
+    const present = new Set(rows.map((row) => row.table_name));
+    const s = ident(SIGNALS_SCHEMA);
+    const signals = ident(SIGNALS_ROLE);
+    const reader = ident(POSTGRES_ROLES.reader);
+    await client.query(`GRANT USAGE ON SCHEMA ${s} TO ${signals}, ${reader}`);
+    await client.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${s} TO ${reader}`);
+    for (const table of SIGNALS_WRITE_TABLES) {
+      if (present.has(table)) {
+        await client.query(`GRANT SELECT, INSERT ON ${s}.${ident(table)} TO ${signals}`);
+      }
+    }
+    if (present.has(MIGRATIONS_TABLE)) {
+      await client.query(`GRANT SELECT ON ${s}.${ident(MIGRATIONS_TABLE)} TO ${signals}`);
+    }
+    const api = ident(API_SCHEMA);
+    await client.query(`GRANT USAGE ON SCHEMA ${api} TO ${signals}`);
+    for (const table of SIGNALS_API_TABLES) {
+      await client.query(`GRANT SELECT ON ${api}.${ident(table)} TO ${signals}`);
+    }
+  });
+}
+
 /** Las iteraciones del verificador SCRAM, las de PostgreSQL por defecto. */
 export const SCRAM_ITERATIONS = 4096;
 
@@ -509,8 +609,8 @@ export const MIN_ROLE_PASSWORD_LENGTH = 16;
 
 /**
  * Pone la contraseña de un rol de ejecución que inicia sesión, o la de `buoh_api`,
- * `buoh_api_lectura` (ADR-0019 §7), `buoh_publicacion` (ADR-0020 §5) o `buoh_lotes` (ADR-0021 §3),
- * como `buoh_dueno`, que los administra (ADR-0018 §8). Envía el verificador SCRAM calculado aquí,
+ * `buoh_api_lectura` (ADR-0019 §7), `buoh_publicacion` (ADR-0020 §5), `buoh_lotes` (ADR-0021 §3) o
+ * `buoh_senales` (ADR-0026 §10), como `buoh_dueno`, que los administra (ADR-0018 §8). Envía el verificador SCRAM calculado aquí,
  * nunca la contraseña.
  */
 export async function setRolePassword(
@@ -518,7 +618,16 @@ export async function setRolePassword(
   role: PasswordRole,
   password: string,
 ): Promise<void> {
-  if (![...LOGIN_ROLES, API_ROLE, API_READER_ROLE, PUBLICATION_ROLE, BATCH_ROLE].includes(role)) {
+  if (
+    ![
+      ...LOGIN_ROLES,
+      API_ROLE,
+      API_READER_ROLE,
+      PUBLICATION_ROLE,
+      BATCH_ROLE,
+      SIGNALS_ROLE,
+    ].includes(role)
+  ) {
     throw new TypeError(`${role} no es un rol que inicia sesión.`);
   }
   if (password.length < MIN_ROLE_PASSWORD_LENGTH) {
