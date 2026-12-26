@@ -53,7 +53,7 @@ async function unlessNotCreated<T>(read: () => Promise<T>): Promise<T | null> {
  * índice parcial `chain_rows_engine_events` (migración `0002_indices_de_la_api.sql`), para que
  * PostgreSQL lo use.
  */
-const ENGINE_EVENTS_PREDICATE = `((row_jcs::jsonb ->> 'input') IN ('activation', 'engine_unavailable', 'integrity', 'retirement')
+export const ENGINE_EVENTS_PREDICATE = `((row_jcs::jsonb ->> 'input') IN ('activation', 'engine_unavailable', 'integrity', 'retirement')
      OR (row_jcs::jsonb ->> 'decision') IN ('detener', 'reanudar'))`;
 
 /** Las entradas que el registro no muestra: el paso del tiempo y los registros de los lotes. */
@@ -181,14 +181,21 @@ export function mergeNewest<T>(
   return { items: sorted.slice(0, max), truncated: sorted.length > max };
 }
 
-/** El estado del motor con solo las versiones de la cuenta. */
+/**
+ * El estado del motor con solo las versiones de la cuenta. El retraso del minuto suma las decisiones
+ * de todas las versiones: si el motor sigue también las de otra cuenta, va en `null`, para que una
+ * cuenta no vea cuántas decisiones tomaron las versiones de otra. Las secuencias son las de la
+ * captura y los lotes, que no son de ninguna cuenta.
+ */
 export function statusForAccount(
   status: ShadowEngineStatus,
   versions: ReadonlySet<string>,
 ): ShadowEngineStatus {
+  const own = status.versions.filter((version) => versions.has(version.strategy_version_id));
   return {
     ...status,
-    versions: status.versions.filter((version) => versions.has(version.strategy_version_id)),
+    delay_ms: own.length === status.versions.length ? status.delay_ms : null,
+    versions: own,
   };
 }
 
@@ -206,6 +213,12 @@ export interface SignalsReader {
   log(accountId: string, versionId: string): Promise<StrategyEngineLog | null>;
   /** El último estado del motor, con todas sus versiones, o `null` sin ninguno. */
   latestStatus(): Promise<ShadowEngineStatus | null>;
+  /**
+   * Cuándo escribió el motor, con su reloj, el último incidente de integridad de una versión (su
+   * fila `integrity` con `integrity_incident`), o `null` si no tiene ninguno: al reanudar, un estado
+   * del servicio de un minuto anterior no lo vio (`actions.ts`).
+   */
+  latestIntegrityIncidentAt(versionId: string): Promise<string | null>;
 }
 
 export interface SignalsReaderDeps {
@@ -282,6 +295,20 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
 
   return {
     latestStatus,
+    latestIntegrityIncidentAt: async (versionId) => {
+      const rows = await unlessNotCreated(async () => {
+        const result = await deps.reader.query<{ written_at_utc: string }>(
+          `SELECT written_at_utc FROM ${SIGNALS_SCHEMA}.chain_rows
+            WHERE strategy_version_id = $1 AND ${ENGINE_EVENTS_PREDICATE}
+              AND (row_jcs::jsonb ->> 'input') = 'integrity'
+              AND (row_jcs::jsonb ->> 'cause') = 'integrity_incident'
+            ORDER BY chain_number DESC LIMIT 1`,
+          [versionId],
+        );
+        return result.rows;
+      });
+      return rows?.[0]?.written_at_utc ?? null;
+    },
     engine: async (accountId) => {
       const ids = new Set(await shadowVersionIds(deps.pool, accountId));
       const status = await latestStatus();

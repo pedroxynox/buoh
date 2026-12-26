@@ -17,6 +17,7 @@ import type { Queryable } from '../accounts/store.js';
 import { insertAuditEvent } from '../audit.js';
 import { withTransaction } from '../postgres/transaction.js';
 import { lockAccountResearch } from '../research/store.js';
+import type { SignalsReader } from '../signals/reader.js';
 
 /**
  * Las acciones del propietario sobre una versión en `shadow` (ADR-0026 §4; ADR-0022 §10; PR 5 de
@@ -26,8 +27,9 @@ import { lockAccountResearch } from '../research/store.js';
  * entrada de auditoría, y el motor de señales la aplica como una entrada cuando lee el registro, cada
  * 10 s. La reanudación levanta todas las causas que vuelven solo a mano (el evaluador vacía
  * `manualCauses`), así que la API solo la admite con el último estado del motor a la vista (ADR-0026
- * §4): reciente, con la versión, sin un incidente de integridad cuya comprobación no vuelve a pasar y,
- * si la versión sigue `active`, con alguna de esas causas abiertas.
+ * §4): reciente, con la versión, sin un incidente de integridad cuya comprobación no vuelve a pasar
+ * ni uno que el motor registró desde el principio de ese minuto, que el estado puede no haber visto,
+ * y, si la versión sigue `active`, con alguna de esas causas abiertas.
  */
 
 /** La acción no se aplica, con su motivo (`STRATEGY_ACTION_REJECTIONS`). */
@@ -52,6 +54,12 @@ export interface ActionContext {
    * cuenta al reanudar.
    */
   readonly engine: ShadowEngineStatus['versions'][number] | null;
+  /**
+   * Si el motor registró un incidente de integridad de la versión desde el principio del minuto de
+   * ese estado, que entonces puede no haberlo visto, como el de una fila que sale distinta justo
+   * tras un reinicio. Solo cuenta al reanudar.
+   */
+  readonly incidentAfterStatus: boolean;
 }
 
 const MANUAL: ReadonlySet<string> = new Set(SHADOW_MANUAL_STOP_CAUSES);
@@ -61,8 +69,9 @@ const MANUAL: ReadonlySet<string> = new Set(SHADOW_MANUAL_STOP_CAUSES);
  * una versión que no está en `shadow` (`not_shadow`) o ya retirada (`retired`) no admite ninguna;
  * pausar pide una versión `active` (`already_paused`); y reanudar pide el estado del motor con la
  * versión (`engine_status_unavailable`), que un incidente de integridad abierto tenga cada
- * comprobación que falló pasando otra vez (`integrity_pending`) y, en una versión `active`, alguna
- * causa que vuelve solo a mano (`not_stopped`): las de datos degradados vuelven solas.
+ * comprobación que falló pasando otra vez y que el estado sea posterior al último incidente
+ * (`integrity_pending`) y, en una versión `active`, alguna causa que vuelve solo a mano
+ * (`not_stopped`): las de datos degradados vuelven solas.
  */
 export function actionRejection(
   context: ActionContext,
@@ -85,8 +94,9 @@ export function actionRejection(
     return 'engine_status_unavailable';
   }
   if (
-    engine.stop_causes.includes('integrity_incident') &&
-    engine.integrity_checks.some((check) => !check.passes_again)
+    context.incidentAfterStatus ||
+    (engine.stop_causes.includes('integrity_incident') &&
+      engine.integrity_checks.some((check) => !check.passes_again))
   ) {
     return 'integrity_pending';
   }
@@ -94,6 +104,18 @@ export function actionRejection(
     return 'not_stopped';
   }
   return null;
+}
+
+/**
+ * Si un incidente de integridad escrito a `incidentAtUtc` puede no estar en el estado: lo escribió
+ * desde el principio del minuto que describe el estado, con el mismo reloj del motor. Sin estado o
+ * sin incidente, no.
+ */
+export function incidentAfterStatus(
+  status: ShadowEngineStatus | null,
+  incidentAtUtc: string | null,
+): boolean {
+  return status !== null && incidentAtUtc !== null && incidentAtUtc >= status.minute_utc;
 }
 
 /**
@@ -148,10 +170,10 @@ export interface ActionDeps {
   readonly clock: () => number;
   readonly newId: () => string;
   /**
-   * El último estado del motor de señales, leído con `buoh_api_lectura`, o `null` sin esa credencial:
-   * entonces reanudar responde `not_ready`, y pausar y retirar se aplican igual.
+   * Las lecturas del motor de señales que mira la reanudación, con `buoh_api_lectura`, o `null` sin
+   * esa credencial: entonces reanudar responde `not_ready`, y pausar y retirar se aplican igual.
    */
-  readonly engineStatus: (() => Promise<ShadowEngineStatus | null>) | null;
+  readonly engine: Pick<SignalsReader, 'latestIntegrityIncidentAt' | 'latestStatus'> | null;
 }
 
 /** Reanudar sin la credencial de lectura: la ruta responde `not_ready`. */
@@ -184,11 +206,14 @@ export async function actOnStrategy(
   const { accountId } = input.session;
   const { versionId, request } = input;
   let status: ShadowEngineStatus | null = null;
+  let incidentAtUtc: string | null = null;
   if (request.action === 'resume') {
-    if (deps.engineStatus === null) {
+    if (deps.engine === null) {
       throw new EngineStatusUnreadableError();
     }
-    status = await deps.engineStatus();
+    // Primero el estado y después el incidente: uno escrito entre las dos lecturas también cuenta.
+    status = await deps.engine.latestStatus();
+    incidentAtUtc = await deps.engine.latestIntegrityIncidentAt(versionId);
   }
   return withTransaction(deps.pool, async (client) => {
     await lockAccountResearch(client, accountId);
@@ -202,6 +227,7 @@ export async function actOnStrategy(
         mode: version.execution_mode,
         state: version.state,
         engine: engineVersionOf(status, versionId, nowMs),
+        incidentAfterStatus: incidentAfterStatus(status, incidentAtUtc),
       },
       request.action,
     );

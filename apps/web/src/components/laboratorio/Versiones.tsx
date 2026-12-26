@@ -1,9 +1,14 @@
-import type { ShadowEngineStatus, StrategyVersion, StrategyVersions } from '@buoh/contracts';
+import type {
+  ShadowEngineStatus,
+  SignalsEngine,
+  StrategyVersion,
+  StrategyVersions,
+} from '@buoh/contracts';
 import { Badge, Callout, Card, ModeBadge } from '@buoh/design-system/react';
 import { formatUtc, LIFECYCLE_PRESENTATION } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
-import { causesText } from '../senales/textos';
+import { causesText, isFresh, statusAgeText } from '../senales/textos';
 import { HelpLink } from './Ayuda';
 import { EVIDENCE_CARD_ID } from './Evidencia';
 import { LIFECYCLE_ACTORS, strategyRules, timeframeText, versionTitle } from './reglas';
@@ -62,9 +67,12 @@ function contractCell(definition: Definition): string {
 function StateCell({
   event,
   engine = null,
+  age = null,
 }: {
   readonly event: Event;
   readonly engine?: ShadowEngineStatus['versions'][number] | null;
+  /** Hace cuánto guardó el motor ese estado, si tiene más de 3 minutos; `null` si está al día. */
+  readonly age?: string | null;
 }) {
   const held = event.state === 'active' && engine !== null && !engine.running ? engine : null;
   const look = LIFECYCLE_PRESENTATION[held === null ? event.state : 'paused'];
@@ -74,7 +82,9 @@ function StateCell({
         {held === null ? look.label : `${look.label}: detenida por el motor`}
       </Badge>
       {held === null ? null : (
-        <span className="b-secondary w-small">{`Causas: ${causesText(held.stop_causes)}.`}</span>
+        <span className="b-secondary w-small">
+          {`Causas: ${causesText(held.stop_causes)}.${age === null ? '' : ` Según su último estado, de hace ${age}.`}`}
+        </span>
       )}
       <div className="b-secondary w-small">
         <span className="b-num">{formatUtc(event.recorded_at_utc)}</span>
@@ -102,9 +112,14 @@ export function VersionesView({
   readonly state: VersionsState;
   readonly selectedId?: string | null;
   readonly onSelect?: (versionId: string) => void;
-  /** El último estado del motor de señales, con las versiones que sigue; `null` sin él. */
-  readonly engine?: ShadowEngineStatus | null;
+  /** El último estado del motor de señales, con las versiones que sigue y la hora de su lectura. */
+  readonly engine?: SignalsEngine | null;
 }) {
+  const status = engine?.status ?? null;
+  const age =
+    engine === null || status === null || isFresh(status, engine.read_at_utc)
+      ? null
+      : statusAgeText(status, engine.read_at_utc);
   return (
     <Card
       title="Versiones de estrategia"
@@ -166,10 +181,11 @@ export function VersionesView({
                     <StateCell
                       event={version.state}
                       engine={
-                        engine?.versions.find(
+                        status?.versions.find(
                           (item) => item.strategy_version_id === version.version_id,
                         ) ?? null
                       }
+                      age={age}
                     />
                   </td>
                   <td className="b-num w-small">{formatUtc(version.registered_at_utc)}</td>

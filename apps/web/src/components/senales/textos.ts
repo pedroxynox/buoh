@@ -164,17 +164,20 @@ export type SignalStatus =
   | { readonly kind: 'vigente' }
   | { readonly kind: 'vencida' }
   | { readonly kind: 'terminada'; readonly cause: OmitCause }
+  | { readonly kind: 'retirada' }
   | { readonly kind: 'omitida'; readonly cause: OmitCause };
 
 /**
- * Si una señal sigue vigente en `nowMs` (`F2-SIGNAL-001`): solo una emitida, antes de su vencimiento
- * y sin la omisión que la termina, que cita su `entrar` y está en la misma lista (ADR-0026 §6). Una
- * vencida nunca es vigente.
+ * Si una señal sigue vigente en `nowMs` (`F2-SIGNAL-001`): solo una emitida, antes de su vencimiento,
+ * sin la omisión que la termina, que cita su `entrar` y está en la misma lista (ADR-0026 §6), y de
+ * una versión que no está retirada: la retirada no deja esa omisión, porque el motor deja de seguir
+ * la versión. Una vencida nunca es vigente.
  */
 export function signalStatus(
   signal: SignalEvent,
   list: readonly SignalEvent[],
   nowMs: number,
+  retired: ReadonlySet<string> = new Set(),
 ): SignalStatus {
   if (signal.emission === 'omitted') {
     return { kind: 'omitida', cause: signal.omit_cause ?? 'signal_expired' };
@@ -187,6 +190,9 @@ export function signalStatus(
   );
   if (ended !== undefined) {
     return { kind: 'terminada', cause: ended.omit_cause ?? 'signal_expired' };
+  }
+  if (retired.has(signal.strategy.version_id) && nowMs < Date.parse(signal.expires_utc)) {
+    return { kind: 'retirada' };
   }
   return nowMs < Date.parse(signal.expires_utc) ? { kind: 'vigente' } : { kind: 'vencida' };
 }

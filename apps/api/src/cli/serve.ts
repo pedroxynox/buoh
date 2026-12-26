@@ -281,7 +281,7 @@ if (config !== undefined) {
         pool,
         clock,
         newId,
-        engineStatus: signals === null ? null : () => signals.latestStatus(),
+        engine: signals,
       }),
       signals,
       laboratory: createResearchLaboratory({

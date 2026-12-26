@@ -1,7 +1,6 @@
 import {
   STRATEGY_LIFECYCLE_EVENTS_MAX,
   STRATEGY_VERSIONS_MAX,
-  type ShadowEngineStatus,
   type StrategyAction,
   type StrategyActionRequest,
   type StrategyDecision,
@@ -15,6 +14,7 @@ import type { Pool } from 'pg';
 
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import type { Queryable } from '../accounts/store.js';
+import type { SignalsReader } from '../signals/reader.js';
 import { actOnStrategy } from './actions.js';
 import { decideStrategy, readStrategyEvidence } from './decision.js';
 
@@ -170,10 +170,10 @@ export function createStrategyRegistry(deps: {
   readonly clock: () => number;
   readonly newId: () => string;
   /**
-   * El último estado del motor de señales, con `buoh_api_lectura`, para reanudar; `null` sin esa
-   * credencial (`actions.ts`).
+   * Las lecturas del motor de señales que mira la reanudación, con `buoh_api_lectura`; `null` sin
+   * esa credencial (`actions.ts`).
    */
-  readonly engineStatus: (() => Promise<ShadowEngineStatus | null>) | null;
+  readonly engine: Pick<SignalsReader, 'latestIntegrityIncidentAt' | 'latestStatus'> | null;
 }): StrategyRegistry {
   return {
     list: (session) => listStrategyVersions(deps.pool, session.accountId),

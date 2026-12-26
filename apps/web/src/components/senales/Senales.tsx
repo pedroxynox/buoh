@@ -46,6 +46,12 @@ function StatusBadge({ status }: { readonly status: SignalStatus }) {
           {`Terminada: ${SHADOW_OMIT_CAUSE_NAMES[status.cause]}`}
         </Badge>
       );
+    case 'retirada':
+      return (
+        <Badge tone="niebla" icon="circleSlash">
+          Terminada: la versión se retiró
+        </Badge>
+      );
     case 'omitida':
       return (
         <Badge tone="naranja" icon="alertTriangle">
@@ -145,18 +151,21 @@ function SenalCard({
  * las versiones de la cuenta, emitidas y omitidas, de la más nueva a la más vieja, cada una con su
  * versión, su símbolo, su contrato, su instante, su compra, su vencimiento, su estado, sus
  * indicadores, la calidad de sus datos, su modo y su evidencia. Una señal emitida está vigente solo
- * antes de su vencimiento, contado cada segundo con `nowMs`, y sin la omisión que la termina. Recibe
- * el estado y la hora del navegador, y no pide nada.
+ * antes de su vencimiento, contado cada segundo con `nowMs`, sin la omisión que la termina y si su
+ * versión no está retirada. Recibe el estado y la hora del navegador, y no pide nada.
  */
 export function SenalesView({
   state,
   definitions,
   nowMs,
+  retired = new Set(),
 }: {
   readonly state: SignalsState;
   readonly definitions: ReadonlyMap<string, StrategyDefinition>;
   /** La hora del navegador, cada segundo; `null` antes del primero. */
   readonly nowMs: number | null;
+  /** Las versiones retiradas de la cuenta: sus señales ya no están vigentes. */
+  readonly retired?: ReadonlySet<string>;
 }) {
   return (
     <Card title="Señales" subtitle="Propuestas del motor, nunca órdenes" headingLevel={2}>
@@ -194,6 +203,7 @@ export function SenalesView({
                   state.receivedAtMs,
                   nowMs ?? state.receivedAtMs,
                 ),
+                retired,
               )}
             />
           ))}

@@ -142,6 +142,7 @@ function fakeReader(calls: string[], log: StrategyEngineLog | null = LOG): Signa
       return Promise.resolve(log);
     },
     latestStatus: () => Promise.resolve(fixture.status),
+    latestIntegrityIncidentAt: () => Promise.resolve(null),
   };
 }
 

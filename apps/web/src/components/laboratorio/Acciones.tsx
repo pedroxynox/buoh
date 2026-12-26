@@ -241,7 +241,7 @@ const ACTION_EFFECTS: Readonly<Record<StrategyActionName, string>> = {
   pause:
     'El motor deja de decidir por ella hasta que la reanudes, con un análisis escrito. Una posición hipotética abierta sigue, y la cierra su contrato: su stop loss, su take profit, su vencimiento o su duración máxima. No envía ninguna orden ni toca dinero.',
   resume:
-    'Levanta las causas que vuelven solo a mano: tu pausa, una deriva, la caída máxima, un perfil o un esquema distintos, un log que no se deriva o un incidente de integridad que ya vuelve a pasar. Si sigue abierta una causa de datos degradados, sigue detenida hasta que los datos cumplan su política. La caída máxima se vuelve a contar desde ahora.',
+    'Levanta las causas que vuelven solo a mano: tu pausa, una deriva, la caída máxima, un perfil o un esquema distintos, un log que no se deriva o un incidente de integridad que ya vuelve a pasar. Si sigue abierta una causa de datos degradados, sigue detenida hasta que los datos cumplan su política. Si estaba detenida por la caída máxima, la caída se vuelve a contar desde ahora.',
   retire:
     'Es su último estado y no se puede deshacer: el motor deja de seguirla. Sus señales y su registro se conservan. Retirada, deja de contar en las 10 versiones de shadow.',
 };

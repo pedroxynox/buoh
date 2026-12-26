@@ -485,7 +485,7 @@ export function LaboratorioReal() {
         state={versions}
         selectedId={versionId}
         onSelect={chooseVersion}
-        engine={signalsEngine.kind === 'ready' ? signalsEngine.data.status : null}
+        engine={signalsEngine.kind === 'ready' ? signalsEngine.data : null}
       />
       {hasVersions ? <VersionView state={versionState} /> : null}
       {hasVersions ? (

@@ -26,7 +26,11 @@ import type { AuthenticatedSession } from '../src/accounts/sessions.js';
 import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.js';
 import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
-import { createSignalsReader, type SignalsReader } from '../src/signals/reader.js';
+import {
+  createSignalsReader,
+  ENGINE_EVENTS_PREDICATE,
+  type SignalsReader,
+} from '../src/signals/reader.js';
 import { StrategyActionRejectedError } from '../src/strategies/actions.js';
 import { createStrategyRegistry, type StrategyRegistry } from '../src/strategies/registry.js';
 
@@ -274,6 +278,41 @@ async function insertStatus(status: ShadowEngineStatus): Promise<void> {
   );
 }
 
+/**
+ * Un incidente de integridad de la versión, la fila siguiente de su cadena, escrito a `writtenAt`
+ * con el reloj del motor.
+ */
+async function insertIncident(writtenAt: string): Promise<void> {
+  const last = at(CHAIN, CHAIN.length - 1);
+  const base = Object.fromEntries(
+    Object.entries(at(fixture.chain, 3)).filter(([key]) => key !== 'deadlines'),
+  );
+  const value = {
+    ...base,
+    strategy_version_id: SHADOW.version_id,
+    input: 'integrity',
+    cause: 'integrity_incident',
+    failed_check: 'event_object_sha256',
+    chain_number: last.chain_number + 1,
+    previous_row_sha256: last.row_sha256,
+    instant_utc: last.instant_utc,
+  } as unknown as ShadowChainRow;
+  const row = { ...value, row_sha256: deriveShadowRowSha256(value) } as ShadowChainRow;
+  await ready(admin).query(
+    `INSERT INTO buoh_senales.chain_rows
+       (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs, written_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      row.strategy_version_id,
+      row.chain_number,
+      row.row_sha256,
+      row.previous_row_sha256,
+      canonicalJson(row),
+      writtenAt,
+    ],
+  );
+}
+
 beforeAll(async () => {
   local = loadPostgresConfig({ ...process.env, BUOH_DEPLOYMENT_ENVIRONMENT: 'test' }).postgres;
   platform = new pg.Pool({ ...local, ssl: false, max: 1 });
@@ -321,7 +360,7 @@ beforeAll(async () => {
     pool: apiPool,
     clock: () => now,
     newId,
-    engineStatus: () => reader.latestStatus(),
+    engine: reader,
   });
   // La versión congelada, revisada, y su versión en shadow, aprobada por la cuenta A.
   await registerVersion(FROZEN.definition, '2027-01-10T00:00:00.000Z', {
@@ -446,9 +485,7 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       expect(
         await plan(
           `SELECT row_jcs FROM buoh_senales.chain_rows
-            WHERE strategy_version_id = '${SHADOW.version_id}'
-              AND ((row_jcs::jsonb ->> 'input') IN ('activation', 'engine_unavailable', 'integrity', 'retirement')
-               OR (row_jcs::jsonb ->> 'decision') IN ('detener', 'reanudar'))
+            WHERE strategy_version_id = '${SHADOW.version_id}' AND ${ENGINE_EVENTS_PREDICATE}
             ORDER BY chain_number DESC LIMIT 201`,
         ),
       ).toContain('chain_rows_engine_events');
@@ -565,14 +602,33 @@ describe('las acciones del propietario contra PostgreSQL (ADR-0026 §4)', () => 
       await rejection(act(ACCOUNT_A, SHADOW.version_id, { action: 'resume', text: 'Ya volví.' })),
     ).toBe('integrity_pending');
 
-    // Cuando vuelve a pasar, se reanuda: paused → active.
+    // Vuelve a pasar, pero el motor registró otro incidente desde el principio de ese minuto, que el
+    // estado puede no haber visto, como tras un reinicio: tampoco.
+    const passing = {
+      stop_causes: ['integrity_incident', 'owner_pause'] as const,
+      integrity_checks: [{ check: 'event_object_sha256' as const, passes_again: true }],
+    };
     await insertStatus(
       statusAt(minute + MINUTE_MS, {
-        stop_causes: ['integrity_incident', 'owner_pause'],
-        integrity_checks: [{ check: 'event_object_sha256', passes_again: true }],
+        stop_causes: [...passing.stop_causes],
+        integrity_checks: passing.integrity_checks,
       }),
     );
+    await insertIncident(new Date(minute + MINUTE_MS + 30_000).toISOString());
     now = minute + 2 * MINUTE_MS + 1_000;
+    expect(
+      await rejection(act(ACCOUNT_A, SHADOW.version_id, { action: 'resume', text: 'Ya volví.' })),
+    ).toBe('integrity_pending');
+
+    // Con el estado del minuto siguiente, que ya lo vio y dice que vuelve a pasar, se reanuda:
+    // paused → active.
+    await insertStatus(
+      statusAt(minute + 2 * MINUTE_MS, {
+        stop_causes: [...passing.stop_causes],
+        integrity_checks: passing.integrity_checks,
+      }),
+    );
+    now = minute + 3 * MINUTE_MS + 1_000;
     const resumed = strategyActionSchema.parse(
       await act(ACCOUNT_A, SHADOW.version_id, {
         action: 'resume',
@@ -587,8 +643,8 @@ describe('las acciones del propietario contra PostgreSQL (ADR-0026 §4)', () => 
     });
 
     // Una versión active detenida por la caída máxima se reanuda: active → active, que acepta la base.
-    await insertStatus(statusAt(minute + 2 * MINUTE_MS, { stop_causes: ['max_drawdown'] }));
-    now = minute + 3 * MINUTE_MS + 1_000;
+    await insertStatus(statusAt(minute + 3 * MINUTE_MS, { stop_causes: ['max_drawdown'] }));
+    now = minute + 4 * MINUTE_MS + 1_000;
     strategyActionSchema.parse(
       await act(ACCOUNT_A, SHADOW.version_id, {
         action: 'resume',

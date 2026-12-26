@@ -4,6 +4,7 @@ import {
   deriveShadowRowSha256,
   SHADOW_MANUAL_STOP_CAUSES,
   SHADOW_STOP_CAUSES,
+  SIGNALS_ENGINE_EVENT_KINDS,
   SIGNALS_ENGINE_STATUS_FRESH_MS,
   shadowRegistryEntrySchema,
   signalsEngineEventsSchema,
@@ -17,12 +18,18 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createSignalsReader,
+  ENGINE_EVENTS_PREDICATE,
   mergeNewest,
   parseChainRow,
   registryEntryOf,
   statusForAccount,
 } from '../src/signals/reader.js';
-import { actionRejection, engineVersionOf, type ActionContext } from '../src/strategies/actions.js';
+import {
+  actionRejection,
+  engineVersionOf,
+  incidentAfterStatus,
+  type ActionContext,
+} from '../src/strategies/actions.js';
 
 // Las lecturas del motor de señales y lo que decide una acción del propietario (ADR-0026 §4 y §6;
 // PR 5 de su §13), sin PostgreSQL: la fila que ve la web de cada clase de la cadena, el orden y el
@@ -177,10 +184,23 @@ describe('el orden y el corte de las listas', () => {
 });
 
 describe('el estado del motor con las versiones de la cuenta (F2-SHADOW-001)', () => {
-  it('quita las versiones de otras cuentas y deja lo demás igual', () => {
+  it('quita las versiones de otras cuentas, y con ellas el retraso del minuto, que las suma', () => {
     const status = fixture.status;
     expect(statusForAccount(status, new Set([VERSION]))).toEqual(status);
-    expect(statusForAccount(status, new Set([OTHER]))).toEqual({ ...status, versions: [] });
+    expect(statusForAccount(status, new Set([OTHER]))).toEqual({
+      ...status,
+      delay_ms: null,
+      versions: [],
+    });
+  });
+});
+
+describe('el predicado de los eventos de la Auditoría', () => {
+  it('nombra exactamente las clases de SIGNALS_ENGINE_EVENT_KINDS', () => {
+    const named = [...ENGINE_EVENTS_PREDICATE.matchAll(/'([a-z_]+)'/gu)]
+      .map((match) => match[1])
+      .filter((name) => name !== 'input' && name !== 'decision');
+    expect(named.sort()).toEqual([...SIGNALS_ENGINE_EVENT_KINDS].sort());
   });
 });
 
@@ -290,6 +310,23 @@ describe('createSignalsReader', () => {
     expect(reader.calls).toEqual([]);
   });
 
+  it('el último incidente de integridad de una versión, con el predicado del índice parcial', async () => {
+    const reader = fakePool(() => [{ written_at_utc: '2027-01-20T00:00:40.000Z' }]);
+    const signals = createSignalsReader({ pool: api.pool, reader: reader.pool, clock: () => NOW });
+    expect(await signals.latestIntegrityIncidentAt(VERSION)).toBe('2027-01-20T00:00:40.000Z');
+    expect(reader.calls[0]?.values).toEqual([VERSION]);
+    expect(reader.calls[0]?.sql).toContain(ENGINE_EVENTS_PREDICATE);
+    expect(reader.calls[0]?.sql).toContain("'integrity_incident'");
+    const none = fakePool(() => []);
+    expect(
+      await createSignalsReader({
+        pool: api.pool,
+        reader: none.pool,
+        clock: () => NOW,
+      }).latestIntegrityIncidentAt(VERSION),
+    ).toBeNull();
+  });
+
   it('el predicado de los eventos es el del índice parcial de la migración 0002', async () => {
     const reader = fakePool(() => []);
     const signals = createSignalsReader({ pool: api.pool, reader: reader.pool, clock: () => NOW });
@@ -318,6 +355,7 @@ describe('el motivo de una acción que no se aplica (ADR-0026 §4)', () => {
     mode: 'shadow',
     state: 'active',
     engine: STATUS_VERSION(),
+    incidentAfterStatus: false,
     ...changes,
   });
 
@@ -364,6 +402,21 @@ describe('el motivo de una acción que no se aplica (ADR-0026 §4)', () => {
     expect(actionRejection(incident([true, true]), 'resume')).toBeNull();
     // La pausa y la retirada no lo miran.
     expect(actionRejection(incident([false]), 'retire')).toBeNull();
+  });
+
+  it('un incidente que el motor registró desde el principio del minuto del estado tampoco se levanta', () => {
+    // Aunque el estado no lo nombre, como tras un reinicio con una fila que sale distinta.
+    expect(actionRejection(context({ state: 'paused', incidentAfterStatus: true }), 'resume')).toBe(
+      'integrity_pending',
+    );
+    expect(actionRejection(context({ incidentAfterStatus: true }), 'retire')).toBeNull();
+    expect(actionRejection(context({ incidentAfterStatus: true }), 'pause')).toBeNull();
+    // Desde el principio de su minuto, con el mismo reloj del motor.
+    const minute = fixture.status.minute_utc;
+    expect(incidentAfterStatus(fixture.status, minute)).toBe(true);
+    expect(incidentAfterStatus(fixture.status, '2027-01-19T23:59:59.999Z')).toBe(false);
+    expect(incidentAfterStatus(fixture.status, null)).toBe(false);
+    expect(incidentAfterStatus(null, minute)).toBe(false);
   });
 
   it('una versión active se reanuda solo si el motor la tiene detenida por una causa a mano', () => {

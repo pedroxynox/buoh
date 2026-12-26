@@ -25,7 +25,8 @@ function failureOf(caught: unknown, fallback: string) {
  * Señales de la web servida por la API (ADR-0026 §6; PR 5 de su §13; concepto de interfaz §19): pide
  * al abrir la página el estado del motor de señales y las señales de las versiones de la cuenta, y
  * los vuelve a pedir cada 30 segundos con la página a la vista, sin el token CSRF, así que no renueva
- * la inactividad de la sesión; pide una vez las versiones de estrategia, para nombrarlas. Cuenta
+ * la inactividad de la sesión, y sin sesión deja de pedirlos; pide una vez las versiones de
+ * estrategia, para nombrarlas y saber cuáles están retiradas. Cuenta
  * cada segundo con la hora del navegador, desde la de la lectura de la API, para que una señal que
  * vence deje de estar vigente sin esperar a la lectura siguiente. No arranca, no para ni cambia nada:
  * las versiones se pausan, se reanudan y se retiran desde el Laboratorio. Sin sesión, invita a
@@ -37,6 +38,7 @@ export function SenalesReal() {
   const [definitions, setDefinitions] = useState<ReadonlyMap<string, StrategyDefinition>>(
     () => new Map(),
   );
+  const [retired, setRetired] = useState<ReadonlySet<string>>(() => new Set());
   const nowMs = useNowMs();
 
   useEffect(() => {
@@ -45,9 +47,25 @@ export function SenalesReal() {
     api
       .strategyVersions()
       .then((versions) => {
-        if (active) setDefinitions(definitionsOf(versions.versions));
+        if (active) {
+          setDefinitions(definitionsOf(versions.versions));
+          setRetired(
+            new Set(
+              versions.versions
+                .filter((version) => version.state.state === 'retired')
+                .map((version) => version.version_id),
+            ),
+          );
+        }
       })
       .catch(() => undefined);
+    // Sin sesión deja de pedir: la página invita a iniciarla, como el Motor.
+    const timer: { handle?: number } = {};
+    const stopIfSignedOut = (caught: unknown) => {
+      if (caught instanceof ApiCallError && caught.failure.code === 'unauthenticated') {
+        window.clearInterval(timer.handle);
+      }
+    };
     const read = () => {
       api
         .signalsEngine()
@@ -55,6 +73,7 @@ export function SenalesReal() {
           if (active) setEngine({ kind: 'ready', data });
         })
         .catch((caught: unknown) => {
+          stopIfSignedOut(caught);
           if (active) setEngine(failureOf(caught, 'No se pudo cargar el estado del motor.'));
         });
       api
@@ -63,18 +82,19 @@ export function SenalesReal() {
           if (active) setSignals({ kind: 'ready', data, receivedAtMs: Date.now() });
         })
         .catch((caught: unknown) => {
+          stopIfSignedOut(caught);
           if (active) setSignals(failureOf(caught, 'No se pudieron cargar las señales.'));
         });
     };
     read();
-    const handle = window.setInterval(() => {
+    timer.handle = window.setInterval(() => {
       if (document.visibilityState !== 'hidden') {
         read();
       }
     }, SIGNALS_REFRESH_MS);
     return () => {
       active = false;
-      window.clearInterval(handle);
+      window.clearInterval(timer.handle);
     };
   }, []);
 
@@ -86,7 +106,7 @@ export function SenalesReal() {
         summary="El motor de señales sigue en vivo, en modo shadow, las versiones que apruebas en el Laboratorio: decide con la misma calculadora que el backtest y nunca envía una orden. Cada señal dice qué versión la dio, cuándo vence, con qué calidad de datos y con qué evidencia."
       />
       <MotorDeSenalesView state={engine} definitions={definitions} />
-      <SenalesView state={signals} definitions={definitions} nowMs={nowMs} />
+      <SenalesView state={signals} definitions={definitions} nowMs={nowMs} retired={retired} />
       <div className="w-grid w-grid--2">
         <Card title="Lo que todavía no está" subtitle="Llega con las entregas siguientes">
           <ul className="b-secondary w-small w-stack">

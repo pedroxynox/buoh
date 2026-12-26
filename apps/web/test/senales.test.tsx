@@ -421,6 +421,10 @@ describe('cuándo una señal es vigente (F2-SIGNAL-001)', () => {
       decision: { chain_number: 8, row_sha256: 'c'.repeat(64) },
     };
     expect(signalStatus(EMITTED, [another, EMITTED], expires - 1)).toEqual({ kind: 'vigente' });
+    // La retirada de su versión la termina, aunque no deje la omisión; una vencida sigue vencida.
+    const retired = new Set([EMITTED.strategy.version_id]);
+    expect(signalStatus(EMITTED, [EMITTED], expires - 1, retired)).toEqual({ kind: 'retirada' });
+    expect(signalStatus(EMITTED, [EMITTED], expires, retired)).toEqual({ kind: 'vencida' });
     // Una omisión de otra versión no la termina.
     const other = {
       ...OMITTED,
@@ -660,11 +664,38 @@ describe('las acciones del propietario en el Laboratorio (ADR-0026 §4)', () => 
             truncated: false,
           },
         }}
-        engine={engineWith(stopped(['max_drawdown'])).status}
+        engine={engineWith(stopped(['max_drawdown']))}
       />,
     );
     expect(html).toContain('detenida por el motor');
     expect(html).toContain('Causas: caída máxima.');
+    expect(html).not.toContain('Según su último estado');
+    // Con un estado de más de 3 minutos, dice de cuándo es.
+    const stale = renderToStaticMarkup(
+      <VersionesView
+        state={{
+          kind: 'ready',
+          readAtUtc: READ_AT,
+          data: {
+            versions: [
+              {
+                version_id: SHADOW.version_id,
+                registered_at_utc: '2027-01-19T00:00:00.000Z',
+                definition: SHADOW.definition,
+                state: at(shadowVersion('active').lifecycle, 0),
+                demonstration: false,
+              },
+            ],
+            truncated: false,
+          },
+        }}
+        engine={{
+          ...engineWith(stopped(['max_drawdown'])),
+          read_at_utc: '2027-01-20T00:10:00.000Z',
+        }}
+      />,
+    );
+    expect(stale).toContain('Según su último estado, de hace');
   });
 });
 
