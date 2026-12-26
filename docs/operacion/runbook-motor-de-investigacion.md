@@ -196,16 +196,16 @@ La nota de cada minuto (`ResearchEngineNote`, desde el PR 1b de ADR-0027 §9) se
 
 ## Cambiar una unidad del VPS
 
-El actualizador del motor instala las versiones del código, pero no lo que cambia en `infra/vps-investigacion/`: las unidades de systemd, la regla de polkit y los scripts. Eso lo instala `preparar.sh` desde tu clon. Cuando el agente te diga que un PR fusionado cambia algo de ahí, por ejemplo `buoh-motor-compilar@.service` desde el PR de la compilación de uno en uno, entra en el VPS del motor con `ssh ubuntu@<IPv4>` y, con el commit que te dé el agente:
+El actualizador del motor instala las versiones del código, pero no lo que cambia en `infra/vps-investigacion/`: las unidades de systemd, la regla de polkit y los scripts. Eso lo instala `preparar.sh` desde tu clon. Cuando el agente te diga que un PR fusionado cambia algo de ahí, por ejemplo `buoh-motor-compilar@.service` desde el PR de la compilación de uno en uno, entra en el VPS del motor con `ssh ubuntu@<IPv4>` y, con el commit de la fusión que te dé el agente (no el de la rama del PR: el actualizador se detendría con `not_first_parent_descendant`):
 
 ```sh
-cd buoh
+cd ~/buoh
 git fetch
 git checkout <commit>
 sudo infra/vps-investigacion/preparar.sh
 ```
 
-No vuelve a pedir la configuración ni las credenciales (paso 8). Arma la versión y pasa sus pruebas con las unidades nuevas, unos 15 minutos, y termina con `preparar.sh: listo, con la versión`. Si falla, sigue «Si algo falla al preparar».
+No vuelve a pedir la configuración ni las credenciales (paso 8). Para el actualizador, arma la versión y pasa sus pruebas con las unidades nuevas, unos 15 minutos, vuelve a arrancar el motor y el actualizador, y termina con `preparar.sh: listo, con la versión`. El actualizador no vuelve a probar solo un commit que ya falló: por eso las pruebas las corre `preparar.sh`. Una búsqueda en curso sigue desde su último punto de control («Parar y volver a arrancar»). Si falla, sigue «Si algo falla al preparar».
 
 ## Parar y volver a arrancar
 
