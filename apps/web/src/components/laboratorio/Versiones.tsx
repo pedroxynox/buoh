@@ -1,8 +1,9 @@
-import type { StrategyVersion, StrategyVersions } from '@buoh/contracts';
+import type { ShadowEngineStatus, StrategyVersion, StrategyVersions } from '@buoh/contracts';
 import { Badge, Callout, Card, ModeBadge } from '@buoh/design-system/react';
 import { formatUtc, LIFECYCLE_PRESENTATION } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
+import { causesText } from '../senales/textos';
 import { HelpLink } from './Ayuda';
 import { EVIDENCE_CARD_ID } from './Evidencia';
 import { LIFECYCLE_ACTORS, strategyRules, timeframeText, versionTitle } from './reglas';
@@ -53,14 +54,28 @@ function contractCell(definition: Definition): string {
   return `${contract.contract_type} ×${String(contract.multiplier)}`;
 }
 
-/** El estado con su insignia, que lleva su texto y su icono, y quién lo puso, cuándo y por qué. */
-function StateCell({ event }: { readonly event: Event }) {
-  const look = LIFECYCLE_PRESENTATION[event.state];
+/**
+ * El estado con su insignia, que lleva su texto y su icono, y quién lo puso, cuándo y por qué. Una
+ * versión `active` que el motor de señales tiene detenida se muestra en pausa, con sus causas
+ * (ADR-0022 §10; ADR-0026 §4): esas detenciones están en el registro del motor, no en el de la API.
+ */
+function StateCell({
+  event,
+  engine = null,
+}: {
+  readonly event: Event;
+  readonly engine?: ShadowEngineStatus['versions'][number] | null;
+}) {
+  const held = event.state === 'active' && engine !== null && !engine.running ? engine : null;
+  const look = LIFECYCLE_PRESENTATION[held === null ? event.state : 'paused'];
   return (
     <div className="w-stack">
       <Badge tone={look.tone} icon={look.icon}>
-        {look.label}
+        {held === null ? look.label : `${look.label}: detenida por el motor`}
       </Badge>
+      {held === null ? null : (
+        <span className="b-secondary w-small">{`Causas: ${causesText(held.stop_causes)}.`}</span>
+      )}
       <div className="b-secondary w-small">
         <span className="b-num">{formatUtc(event.recorded_at_utc)}</span>
         {` · ${LIFECYCLE_ACTORS[event.actor]} · motivo: `}
@@ -82,10 +97,13 @@ export function VersionesView({
   state,
   selectedId = null,
   onSelect,
+  engine = null,
 }: {
   readonly state: VersionsState;
   readonly selectedId?: string | null;
   readonly onSelect?: (versionId: string) => void;
+  /** El último estado del motor de señales, con las versiones que sigue; `null` sin él. */
+  readonly engine?: ShadowEngineStatus | null;
 }) {
   return (
     <Card
@@ -145,7 +163,14 @@ export function VersionesView({
                     <ModeBadge mode={version.definition.execution_mode} />
                   </td>
                   <td>
-                    <StateCell event={version.state} />
+                    <StateCell
+                      event={version.state}
+                      engine={
+                        engine?.versions.find(
+                          (item) => item.strategy_version_id === version.version_id,
+                        ) ?? null
+                      }
+                    />
                   </td>
                   <td className="b-num w-small">{formatUtc(version.registered_at_utc)}</td>
                   <td className="b-num w-small">{shortId(version.version_id)}</td>

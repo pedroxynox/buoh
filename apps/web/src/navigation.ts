@@ -36,7 +36,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     realInApi: true,
   },
   { href: '/motor/', label: 'Motor', icon: 'progress', primary: false, realInApi: true },
-  { href: '/senales/', label: 'Señales', icon: 'radar', primary: true },
+  { href: '/senales/', label: 'Señales', icon: 'radar', primary: true, realInApi: true },
   { href: '/ejecucion/', label: 'Ejecución', icon: 'send', lockedUntil: '4', primary: false },
   { href: '/riesgo/', label: 'Riesgo', icon: 'shield', lockedUntil: '4', primary: false },
   { href: '/auditoria/', label: 'Auditoría', icon: 'book', primary: false, realInApi: true },

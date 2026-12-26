@@ -8,6 +8,7 @@ import {
   type ResearchFreezeRejection,
   type ResearchSearchRejection,
   type ResearchSummaryRejection,
+  type StrategyActionRejection,
   type StrategyDecisionRejection,
 } from '@buoh/contracts';
 
@@ -24,6 +25,7 @@ export type PlainApiErrorCode = Exclude<
   | 'backtest_rejected'
   | 'freeze_rejected'
   | 'decision_rejected'
+  | 'action_rejected'
 >;
 
 /**
@@ -63,6 +65,11 @@ export type ApiFailure =
       readonly status: 422;
       readonly code: 'decision_rejected';
       readonly reason: StrategyDecisionRejection;
+    }
+  | {
+      readonly status: 422;
+      readonly code: 'action_rejected';
+      readonly reason: StrategyActionRejection;
     };
 
 export const INTERNAL_FAILURE: ApiFailure = { status: 500, code: 'internal' };
@@ -165,7 +172,8 @@ export function errorBody(failure: ApiFailure, requestId: string): string {
           failure.code === 'summary_rejected' ||
           failure.code === 'backtest_rejected' ||
           failure.code === 'freeze_rejected' ||
-          failure.code === 'decision_rejected'
+          failure.code === 'decision_rejected' ||
+          failure.code === 'action_rejected'
         ? { code: failure.code, request_id: requestId, reason: failure.reason }
         : { code: failure.code, request_id: requestId };
   return JSON.stringify(apiErrorSchema.parse({ error }));

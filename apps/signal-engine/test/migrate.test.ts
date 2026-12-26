@@ -41,7 +41,10 @@ describe('las migraciones de buoh_senales (PR 4 de ADR-0026 §13)', () => {
 
   it('crean las tablas en las que el rol del motor lee e inserta, y ninguna más', async () => {
     const migrations = await loadMigrations(SIGNALS_MIGRATIONS);
-    expect(migrations.map((item) => item.name)).toEqual(['0001_senales.sql']);
+    expect(migrations.map((item) => item.name)).toEqual([
+      '0001_senales.sql',
+      '0002_indices_de_la_api.sql',
+    ]);
     const created = migrations.flatMap((item) =>
       [...item.sql.matchAll(/^CREATE TABLE ([a-z_]+) \(/gmu)].map((match) => match[1]),
     );

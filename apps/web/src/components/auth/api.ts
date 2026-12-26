@@ -34,9 +34,16 @@ import type {
   SessionInfo,
   SessionLoginRequest,
   SessionsClosedResult,
+  Signals,
+  SignalsEngine,
+  SignalsEngineEvents,
+  StrategyAction,
+  StrategyActionRejection,
+  StrategyActionRequest,
   StrategyDecision,
   StrategyDecisionRejection,
   StrategyDecisionRequest,
+  StrategyEngineLog,
   StrategyEvidence,
   StrategyVersion,
   StrategyVersions,
@@ -59,6 +66,13 @@ import {
   readLaboratorySearches,
 } from '../laboratorio/respuesta-motor';
 import { readDataCatalog, readDataChart } from '../mercados/respuesta';
+import {
+  readSignals,
+  readSignalsEngine,
+  readSignalsEngineEvents,
+  readStrategyAction,
+  readStrategyEngineLog,
+} from '../senales/respuesta';
 import { readDataHealth } from '../salud/respuesta';
 import { readAccountPreferences } from '../tema';
 
@@ -73,6 +87,8 @@ export interface ApiFailure {
   readonly reason?: PasswordRejectionReason;
   /** Por qué no se aplicó la decisión, en `decision_rejected` (ADR-0025 §11). */
   readonly decisionReason?: StrategyDecisionRejection;
+  /** Por qué no se aplicó la acción del propietario, en `action_rejected` (ADR-0026 §4). */
+  readonly actionReason?: StrategyActionRejection;
 }
 
 const DECISION_REASONS: Readonly<Record<StrategyDecisionRejection, string>> = {
@@ -82,6 +98,19 @@ const DECISION_REASONS: Readonly<Record<StrategyDecisionRejection, string>> = {
   not_promotable:
     'Esta versión no superó su criterio de promoción y no es de demostración: solo se puede rechazar.',
   shadow_limit: 'Ya hay 10 versiones en shadow: no se aprueba otra hasta que se retire una.',
+};
+
+const ACTION_REASONS: Readonly<Record<StrategyActionRejection, string>> = {
+  not_shadow:
+    'Esta versión no está en shadow: solo se pausa, se reanuda o se retira una de shadow.',
+  retired: 'Esta versión ya está retirada: es su último estado.',
+  already_paused: 'Esta versión ya está en pausa. Vuelve a abrir la página para verla.',
+  engine_status_unavailable:
+    'El motor de señales no dio su estado con esta versión en los últimos 3 minutos: para reanudarla, espera a que vuelva y lo dé.',
+  integrity_pending:
+    'Sigue abierto un incidente de integridad cuya comprobación todavía no vuelve a pasar: no se puede reanudar. Si no vuelve a pasar, retírala.',
+  not_stopped:
+    'El motor no la tiene detenida por una causa que vuelve a mano: si está detenida por datos degradados, vuelve sola cuando los datos cumplen su política.',
 };
 
 /** Un fallo esperado de la API, con su código; nunca lleva el mensaje de un error interno. */
@@ -142,6 +171,11 @@ async function readFailure(response: Response): Promise<ApiFailure> {
         typeof reason === 'string' &&
         Object.hasOwn(DECISION_REASONS, reason)
           ? { decisionReason: reason as StrategyDecisionRejection }
+          : {}),
+        ...(error.code === 'action_rejected' &&
+        typeof reason === 'string' &&
+        Object.hasOwn(ACTION_REASONS, reason)
+          ? { actionReason: reason as StrategyActionRejection }
           : {}),
       };
     }
@@ -335,6 +369,79 @@ export const api = {
     return decided;
   },
   /**
+   * El registro del motor de señales de una versión (ADR-0026 §4), sin el token CSRF, como la
+   * versión. Una respuesta sin la forma de `StrategyEngineLog`, o de otra versión, es `unexpected`.
+   */
+  strategyEngineLog: async (versionId: string): Promise<StrategyEngineLog> => {
+    const log = readStrategyEngineLog(
+      await request<unknown>(
+        'GET',
+        `/api/v1/estrategias/${encodeURIComponent(versionId)}/registro`,
+      ),
+      versionId,
+    );
+    if (log === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return log;
+  },
+  /**
+   * Pausa, reanuda o retira una versión de shadow (ADR-0026 §4), después de la confirmación del
+   * propietario: pide el token CSRF de la sesión y lo manda con la acción, porque cambia algo
+   * (ADR-0019 §2). Una respuesta que no es esa acción de esa versión es `unexpected`.
+   */
+  actOnStrategy: async (
+    versionId: string,
+    action: StrategyActionRequest,
+  ): Promise<StrategyAction> => {
+    const { csrf_token: csrfToken } = await request<SessionInfo>('GET', '/api/v1/sesion');
+    const done = readStrategyAction(
+      await request<unknown>(
+        'POST',
+        `/api/v1/estrategias/${encodeURIComponent(versionId)}/accion`,
+        {
+          body: action,
+          csrfToken,
+        },
+      ),
+      versionId,
+      action.action,
+    );
+    if (done === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return done;
+  },
+  /**
+   * El último estado del motor de señales con las versiones de la cuenta (ADR-0026 §6), sin el token
+   * CSRF: la sección Señales lo vuelve a pedir cada 30 segundos. Otra forma es `unexpected`.
+   */
+  signalsEngine: async (): Promise<SignalsEngine> => {
+    const engine = readSignalsEngine(await request<unknown>('GET', '/api/v1/senales/motor'));
+    if (engine === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return engine;
+  },
+  /** Las señales de las versiones de la cuenta (ADR-0026 §6), sin el token CSRF, como el estado. */
+  signals: async (): Promise<Signals> => {
+    const signals = readSignals(await request<unknown>('GET', '/api/v1/senales'));
+    if (signals === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return signals;
+  },
+  /** Los eventos del motor de señales para la Auditoría (ADR-0026 §4), sin el token CSRF. */
+  signalsEngineEvents: async (): Promise<SignalsEngineEvents> => {
+    const events = readSignalsEngineEvents(
+      await request<unknown>('GET', '/api/v1/senales/eventos'),
+    );
+    if (events === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return events;
+  },
+  /**
    * Lo más nuevo del motor de investigación, su nota o su estado (ADR-0023 §10; ADR-0027 §6), para
    * el Laboratorio, sin el token CSRF, como la salud. Una respuesta sin la forma de `LaboratoryEngine` es `unexpected`.
    */
@@ -500,6 +607,10 @@ const FAILURE_MESSAGES: Readonly<
   // su motivo, el texto de `DECISION_REASONS`.
   decision_rejected:
     'No se pudo aplicar la decisión: la versión ya se decidió, todavía no tiene su informe, no superó su criterio o ya hay 10 versiones en shadow.',
+  // La pausa, la reanudación y la retirada de una versión de shadow (ADR-0026 §4), desde el PR 5
+  // de su §13; con su motivo, el texto de `ACTION_REASONS`.
+  action_rejected:
+    'No se pudo aplicar la acción: la versión ya está retirada o en pausa, o el motor de señales no permite reanudarla ahora.',
   network: 'No se pudo conectar con el servicio. Revisa tu conexión e inténtalo de nuevo.',
   unexpected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
 };
@@ -513,6 +624,9 @@ export function describeFailure(failure: ApiFailure): string {
   }
   if (failure.code === 'decision_rejected' && failure.decisionReason !== undefined) {
     return DECISION_REASONS[failure.decisionReason];
+  }
+  if (failure.code === 'action_rejected' && failure.actionReason !== undefined) {
+    return ACTION_REASONS[failure.actionReason];
   }
   if (failure.code === 'password_rejected') {
     return failure.reason === undefined

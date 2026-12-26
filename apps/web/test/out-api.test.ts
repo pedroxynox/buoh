@@ -86,7 +86,15 @@ describe('variante servida por la API (out-api)', () => {
 
   it('la marca de datos ficticios va solo en las secciones que siguen con datos ficticios', () => {
     const real = NAV_ITEMS.filter((item) => item.realInApi === true).map((item) => item.href);
-    expect(real).toEqual(['/', '/mercados/', '/datos/', '/laboratorio/', '/motor/', '/auditoria/']);
+    expect(real).toEqual([
+      '/',
+      '/mercados/',
+      '/datos/',
+      '/laboratorio/',
+      '/motor/',
+      '/senales/',
+      '/auditoria/',
+    ]);
     for (const item of NAV_ITEMS) {
       const text = textOf(topBarOf(read(pageOf(item.href))));
       if (item.realInApi === true) {
@@ -182,9 +190,10 @@ describe('variante servida por la API (out-api)', () => {
     expect(text).toContain('Eventos de la cuenta');
     expect(text).toContain('Eventos de datos');
     expect(text).toContain('Cargando los eventos de datos');
+    expect(text).toContain('Eventos del motor de señales');
     // El título de la tabla ficticia del escritorio no aparece en la variante real.
     expect(text).not.toContain('Datos y estrategias');
-    for (const path of ['/api/v1/auditoria', '/api/v2/datos/eventos']) {
+    for (const path of ['/api/v1/auditoria', '/api/v2/datos/eventos', '/api/v1/senales/eventos']) {
       const calling = files(OUT_API, '.js').filter((script) =>
         readFileSync(script, 'utf8').includes(path),
       );
@@ -229,6 +238,21 @@ describe('variante servida por la API (out-api)', () => {
       readFileSync(script, 'utf8').includes('/api/v2/estrategias'),
     );
     expect(calling.length).toBeGreaterThan(0);
+  });
+
+  it('la sección Señales es la variante real: pide el motor de señales y las señales a la API, sin las ficticias (ADR-0026 §6)', () => {
+    const text = textOf(read(['senales', 'index.html']));
+    expect(text).toContain('Motor de señales');
+    expect(text).toContain('Cargando el estado del motor de señales');
+    expect(text).toContain('Cargando las señales');
+    // Ni las señales ficticias del escritorio ni sus filtros de ejemplo.
+    expect(text).not.toMatch(/Señales recientes|Últimos 5 minutos|R_75 y R_100/u);
+    for (const route of ['/api/v1/senales/motor', '/api/v1/senales', '/registro', '/accion']) {
+      const asking = files(OUT_API, '.js').filter((script) =>
+        readFileSync(script, 'utf8').includes(route),
+      );
+      expect(asking.length, route).toBeGreaterThan(0);
+    }
   });
 
   it('la sección Motor es la variante real: pide el motor a la API (ADR-0032 §4)', () => {

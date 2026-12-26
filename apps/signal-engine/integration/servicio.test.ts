@@ -348,7 +348,10 @@ beforeAll(async () => {
   admin = new pg.Pool({ ...worker.postgres, database: DATABASE, max: 2 });
   // Al borrar la base al final, PostgreSQL cierra las conexiones libres (57P01): no es un fallo.
   admin.on('error', () => undefined);
-  expect((await migrateSignals(admin)).applied).toEqual(['0001_senales.sql']);
+  expect((await migrateSignals(admin)).applied).toEqual([
+    '0001_senales.sql',
+    '0002_indices_de_la_api.sql',
+  ]);
   expect((await migrateSignals(admin)).applied).toEqual([]);
   await admin.query(senalesGrantsSql(SCHEMA, ENGINE_USER));
   engine = new pg.Pool({

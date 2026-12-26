@@ -1176,12 +1176,14 @@ describe('la vista del Laboratorio', () => {
     // El ciclo de vida, con quién pausa una versión (ADR-0022 §10; ADR-0026 §4), y lo que todavía
     // no está.
     expect(html).toContain(
-      'En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa.',
+      'En pausa: la detiene el motor shadow, por ejemplo por datos degradados o por la caída máxima, la pausa una deriva o la pausa el propietario. Cada pausa lleva su causa. Una detención por datos degradados vuelve sola; las demás, solo si el propietario la reanuda desde esta sección, con un análisis escrito.',
     );
-    expect(html).toContain('una versión aprobada queda activa en shadow sin que nada la siga.');
-    expect(html).toContain(
-      'Pausar, reanudar o retirar una versión de shadow: llegan con el motor shadow.',
-    );
+    // Desde el PR 5 de ADR-0026 §13, el motor shadow sigue las versiones aprobadas y la tarjeta de
+    // cada una tiene sus acciones: lo que todavía no está son las posiciones y la réplica.
+    expect(html).not.toContain('sin que nada la siga');
+    expect(html).toContain('Las posiciones hipotéticas de cada versión de shadow');
+    // La tarjeta de la versión en el motor de señales solo aparece al elegir una de shadow.
+    expect(html).not.toContain('En el motor de señales');
   });
 });
 
