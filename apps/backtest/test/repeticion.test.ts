@@ -25,7 +25,7 @@ import { backtestEnvironment } from '../src/ejecutar.js';
 import { finishJobs, JOB_FOLDERS, runJobs } from '../src/encargo.js';
 import { expectedMaxSharpe, familyVariance, fixed6 } from '../src/estadistica/index.js';
 import { MemoryResultStore, runBacktests, type SeriesDataset } from '../src/index.js';
-import { FolderResultStore, jobRuns } from '../src/repeticion.js';
+import { FolderResultStore, JOB_SINGLE_PASS_WARNING, jobRuns } from '../src/repeticion.js';
 import { at } from './support/datasets.js';
 import { definitionWith, scenario, type Scenario } from './support/scenario.js';
 
@@ -559,6 +559,23 @@ function finalistsJob(world: Scenario): Extract<ResearchBacktestJob, { schema_ve
   };
 }
 
+/** Los avisos de los encargos que van en un solo recorrido, desde ahora hasta `stop`. */
+function watchWarnings(): { stop: () => string[] } {
+  const seen: string[] = [];
+  const listener = (warning: Error & { code?: string }) => {
+    if (warning.code === JOB_SINGLE_PASS_WARNING) {
+      seen.push(warning.message);
+    }
+  };
+  process.on('warning', listener);
+  return {
+    stop: () => {
+      process.off('warning', listener);
+      return seen;
+    },
+  };
+}
+
 /** Lo que dejó un encargo en `resultados/`: cada archivo con sus bytes. */
 async function resultFiles(): Promise<Map<string, Buffer>> {
   const results = join(folder, JOB_FOLDERS.results);
@@ -674,18 +691,24 @@ describe('un encargo repartido en hilos (precisión de ADR-0024 §9)', { timeout
       });
     });
     expect(stopped).toBe('ERR_WORKER_OUT_OF_MEMORY');
+    const warnings = watchWarnings();
     const again = await runAlone(job, { workerLimits: limits, workerUrl: WORKER, workers: 3 });
+    expect(warnings.stop()).toEqual([
+      `El encargo ${sha256Hex(canonicalJson(job))} va en un solo recorrido: un hilo falló (ERR_WORKER_OUT_OF_MEMORY).`,
+    ]);
     expect([...again.keys()]).toEqual([...single.keys()]);
     for (const [name, bytes] of single) {
       expect(again.get(name), name).toEqual(bytes);
     }
   });
 
-  it('un hilo que falla hace fallar el encargo entero, sin dejar partes a medias', async () => {
+  it('un hilo que falla para los demás, borra sus partes a medias y el encargo va en un recorrido', async () => {
     const world = scenario();
     await toCache(world.reader);
     const job = finalistsJob(world);
-    // Un hilo que deja una parte a medias con su nombre y falla, como uno que se corta escribiendo.
+    const single = await runAlone(job, { workers: 1 });
+    // Cada hilo deja una parte a medias con su nombre; el de la primera finalista, que lleva 5
+    // backtests, falla, y los otros dos se quedan esperando sin fin: solo terminan si los paran.
     const failing = join(root, 'hilo-que-falla.mjs');
     await writeFile(
       failing,
@@ -694,20 +717,21 @@ describe('un encargo repartido en hilos (precisión de ADR-0024 §9)', { timeout
         "import { join } from 'node:path';",
         "import { threadId, workerData } from 'node:worker_threads';",
         'writeFileSync(join(workerData.results, `parte-${process.pid}-h${threadId}-0.parcial`), "a medias");',
-        "throw new Error('falla el hilo');",
+        'if (workerData.backtests.length === 5) {',
+        "  throw new Error('falla el hilo');",
+        '}',
+        'setInterval(() => undefined, 1000);',
       ].join('\n'),
     );
+    const warnings = watchWarnings();
     const files = await runAlone(job, { workerUrl: pathToFileURL(failing), workers: 3 });
-    const sha256 = sha256Hex(canonicalJson(job));
-    expect([...files.keys()]).toEqual([`${sha256}.json`]);
-    expect(await resultOf(sha256)).toEqual({
-      backtests: [],
-      error_code: 'internal',
-      filters: null,
-      job_sha256: sha256,
-      schema_version: '1.1.0',
-      status: 'failed',
-    });
+    expect(warnings.stop()).toEqual([
+      `El encargo ${sha256Hex(canonicalJson(job))} va en un solo recorrido: un hilo falló (Error).`,
+    ]);
+    expect([...files.keys()]).toEqual([...single.keys()]);
+    for (const [name, bytes] of single) {
+      expect(files.get(name), name).toEqual(bytes);
+    }
   });
 });
 

@@ -13,8 +13,8 @@
  * (`repeticion-hilo.ts`), como mucho `JOB_WORKERS`: cada finalista va entera en el mismo recorrido,
  * con sus variantes (ADR-0024 §6) y sus vecinas (ADR-0025 §4), y cada backtest da el mismo resultado
  * que si corriera solo (ADR-0024 §1), así que lo que queda en `resultados/` es lo mismo que con un
- * solo recorrido. Un hilo que pasa de sus topes de V8 hace repetir el encargo en un solo recorrido,
- * en este hilo, como antes.
+ * solo recorrido. Un hilo que falla, también si pasa de sus topes de V8, hace repetir el encargo en
+ * un solo recorrido, en este hilo, como antes, con un aviso en el registro de la unidad.
  */
 import { open, readdir, rename, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
@@ -47,13 +47,17 @@ export const JOB_WORKERS = 3;
 
 /**
  * Los topes de V8 de cada hilo (`resourceLimits` de `Worker`): con los tres y el proceso, la memoria
- * anónima queda lejos del `MemoryMax=512M` de `buoh-backtest`, que cuenta también la caché de
- * páginas (ADR-0024 §9). Un recorrido de un encargo de 35 backtests corrió igual de rápido con 48 MiB.
+ * queda lejos del `MemoryMax=512M` de `buoh-backtest`, que cuenta también la caché de páginas
+ * (ADR-0024 §9). En local, lo que sigue vivo en un recorrido de 13 backtests se queda en unos 30 MiB,
+ * menos de la mitad del tope, con 3 a 20 días.
  */
 export const JOB_WORKER_LIMITS: Readonly<ResourceLimits> = {
   maxOldGenerationSizeMb: 64,
   maxYoungGenerationSizeMb: 12,
 };
+
+/** El código del aviso de un encargo que, tras fallar un hilo, va en un solo recorrido. */
+export const JOB_SINGLE_PASS_WARNING = 'BUOH_ENCARGO_EN_UN_RECORRIDO';
 
 /** El módulo de cada hilo, compilado junto a este. */
 const WORKER_URL = new URL('./repeticion-hilo.js', import.meta.url);
@@ -351,9 +355,6 @@ class JobWorkerExitError extends Error {
   }
 }
 
-const outOfMemory = (error: unknown): boolean =>
-  error instanceof Error && 'code' in error && error.code === 'ERR_WORKER_OUT_OF_MEMORY';
-
 function startWorker(url: URL, limits: ResourceLimits, input: JobWorkerInput) {
   // Sin las opciones de Node del proceso, como las del cargador de las pruebas: cada hilo corre igual.
   const worker = new Worker(url, { execArgv: [], resourceLimits: limits, workerData: input });
@@ -386,11 +387,22 @@ async function removePartials(results: string, threads: readonly number[]): Prom
   }
 }
 
+/** Lo que dieron los hilos: el resultado de cada backtest, o por qué falló uno, su código o su clase. */
+type WorkersRun = { readonly outputs: readonly BacktestOutput[] } | { readonly failure: string };
+
+/** El código de un error, o su clase: su mensaje puede llevar rutas del VPS. */
+function failureOf(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return 'unknown';
+  }
+  return 'code' in error && typeof error.code === 'string' ? error.code : error.name;
+}
+
 /**
  * Los recorridos del encargo, cada uno en su hilo, y el resultado de cada backtest en el orden del
  * encargo. Antes comprueba lo que llega como lo haría un solo recorrido, para fallar igual. Un hilo
- * que falla para los demás y borra sus partes a medias; si fue porque pasó de sus topes de V8, da
- * `null`, y el encargo va en un solo recorrido; si no, sale con su error, y el encargo falla entero.
+ * que falla por lo que sea, también si pasa de sus topes de V8, para los demás, borra sus partes a
+ * medias y da por qué, y el encargo va en un solo recorrido: si no los hilos, falla igual que antes.
  */
 async function runInWorkers(
   runs: readonly (readonly number[])[],
@@ -398,7 +410,7 @@ async function runInWorkers(
   common: Omit<JobWorkerInput, 'backtests'>,
   url: URL,
   limits: ResourceLimits,
-): Promise<readonly BacktestOutput[] | null> {
+): Promise<WorkersRun> {
   checkBacktestRequests(requests);
   const inputs = runs.map((indices) => ({
     ...common,
@@ -425,15 +437,12 @@ async function runInWorkers(
     if (complete.length !== requests.length) {
       throw new TypeError('Un backtest del encargo se quedó sin resultado.');
     }
-    return complete;
+    return { outputs: complete };
   } catch (error) {
     await Promise.all(started.map((item) => item.worker.terminate()));
     await Promise.allSettled(started.map((item) => item.done));
     await removePartials(common.results, threads);
-    if (outOfMemory(error)) {
-      return null;
-    }
-    throw error;
+    return { failure: failureOf(error) };
   }
 }
 
@@ -470,13 +479,22 @@ export async function runBacktestJob(
   const runs = options.cache === undefined || workers < 2 ? [] : jobRuns(job, workers);
   let outputs: readonly BacktestOutput[] | null = null;
   if (runs.length > 1 && options.cache !== undefined) {
-    outputs = await runInWorkers(
+    const found = await runInWorkers(
       runs,
       requests,
       { cache: options.cache, datasets, environment, results },
       options.workerUrl ?? WORKER_URL,
       options.workerLimits ?? JOB_WORKER_LIMITS,
     );
+    if ('outputs' in found) {
+      outputs = found.outputs;
+    } else {
+      // Va al registro de la unidad: así se sabe por qué un encargo tardó lo de un solo recorrido.
+      process.emitWarning(
+        `El encargo ${jobSha256} va en un solo recorrido: un hilo falló (${found.failure}).`,
+        { code: JOB_SINGLE_PASS_WARNING },
+      );
+    }
   }
   if (outputs === null) {
     const store = new FolderResultStore(results);

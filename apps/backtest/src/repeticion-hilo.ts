@@ -3,10 +3,10 @@
  * `repeticion.ts`; precisión de ADR-0024 §9): corre en un solo recorrido, con `runBacktests`, los
  * backtests que le da, que son finalistas enteras, con su propio lector de la caché del motor y sus
  * propias partes en `resultados/`, y devuelve lo que da cada uno, en su orden. Un error sale del hilo
- * tal cual, y el encargo falla entero, como en un solo recorrido. No lee nada más que la caché y no
- * escribe nada más que sus partes: los manifiestos y el resultado del encargo los escribe quien lo
- * lanzó. Importado fuera de un hilo, como en la prueba de que no carga ningún módulo de red, no hace
- * nada.
+ * tal cual, y el encargo se repite en un solo recorrido, en el hilo principal. No lee nada más que
+ * la caché y no escribe nada más que sus partes: los manifiestos y el resultado del encargo los
+ * escribe quien lo lanzó. Importado fuera de un hilo, como en la prueba de que no carga ningún módulo
+ * de red, no hace nada.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 
