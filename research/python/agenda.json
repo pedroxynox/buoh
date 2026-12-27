@@ -296,7 +296,7 @@
           "max": 100
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 60000,
           "max": 60000
         }
       },
@@ -340,10 +340,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 46000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -352,7 +352,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }
@@ -469,7 +469,7 @@
           "max": 20
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 60000,
           "max": 60000
         }
       },
@@ -513,10 +513,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 46000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -525,7 +525,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }
@@ -643,7 +643,7 @@
           "max": 50
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 60000,
           "max": 60000
         }
       },
@@ -687,10 +687,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 46000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -699,7 +699,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }
@@ -793,7 +793,7 @@
           "max": 50
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 60000,
           "max": 60000
         }
       },
@@ -837,10 +837,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 46000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -849,7 +849,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }
@@ -979,7 +979,7 @@
           "max": 50
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 60000,
           "max": 60000
         }
       },
@@ -1011,10 +1011,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 200000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -1023,7 +1023,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }
@@ -1139,7 +1139,7 @@
           "max": 100
         },
         "max_data_age_ms": {
-          "min": 5000,
+          "min": 30000,
           "max": 30000
         }
       },
@@ -1171,10 +1171,10 @@
       ],
       "methods": {
         "random": {
-          "candidates": 200000
+          "candidates": 14000
         },
         "evolutionary": {
-          "generations": 20,
+          "generations": 8,
           "population": 500,
           "tournament_size": 3,
           "crossover_rate": "0.700000",
@@ -1183,7 +1183,7 @@
         "optuna": {
           "sampler": "tpe",
           "objectives": ["daily_sharpe"],
-          "structures": 20,
+          "structures": 10,
           "trials_per_structure": 200,
           "batch_size": 20
         }

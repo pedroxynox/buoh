@@ -211,10 +211,12 @@ _PRODUCTION: Final = (
 
 def test_las_cinco_busquedas_del_oro_en_ticks_buscan_92_dias_hasta_el_2026_12_21() -> None:
     """Las cinco buscan en los ticks del oro del 2026-09-20 al 2026-12-21, con 7 días de arranque,
-    39 de entrenamiento y 46 de validación, sus tres series, la del oro, la barajada y la de R_100
-    (ADR-0023 §6), y 60 000 candidatas por serie: 46 000 al azar, 10 000 de la evolución y 4000 de
-    Optuna (decisiones vigentes, «Cinco búsquedas del oro en ticks»). Con la forma de los datos de
-    producción, cada serie une la historia y la captura en vivo."""
+    39 de entrenamiento y 46 de validación, y sus tres series, la del oro, la barajada y la de R_100
+    (ADR-0023 §6). La primera, que el motor empezó el 2026-12-26, prueba 60 000 candidatas por
+    serie: 46 000 al azar, 10 000 de la evolución y 4000 de Optuna (decisiones vigentes, «Cinco
+    búsquedas del oro en ticks»). Las otras cuatro, 20 000 desde el PR del presupuesto de la agenda
+    (decisiones vigentes, «Presupuesto de la agenda y antigüedad fija»). Con la forma de los datos
+    de producción, cada serie une la historia y la captura en vivo."""
     entries = ag.load_agenda().entries[:5]
     assert [entry.name for entry in entries] == list(GOLD_TICKS)
     first = entries[0].document
@@ -234,12 +236,13 @@ def test_las_cinco_busquedas_del_oro_en_ticks_buscan_92_dias_hasta_el_2026_12_21
     ]
     seeds = set()
     grammars = set()
-    for entry in entries:
+    for index, entry in enumerate(entries):
         document = entry.document
         assert document["market"] == first["market"]
         assert document["market"]["data"] == "ticks"
         assert document["market"]["symbol"] == "frxXAUUSD"
-        assert document["methods"] == first["methods"]
+        if index:
+            assert document["methods"] == entries[1].document["methods"]
         assert document["days"] == {"warmup": 7, "train": 39, "validation": 46}
         spec = ag.compose_spec(entry, _coverage(*_PRODUCTION))
         assert spec is not None
@@ -255,15 +258,70 @@ def test_las_cinco_busquedas_del_oro_en_ticks_buscan_92_dias_hasta_el_2026_12_21
             ("shuffled", "frxXAUUSD", gold),
             ("r_100", "R_100", r100),
         ]
+        budget = 20_000 if index else 60_000
         assert cy.series_budgets(spec) == [
-            ("market", 60_000),
-            ("shuffled", 60_000),
-            ("r_100", 60_000),
+            ("market", budget),
+            ("shuffled", budget),
+            ("r_100", budget),
         ]
         seeds.add(spec["seed"])
         grammars.add(json.dumps(document["grammar"], sort_keys=True))
     assert len(seeds) == 5
     assert len(grammars) == 5
+
+
+def test_la_busqueda_del_oro_en_curso_conserva_su_identidad() -> None:
+    """El motor empezó el 2026-12-26 a las 03:59:25 UTC la búsqueda de la primera entrada, y una
+    entrada ya registrada se queda como está: cambiarla la volvería a correr con otra identidad
+    (ADR-0023 §14, precisiones de las cinco búsquedas del oro en velas y del PR del presupuesto de
+    la agenda). Con la forma de los datos de producción, compone su misma búsqueda."""
+    (entry,) = (item for item in ag.load_agenda().entries if item.name == GOLD_TICKS[0])
+    spec = ag.compose_spec(entry, _coverage(*_PRODUCTION))
+    assert spec is not None
+    assert (
+        ag.search_id_of(spec)
+        == "sha256:01587b8d535a8808f547ab3e570553e4c0c857531b47a603395559fe429f26da"
+    )
+    assert spec["grammar"]["max_data_age_ms"] == {"min": 5000, "max": 60000}
+
+
+#: Las entradas que el motor no había empezado al abrir el PR del presupuesto de la agenda, con la
+#: antigüedad máxima de los datos que prueban desde entonces: la más alta de su rango de antes.
+PENDING_AGES: Final = {
+    "oro-ticks-sube-baja-hasta-2026-12-21": 60_000,
+    "oro-ticks-multiplicadores-ruptura-hasta-2026-12-21": 60_000,
+    "oro-ticks-sube-baja-reversion-hasta-2026-12-21": 60_000,
+    "oro-ticks-impulso-hasta-2026-12-21": 60_000,
+    "r100-ticks-multiplicadores": 60_000,
+    "r100-ticks-sube-baja": 30_000,
+}
+
+
+def test_las_que_faltan_prueban_20_000_por_serie_con_una_sola_antiguedad() -> None:
+    """Desde el PR del presupuesto de la agenda, las seis que el motor no había empezado prueban
+    20 000 candidatas por serie, 14 000 al azar, 8 generaciones de 500 y 10 estructuras de 200
+    intentos, con un solo valor de la antigüedad máxima de los datos, el más alto de su rango de
+    antes: así sus grupos son la cuarta parte (decisiones vigentes, «Presupuesto de la agenda y
+    antigüedad fija»; ADR-0023 §14, precisión de ese PR)."""
+    entries = {item.name: item for item in ag.load_agenda().entries}
+    assert set(PENDING_AGES) == set(entries) - {GOLD_TICKS[0]}
+    for name, age in PENDING_AGES.items():
+        entry = entries[name]
+        methods = entry.document["methods"]
+        assert methods["random"] == {"candidates": 14_000}
+        assert (methods["evolutionary"]["generations"], methods["evolutionary"]["population"]) == (
+            8,
+            500,
+        )
+        assert (methods["optuna"]["structures"], methods["optuna"]["trials_per_structure"]) == (
+            10,
+            200,
+        )
+        assert entry.document["grammar"]["max_data_age_ms"] == {"min": age, "max": age}
+        end = ag._PROBE_END_MS if entry.end_ms is None else entry.end_ms
+        spec = ag._spec(entry, end - entry.total_days * DAY, end)
+        assert gr.Grammar(spec).data_ages == (age,)
+        assert {budget for _role, budget in cy.series_budgets(spec)} == {20_000}
 
 
 def test_las_cinco_busquedas_del_oro_en_ticks_son_las_cinco_familias() -> None:
