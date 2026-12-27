@@ -198,12 +198,18 @@ def _install(folder: Path, parent: int) -> None:
 #: La historia de los horarios que faltan (precisión del PR de los horarios que faltan de
 #: ADR-0021 §9), que la entrada de la agenda lleva desde entonces.
 SCHEDULE_HISTORY = "lotes_historia_horarios"
+#: La antigüedad máxima de los datos que probaba la entrada, de 5 a 60 segundos, hasta que el PR
+#: del presupuesto de la agenda la fijó en 60 segundos (ADR-0023 §14, precisión de ese PR).
+DATA_AGE_MS = {"min": 5000, "max": 60000}
 
 
 def _spec(train: int, validation: int, random: int) -> dict[str, Any]:
     base = next(item for item in ag.load_agenda().entries if item.name == BASE_ENTRY)
     document = {**base.document, "name": ENTRY, "end_utc": END_UTC}
     document["days"] = {"warmup": WARMUP_DAYS, "train": train, "validation": validation}
+    # Con la antigüedad que probaba al salir de la agenda: así la semilla y la gramática siguen
+    # siendo las de las mediciones anteriores.
+    document["grammar"] = {**document["grammar"], "max_data_age_ms": DATA_AGE_MS}
     # Sin la historia de los horarios, que sus datos sintéticos no tienen y que la entrada no
     # llevaba al salir de la agenda: así la semilla sigue siendo la de las mediciones anteriores.
     document["series"] = [

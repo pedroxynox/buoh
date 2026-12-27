@@ -1211,7 +1211,8 @@ def test_las_notas_no_entran_en_la_busqueda_del_registro(harness: Harness) -> No
 
 
 def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
-    # ADR-0027 §4: el de la primera búsqueda son 214 000 por serie, como el de las de R_100.
+    # ADR-0027 §4: el de las de R_100 son 20 000 por serie desde el PR del presupuesto de la agenda
+    # (ADR-0023 §14, precisión de ese PR): 14 000 al azar, 8 · 500 y 10 · 200.
     (entry,) = (
         item
         for item in load_agenda(AGENDA_PATH).entries
@@ -1221,11 +1222,11 @@ def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
         "methods": entry.document["methods"],
         "series": [{"role": "market"}, {"role": "shuffled"}],
     }
-    assert cy.series_budgets(spec) == [("market", 214_000), ("shuffled", 214_000)]
+    assert cy.series_budgets(spec) == [("market", 20_000), ("shuffled", 20_000)]
     methods = copy.deepcopy(entry.document["methods"])
     methods["optuna"]["structures"] = 0
     assert cy.series_budgets({"methods": methods, "series": [{"role": "market"}]}) == [
-        ("market", 210_000)
+        ("market", 18_000)
     ]
 
 
