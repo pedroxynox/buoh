@@ -8,9 +8,10 @@ la de producción: R_100 con un tick cada 2 segundos, con su volatilidad (`R100_
 patrón, desde la caché del motor y con los grupos en archivos (`work_dir`), como en el VPS. El
 tope de `work_dir` al empezar cada lote es, por omisión, el de producción (`WORK_BYTES`) a la
 escala de los días de la serie: con menos días cada grupo ocupa menos, y así caben los mismos
-grupos que en producción, con sus `PRODUCTION_DAYS` días. Dentro de un lote, `work_dir` crece sin
-tope, unos 272 bytes por evento de cada grupo, así que la carpeta temporal (`TMPDIR`) tiene que
-estar en un disco con espacio, no en un `tmpfs` pequeño.
+grupos que en producción, con sus `PRODUCTION_DAYS` días. Cada grupo ocupa en el disco unos 80
+bytes por evento, y unos 105 con `tick`, sin los huecos de sus archivos (precisión del PR que hace
+caber los grupos en la carpeta de trabajo de ADR-0023 §14), así que la carpeta temporal (`TMPDIR`)
+tiene que estar en un disco con espacio, no en un `tmpfs` pequeño.
 
 Cada función que mide envuelve la de `buoh_research` sin cambiarla, y cuenta su tiempo propio:
 el de sus llamadas menos el de las otras funciones medidas que llama. Con varios procesos, suma
@@ -90,10 +91,10 @@ class _Clock:
 
 
 CLOCK = _Clock()
-#: Los grupos armados en este proceso, y lo que ocupa cada uno de `market` en entrenamiento.
-#: `GROUP_BYTES` solo se lee en el proceso que reparte el trabajo: con varios procesos, es lo que
-#: ocupa el grupo que arma antes de crear los otros procesos, con casi los mismos eventos que los
-#: demás de su ventana.
+#: Los grupos armados en este proceso, y lo que ocupa en el disco cada uno de `market` en
+#: entrenamiento, sin los huecos de sus archivos. `GROUP_BYTES` solo se lee en el proceso que
+#: reparte el trabajo: con varios procesos, es lo que ocupa el grupo que arma antes de crear los
+#: otros procesos, con casi los mismos eventos que los demás de su ventana.
 BUILT: set[str] = set()
 GROUP_BYTES: list[int] = []
 
@@ -138,7 +139,7 @@ def _install(folder: Path, parent: int) -> None:
         BUILT.add(f"{role}|{window}|{se._group_key(definition)}")
         group = build(role, window, definition, directory)
         if directory is not None and role == "market" and window == "train":
-            size = sum(path.stat().st_size for path in directory.iterdir())
+            size = sum(path.stat().st_blocks * 512 for path in directory.iterdir())
             GROUP_BYTES.append(size)
         return group
 

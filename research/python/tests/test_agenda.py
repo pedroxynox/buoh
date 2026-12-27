@@ -15,7 +15,9 @@ from buoh_research import agenda as ag
 from buoh_research import cycle as cy
 from buoh_research import evidence as ev
 from buoh_research import grammar as gr
+from buoh_research import search as se
 from scripts import datos_sinteticos as ds
+from scripts import medir_oro as mo
 from scripts import medir_tiempos as mt
 from tests.vectors import check_manifest, read_json
 
@@ -355,6 +357,27 @@ def test_las_cinco_busquedas_del_oro_en_ticks_son_las_cinco_familias() -> None:
     momentum = families["oro-ticks-impulso-hasta-2026-12-21"]
     assert momentum[0] == (True, False)
     assert {"ema", "return"} <= momentum[1]
+
+
+def test_medir_oro_mide_cada_entrada_con_su_semilla_de_produccion() -> None:
+    """`scripts/medir_oro.py` mide una entrada de la agenda a escala, con la semilla de la búsqueda
+    que compone en producción y el tope de `work_dir` a la escala de los eventos de un grupo: con
+    1 día de arranque y 6 de entrenamiento desde un lunes, 451 667 ticks del oro, uno cada 900 ms
+    con el mercado abierto, frente a los 56 500 por día de calendario de los 46 de producción."""
+    for entry in ag.load_agenda().entries[:5]:
+        production = ag.compose_spec(entry, _coverage(*_PRODUCTION))
+        assert production is not None
+        spec = mo.scaled_spec(
+            entry.name, warmup=1, train=6, validation=7, random=64, generations=1, structures=1
+        )
+        assert ag.spec_errors(spec) == []
+        assert spec["seed"] == production["seed"]
+        assert spec["grammar"] == production["grammar"]
+        assert spec["series"] == production["series"]
+        assert spec["methods"]["random"] == {"candidates": 64}
+        assert mo.scaled_work_bytes(spec, entry.name) == se.WORK_BYTES * 451_667 // 2_599_000
+    assert mo.market_ticks("frxXAUUSD", 7) == 451_667
+    assert mo.market_ticks("R_100", 7) == 7 * 43_200
 
 
 def test_medir_tiempos_rehace_la_busqueda_de_final_fijo_con_su_semilla() -> None:
