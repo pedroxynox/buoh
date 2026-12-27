@@ -929,6 +929,37 @@ def test_un_grupo_en_archivos_se_abre_de_solo_lectura_sin_sus_eventos(
             assert isinstance(values.base, np.memmap) or values.size == 0
 
 
+def test_el_tope_cuenta_lo_que_ocupa_cada_grupo_en_el_disco(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: dict[str, Any], patterned: se.SeriesData
+) -> None:
+    """Lo que suma el tope de `work_dir` de cada grupo (`bytes` de su `grupo.json`, `_evict`) son
+    los bloques que ocupan en el disco sus archivos, sin sus huecos: menos que su tamaño, porque
+    las columnas que un tick no usa quedan como huecos (`compiled_loop._Sink`)."""
+    sizes: list[tuple[int, int, int]] = []
+    build = se._build_group
+
+    def measured(role: str, window: Any, definition: Any, directory: Any) -> se._Group:
+        group = build(role, window, definition, directory)
+        if directory is not None:
+            layout = json.loads((directory / se._GROUP_FILE).read_text("utf-8"))
+            files = [path.stat() for path in directory.iterdir() if path.name != se._GROUP_FILE]
+            allocated = sum(found.st_blocks * 512 for found in files)
+            sizes.append((layout["bytes"], allocated, sum(found.st_size for found in files)))
+        return group
+
+    monkeypatch.setattr(se, "_build_group", measured)
+    se.run_search(
+        {**spec, "methods": {**spec["methods"], "random": {"candidates": 3}}},
+        {"market": patterned},
+        responsible=RESPONSIBLE,
+        work_dir=tmp_path,
+    )
+    assert sizes
+    for counted, allocated, apparent in sizes:
+        assert counted == allocated
+        assert allocated < apparent
+
+
 def _peak_bytes(days: int, folder: Path | None, cache: Path) -> int:
     data = ds.cached_series(SeriesCache(cache), "R_100", days, seed=1, pattern=True, rows=1000)
     spec = ds.spec(

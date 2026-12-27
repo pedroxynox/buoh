@@ -1115,9 +1115,12 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
             continue
         reopened = loop.open_series(directory, definition, execution)
         for series in (memory, stored, reopened):
-            # En orden de columnas, en memoria y en sus archivos: el bucle se compila una vez.
+            # En orden de columnas, en memoria y en sus archivos: el bucle se compila una vez. Con
+            # 0 o 1 filas, un array es de los dos órdenes, y Numba lo compila aparte (`_Sink`).
             for name in ("integers", "numbers", "exact"):
-                assert getattr(series, name).flags.f_contiguous, (seed, name)
+                values = getattr(series, name)
+                assert values.flags.f_contiguous, (seed, name)
+                assert values.shape[0] < 2 or not values.flags.c_contiguous, (seed, name)
         for series in (stored, reopened):
             for name in ("integers", "numbers", "exact", "starts", "ends", "data", "block"):
                 values = getattr(series, name)

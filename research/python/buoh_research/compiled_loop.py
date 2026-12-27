@@ -1879,7 +1879,7 @@ _LAYOUT_FILE: Final = "serie.json"
 # escribe, y queda como un hueco del archivo (`_write_sparse`).
 _PAGE_BYTES: Final = 4096
 _PAGE_VALUES: Final = _PAGE_BYTES // 8
-# Los valores que se copian de una vez al unir las columnas de un array: 1 MiB.
+# Los valores que se copian de una vez al unir las columnas de un array: 512 KiB.
 _COPY_VALUES: Final = 128 * _PAGE_VALUES
 
 
@@ -2426,7 +2426,9 @@ class _Sink:
     va seguida, y las páginas de 4 KiB que solo tienen ceros, como las de las columnas que un tick
     no usa, quedan como huecos del archivo: no ocupan el disco y se leen como ceros. Mientras se
     arma la serie, cada columna va en su archivo aparte (`_Column`), y `arrays` las une. Los
-    valores son los mismos que en orden de filas; solo cambia dónde está cada uno."""
+    valores son los mismos que en orden de filas; solo cambia dónde está cada uno. Un array de 0 o
+    1 filas es a la vez de los dos órdenes, y Numba lo compila como de orden de filas, aparte: no
+    pasa en la búsqueda, cuyos grupos tienen millones de eventos."""
 
     def __init__(self, directory: Path | None) -> None:
         self.directory = directory
@@ -2466,15 +2468,20 @@ class _Sink:
     ) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]:
         shapes = ((_E_COLUMNS, np.int64), (_F_COLUMNS, np.float64), (width, np.int64))
         if self.directory is None:
-            arrays = [
-                np.asfortranarray(np.concatenate([block[position] for block in self.blocks]))
-                if self.blocks
-                else np.zeros((0, columns), dtype=dtype, order="F")
-                for position, (columns, dtype) in enumerate(shapes)
-            ]
-            self.blocks = []
-            for array in arrays:
+            arrays: list[NDArray[Any]] = []
+            for position, (columns_of, dtype) in enumerate(shapes):
+                rows = sum(block[position].shape[0] for block in self.blocks)
+                # Cada bloque va a su lugar, sin unirlos antes: la memoria tiene como mucho los
+                # bloques y los arrays, como en orden de filas.
+                array = np.empty((rows, columns_of), dtype=dtype, order="F")
+                start = 0
+                for block in self.blocks:
+                    values = block[position]
+                    array[start : start + values.shape[0]] = values
+                    start += values.shape[0]
                 array.flags.writeable = False
+                arrays.append(array)
+            self.blocks = []
             return arrays[0], arrays[1], arrays[2]
         columns = self.columns or [[] for _shape in shapes]
         self.columns = None
