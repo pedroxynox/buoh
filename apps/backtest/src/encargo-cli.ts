@@ -8,7 +8,8 @@
  * `correr` corre los encargos que haya; `terminar`, en `ExecStopPost=`, deja un resultado fallido a
  * los que se quedaron sin el suyo, con el código de `SERVICE_RESULT`. Sale con 0, con 2 si la orden
  * no es válida, y con 1 si no pudo escribir un resultado. No escribe nada más que una línea con
- * cuántos encargos trató.
+ * cuántos encargos trató y, en stderr, el aviso de Node de cada encargo de la repetición que, tras
+ * fallar uno de sus hilos, fue en un solo recorrido (`BUOH_ENCARGO_EN_UN_RECORRIDO`).
  */
 import { finishJobs, runJobs } from './encargo.js';
 

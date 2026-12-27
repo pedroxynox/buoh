@@ -138,6 +138,15 @@ function checkRequests(backtests: readonly BacktestRequest[]): Checked[] {
   });
 }
 
+/**
+ * Comprueba lo que llega como `runBacktests`, sin correr nada: lanza el mismo error con lo que haría
+ * fallar el recorrido entero. Así un encargo repartido en varios recorridos falla igual que en uno
+ * (`runBacktestJob`), antes de lanzar ningún hilo.
+ */
+export function checkBacktestRequests(backtests: readonly BacktestRequest[]): void {
+  checkRequests(backtests);
+}
+
 const sameProfile = (left: EvaluatorProfile, right: EvaluatorProfile): boolean =>
   left.id === right.id && left.sha256 === right.sha256;
 

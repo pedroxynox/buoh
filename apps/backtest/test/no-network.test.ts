@@ -28,6 +28,14 @@ const ENTRIES = [
     path: resolve(PACKAGE_ROOT, 'dist/encargo.js'),
     witness: 'node:zlib',
   },
+  // Lo que carga cada hilo de un encargo repartido (precisión de ADR-0024 §9), que `encargo.js`
+  // lanza por su archivo y no importa. No es una ruta del paquete: se importa por su URL, y fuera de
+  // un hilo no hace nada.
+  {
+    name: 'dist/repeticion-hilo.js',
+    path: resolve(PACKAGE_ROOT, 'dist/repeticion-hilo.js'),
+    witness: 'node:worker_threads',
+  },
   // La estadística de la evidencia, que usan la API y `buoh-backtest` (ADR-0025 §8).
   {
     name: '@buoh/backtest/estadistica',
@@ -68,7 +76,8 @@ describe.each(ENTRIES)('$name sin red (ADR-0024 §9)', ({ name, path, witness })
 
   beforeAll(() => {
     expect(existsSync(path), 'ejecuta antes pnpm run build').toBe(true);
-    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', PROBE, name], {
+    const specifier = name.startsWith('@buoh/') ? name : pathToFileURL(path).href;
+    const run = spawnSync(process.execPath, ['--input-type=module', '--eval', PROBE, specifier], {
       cwd: PACKAGE_ROOT,
       encoding: 'utf8',
       env: {},
