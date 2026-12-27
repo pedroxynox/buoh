@@ -400,9 +400,10 @@ function failureOf(error: unknown): string {
 
 /**
  * Los recorridos del encargo, cada uno en su hilo, y el resultado de cada backtest en el orden del
- * encargo. Antes comprueba lo que llega como lo haría un solo recorrido, para fallar igual. Un hilo
- * que falla por lo que sea, también si pasa de sus topes de V8, para los demás, borra sus partes a
- * medias y da por qué, y el encargo va en un solo recorrido: si no los hilos, falla igual que antes.
+ * encargo. Antes comprueba lo que llega como lo haría un solo recorrido, para fallar igual. Si un
+ * hilo falla por lo que sea, también si no se puede crear o si pasa de sus topes de V8, para los
+ * demás, borra sus partes a medias y da por qué: el encargo va entonces en un solo recorrido, que
+ * termina como sin hilos.
  */
 async function runInWorkers(
   runs: readonly (readonly number[])[],
@@ -422,10 +423,16 @@ async function runInWorkers(
       return request;
     }),
   }));
-  const started = inputs.map((input) => startWorker(url, limits, input));
-  // Su número, antes de que terminen: después, Node lo da como -1.
-  const threads = started.map((item) => item.worker.threadId);
+  const started: ReturnType<typeof startWorker>[] = [];
+  const threads: number[] = [];
   try {
+    // Dentro del `try`: un hilo que Node no puede crear (`ERR_WORKER_INIT_FAILED`) lanza aquí.
+    for (const input of inputs) {
+      const item = startWorker(url, limits, input);
+      started.push(item);
+      // Su número, antes de que termine: después, Node lo da como -1.
+      threads.push(item.worker.threadId);
+    }
     const found = await Promise.all(started.map((item) => item.done));
     const outputs: (BacktestOutput | undefined)[] = requests.map(() => undefined);
     runs.forEach((indices, run) => {

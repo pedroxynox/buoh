@@ -651,7 +651,10 @@ describe('un encargo repartido en hilos (precisión de ADR-0024 §9)', { timeout
     expect(oracle.outputs.every((output) => output.result.status === 'completed')).toBe(true);
 
     const single = await runAlone(job, { workers: 1 });
+    // Los resultados los dan los hilos: ninguno falla, y el encargo no se repite en un recorrido.
+    const warnings = watchWarnings();
     const split = await runAlone(job, { workerUrl: WORKER, workers: 3 });
+    expect(warnings.stop()).toEqual([]);
     expect([...split.keys()]).toEqual([...single.keys()]);
     for (const [name, bytes] of single) {
       expect(split.get(name), name).toEqual(bytes);
@@ -699,6 +702,27 @@ describe('un encargo repartido en hilos (precisión de ADR-0024 §9)', { timeout
     expect([...again.keys()]).toEqual([...single.keys()]);
     for (const [name, bytes] of single) {
       expect(again.get(name), name).toEqual(bytes);
+    }
+  });
+
+  it('un hilo que Node no puede crear hace repetir el encargo en un solo recorrido', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = finalistsJob(world);
+    const single = await runAlone(job, { workers: 1 });
+    // `new Worker` lanza en el acto con un módulo que no es un archivo, como uno que Node no puede
+    // crear (`ERR_WORKER_INIT_FAILED`): aquí, `ERR_INVALID_URL_SCHEME`.
+    const warnings = watchWarnings();
+    const files = await runAlone(job, {
+      workerUrl: new URL('http://localhost/repeticion-hilo.js'),
+      workers: 3,
+    });
+    expect(warnings.stop()).toEqual([
+      `El encargo ${sha256Hex(canonicalJson(job))} va en un solo recorrido: un hilo falló (ERR_INVALID_URL_SCHEME).`,
+    ]);
+    expect([...files.keys()]).toEqual([...single.keys()]);
+    for (const [name, bytes] of single) {
+      expect(files.get(name), name).toEqual(bytes);
     }
   });
 
