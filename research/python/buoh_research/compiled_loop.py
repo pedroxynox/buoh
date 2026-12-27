@@ -27,13 +27,15 @@ solo de la serie y de la antigüedad máxima de los datos, no de la candidata.
 """
 
 import hashlib
+import itertools
 import json
+import os
 import re
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Final
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -1796,7 +1798,7 @@ class CompiledSeries:
     """Los eventos de una ventana en arrays, con su política de datos, para las candidatas que
     comparten `market`, `data_policy`, `group_contract(contract)`, la apuesta y los supuestos de
     ejecución. Los arrays son de solo lectura: en memoria o abiertos de sus archivos
-    (`SeriesBuilder`)."""
+    (`SeriesBuilder`), y los de dos dimensiones, en orden de columnas (`_Sink`)."""
 
     # Los eventos, para dar las decisiones como la referencia (`decode`); `None` en una serie
     # armada sin guardarlos, que solo da las filas de `run_candidate`.
@@ -1873,6 +1875,12 @@ _X_CANDLE_COLUMNS: Final = 8
 # Los archivos de una serie en su directorio (`SeriesBuilder`).
 _ARRAY_FILES: Final = ("integers.bin", "numbers.bin", "exact.bin", "data.bin", "block.bin")
 _LAYOUT_FILE: Final = "serie.json"
+# La página de los archivos de una serie: una de 4 KiB en la que todos sus bytes son 0 no se
+# escribe, y queda como un hueco del archivo (`_write_sparse`).
+_PAGE_BYTES: Final = 4096
+_PAGE_VALUES: Final = _PAGE_BYTES // 8
+# Los valores que se copian de una vez al unir las columnas de un array: 1 MiB.
+_COPY_VALUES: Final = 128 * _PAGE_VALUES
 
 
 def _time_ok(value: object) -> bool:
@@ -2333,59 +2341,163 @@ class _Encoder:
         return True
 
 
+def _write_sparse(fd: int, offset: int, values: NDArray[Any]) -> None:
+    """Escribe `values`, de 8 bytes por valor, en el archivo `fd` desde el byte `offset`, múltiplo
+    de 8, salvo las páginas de 4 KiB del archivo (`_PAGE_BYTES`) en las que todos sus bytes son 0:
+    esas quedan como huecos, que no ocupan el disco y se leen como ceros. Una página que `values`
+    llena solo en parte se escribe si su parte tiene algo distinto de 0; el resto de la página, si
+    nadie lo escribe, se lee también como ceros. En un archivo que ya tiene su tamaño
+    (`os.ftruncate`), el sistema de archivos no reserva bloques para los huecos."""
+    raw = np.ascontiguousarray(values).reshape(-1).view(np.uint64)
+    start = offset // 8
+    head = min(raw.size, -start % _PAGE_VALUES)
+    runs: list[tuple[int, int]] = []
+    if head and raw[:head].any():
+        runs.append((0, head))
+    pages = (raw.size - head) // _PAGE_VALUES
+    if pages:
+        used = raw[head : head + pages * _PAGE_VALUES].reshape(pages, _PAGE_VALUES).any(axis=1)
+        edges = np.flatnonzero(np.diff(np.concatenate(([False], used, [False])).astype(np.int8)))
+        for first, last in zip(edges[0::2].tolist(), edges[1::2].tolist(), strict=True):
+            runs.append((head + first * _PAGE_VALUES, head + last * _PAGE_VALUES))
+    tail = head + pages * _PAGE_VALUES
+    if tail < raw.size and raw[tail:].any():
+        runs.append((tail, raw.size))
+    for first, last in runs:
+        data = raw[first:last].tobytes()
+        position = offset + first * 8
+        while data:
+            written = os.pwrite(fd, data, position)
+            data = data[written:]
+            position += written
+
+
+class _Column:
+    """Una columna de un array mientras se arma la serie: sus valores, de 8 bytes cada uno, en un
+    archivo aparte, de bloque en bloque y sin sus páginas en 0 (`_write_sparse`)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        # Sin búfer: escribe con `os.pwrite`, y el archivo se cierra también si la serie se
+        # abandona sin terminarla.
+        self.file = path.open("wb", buffering=0)
+        self.count = 0
+
+    def append(self, values: NDArray[Any]) -> None:
+        _write_sparse(self.file.fileno(), self.count * 8, values)
+        self.count += values.shape[0]
+
+    def close(self) -> None:
+        if not self.file.closed:
+            self.file.truncate(self.count * 8)
+            self.file.close()
+
+
+def _assemble(path: Path, columns: Sequence[_Column], dtype: type, count: int) -> None:
+    """El archivo de un array de `count` filas y una columna por cada una de `columns`, en orden de
+    columnas (el de Fortran, como lo abre `_open_array`): cada columna seguida, sin las páginas que
+    solo tienen ceros, que quedan como huecos. Lee cada columna por partes y la borra."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.ftruncate(fd, count * len(columns) * 8)
+        for index, column in enumerate(columns):
+            column.close()
+            with column.path.open("rb") as file:
+                done = 0
+                while done < count:
+                    part: NDArray[Any] = np.fromfile(
+                        file, dtype=dtype, count=min(_COPY_VALUES, count - done)
+                    )
+                    if part.size == 0:
+                        raise OSError(f"Le faltan valores a la columna {column.path.name}.")
+                    _write_sparse(fd, (index * count + done) * 8, part)
+                    done += part.size
+            column.path.unlink()
+    finally:
+        os.close(fd)
+
+
 class _Sink:
     """Dónde quedan los arrays de una serie: en memoria o, con `directory`, en sus archivos, que
-    después se abren de solo lectura sin copiarlos (`numpy.memmap`)."""
+    después se abren de solo lectura sin copiarlos (`numpy.memmap`).
+
+    Los arrays de dos dimensiones van en orden de columnas (el de Fortran), también en memoria,
+    para que el bucle compilado los lea siempre con la misma forma. En sus archivos, cada columna
+    va seguida, y las páginas de 4 KiB que solo tienen ceros, como las de las columnas que un tick
+    no usa, quedan como huecos del archivo: no ocupan el disco y se leen como ceros. Mientras se
+    arma la serie, cada columna va en su archivo aparte (`_Column`), y `arrays` las une. Los
+    valores son los mismos que en orden de filas; solo cambia dónde está cada uno."""
 
     def __init__(self, directory: Path | None) -> None:
         self.directory = directory
         self.blocks: list[tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]] = []
-        self.files: list[BinaryIO] = []
-        if directory is not None:
-            self.files = [(directory / name).open("wb") for name in _ARRAY_FILES[:3]]
+        self.columns: list[list[_Column]] | None = None
+
+    def _open_columns(self, widths: Sequence[int]) -> list[list[_Column]]:
+        assert self.directory is not None
+        directory = self.directory
+        return [
+            [_Column(directory / f"{name}.{column}.columna") for column in range(width)]
+            for name, width in zip(_ARRAY_FILES[:3], widths, strict=True)
+        ]
 
     def write(
         self, integers: NDArray[np.int64], numbers: NDArray[np.float64], exact: NDArray[np.int64]
     ) -> None:
-        if not self.files:
+        if self.directory is None:
             self.blocks.append((integers.copy(), numbers.copy(), exact.copy()))
             return
-        for file, values in zip(self.files, (integers, numbers, exact), strict=True):
-            file.write(np.ascontiguousarray(values).tobytes())
+        arrays = (integers, numbers, exact)
+        if self.columns is None:
+            self.columns = self._open_columns([values.shape[1] for values in arrays])
+        for columns, values in zip(self.columns, arrays, strict=True):
+            for index, column in enumerate(columns):
+                column.append(values[:, index])
 
     def close(self) -> None:
-        for file in self.files:
-            file.close()
+        """Cierra y borra los archivos de las columnas que no llegó a unir."""
+        for column in itertools.chain.from_iterable(self.columns or ()):
+            column.close()
+            column.path.unlink(missing_ok=True)
+        self.columns = None
 
     def arrays(
         self, count: int, width: int
     ) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]:
-        self.close()
         shapes = ((_E_COLUMNS, np.int64), (_F_COLUMNS, np.float64), (width, np.int64))
         if self.directory is None:
             arrays = [
-                np.concatenate([block[position] for block in self.blocks])
+                np.asfortranarray(np.concatenate([block[position] for block in self.blocks]))
                 if self.blocks
-                else np.zeros((0, columns), dtype=dtype)
+                else np.zeros((0, columns), dtype=dtype, order="F")
                 for position, (columns, dtype) in enumerate(shapes)
             ]
             self.blocks = []
             for array in arrays:
                 array.flags.writeable = False
             return arrays[0], arrays[1], arrays[2]
+        columns = self.columns or [[] for _shape in shapes]
+        self.columns = None
+        for name, items, (width_of, dtype) in zip(_ARRAY_FILES[:3], columns, shapes, strict=True):
+            if items and len(items) != width_of:
+                raise ValueError("Las columnas no son las del array.")
+            _assemble(self.directory / name, items, dtype, count if items else 0)
         integers, numbers, exact = (
-            _open_array(self.directory / name, dtype, (count, columns))
-            for name, (columns, dtype) in zip(_ARRAY_FILES[:3], shapes, strict=True)
+            _open_array(self.directory / name, dtype, (count, columns_of))
+            for name, (columns_of, dtype) in zip(_ARRAY_FILES[:3], shapes, strict=True)
         )
         return integers, numbers, exact
 
     def outputs(self, count: int) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-        """Los arrays de la política de datos, en 0, para que `_group_policy` los llene."""
+        """Los arrays de la política de datos, en 0, para que `_group_policy` los llene: con
+        `directory`, en archivos aparte, que `finish_outputs` pasa a los suyos sin sus páginas en
+        0."""
         if self.directory is None or count == 0:
             return np.zeros(count, dtype=np.int64), np.zeros(count, dtype=np.int64)
         outputs = []
         for name in _ARRAY_FILES[3:]:
-            values = np.memmap(self.directory / name, dtype=np.int64, mode="w+", shape=(count,))
+            path = self.directory / f"{name}.columna"
+            values = np.memmap(path, dtype=np.int64, mode="w+", shape=(count,))
             outputs.append(values)
         return outputs[0], outputs[1]
 
@@ -2396,10 +2508,21 @@ class _Sink:
             data.flags.writeable = False
             block.flags.writeable = False
             return data, block
-        for values in (data, block):
+        count = data.shape[0]
+        for name, values in zip(_ARRAY_FILES[3:], (data, block), strict=True):
             assert isinstance(values, np.memmap)
             values.flush()
-        count = data.shape[0]
+            path = self.directory / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            try:
+                os.ftruncate(fd, count * 8)
+                for start in range(0, count, _COPY_VALUES):
+                    _write_sparse(fd, start * 8, values[start : start + _COPY_VALUES])
+            finally:
+                os.close(fd)
+            # El mapa de `values` sigue abierto hasta que lo suelta quien lo pidió: el disco libera
+            # el archivo entonces.
+            (self.directory / f"{name}.columna").unlink()
         return (
             _open_array(self.directory / _ARRAY_FILES[3], np.int64, (count,)),
             _open_array(self.directory / _ARRAY_FILES[4], np.int64, (count,)),
@@ -2407,14 +2530,15 @@ class _Sink:
 
 
 def _open_array(path: Path, dtype: type, shape: tuple[int, ...]) -> NDArray[Any]:
-    """Un array de su archivo, de solo lectura y sin copiarlo; vacío, sin abrir nada."""
+    """Un array de su archivo, de solo lectura y sin copiarlo, en orden de columnas si tiene dos
+    dimensiones (`_Sink`); vacío, sin abrir nada."""
     if 0 in shape:
-        values: NDArray[Any] = np.zeros(shape, dtype=dtype)
+        values: NDArray[Any] = np.zeros(shape, dtype=dtype, order="F")
         values.flags.writeable = False
         return values
     # `asarray` deja un `ndarray` sobre el mismo mapa: Numba lo compila como cualquier array de
     # solo lectura.
-    return np.asarray(np.memmap(path, dtype=dtype, mode="r", shape=shape))
+    return np.asarray(np.memmap(path, dtype=dtype, mode="r", shape=shape, order="F"))
 
 
 class SeriesBuilder:
@@ -2423,7 +2547,9 @@ class SeriesBuilder:
     `compile_series` con todos, salvo los eventos, que no guarda.
 
     Con `directory`, un directorio vacío, sus arrays quedan en archivos y la serie los abre de solo
-    lectura (`open_series` los vuelve a abrir desde otro proceso); sin él, quedan en memoria.
+    lectura (`open_series` los vuelve a abrir desde otro proceso); sin él, quedan en memoria. Los
+    de dos dimensiones van en orden de columnas, y en sus archivos las páginas que solo tienen
+    ceros quedan como huecos (`_Sink`).
     """
 
     def __init__(

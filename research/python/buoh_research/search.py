@@ -96,7 +96,8 @@ GROUP_CACHE: Final = 8
 # Los bytes de los indicadores ya calculados que guarda cada grupo abierto: uno más grande no se
 # guarda.
 INDICATOR_BYTES: Final = 64 * 1024 * 1024
-# Los bytes de los grupos en `work_dir` por encima de los cuales se borran los menos usados, salvo
+# Los bytes de los grupos en `work_dir`, lo que ocupan en el disco sin los huecos de sus archivos
+# (`compiled_loop._Sink`), por encima de los cuales se borran los menos usados, salvo
 # los que todavía usa el lote en curso (`_evict`): al empezar cada lote de mediciones y cada vez
 # que el lote termina con un grupo. Así `work_dir` ocupa como mucho este tope o, si ocupan más, los
 # grupos que el lote todavía usa: los que ya estaban al empezarlo y le quedan por medir, y los que
@@ -457,7 +458,8 @@ def _build_group(
         columns: tuple[array[Any], ...] = points.columns()
         for (name, _dtype), values in zip(_POINT_FILES, columns, strict=True):
             (directory / name).write_bytes(values.tobytes())
-        size = sum(path.stat().st_size for path in directory.iterdir())
+        # Lo que ocupa en el disco, sin los huecos de sus archivos (`compiled_loop._Sink`).
+        size = sum(path.stat().st_blocks * 512 for path in directory.iterdir())
         layout = {
             "bytes": size,
             "compiled": compiled is not None,

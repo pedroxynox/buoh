@@ -1091,10 +1091,12 @@ def test_una_candidata_que_su_json_schema_rechaza_da_su_error(vector: dict[str, 
 def test_la_serie_en_archivos_da_las_mismas_filas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Con bloques de 7 filas, que cada serie cruza, la serie que arma `SeriesBuilder` en sus
-    archivos, y la que `open_series` vuelve a abrir, tienen los mismos arrays, los mismos importes
-    y la misma forma que la de `compile_series`, y dan sus mismas filas."""
+    """Con bloques de 7 filas, que cada serie cruza, y columnas que se unen de 5 en 5 valores,
+    la serie que arma `SeriesBuilder` en sus archivos, y la que `open_series` vuelve a abrir,
+    tienen los mismos arrays, los mismos importes y la misma forma que la de `compile_series`, y
+    dan sus mismas filas."""
     monkeypatch.setattr(loop, "_BLOCK_ROWS", 7)
+    monkeypatch.setattr(loop, "_COPY_VALUES", 5)
     compared = 0
     for seed in SEEDS:
         rng = np.random.default_rng(seed)
@@ -1112,6 +1114,10 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
         if memory is None or stored is None:
             continue
         reopened = loop.open_series(directory, definition, execution)
+        for series in (memory, stored, reopened):
+            # En orden de columnas, en memoria y en sus archivos: el bucle se compila una vez.
+            for name in ("integers", "numbers", "exact"):
+                assert getattr(series, name).flags.f_contiguous, (seed, name)
         for series in (stored, reopened):
             for name in ("integers", "numbers", "exact", "starts", "ends", "data", "block"):
                 values = getattr(series, name)
@@ -1140,6 +1146,142 @@ def test_la_serie_en_archivos_da_las_mismas_filas(
                         loop.decode(series, definition, rows)
         compared += expected is not None
     assert compared >= 300
+
+
+def _long_ticks(definition: dict[str, Any], count: int, *, unordered: bool = False) -> list[Any]:
+    """Un horario, la oferta, una cotización, la ventana y `count` ticks, uno por segundo; con
+    `unordered`, el último con una hora de la fuente anterior a la del penúltimo, que la referencia
+    rechaza en su paso."""
+    begin = START - 1
+    events: list[Any] = [
+        ev.ScheduleEvent(begin, ev._date_of(START // DAY), ((START, START + DAY),)),
+        ev.OfferEvent(instant_ms=begin, offered=True, basis="offer"),
+        ev.QuoteEvent(
+            instant_ms=begin,
+            quote=ev.EvaluatorQuote("0.36", "quote", ev.QuoteRef("lotes_cotizaciones", 1, "q", 1)),
+        ),
+        ev.WindowOpenEvent(instant_ms=START, window_to_ms=START + (count + 1) * 1000),
+    ]
+    market = definition["market"]
+    profile = ev.DataProfile(market["quality_profile_id"], market["quality_profile_sha256"], False)
+    for index in range(count):
+        source = START + (index + 1) * 1000 - (2000 if unordered and index == count - 1 else 0)
+        tick = ev.EvaluatorTick(
+            price=_decimal(100_000 + index % 97),
+            source_time_ms=source,
+            origin="stream",
+            place=ev.ObservationRef(market["symbol"], 1, f"t{index}"),
+            after_unrecorded=False,
+        )
+        events.append(
+            ev.TickEvent(
+                instant_ms=START + (index + 1) * 1000,
+                tick=tick,
+                profile=profile,
+                closed_candle=None,
+            )
+        )
+    events.append(ev.WindowCloseEvent(instant_ms=START + (count + 1) * 1000))
+    return events
+
+
+def _long_definition() -> dict[str, Any]:
+    definition: dict[str, Any] = copy.deepcopy(TICK_TEMPLATE["definition"])
+    definition["market"]["timeframe"] = "tick"
+    definition["contract"] = {
+        "contract_type": "MULTUP",
+        "max_duration_ms": 60_000,
+        "multiplier": 100,
+        "stop_loss": None,
+        "take_profit": None,
+    }
+    return definition
+
+
+def test_los_archivos_de_la_serie_van_por_columnas_y_sin_sus_paginas_en_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Con 20 000 ticks, cada columna de un array ocupa unas 39 páginas de 4 KiB, y se une de
+    3000 en 3000 valores, que no son páginas enteras. Los archivos de la serie tienen los arrays
+    de `compile_series` en orden de columnas, sin los archivos de cada columna, y las columnas que
+    un tick no usa, como la hora de fin de una vela de Deriv, quedan como huecos: el archivo de los
+    enteros ocupa en el disco menos que su tamaño."""
+    monkeypatch.setattr(loop, "_COPY_VALUES", 3000)
+    definition = _long_definition()
+    execution = ev.EvaluatorExecution(latency_ms=1000, cost_scale="1")
+    events = _long_ticks(definition, 20_000)
+    memory = loop.compile_series(definition, execution, events)
+    assert memory is not None
+    directory = tmp_path / "serie"
+    directory.mkdir()
+    builder = loop.SeriesBuilder(definition, execution, directory)
+    for event in events:
+        builder.add(event)
+    stored = builder.finish()
+    assert stored is not None
+    assert sorted(path.name for path in directory.iterdir()) == sorted(
+        [*loop._ARRAY_FILES, loop._LAYOUT_FILE]
+    )
+    count = memory.integers.shape[0]
+    for name, values in (
+        ("integers.bin", memory.integers),
+        ("numbers.bin", memory.numbers),
+        ("exact.bin", memory.exact),
+        ("data.bin", memory.data),
+        ("block.bin", memory.block),
+    ):
+        path = directory / name
+        raw = np.fromfile(path, dtype=values.dtype)
+        assert path.stat().st_size == values.size * 8
+        # El archivo, columna tras columna.
+        assert np.array_equal(raw.reshape(-1, count).T.reshape(values.shape), values), name
+    integers = (directory / "integers.bin").stat()
+    assert integers.st_blocks * 512 < integers.st_size // 2
+    assert not np.any(memory.integers[:, loop.E_MINUTE_END])
+
+
+def test_una_serie_que_no_se_compila_no_deja_los_archivos_de_sus_columnas(
+    tmp_path: Path,
+) -> None:
+    definition = _long_definition()
+    execution = ev.EvaluatorExecution(latency_ms=1000, cost_scale="1")
+    events = _long_ticks(definition, 70_000, unordered=True)
+    assert loop.compile_series(definition, execution, events) is None
+    builder = loop.SeriesBuilder(definition, execution, tmp_path)
+    for event in events:
+        builder.add(event)
+    assert builder.finish() is None
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("offset", [0, 8, 37 * 8, 4096, 4096 * 3 - 8])
+def test_escribir_sin_las_paginas_en_0_deja_los_mismos_valores(tmp_path: Path, offset: int) -> None:
+    """Desde un byte que empieza una página o no, los valores se leen igual, y una página del
+    archivo que solo tiene ceros no ocupa el disco."""
+    rng = np.random.default_rng(offset)
+    values = np.zeros(20 * 512, dtype=np.int64)
+    for page in (1, 2, 7, 15):
+        values[page * 512 + int(rng.integers(0, 512))] = int(rng.integers(1, 1000))
+    values[-1] = -1
+    path = tmp_path / "valores.bin"
+    size = offset + values.size * 8 + 4096
+    with path.open("wb", buffering=0) as file:
+        file.truncate(size)
+        loop._write_sparse(file.fileno(), offset, values[: values.size // 2])
+        loop._write_sparse(file.fileno(), offset + values.size // 2 * 8, values[values.size // 2 :])
+    raw = path.read_bytes()
+    assert len(raw) == size
+    assert raw[:offset] == bytes(offset)
+    assert np.array_equal(np.frombuffer(raw[offset : offset + values.size * 8], np.int64), values)
+    assert raw[offset + values.size * 8 :] == bytes(4096)
+    # Como mucho, las páginas con algo distinto de 0: 5 valores, cada uno en dos como mucho.
+    assert path.stat().st_blocks * 512 <= 10 * 4096
+    empty = tmp_path / "ceros.bin"
+    with empty.open("wb", buffering=0) as file:
+        file.truncate(values.size * 8)
+        loop._write_sparse(file.fileno(), 0, np.zeros(values.size, dtype=np.float64))
+    assert empty.stat().st_blocks == 0
+    assert empty.read_bytes() == bytes(values.size * 8)
 
 
 def _exact_from_events(
