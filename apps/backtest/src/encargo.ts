@@ -29,6 +29,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ResourceLimits } from 'node:worker_threads';
 
 import {
   canonicalJson,
@@ -487,7 +488,12 @@ async function backtestResultOf(
       RESEARCH_BACKTEST_JOB_DOCUMENT_MAX_BYTES,
       options.version,
     );
-    return await runBacktestJob(job, jobSha256, new CacheReader(options.cache), results);
+    return await runBacktestJob(job, jobSha256, new CacheReader(options.cache), results, {
+      cache: options.cache,
+      ...(options.workers === undefined ? {} : { workers: options.workers }),
+      ...(options.workerUrl === undefined ? {} : { workerUrl: options.workerUrl }),
+      ...(options.workerLimits === undefined ? {} : { workerLimits: options.workerLimits }),
+    });
   } catch (error) {
     if (error instanceof JobInvalidError) {
       return backtestFailed(jobSha256, 'job_invalid', version);
@@ -530,6 +536,15 @@ export interface JobOptions {
   readonly cache: string;
   /** La versión del motor que corre: el commit de `main` de esa versión instalada (ADR-0023 §9). */
   readonly version: string;
+  /**
+   * Los recorridos a la vez de un encargo de la repetición, como mucho (`runBacktestJob`); con 1,
+   * uno solo. `buoh-backtest` no lo dice: van `JOB_WORKERS`.
+   */
+  readonly workers?: number;
+  /** El módulo de cada hilo, para correrlo desde las fuentes, como en las pruebas. */
+  readonly workerUrl?: URL;
+  /** Los topes de V8 de cada hilo, para las pruebas. */
+  readonly workerLimits?: ResourceLimits;
 }
 
 /** Los bytes de un encargo de `en-curso/`, o `null` si no es un archivo o pasa del mayor tope. */

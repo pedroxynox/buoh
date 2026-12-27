@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
 import {
   canonicalJson,
@@ -13,6 +15,7 @@ import {
   type BacktestSpec,
   type JsonValue,
   type ResearchBacktestJob,
+  type ResearchBacktestJobFilters,
   type ResearchBacktestJobResult,
   type StrategyDefinition,
 } from '@buoh/contracts';
@@ -22,7 +25,7 @@ import { backtestEnvironment } from '../src/ejecutar.js';
 import { finishJobs, JOB_FOLDERS, runJobs } from '../src/encargo.js';
 import { expectedMaxSharpe, familyVariance, fixed6 } from '../src/estadistica/index.js';
 import { MemoryResultStore, runBacktests, type SeriesDataset } from '../src/index.js';
-import { FolderResultStore } from '../src/repeticion.js';
+import { FolderResultStore, jobRuns } from '../src/repeticion.js';
 import { at } from './support/datasets.js';
 import { definitionWith, scenario, type Scenario } from './support/scenario.js';
 
@@ -31,6 +34,11 @@ import { definitionWith, scenario, type Scenario } from './support/scenario.js';
 // los mismos datasets, leídos de la caché del motor en lugar de la memoria.
 
 const VERSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+/**
+ * El módulo compilado de cada hilo de un encargo repartido: las pruebas corren las fuentes, y un hilo
+ * de Node corre JavaScript.
+ */
+const WORKER = pathToFileURL(resolve(import.meta.dirname, '..', 'dist/repeticion-hilo.js'));
 
 let root: string;
 let folder: string;
@@ -126,7 +134,8 @@ async function resultOf(sha256: string): Promise<ResearchBacktestJobResult> {
   return researchBacktestJobResultSchema.parse(value);
 }
 
-const run = () => runJobs({ cache, folder, version: VERSION });
+// Como `buoh-backtest`: un encargo con varias finalistas va en varios hilos.
+const run = () => runJobs({ cache, folder, version: VERSION, workerUrl: WORKER });
 
 /** El oráculo: `runBacktests` con los objetos en memoria y el mismo entorno. */
 async function expected(world: Scenario, job: ResearchBacktestJob) {
@@ -490,6 +499,215 @@ describe('las partes en la carpeta de los resultados', () => {
     await store.openPart().write(Buffer.from('a medias'));
     await store.discard();
     expect(await readdir(results)).toEqual([]);
+  });
+});
+
+/**
+ * Tres finalistas, cada una con su validación, sus dos variantes que deciden y una vecina, y la
+ * primera con su entrenamiento, en un encargo 1.1.0 con filtros, como los arma el motor: cada
+ * finalista entera (ADR-0025 §4). Cada una opera distinto, así que ninguna cifra se confunde.
+ */
+function finalistsJob(world: Scenario): Extract<ResearchBacktestJob, { schema_version: '1.1.0' }> {
+  const base = definitionWith();
+  const finalists: StrategyDefinition[] = [
+    base,
+    { ...base, signals: { ...base.signals, min_seconds_between_entries: 20 } },
+    { ...base, indicators: [{ indicator: 'return', n: 2 }] },
+  ];
+  const window = { window_from_utc: at(300), window_to_utc: at(560) };
+  const backtests: ResearchBacktestJob['backtests'] = [];
+  const candidates: NonNullable<ResearchBacktestJobFilters>['candidates'] = [];
+  finalists.forEach((definition, number) => {
+    if (number === 0) {
+      backtests.push({ definition, spec: jobSpec(definition) });
+    }
+    const validation = backtests.length;
+    const neighbor: StrategyDefinition = {
+      ...definition,
+      contract: {
+        ...definition.contract,
+        max_duration_ms: 30_000,
+      } as StrategyDefinition['contract'],
+    };
+    backtests.push(
+      { definition, spec: jobSpec(definition, window) },
+      {
+        definition,
+        spec: jobSpec(definition, {
+          ...window,
+          execution: { cost_scale: '1.5', latency_ms: 1000 },
+        }),
+      },
+      {
+        definition,
+        spec: jobSpec(definition, { ...window, execution: { cost_scale: '1', latency_ms: 2000 } }),
+      },
+      { definition: neighbor, spec: jobSpec(neighbor, window) },
+    );
+    candidates.push({
+      'cost_scale_1.5': validation + 1,
+      latency_2000: validation + 2,
+      neighbors: [validation + 3],
+      validation,
+    });
+  });
+  return {
+    ...jobOf(world),
+    backtests,
+    filters: { candidates, family: { n: 100, statistics: FAMILY } },
+    schema_version: '1.1.0',
+  };
+}
+
+/** Lo que dejó un encargo en `resultados/`: cada archivo con sus bytes. */
+async function resultFiles(): Promise<Map<string, Buffer>> {
+  const results = join(folder, JOB_FOLDERS.results);
+  const files = new Map<string, Buffer>();
+  for (const name of (await readdir(results)).sort()) {
+    files.set(name, await readFile(join(results, name)));
+  }
+  return files;
+}
+
+/** Corre un encargo solo, en una carpeta de encargos vacía, y da lo que dejó. */
+async function runAlone(
+  job: ResearchBacktestJob,
+  options: Partial<Parameters<typeof runJobs>[0]>,
+): Promise<Map<string, Buffer>> {
+  await rm(folder, { force: true, recursive: true });
+  for (const name of Object.values(JOB_FOLDERS)) {
+    await mkdir(join(folder, name), { recursive: true });
+  }
+  await leave(job);
+  expect(await runJobs({ cache, folder, version: VERSION, ...options })).toBe(1);
+  expect(await readdir(join(folder, JOB_FOLDERS.running))).toEqual([]);
+  return resultFiles();
+}
+
+describe('los recorridos de un encargo (precisión de ADR-0024 §9)', () => {
+  it('cada finalista va entera en uno, con sus variantes y sus vecinas, y se reparten por lo que recorren', () => {
+    const world = scenario();
+    const job = finalistsJob(world);
+    // La primera finalista lleva su entrenamiento, que recorre menos que una validación.
+    expect(jobRuns(job, 3)).toEqual([
+      [0, 1, 2, 3, 4],
+      [5, 6, 7, 8],
+      [9, 10, 11, 12],
+    ]);
+    // Con dos, la más larga va sola, y las otras dos, al que menos lleva: el segundo.
+    expect(jobRuns(job, 2)).toEqual([
+      [0, 1, 2, 3, 4],
+      [5, 6, 7, 8, 9, 10, 11, 12],
+    ]);
+    expect(jobRuns(job, 1)).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]);
+    expect(jobRuns(job, 8)).toHaveLength(3);
+    // Sin filtros, cada finalista son los backtests de su estrategia, y una vecina va sola.
+    expect(jobRuns({ ...job, filters: null }, 8)).toEqual([
+      [0, 1, 2, 3],
+      [4],
+      [5, 6, 7],
+      [8],
+      [9, 10, 11],
+      [12],
+    ]);
+    // Una vecina que es la estrategia de otra finalista junta las dos en el mismo recorrido.
+    const shared = structuredClone(job);
+    const second = shared.backtests[5];
+    if (second === undefined) {
+      throw new TypeError('Falta la segunda finalista.');
+    }
+    shared.backtests[4] = { definition: second.definition, spec: { ...second.spec } };
+    expect(jobRuns(shared, 3)).toEqual([
+      [0, 1, 2, 3, 4, 5, 6, 7, 8],
+      [9, 10, 11, 12],
+    ]);
+  });
+});
+
+describe('un encargo repartido en hilos (precisión de ADR-0024 §9)', { timeout: 120_000 }, () => {
+  it('deja los mismos archivos, byte a byte, que en un solo recorrido, y que runBacktests', async () => {
+    expect(existsSync(fileURLToPath(WORKER)), 'ejecuta antes pnpm run build').toBe(true);
+    const world = scenario();
+    await toCache(world.reader);
+    const job = finalistsJob(world);
+    const oracle = await expected(world, job);
+    expect(oracle.outputs.every((output) => output.result.status === 'completed')).toBe(true);
+
+    const single = await runAlone(job, { workers: 1 });
+    const split = await runAlone(job, { workerUrl: WORKER, workers: 3 });
+    expect([...split.keys()]).toEqual([...single.keys()]);
+    for (const [name, bytes] of single) {
+      expect(split.get(name), name).toEqual(bytes);
+    }
+    // Lo mismo que da `runBacktests` con todos los backtests en memoria, en un recorrido.
+    const sha256 = sha256Hex(canonicalJson(job));
+    const result = researchBacktestJobResultSchema.parse(
+      JSON.parse(split.get(`${sha256}.json`)?.toString('utf8') ?? 'null'),
+    );
+    expect(result.status).toBe('completed');
+    result.backtests.forEach((item, index) => {
+      expect(split.get(`${item.result_sha256}.resultado.json`)).toEqual(
+        Buffer.from(oracle.outputs[index]?.manifest_bytes ?? []),
+      );
+    });
+    for (const [name, bytes] of oracle.store.objects) {
+      expect(split.get(`${name}.ndjson.gz`), name).toEqual(Buffer.from(bytes));
+    }
+    expect('filters' in result ? result.filters : null).toHaveLength(3);
+    expect([...split.keys()].some((name) => name.endsWith('.parcial'))).toBe(false);
+  });
+
+  it('un hilo que pasa de sus topes de V8 hace repetir el encargo en un solo recorrido', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = finalistsJob(world);
+    const single = await runAlone(job, { workers: 1 });
+    // Con 8 MiB, el hilo no llega a cargar sus módulos: Node lo para con `ERR_WORKER_OUT_OF_MEMORY`.
+    const limits = { maxOldGenerationSizeMb: 8, maxYoungGenerationSizeMb: 2 };
+    const probe = new Worker(WORKER, { execArgv: [], resourceLimits: limits, workerData: null });
+    const stopped = await new Promise<unknown>((done) => {
+      probe.once('error', (error: unknown) => {
+        done(error instanceof Error && 'code' in error ? error.code : error);
+      });
+      probe.once('exit', () => {
+        done(null);
+      });
+    });
+    expect(stopped).toBe('ERR_WORKER_OUT_OF_MEMORY');
+    const again = await runAlone(job, { workerLimits: limits, workerUrl: WORKER, workers: 3 });
+    expect([...again.keys()]).toEqual([...single.keys()]);
+    for (const [name, bytes] of single) {
+      expect(again.get(name), name).toEqual(bytes);
+    }
+  });
+
+  it('un hilo que falla hace fallar el encargo entero, sin dejar partes a medias', async () => {
+    const world = scenario();
+    await toCache(world.reader);
+    const job = finalistsJob(world);
+    // Un hilo que deja una parte a medias con su nombre y falla, como uno que se corta escribiendo.
+    const failing = join(root, 'hilo-que-falla.mjs');
+    await writeFile(
+      failing,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { join } from 'node:path';",
+        "import { threadId, workerData } from 'node:worker_threads';",
+        'writeFileSync(join(workerData.results, `parte-${process.pid}-h${threadId}-0.parcial`), "a medias");',
+        "throw new Error('falla el hilo');",
+      ].join('\n'),
+    );
+    const files = await runAlone(job, { workerUrl: pathToFileURL(failing), workers: 3 });
+    const sha256 = sha256Hex(canonicalJson(job));
+    expect([...files.keys()]).toEqual([`${sha256}.json`]);
+    expect(await resultOf(sha256)).toEqual({
+      backtests: [],
+      error_code: 'internal',
+      filters: null,
+      job_sha256: sha256,
+      schema_version: '1.1.0',
+      status: 'failed',
+    });
   });
 });
 
