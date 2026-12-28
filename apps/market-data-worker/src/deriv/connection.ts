@@ -74,9 +74,9 @@ export const MARKET_CLOSED = 'market_closed';
 /**
  * El código del error con que Deriv avisa de que cierra el servidor («server is shutting down,
  * reconnect»), en la respuesta a la petición en curso, unos milisegundos antes de cerrar la
- * conexión con `close_code_3000`: en la captura, cada hora, al `ping` (medido del 2026-12-15 al
- * 2026-12-28). No es una respuesta inválida (ADR-0012 §6, precisión del PR del arreglo urgente de
- * la publicación detenida).
+ * conexión con `close_code_3000`: en la captura, al `ping`, una hora después de abrir cada conexión
+ * (medido del 2026-12-15 al 2026-12-28). No es una respuesta inválida (ADR-0012 §6, precisión del
+ * PR del arreglo urgente de la publicación detenida).
  */
 export const SERVER_CLOSING = 'ServerClosing';
 /**

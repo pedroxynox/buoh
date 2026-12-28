@@ -295,7 +295,7 @@ export const derivMessages = {
     }),
   /**
    * El aviso de que cierra el servidor, con la forma de los de la captura del 2026-12-15 al
-   * 2026-12-28: la respuesta a la petición en curso, casi siempre el `ping`, con el código
+   * 2026-12-28: la respuesta a la petición en curso, que allí fue siempre el `ping`, con el código
    * `ServerClosing`, unos milisegundos antes del cierre con `close_code_3000`.
    */
   serverClosing: (id: number, msgType = 'ping', echo: Record<string, unknown> = { ping: 1 }) =>

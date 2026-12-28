@@ -1882,8 +1882,9 @@ describe('runDerivAdapter: después de decidir el cierre', () => {
   });
 
   it('el aviso de que cierra el servidor y su cierre con 3000, en la misma vuelta: sin incidencia', async () => {
-    // Como en la captura cada hora: el aviso al ping y, unos milisegundos después, el cierre de
-    // Deriv. El frame queda en el log y el cierre es el de Deriv, sin la incidencia del aviso.
+    // Como en la captura, una hora después de abrir cada conexión: el aviso al ping y, unos
+    // milisegundos después, el cierre de Deriv. El frame queda en el log y el cierre es el de
+    // Deriv, sin la incidencia del aviso.
     const run = await harness({ durationMs: 600_000 });
     const socket = run.socket();
     await run.openAndListCatalog();
