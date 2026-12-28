@@ -792,7 +792,8 @@ def test_la_busqueda_da_lo_mismo_que_sin_tramos(
         patch.setattr(se, "_group_blocks", _one_by_one)
         # La referencia, en un solo proceso: la búsqueda da lo mismo con 1 y con 4 procesos
         # (`test_search.py`). Con 4 procesos que arman los eventos de uno en uno, con la suite
-        # entera la prueba pasaba del MemoryMax=1G de buoh-motor-probar.
+        # entera la prueba pasaba en local de 1 GiB entre la memoria anónima y /tmp, más que el
+        # MemoryMax=1G de buoh-motor-probar.
         expected = se.run_search(
             spec, data, responsible=RESPONSIBLE, processes=1, work_dir=tmp_path / "g"
         )
