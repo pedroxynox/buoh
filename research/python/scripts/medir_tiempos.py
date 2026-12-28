@@ -146,12 +146,16 @@ def _install(folder: Path, parent: int) -> None:
     se._build_group = _timed("armar_grupos", counted_build)
     se._open_group = _timed("abrir_grupos", se._open_group)
     # Dentro de armar un grupo, lo que pasa cada evento a los arrays del bucle y a los puntos de
-    # los indicadores; el tiempo propio de «armar_grupos» es el resto: el anfitrión, que da los
-    # eventos de uno en uno, y la lectura de la serie.
+    # los indicadores, de uno en uno y, desde el PR que arma cada grupo más barato, por tramos de
+    # ticks; el tiempo propio de «armar_grupos» es el resto: el anfitrión y la lectura de la serie.
     loop.SeriesBuilder.add = _timed(  # type: ignore[method-assign]
         "armar_arrays_del_bucle", loop.SeriesBuilder.add
     )
+    loop.SeriesBuilder.add_ticks = _timed(  # type: ignore[method-assign]
+        "armar_arrays_del_bucle", loop.SeriesBuilder.add_ticks
+    )
     se._Points.add = _timed("armar_puntos", se._Points.add)  # type: ignore[method-assign]
+    se._Points.add_ticks = _timed("armar_puntos", se._Points.add_ticks)  # type: ignore[method-assign]
     se.compute_indicator = _timed("indicadores", se.compute_indicator)  # type: ignore[attr-defined]
     se.compute_rules = _timed("reglas", se.compute_rules)  # type: ignore[attr-defined]
     settlements = se._settlements
