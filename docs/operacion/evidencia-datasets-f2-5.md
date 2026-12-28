@@ -149,6 +149,42 @@ Las escrituras que encuentran la clave ya escrita no dejan un objeto nuevo, así
 
 - **La memoria de la instancia** de `buoh-operaciones` no está medida: la suma del principal y de un hijo es un techo, que cuenta dos veces lo compartido.
 - **La clase B y el tráfico de salida** son cálculos con los conteos, no lecturas de los paneles. El cómputo del cron job no cuenta la duración de la preparación de `buoh_datasets` del paso 1, y su costo no lo ve el agente.
-- **Los datasets de producción** no traen un hueco de muchas horas ni uno que pase el techo, así que la producción no ha recorrido `publication_segment_too_large` ni los finales que no son limpios. Los cubren las pruebas (ADR-0020 §12) y la medición local.
+- **Los datasets de producción** no traen un hueco de muchas horas ni uno que pase el techo, así que la producción no ha recorrido `publication_segment_too_large` ni los finales que no son limpios. Los cubren las pruebas (ADR-0020 §12) y la medición local. (Precisión del 2026-12-28: ese día los recorrió, con la historia del hueco de la captura; ver «Una historia más grande que el techo».)
 - **La regla de bloqueo** solo se conoce por la captura del propietario: el agente no puede escribir para probarla.
 - **El último dataset del informe de la salud.** El `data:health` de producción y los informes de la salud que guarda `buoh-operaciones` daban `last_published_dataset_id: null` con los 88 datasets publicados: `data:health` lo buscaba en las tablas de publicación del log observado (`lastActiveDatasetId`, en `apps/market-data-worker/src/postgres/metadata-store.ts`), y los de producción viven en `buoh_datasets` (ADR-0020 §5). No es un criterio de `F2-DATASET-001`, sino del último dataset del Observatorio de `F2-UI-001`. Lo corrigió el PR #130: en `production`, `data:health` lo lee de `buoh_datasets` (runbook de ingesta, «Salud de datos (`data:health`)»).
+
+## Una historia más grande que el techo (2026-12-28)
+
+Evidencia de la precisión de ADR-0020 §7 del PR del arreglo urgente de la publicación detenida, reunida el 2026-12-28 con su código, en el mismo entorno que la medición local del PR 3c («Entorno», arriba): el sandbox, PostgreSQL 18.4 y SeaweedFS 4.48 portátiles, Node.js 24.22.0, `WORKER_NODE_FLAGS` y la release `production_v20260901_0`.
+
+**Lo que pasó en producción.** La captura volvió el 2026-12-28 a las 10:30 UTC, tras unas 10 horas y media sin ticks, y su historia trajo 18 904 ticks de R_100 y 37 630 del oro, en el segmento 130 del log 10 de R_100 y del 6 del oro. El hueco había empezado en el segmento 0, así que el dataset de los segmentos 0 a 129, publicado esa mañana, terminó sin un final limpio, con la continuidad pendiente, y el segmento 130 empezaba el dataset siguiente, al que esos ticks no llegan (ADR-0020 §7, «Lo que quedó abierto»). Aun así, el plan los contaba, y los dos logs se detuvieron con `publication_segment_too_large`: el segmento 130 contaba 19 083 elementos en R_100 (179 source events más los 18 904) y 37 976 en el oro (346 más los 37 630).
+
+**Con los segmentos de producción.** Los segmentos 0 a 160 de los dos logs, bajados de R2 con el token de solo lectura del agente y comprobados con su SHA-256 y su hash lógico, y escritos con el `SourceEventLog` del worker en una base y un bucket desechables, con los cierres `requested` de producción: los 161 segmentos de cada log dan el hash lógico de su fila de producción. Con el perfil v2 de cada log, fuera de Git:
+
+- con el código de `main`, en memoria (`publishDatasetCommand`), el primer dataset es el de los segmentos 0 a 129, con el mismo `dataset_id` que en producción, y el segundo falla con `publication_segment_too_large`, con 19 083 y 37 976 elementos, como en producción;
+- con el de este PR, en memoria y con `datasets:publish` y `data:replay` compilados sobre PostgreSQL y SeaweedFS, en 3 repeticiones, el primero es el mismo, con el mismo `dataset_id` que en producción, y el segundo se publica: los segmentos 130 a 147, con un final limpio, 2856 elementos y 2711 ticks en R_100, y 5543 elementos y 5377 ticks en el oro, y se reproduce en los dos modos.
+
+| Dataset, el mayor de 3 repeticiones | Publicar | Su duración | `--verify-only` | Su duración | Recomputación | Su duración |
+|---|---:|---:|---:|---:|---:|---:|
+| R_100, 130 a 147 | 147,9 MiB | 839 ms | 134,4 MiB | 591 ms | 143,4 MiB | 840 ms |
+| Oro, 130 a 147 | 160,9 MiB | 1368 ms | 149,0 MiB | 704 ms | 159,6 MiB | 1149 ms |
+
+**El peor caso**, con `scripts/evidencia-f2-5/medir-datasets.mjs --historia <ticks>`: un dataset que llega al techo y cuyo primer segmento trae la historia de un hueco de `<ticks>` ticks que empezó en el dataset anterior. Con 37 630, los del oro, y con 49 998, los que caben en las 50 páginas de ADR-0015 §4 con sus extremos; y, para comparar, el caso del PR 3c, sin historia. Cada cifra es la mayor de 3 repeticiones:
+
+| Caso | Dataset | Elementos | Publicar | Su duración | `--verify-only` | Su duración | Recomputación | Su duración |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Sin historia | 0 a 101 | 15 984 | 200,2 MiB | 9081 ms | 177,3 MiB | 1396 ms | 205,7 MiB | 2407 ms |
+| Historia de 37 630 ticks | 2 a 102 | 15 861 | 202,3 MiB | 6636 ms | 178,5 MiB | 1389 ms | 204,7 MiB | 2478 ms |
+| Historia de 49 998 ticks | 2 a 102 | 15 873 | 209,2 MiB | 6920 ms | 176,0 MiB | 1407 ms | 208,2 MiB | 2611 ms |
+
+En los dos casos con historia, el dataset anterior es el de los segmentos 0 y 1, sin un final limpio, y el que se mide no tiene ningún tick de la historia: cuenta solo sus source events. La única línea de stderr de cada publicación es su aviso `publication_attempt` (ADR-0020 §8). Las duraciones son las de la medición del PR 3c: la que informa la publicación y la de cada verificación medida desde fuera.
+
+```bash
+pnpm exec node scripts/evidencia-f2-5/medir-datasets.mjs --historia 49998 --salida <archivo.json>
+```
+
+**Lectura.**
+
+- **Memoria.** Todos quedan por debajo de los 256 MiB de ADR-0020 §7 y §8, con unos 47 MiB de margen el más alto, 209,2 MiB al publicar el peor caso. Las páginas de la historia suman como mucho unos 9 MiB al caso sin historia, del orden de lo que varía entre repeticiones, que sin historia fue de 179,8 a 200,2 MiB al publicar. Con el proceso principal de `buoh-operaciones` de producción, que llegó a 109 629 440 bytes en las 24 horas anteriores a las 22:05 UTC del 2026-12-28 (paso `memory`), la suma con el hijo más alto sería de unos 329 MB, por debajo de los 384 MB de las decisiones vigentes («Memoria medida de `buoh-operaciones`»). Es una estimación: el sandbox no es el VPS.
+- **Duración.** Como mucho 9,1 s al publicar, sin historia, y 2,6 s al reproducir, dentro de los 60 s de cada paso.
+- **Límites.** Los ticks de una historia así no entran en ningún dataset: quedan solo en los frames de la historia, en los `source_events` del dataset que empieza con ella. Los datasets de producción se midieron en el sandbox, no en el VPS, y este documento no trae ningún dato de mercado.

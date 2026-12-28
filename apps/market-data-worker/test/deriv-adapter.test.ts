@@ -471,6 +471,49 @@ describe('runDerivAdapter: keepalive y tiempos de espera (ADR-0012 §5)', () => 
     ]);
   });
 
+  it('el aviso de que cierra el servidor en la respuesta a ping no deja incidencia y cierra igual', async () => {
+    // ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida: el frame queda en el
+    // log, y la conexión termina como con cualquier ping sin respuesta válida.
+    const run = await harness({ durationMs: 600_000 });
+    const socket = run.socket();
+    await run.openAndListCatalog();
+    socket.text(derivMessages.tick(2, START_EPOCH));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    socket.text(derivMessages.serverClosing(3));
+    const result = await run.run;
+
+    const pingFrame = (await run.frames()).at(-1);
+    expect(JSON.parse(pingFrame?.payload_utf8 ?? '{}')).toMatchObject({
+      error: { code: 'ServerClosing' },
+      msg_type: 'ping',
+    });
+    expect(run.requested.incidents).toEqual([]);
+    expect(result.end).toEqual({ detail: null, reason: 'ping_invalid', status: 'disconnected' });
+    expect(await run.lastClosed()).toMatchObject({
+      closure_type: 'timeout',
+      reason: 'ping_invalid',
+    });
+  });
+
+  it('el aviso de que cierra el servidor en time o en forget_all tampoco deja incidencia', async () => {
+    const run = await harness({ serverTime: true });
+    const socket = run.socket();
+    await run.openAndListCatalog();
+    socket.text(derivMessages.tick(2, START_EPOCH));
+    await settle();
+    socket.text(derivMessages.serverClosing(3, 'time', { time: 1 }));
+    await settle();
+    await run.clock.advance(30_000);
+    socket.text(derivMessages.serverClosing(4, 'forget_all', { forget_all: 'ticks' }));
+    const result = await run.run;
+
+    expect(run.requested.incidents).toEqual([]);
+    expect(result.server_time_offset_ms).toBeNull();
+    expect(result.end).toEqual({ status: 'completed' });
+    expect(await run.lastClosed()).toMatchObject({ closure_type: 'requested' });
+  });
+
   it('una petición vencida cierra con timeout aunque llegue otra respuesta con su req_id', async () => {
     const run = await harness();
     const socket = run.socket();
@@ -1836,6 +1879,31 @@ describe('runDerivAdapter: después de decidir el cierre', () => {
     });
     // Ya no se suscribe.
     expect(socket.requests()).toHaveLength(1);
+  });
+
+  it('el aviso de que cierra el servidor y su cierre con 3000, en la misma vuelta: sin incidencia', async () => {
+    // Como en la captura cada hora: el aviso al ping y, unos milisegundos después, el cierre de
+    // Deriv. El frame queda en el log y el cierre es el de Deriv, sin la incidencia del aviso.
+    const run = await harness({ durationMs: 600_000 });
+    const socket = run.socket();
+    await run.openAndListCatalog();
+    socket.text(derivMessages.tick(2, START_EPOCH));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    socket.text(derivMessages.serverClosing(3));
+    socket.emit({ code: 3000, kind: 'closed' });
+    const result = await run.run;
+
+    const frames = await run.frames();
+    expect(JSON.parse(frames.at(-1)?.payload_utf8 ?? '{}')).toMatchObject({
+      error: { code: 'ServerClosing' },
+    });
+    expect(run.requested.incidents).toEqual([]);
+    expect(result.end).toEqual({ detail: '3000', reason: 'remote_closed', status: 'disconnected' });
+    expect(await run.lastClosed()).toMatchObject({
+      closure_type: 'remote',
+      reason: 'close_code_3000',
+    });
   });
 
   it('un catálogo válido que queda durable tras el cierre guarda su versión, sin suscribirse', async () => {

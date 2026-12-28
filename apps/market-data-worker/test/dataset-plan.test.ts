@@ -9,7 +9,7 @@ import {
   sha256Hex,
   type SourceEvent,
 } from '@buoh/contracts';
-import { createPipelineProfile } from '@buoh/domain';
+import { createPipelineProfile, deriveMarketData } from '@buoh/domain';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -76,11 +76,15 @@ class Log {
   }
 
   tick(connection: string, index: number): SourceEvent {
-    const epoch = tickTime(index) / 1000;
+    return this.tickAt(connection, tickTime(index));
+  }
+
+  /** Un tick con la hora de fuente `ms`, en segundos enteros, recibido 100 ms después. */
+  tickAt(connection: string, ms: number): SourceEvent {
     return this.raw(
       connection,
-      `{"msg_type":"tick","tick":{"epoch":${String(epoch)},"pip_size":3,"quote":100.125,"symbol":"${SYMBOL}"}}`,
-      tickTime(index) + 100,
+      `{"msg_type":"tick","tick":{"epoch":${String(ms / 1000)},"pip_size":3,"quote":100.125,"symbol":"${SYMBOL}"}}`,
+      ms + 100,
     );
   }
 
@@ -122,8 +126,23 @@ class Log {
     result: 'complete' | 'partial' | 'unavailable' = 'complete',
     interior = 0,
   ): SourceEvent[] {
-    const start = tickTime(from) / 1000;
-    const end = tickTime(to) / 1000;
+    return this.recoveryBetween(connection, tickTime(from), tickTime(to), at, result, interior);
+  }
+
+  /**
+   * La historia del hueco entre los ticks de las horas de fuente `startMs` y `endMs`, en segundos
+   * enteros, como `recovery`.
+   */
+  recoveryBetween(
+    connection: string,
+    startMs: number,
+    endMs: number,
+    at: number,
+    result: 'complete' | 'partial' | 'unavailable' = 'complete',
+    interior = 0,
+  ): SourceEvent[] {
+    const start = startMs / 1000;
+    const end = endMs / 1000;
     const times = [start, ...Array.from({ length: interior }, (_, k) => start + 2 * (k + 1)), end];
     const page = this.raw(
       connection,
@@ -133,13 +152,13 @@ class Log {
     const common = {
       connection_id: connection,
       event_id: this.#id(),
-      from_event_time_utc: iso(tickTime(from) + 1),
+      from_event_time_utc: iso(startMs + 1),
       kind: 'history_recovery_result',
       occurred_at_utc: iso(at + 100),
       schema_version: '1.0.0',
       source: 'synthetic',
       symbol: SYMBOL,
-      to_event_time_utc: iso(tickTime(to) - 1),
+      to_event_time_utc: iso(endMs - 1),
     };
     if (result === 'partial') {
       // Un `partial` cuenta en `recovered_event_count` los ticks de sus páginas válidas, pero no
@@ -454,6 +473,91 @@ describe('el final de un dataset (ADR-0020 §7)', () => {
       elements: 2,
       segment_index: 0,
       status: 'segment_too_large',
+    });
+  });
+
+  it('un primer segmento que pasa el techo solo con la historia de un hueco anterior cuenta sus source events', async () => {
+    // La conexión se cae en el 10, la siguiente abre en el 11 y la historia de ese hueco, con 149
+    // ticks, llega en el 12. El dataset que empieza en el 0 termina en el 11, con la continuidad
+    // pendiente, porque el 12 cuenta 152 elementos y no cabe en el techo de 100.
+    const segments = buildLog(80, { close: 10, history: 12, interior: 149 });
+    expect(summary(await plan(segments, { ceiling: 100 }))).toEqual({
+      clean: false,
+      elements: 15,
+      from: 0,
+      open: { open_condition_types: [], pending_continuity_symbols: [SYMBOL] },
+      segments: 12,
+      status: 'due',
+      to: 11,
+    });
+    // El que empieza en el 12 deriva desde el estado vacío, así que esa historia no le da ticks: el
+    // 12 cuenta sus 3 source events, y el dataset llega a su objetivo, el 71, con 62 elementos
+    // (precisión del PR del arreglo urgente de la publicación detenida, §7).
+    const next = await plan(segments, { ceiling: 100, from: 12 });
+    expect(summary(next)).toEqual({
+      clean: true,
+      elements: 62,
+      from: 12,
+      open: { open_condition_types: [], pending_continuity_symbols: [] },
+      segments: 60,
+      status: 'due',
+      to: TARGET,
+    });
+    if (next.status !== 'due') {
+      throw new TypeError('El plan tenía que estar listo.');
+    }
+    const derived = deriveMarketData(next.segments, profile);
+    expect(derived.ticks).toHaveLength(60);
+    expect(derived.ticks.every((tick) => tick.origin === 'stream')).toBe(true);
+    // Si el 12 cabe solo con su cuenta de siempre, la conserva: con un techo de 160 cuenta 152, y el
+    // dataset termina en el 20.
+    expect(summary(await plan(segments, { ceiling: 160, from: 12 }))).toMatchObject({
+      clean: true,
+      elements: 160,
+      status: 'due',
+      to: 20,
+    });
+    // Si ni sus source events caben, no se carga, con lo que deriva.
+    expect(await plan(segments, { ceiling: 2, from: 12 })).toEqual({
+      elements: 3,
+      segment_index: 12,
+      status: 'segment_too_large',
+    });
+  });
+
+  it('un primer segmento que pasa el techo con la historia de un hueco suyo cuenta sus ticks', async () => {
+    // En el segmento 0, la conexión A se cae tras su tick, B abre y su primer tick llega 6 s
+    // después: la historia de ese hueco, con 2 ticks, sí entra en el dataset. Son 7 source events y
+    // 2 ticks de la historia, 9 elementos: con un techo de 8 no se carga, aunque sus source events
+    // quepan, y con uno de 9, sí.
+    const log = new Log();
+    const t = tickTime(0);
+    const segments: SourceEvent[][] = [
+      [
+        log.opened(A, null, segmentStart(0)),
+        log.tickAt(A, t),
+        log.closed(A, t + 500),
+        log.opened(B, A, t + 1000),
+        log.tickAt(B, t + 6000),
+        ...log.recoveryBetween(B, t, t + 6000, t + 8000, 'complete', 2),
+      ],
+    ];
+    for (let index = 1; index < 80; index += 1) {
+      segments.push([log.tick(B, index)]);
+    }
+    const ticks = deriveMarketData([segments[0] ?? []], profile).ticks;
+    expect(ticks.filter((tick) => tick.origin === 'history_recovery')).toHaveLength(2);
+    expect(await plan(segments, { ceiling: 8 })).toEqual({
+      elements: 9,
+      segment_index: 0,
+      status: 'segment_too_large',
+    });
+    expect(summary(await plan(segments, { ceiling: 9 }))).toMatchObject({
+      clean: true,
+      elements: 9,
+      from: 0,
+      status: 'due',
+      to: 0,
     });
   });
 

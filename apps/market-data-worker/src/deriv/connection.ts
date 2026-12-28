@@ -72,6 +72,14 @@ export const MARKET_IS_CLOSED = 'MarketIsClosed';
 /** El motivo del cierre y del fin de una conexión a un mercado cerrado (ADR-0021 §2). */
 export const MARKET_CLOSED = 'market_closed';
 /**
+ * El código del error con que Deriv avisa de que cierra el servidor («server is shutting down,
+ * reconnect»), en la respuesta a la petición en curso, unos milisegundos antes de cerrar la
+ * conexión con `close_code_3000`: en la captura, cada hora, al `ping` (medido del 2026-12-15 al
+ * 2026-12-28). No es una respuesta inválida (ADR-0012 §6, precisión del PR del arreglo urgente de
+ * la publicación detenida).
+ */
+export const SERVER_CLOSING = 'ServerClosing';
+/**
  * El aviso de un catálogo rechazado, con su motivo: va siempre, también cuando sigue vigente el
  * último válido, para que un cambio del formato de Deriv se vea el mismo día y no en el corte
  * semanal, con un log sin catálogo (precisión del 2026-12-28 de ADR-0012 §7). La vigilancia «salud»
@@ -1239,7 +1247,12 @@ export class DerivConnection {
     }
   }
 
-  /** Comprobaciones comunes de una respuesta declarada; si falla, registra su incidencia. */
+  /**
+   * Comprobaciones comunes de una respuesta declarada; si falla, registra su incidencia, salvo el
+   * aviso de que cierra el servidor (`SERVER_CLOSING`), que no es una respuesta inválida: tampoco es
+   * válida, así que quien llama sigue igual, y el frame y el cierre de Deriv quedan en el log
+   * (ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida).
+   */
   async #checkResponse(
     raw: RawSourceFrame,
     root: JsonObject,
@@ -1251,6 +1264,12 @@ export class DerivConnection {
     );
     if (reason === null) {
       return true;
+    }
+    if (
+      reason === 'source_error_response' &&
+      stringMember(root.entries.get('error'), 'code') === SERVER_CLOSING
+    ) {
+      return false;
     }
     await this.#recordIncident(raw, reason);
     return false;

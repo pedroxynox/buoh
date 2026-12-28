@@ -220,6 +220,20 @@ La búsqueda en curso sigue desde su último punto de control (ADR-0023 §6). Re
 
 **Si el estado dice que el actualizador rechazó un commit** (`rejected`), el VPS sigue con su versión y no vuelve a actualizarse solo (ADR-0023 §9). Lo destrabas con el commit que revises con el agente: en el VPS, `cd ~/buoh && git fetch && git checkout <commit>` y `sudo infra/vps-investigacion/preparar.sh`.
 
+**Si una búsqueda repite sus finalistas después de su tope de 48 horas con otra versión instalada**, no corras `preparar.sh` ni reinicies el motor. `preparar.sh` reinicia `buoh-motor`, y al arrancar, una búsqueda que repite sus finalistas solo conserva su versión dentro de su tope (`start.choose_version`): pasado el tope, el motor arranca con la versión actual y solo sigue las búsquedas de su commit (`cycle.Cycle._own_running`), así que la repetición queda sin terminar y el registro la abandona tras 8 días sin avanzar (`journal.Journal.prune`). Un reinicio del VPS o un fallo del motor hacen lo mismo. Mientras dura una repetición así, destrabas el actualizador sin reiniciar el motor, con los pasos de `version()` de `preparar.sh` sin los de `arrancar()`, como hiciste el 2026-12-28 con `2ddf44e4`:
+
+```sh
+sudo systemctl stop buoh-motor-actualizar.timer buoh-motor-actualizar.service buoh-motor-probar.service
+sudo runuser -u buoh-actualizador -- env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+  HOME=/var/lib/buoh-actualizador/hogar /usr/local/lib/buoh-motor/actualizador.sh instalar \
+  --raiz /var/lib/buoh-actualizador --commit <commit>
+sudo systemctl start buoh-motor-probar.service
+readlink /var/lib/buoh-actualizador/actual
+sudo systemctl start buoh-motor-actualizar.timer
+```
+
+Las pruebas de `buoh-motor-probar` tardan unos 15 minutos, y `readlink` tiene que dar `versiones/<commit>`; si no, la versión no pasó sus pruebas (`journalctl -u buoh-motor-probar -u 'buoh-motor-compilar@*'`). El motor sigue con la versión de su repetición, y la búsqueda siguiente empieza con la nueva (ADR-0023 §9). Así no se instala lo que cambia en `infra/vps-investigacion/`, que solo instala `preparar.sh` («Cambiar una unidad del VPS»).
+
 ## Cambiar el origen de la API
 
 En la mudanza de producción al VPS, y si se vuelve atrás, el motor pasa a pedir a otro origen (ADR-0028 §12, paso 4; [runbook de producción en el VPS](runbook-produccion-en-vps.md), «La mudanza»). Desde tu clon en el VPS del motor, con el commit que te diga el agente:

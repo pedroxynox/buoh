@@ -6,7 +6,7 @@
 // PostgreSQL que crea bases:
 //
 //   node scripts/evidencia-f2-5/medir-datasets.mjs [--repeticiones 3] [--esquemas <schemas.zip>]
-//     [--salida <archivo.json>]
+//     [--historia <ticks>] [--salida <archivo.json>]
 //
 // Crea una base y un bucket desechables y escribe en ellos, con el `SourceEventLog` del worker, dos
 // logs sucesivos de una captura sintética de R_100 con la forma de la de producción (los mensajes
@@ -17,6 +17,17 @@
 //   final. La continuidad queda pendiente, así que ningún final posible es limpio y su primer dataset
 //   llega al techo de 16 000 elementos (§7);
 // - el log 2, de 5 minutos, para que el 1 esté terminado.
+//
+// Con `--historia <ticks>` (§7, precisión del PR del arreglo urgente de la publicación detenida),
+// el log 1 es otro: una conexión de 10 minutos que cae sin historia; un hueco de
+// `<ticks>` ticks, uno cada 2 s; otra conexión, cuyo primer tick es el siguiente al hueco y que trae
+// enseguida la historia de ese hueco, en páginas de 1000 ticks con sus dos extremos y un
+// `HistoryRecoveryResult` `complete`, como la del 2026-12-28 en producción, y que cae a los 60 s
+// sin historia; y otra de 10 horas. El primer dataset termina antes del segmento de la historia,
+// con la continuidad pendiente, sin medirlo; el que se mide empieza en ese segmento, que pasa el
+// techo solo con esos ticks, que no entran en él, y llega al techo con la continuidad pendiente de
+// la segunda caída. `<ticks>` va de 1 a 49 998, el hueco más largo que cabe, con sus dos extremos,
+// en las 50 páginas de 1000 de ADR-0015 §4.
 //
 // Después corre, en procesos aparte con los tamaños de V8 de producción (`WORKER_NODE_FLAGS`) y
 // `--repeticiones` veces cada uno, sobre una copia nueva de `buoh_datasets` en cada repetición:
@@ -32,15 +43,18 @@
 // ese archivo). Salida 0 si se cumple el criterio, 1 si no y 2 con argumentos o configuración que no
 // valen.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import {
+  buildRawSourceFrame,
   contentKey,
   createPool,
   createS3Client,
+  createUuidV7Generator,
   DATASET_ELEMENT_CEILING,
   DATASETS_SCHEMA,
   loadConfig,
@@ -52,13 +66,22 @@ import {
   SourceEventLog,
   WORKER_NODE_FLAGS,
 } from '../../apps/market-data-worker/dist/index.js';
-import { createDerivMeasurementProfile } from '../../apps/market-data-worker/dist/deriv/profile.js';
+import {
+  createDerivMeasurementProfile,
+  DERIV_SOURCE,
+} from '../../apps/market-data-worker/dist/deriv/profile.js';
 import { openSchemaArchive } from '../../apps/market-data-worker/dist/deriv/schema-archive.js';
 import {
   DERIV_SCHEMA_RELEASE,
   SOURCE_SCHEMA_ENTRY,
 } from '../../apps/market-data-worker/dist/deriv/schema-release.js';
-import { captureEvents, SYMBOL } from '../evidencia-f2-1/deriv-sintetico.mjs';
+import { historyRecoveryResultSchema } from '../../packages/contracts/dist/index.js';
+import {
+  captureEvents,
+  messages,
+  SYMBOL,
+  TICK_INTERVAL_S,
+} from '../evidencia-f2-1/deriv-sintetico.mjs';
 
 const requireFromWorker = createRequire(
   new URL('../../apps/market-data-worker/package.json', import.meta.url),
@@ -76,6 +99,10 @@ const REPLAY_CLI = fileURLToPath(
 const CEILING_MIB = 256;
 const HOUR_MS = 3_600_000;
 const CHILD_TIMEOUT_MS = 10 * 60_000;
+/** Los ticks de una página de historia, con sus extremos (ADR-0015 §4). */
+const PAGE_TICKS = 1_000;
+/** El hueco más largo que cabe en las 50 páginas de ADR-0015 §4, sin sus dos extremos. */
+const MAX_HISTORY_TICKS = 50 * PAGE_TICKS - 2;
 
 const log = (message) => {
   console.error(`${new Date().toISOString()} ${message}`);
@@ -88,6 +115,7 @@ try {
     allowPositionals: false,
     options: {
       esquemas: { type: 'string' },
+      historia: { type: 'string' },
       repeticiones: { default: '3', type: 'string' },
       salida: { type: 'string' },
     },
@@ -95,11 +123,18 @@ try {
   if (!(Number.isSafeInteger(Number(options.repeticiones)) && Number(options.repeticiones) > 0)) {
     throw new TypeError('--repeticiones tiene que ser un entero positivo.');
   }
+  if (
+    options.historia !== undefined &&
+    !(/^[1-9][0-9]*$/u.test(options.historia) && Number(options.historia) <= MAX_HISTORY_TICKS)
+  ) {
+    throw new TypeError(`--historia tiene que ser un entero de 1 a ${String(MAX_HISTORY_TICKS)}.`);
+  }
 } catch (error) {
   console.log(JSON.stringify({ code: error.name, message: error.message, status: 'failed' }));
   process.exit(2);
 }
 const repetitions = Number(options.repeticiones);
+const historyTicks = options.historia === undefined ? null : Number(options.historia);
 
 const suffix = Date.now().toString(36);
 const database = `buoh_evidencia_f25_${suffix}`;
@@ -154,6 +189,116 @@ function* connectionsEvents(profile, connections) {
       }
     }
     previous = current;
+  }
+}
+
+/** La hora de fuente de un frame de tick de `captureEvents`, en segundos, o `null`. */
+function tickEpoch(event) {
+  if (event.kind !== 'raw_source_frame') {
+    return null;
+  }
+  const message = JSON.parse(event.payload_utf8);
+  return message.msg_type === 'tick' ? message.tick.epoch : null;
+}
+
+/**
+ * La historia de un hueco de `ticks` ticks entre los de `fromEpoch` y `toEpoch`, recibida en la
+ * conexión `connectionId` a partir de `atMs`: sus páginas de 1000 ticks, con los dos extremos, y su
+ * `HistoryRecoveryResult` `complete`, como lo deja la sesión (ADR-0015 §4; ADR-0020 §3).
+ */
+function* historyEvents(profile, connectionId, fromEpoch, toEpoch, ticks, atMs) {
+  let clock = atMs;
+  const nextId = createUuidV7Generator({ now: () => clock, randomBytes });
+  const times = Array.from(
+    { length: ticks + 2 },
+    (_, index) => fromEpoch + index * TICK_INTERVAL_S,
+  );
+  for (let start = 0; start < times.length; start += PAGE_TICKS) {
+    const page = times.slice(start, start + PAGE_TICKS);
+    clock += 10;
+    const request = {
+      count: PAGE_TICKS,
+      end: page.at(-1),
+      req_id: 1_000 + start / PAGE_TICKS,
+      start: page[0],
+      style: 'ticks',
+      ticks_history: SYMBOL,
+    };
+    yield buildRawSourceFrame(
+      {
+        connection_id: connectionId,
+        observation_id: nextId(),
+        payload_utf8: messages.history(request, page),
+        received_at_utc: new Date(clock).toISOString(),
+      },
+      profile,
+    );
+  }
+  clock += 10;
+  yield historyRecoveryResultSchema.parse({
+    connection_id: connectionId,
+    event_id: nextId(),
+    from_event_time_utc: new Date(fromEpoch * 1_000 + 1).toISOString(),
+    kind: 'history_recovery_result',
+    occurred_at_utc: new Date(clock).toISOString(),
+    recovered_event_count: ticks,
+    schema_version: '1.0.0',
+    source: DERIV_SOURCE,
+    status: 'complete',
+    symbol: SYMBOL,
+    to_event_time_utc: new Date(toEpoch * 1_000 - 1).toISOString(),
+  });
+}
+
+/**
+ * El log 1 de `--historia` (ver la cabecera), desde `startMs` hasta `endMs`: la primera conexión
+ * cae a los 10 minutos; la segunda abre de modo que su primer tick sea el siguiente al hueco de
+ * `ticks` ticks, trae la historia del hueco 100 ms después de ese tick y cae a los 60 s; y la
+ * tercera abre 10 s después y sigue hasta `endMs`.
+ */
+function* historyLogEvents(profile, startMs, ticks, endMs) {
+  const first = [
+    ...connectionsEvents(profile, [{ dropped: true, endMs: startMs + 10 * 60_000, startMs }]),
+  ];
+  yield* first;
+  const lastEpoch = first
+    .map(tickEpoch)
+    .filter((epoch) => epoch !== null)
+    .at(-1);
+  const firstEpoch = lastEpoch + TICK_INTERVAL_S * (ticks + 1);
+  const secondStartMs = firstEpoch * 1_000 - 1_000;
+  const previous = first[0].connection_id;
+  let second = null;
+  let recovered = false;
+  for (const event of captureEvents({
+    endMs: secondStartMs + 60_000,
+    profile,
+    seed: `${suffix}-historia-1`,
+    startMs: secondStartMs,
+  })) {
+    if (event.kind === 'connection_opened') {
+      second = event.connection_id;
+      yield { ...event, supersedes_connection_id: previous };
+    } else if (event.kind === 'connection_closed') {
+      yield { ...event, closure_type: 'transport_error', reason: 'close_code_1006' };
+    } else {
+      yield event;
+      if (!recovered && tickEpoch(event) === firstEpoch) {
+        recovered = true;
+        const atMs = Date.parse(event.received_at_utc) + 100;
+        yield* historyEvents(profile, second, lastEpoch, firstEpoch, ticks, atMs);
+      }
+    }
+  }
+  for (const event of captureEvents({
+    endMs,
+    profile,
+    seed: `${suffix}-historia-2`,
+    startMs: secondStartMs + 70_000,
+  })) {
+    yield event.kind === 'connection_opened'
+      ? { ...event, supersedes_connection_id: second }
+      : event;
   }
 }
 
@@ -272,16 +417,29 @@ try {
   const endTwo = Date.now() - 60_000;
   const startTwo = endTwo - 5 * 60_000;
   const endOne = startTwo - 60_000;
-  const startOne = endOne - 12 * HOUR_MS;
-  log('escribiendo el log 1 (12 horas)');
-  const one = await writeLog(
-    logLocation(1),
-    connectionsEvents(profile, [
-      { dropped: true, endMs: startOne + HOUR_MS, startMs: startOne },
-      { dropped: false, endMs: endOne, startMs: startOne + HOUR_MS + 10_000 },
-    ]),
-    schemaBytes,
-  );
+  let one;
+  if (historyTicks === null) {
+    const startOne = endOne - 12 * HOUR_MS;
+    log('escribiendo el log 1 (12 horas)');
+    one = await writeLog(
+      logLocation(1),
+      connectionsEvents(profile, [
+        { dropped: true, endMs: startOne + HOUR_MS, startMs: startOne },
+        { dropped: false, endMs: endOne, startMs: startOne + HOUR_MS + 10_000 },
+      ]),
+      schemaBytes,
+    );
+  } else {
+    // Unas 10 horas después de la historia, para que el dataset que se mide llegue al techo.
+    const startOne =
+      endOne - 10 * HOUR_MS - 10 * 60_000 - (historyTicks + 1) * TICK_INTERVAL_S * 1_000 - 80_000;
+    log(`escribiendo el log 1 (un hueco de ${String(historyTicks)} ticks con su historia)`);
+    one = await writeLog(
+      logLocation(1),
+      historyLogEvents(profile, startOne, historyTicks, endOne),
+      schemaBytes,
+    );
+  }
   log('escribiendo el log 2 (5 minutos)');
   const two = await writeLog(
     logLocation(2),
@@ -298,6 +456,20 @@ try {
       await migrateDatasets(datasetsPool);
     } finally {
       await datasetsPool.end();
+    }
+    let before = null;
+    if (historyTicks !== null) {
+      // El dataset de antes del hueco, que termina antes de la historia y no se mide.
+      log(`repetición ${String(repetition)}: datasets:publish del dataset de antes del hueco`);
+      const first = await runChild(PUBLISH_CLI, [], env);
+      if (first.code !== 0 || first.line?.status !== 'published') {
+        throw new TypeError(`datasets:publish no publicó: ${JSON.stringify(first.line)}.`);
+      }
+      before = {
+        clean: first.line.clean,
+        elements: first.line.elements,
+        segments: [first.line.first_segment, first.line.last_segment],
+      };
     }
     log(`repetición ${String(repetition)}: datasets:publish`);
     const publish = await runChild(PUBLISH_CLI, [], env);
@@ -324,6 +496,7 @@ try {
       };
     }
     runs.push({
+      ...(before === null ? {} : { before }),
       publish: {
         alerts: publish.alerts,
         clean: publish.line.clean,
@@ -349,6 +522,7 @@ try {
   output = {
     ceiling_elements: DATASET_ELEMENT_CEILING,
     ceiling_mib: CEILING_MIB,
+    history_ticks: historyTicks,
     logs: { 1: one, 2: two },
     node: process.version,
     node_flags: [...WORKER_NODE_FLAGS],
