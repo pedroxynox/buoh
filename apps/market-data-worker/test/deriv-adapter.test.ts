@@ -1829,6 +1829,11 @@ describe('runDerivAdapter: después de decidir el cierre', () => {
         observed_ref: catalogFrame?.observation_id,
       }),
     ]);
+    // Y su aviso, como antes del cierre (precisión del 2026-12-28 de ADR-0012 §7).
+    expect(run.alerts).toContainEqual({
+      event: 'catalog_rejected',
+      reason: 'source_error_response',
+    });
     // Ya no se suscribe.
     expect(socket.requests()).toHaveLength(1);
   });

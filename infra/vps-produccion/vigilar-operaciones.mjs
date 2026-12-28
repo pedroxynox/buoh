@@ -218,6 +218,19 @@ export function diario(argumentos, ejecutar = spawnSync) {
   );
 }
 
+/**
+ * Los argumentos de `journalctl` que leen los avisos de la captura (`AVISOS_DE_LA_CAPTURA`) de los
+ * últimos 7 días (`VENTANA_INGESTA_MS`).
+ */
+export function argumentosDeLosAvisos(ahora) {
+  return [
+    '-u',
+    'buoh-ingesta@*.service',
+    `--grep=${AVISOS_DE_LA_CAPTURA}`,
+    `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
+  ];
+}
+
 async function principal() {
   const resultado = process.env.MONITOR_SERVICE_RESULT;
   const ejecucion = process.env.MONITOR_INVOCATION_ID ?? '';
@@ -234,14 +247,7 @@ async function principal() {
     `operaciones: ${resultado} (${process.env.MONITOR_EXIT_STATUS ?? '?'})`,
   );
   const pasos = lineasDelDiario(diario([`_SYSTEMD_INVOCATION_ID=${ejecucion}`]));
-  const avisos = lineasDelDiario(
-    diario([
-      '-u',
-      'buoh-ingesta@*.service',
-      `--grep=${AVISOS_DE_LA_CAPTURA}`,
-      `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
-    ]),
-  );
+  const avisos = lineasDelDiario(diario(argumentosDeLosAvisos(ahora)));
   const salud = decidirSalud({
     ahora,
     avisos,

@@ -17,7 +17,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  AVISOS_DE_LA_CAPTURA,
+  argumentosDeLosAvisos,
   catalogoRechazado,
   decidirSalud,
   diario,
@@ -647,7 +647,15 @@ test('lee las líneas JSON del diario y los símbolos de BUOH_OPERACIONES_SIMBOL
 test('del diario de la captura, «salud» lee los avisos del mercado cerrado y del catálogo rechazado', () => {
   // La captura los escribe como una línea JSON con `symbol` (runbook de ingesta, «Respuestas
   // pedidas» y «Mercado cerrado»); journalctl --grep usa PCRE2, que aquí hace lo mismo que RegExp.
-  const patron = new RegExp(AVISOS_DE_LA_CAPTURA, 'u');
+  const argumentos = argumentosDeLosAvisos(AHORA);
+  assert.deepEqual(argumentos.slice(0, 2), ['-u', 'buoh-ingesta@*.service']);
+  assert.equal(
+    argumentos[3],
+    `--since=@${String(Math.floor((AHORA - VENTANA_INGESTA_MS) / 1000))}`,
+  );
+  const grep = argumentos.find((argumento) => argumento.startsWith('--grep='));
+  assert.notEqual(grep, undefined);
+  const patron = new RegExp((grep ?? '').slice('--grep='.length), 'u');
   for (const aviso of [
     { event: 'market_closed', opens_at_utc: null, symbol: 'R_100', wait_ms: '3600000' },
     { event: 'catalog_rejected', reason: 'catalog_exponent_not_supported', symbol: 'R_100' },
