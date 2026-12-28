@@ -1198,6 +1198,9 @@ def test_con_velas_cada_dia_cuenta_una_vela_por_minuto() -> None:
     )
     spec = _probe(entry)
     spec["market"]["data"] = "deriv_candles"
+    spec["grammar"]["timeframes"] = ["1m", "5m"]
+    spec["series"] = [item for item in spec["series"] if item["role"] != "r_100"]
+    assert ag.spec_errors(spec) == []
     market = ag.estimate_search(spec).series[0]
     assert market.train_events == 46 * ag.CANDLES_PER_DAY
     assert market.validation_events == 92 * ag.CANDLES_PER_DAY
