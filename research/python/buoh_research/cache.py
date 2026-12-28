@@ -128,6 +128,14 @@ class SeriesCache:
                 arrays = {name: stored[name] for name in stored.files}
             yield from _inputs(arrays, view)
 
+    def view_columns(self, view: DatasetView) -> Iterator[hs.HostInput | hs.TickColumns]:
+        """Los de `view_inputs`, con los ticks seguidos de cada parte en columnas
+        (`hs.TickColumns`), sin un objeto por tick."""
+        for ref in view.parts:
+            with np.load(self._path(ref), allow_pickle=False) as stored:
+                arrays = {name: stored[name] for name in stored.files}
+            yield from _view_columns(arrays, view)
+
     # -- Las partes de los lotes
 
     def _batch_path(self, object_sha256: str) -> Path:
@@ -182,6 +190,50 @@ class SeriesCache:
                 yield between[index]
                 index += 1
             yield item
+        yield from between[index:]
+
+    def batch_columns(self, dataset: BatchDataset) -> Iterator[hs.HostInput | hs.TickColumns]:
+        """Los de `batch_series`, con los ticks de la historia de cada parte en columnas
+        (`hs.TickColumns`), sin un objeto por tick: lo que va entre ellos los corta."""
+        between = dataset.between
+        index = 0
+        for object_sha256 in dataset.parts:
+            with np.load(self._batch_path(object_sha256), allow_pickle=False) as stored:
+                arrays = {name: stored[name] for name in stored.files}
+            if int(arrays["kind"]) != _BATCH_TICK:
+                for item in _batch_inputs(arrays, dataset):
+                    instant = hs.host_input_instant(item)
+                    while index < len(between) and hs.host_input_instant(between[index]) < instant:
+                        yield between[index]
+                        index += 1
+                    yield item
+                continue
+            sources = arrays["source"]
+            table, codes = hs.price_table_of_bytes(arrays["price"])
+            total = len(sources)
+            start = 0
+            while start < total:
+                # Hasta el primer tick después del siguiente de `between`, que va antes que él.
+                stop = total
+                if index < len(between):
+                    later = np.flatnonzero(sources[start:] > hs.host_input_instant(between[index]))
+                    if later.size:
+                        stop = start + int(later[0])
+                yield from _tick_runs(
+                    arrays,
+                    range(start, stop),
+                    raw=sources[start:stop],
+                    codes=codes[start:stop],
+                    table=table,
+                    history=True,
+                    sequence=dataset.sequence,
+                    log_number=dataset.log_number,
+                    profile=dataset.profile,
+                )
+                if stop < total:
+                    yield between[index]
+                    index += 1
+                start = stop
         yield from between[index:]
 
 
@@ -277,6 +329,81 @@ def _inputs(arrays: dict[str, np.ndarray], view: DatasetView) -> Iterator[hs.Hos
             after_unrecorded=after,
             profile=view.profile,
         )
+
+
+def _tick_runs(
+    arrays: dict[str, np.ndarray],
+    ticks: range,
+    *,
+    raw: np.ndarray,
+    codes: np.ndarray,
+    table: hs.PriceTable,
+    history: bool,
+    sequence: str,
+    log_number: int,
+    profile: ev.EvaluatorProfile,
+) -> Iterator[hs.TickColumns]:
+    """Los ticks `ticks` de una parte, en columnas, en tramos de un mismo símbolo; `raw` y `codes`
+    son sus instantes y los lugares de sus precios en `table`."""
+    start, stop = ticks.start, ticks.stop
+    if stop <= start:
+        return
+    symbols = arrays["symbol"][start:stop]
+    edges = [0, *(np.flatnonzero(symbols[1:] != symbols[:-1]) + 1).tolist(), stop - start]
+    for first, last in itertools.pairwise(edges):
+        rows = slice(start + first, start + last)
+        yield hs.TickColumns(
+            history=history,
+            symbol=symbols[first].decode("utf-8"),
+            raw=raw[first:last],
+            sources=arrays["source"][rows],
+            codes=codes[first:last],
+            table=table,
+            observations=arrays["observation"][rows],
+            sequence=sequence,
+            log_number=log_number,
+            profile=profile,
+            origins=None if history else arrays["origin"][rows],
+            after=None if history else arrays["after"][rows],
+        )
+
+
+def _view_columns(
+    arrays: dict[str, np.ndarray], view: DatasetView
+) -> Iterator[hs.HostInput | hs.TickColumns]:
+    """Lo de `_inputs`, con los ticks seguidos en columnas."""
+    kinds, instants = arrays["kind"], arrays["instant"]
+    health = iter(arrays["health"].tolist())
+    table, codes = hs.price_table_of_bytes(arrays["price"])
+    rows = len(kinds)
+    row = 0
+    tick = 0
+    for at in [*np.flatnonzero(kinds == _KIND_HEALTH).tolist(), rows]:
+        count = at - row
+        yield from _tick_runs(
+            arrays,
+            range(tick, tick + count),
+            raw=instants[row:at],
+            codes=codes[tick : tick + count],
+            table=table,
+            history=False,
+            sequence=view.sequence,
+            log_number=view.log_number,
+            profile=view.profile,
+        )
+        tick += count
+        if at < rows:
+            service, types, pending = json.loads(next(health).decode("utf-8"))
+            yield hs.HealthInput(
+                instant_ms=int(instants[at]),
+                health=ev.EvaluatorHealth(
+                    service_health=service,
+                    open_condition_types=tuple(types),
+                    pending_continuity=pending,
+                    failure=None,
+                ),
+            )
+        row = at + 1
 
 
 def _batch_columns(inputs: Sequence[BatchInput]) -> dict[str, np.ndarray]:
@@ -447,6 +574,18 @@ class CachedSeries:
 
     def __iter__(self) -> Iterator[hs.HostItem]:
         return hs.merge_host_inputs([self._data(), *self.sources, *self._quotes()])
+
+    def _data_columns(self) -> Iterator[hs.HostInput | hs.TickColumns]:
+        return itertools.chain(
+            itertools.chain.from_iterable(self.cache.batch_columns(item) for item in self.history),
+            itertools.chain.from_iterable(self.cache.view_columns(view) for view in self.views),
+            itertools.chain.from_iterable(self.cache.batch_series(item) for item in self.candles),
+        )
+
+    def blocks(self) -> Iterator[hs.HostItem | hs.TickBlock]:
+        """Los de `__iter__`, con los ticks seguidos en tramos (`hs.merge_host_blocks`), sin un
+        objeto por tick: de cada parte, sus columnas."""
+        return hs.merge_host_blocks(self._data_columns(), [*self.sources, *self._quotes()])
 
     def records(self) -> Iterator[hs.HostInput]:
         """Los registros de los lotes, en el orden en que los une `__iter__`, para `prepare_host`,

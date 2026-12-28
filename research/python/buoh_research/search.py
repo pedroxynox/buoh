@@ -145,6 +145,10 @@ class ItemsSource:
     def __iter__(self) -> Iterator[hs.HostItem]:
         return iter(self.items)
 
+    def blocks(self) -> Iterator[hs.HostItem | hs.TickBlock]:
+        """Los de `__iter__`, con los ticks seguidos en tramos (`hs.group_ticks`)."""
+        return hs.group_ticks(self.items)
+
     def records(self) -> Iterator[hs.HostInput]:
         return (item.input for item in self.items if isinstance(item.input, _RECORDS))
 
@@ -396,6 +400,22 @@ class _Points:
             self.low.append(point[2])
             self.instants.append(event.instant_ms)
 
+    def add_ticks(self, events: hs.TickEvents) -> None:
+        """Lo de `add` con cada evento de un tramo de ticks, de una vez: con `tick`, el precio de
+        cada uno; con velas, el cierre, el máximo y el mínimo de cada vela que cierran."""
+        if ev._TIMEFRAME_MS[self.definition["market"]["timeframe"]] == 0:
+            columns = events.columns
+            prices = columns.table.values[columns.codes].tobytes()
+            self.close.frombytes(prices)
+            self.high.frombytes(prices)
+            self.low.frombytes(prices)
+            self.instants.frombytes(events.instants.astype(np.int64).tobytes())
+            return
+        self.close.frombytes(events.closed_close.astype(np.float64).tobytes())
+        self.high.frombytes(events.closed_high.astype(np.float64).tobytes())
+        self.low.frombytes(events.closed_low.astype(np.float64).tobytes())
+        self.instants.frombytes(events.instants[events.closed_at].astype(np.int64).tobytes())
+
     def columns(self) -> tuple[array[float], array[float], array[float], array[int]]:
         return self.close, self.high, self.low, self.instants
 
@@ -423,28 +443,66 @@ def _group_events(
     return hs.host_events(definition, config, prelude, items, to_ms)
 
 
+def source_blocks(source: SeriesSource) -> Iterator[hs.HostItem | hs.TickBlock]:
+    """Los registros de `source`, con los ticks seguidos en tramos (`hs.merge_host_blocks`): los
+    de su `blocks`, o, si no lo tiene, los de `hs.group_ticks` con los de uno en uno. Expandidos
+    (`hs.block_items`), son los de `source`."""
+    blocks = getattr(source, "blocks", None)
+    if blocks is not None:
+        found: Iterator[hs.HostItem | hs.TickBlock] = blocks()
+        return found
+    return hs.group_ticks(iter(source))
+
+
+def _group_blocks(
+    role: str, window: WindowName, definition: Mapping[str, Any]
+) -> Iterator[tuple[ev.EvaluatorEvent, ...] | hs.TickEvents]:
+    """Los eventos de `_group_events`, con los de los tramos de ticks en columnas
+    (`hs.host_blocks`)."""
+    context = _context()
+    series = context.series[role]
+    from_ms, to_ms = context.windows[window]
+    prelude = hs.prepare_host(definition, series.source.records())
+    config = hs.HostConfig(
+        indicators_from_ms=context.period_from_ms,
+        window_from_ms=from_ms,
+        window_to_ms=to_ms,
+        history_profile=series.history_profile,
+    )
+    items = hs.blocks_until(source_blocks(series.source), to_ms)
+    return hs.host_blocks(definition, config, prelude, items, to_ms)
+
+
 def _build_group(
     role: str, window: WindowName, definition: Mapping[str, Any], directory: Path | None
 ) -> _Group:
     """Arma el grupo sin guardar sus eventos: cada uno pasa a los arrays del bucle compilado
     (`SeriesBuilder`), a los puntos de los indicadores y, si es un horario, a los días con
-    horario. Con `directory`, deja todo en sus archivos."""
+    horario; los de un tramo de ticks que solo dan su `TickEvent`, de una vez (precisión del PR
+    que arma cada grupo más barato de ADR-0023 §14). Con `directory`, deja todo en sus
+    archivos."""
     context = _context()
     from_ms, to_ms = context.windows[window]
     builder = loop.SeriesBuilder(definition, context.execution, directory)
     points = _Points(definition)
     schedules: list[ev.ScheduleEvent] = []
     closed = False
-    for event in _group_events(role, window, definition):
-        builder.add(event)
-        if closed:
+    for output in _group_blocks(role, window, definition):
+        if isinstance(output, hs.TickEvents):
+            builder.add_ticks(output)
+            if not closed:
+                points.add_ticks(output)
             continue
-        if isinstance(event, ev.WindowCloseEvent):
-            closed = True
-            continue
-        if isinstance(event, ev.ScheduleEvent):
-            schedules.append(event)
-        points.add(event)
+        for event in output:
+            builder.add(event)
+            if closed:
+                continue
+            if isinstance(event, ev.WindowCloseEvent):
+                closed = True
+                continue
+            if isinstance(event, ev.ScheduleEvent):
+                schedules.append(event)
+            points.add(event)
     compiled = builder.finish()
     close, high, low, instants = points.columns()
     series = IndicatorSeries(
@@ -1125,31 +1183,77 @@ class ShuffledSource:
     def __iter__(self) -> Iterator[hs.HostItem]:
         tick = 0
         candle = 0
-        symbol = self.symbol
         for item in self.source:
-            out = item
-            record = item.input
-            if _is_tick(record, symbol):
-                assert isinstance(record, hs.ViewTickInput | hs.HistoryTickInput)
-                if tick:
-                    price = _price(self.tick_prices[tick - 1], self.tick_scale)
-                    out = dataclasses.replace(item, input=dataclasses.replace(record, price=price))
-                tick += 1
-            elif _is_candle(record, symbol):
-                assert isinstance(record, hs.DerivCandleInput)
-                if candle:
-                    opening, high, low, close = (
-                        _price(prices[candle - 1], self.candle_scale)
-                        for prices in self.candle_prices
-                    )
-                    out = dataclasses.replace(
-                        item,
-                        input=dataclasses.replace(
-                            record, open=opening, high=high, low=low, close=close
-                        ),
-                    )
-                candle += 1
+            out, tick, candle = self._shuffled(item, tick, candle)
             yield out
+
+    def _shuffled(self, item: hs.HostItem, tick: int, candle: int) -> tuple[hs.HostItem, int, int]:
+        """El registro `item` de la fuente con sus precios barajados, si es el tick número `tick`
+        o la vela número `candle` de la serie, y los números del siguiente."""
+        symbol = self.symbol
+        out = item
+        record = item.input
+        if _is_tick(record, symbol):
+            assert isinstance(record, hs.ViewTickInput | hs.HistoryTickInput)
+            if tick:
+                price = _price(self.tick_prices[tick - 1], self.tick_scale)
+                out = dataclasses.replace(item, input=dataclasses.replace(record, price=price))
+            tick += 1
+        elif _is_candle(record, symbol):
+            assert isinstance(record, hs.DerivCandleInput)
+            if candle:
+                opening, high, low, close = (
+                    _price(prices[candle - 1], self.candle_scale) for prices in self.candle_prices
+                )
+                out = dataclasses.replace(
+                    item,
+                    input=dataclasses.replace(
+                        record, open=opening, high=high, low=low, close=close
+                    ),
+                )
+            candle += 1
+        return out, tick, candle
+
+    def blocks(self) -> Iterator[hs.HostItem | hs.TickBlock]:
+        """Los de `__iter__`, con los ticks seguidos en tramos: los de la fuente
+        (`source_blocks`), con los precios de la serie barajada, sin un objeto por tick."""
+        tick = 0
+        candle = 0
+        for value in source_blocks(self.source):
+            if not isinstance(value, hs.TickBlock):
+                out, tick, candle = self._shuffled(value, tick, candle)
+                yield out
+                continue
+            columns = value.columns
+            if columns.symbol != self.symbol:
+                yield value
+                continue
+            table, codes = self._tick_prices(columns, tick)
+            tick += len(columns)
+            yield hs.TickBlock(columns.with_prices(table, codes), value.instants)
+
+    def _tick_prices(
+        self, columns: hs.TickColumns, first: int
+    ) -> tuple[hs.PriceTable, NDArray[np.intp]]:
+        """Los precios barajados de los ticks de `columns`, que empiezan en el número `first` de
+        la serie, como los de `_shuffled`: el primero de la serie conserva el suyo."""
+        start = max(first, 1)
+        stop = first + len(columns)
+        values = self.tick_prices.values
+        if isinstance(values, array):
+            units = np.frombuffer(values, dtype=np.int64)[start - 1 : stop - 1]
+            unique, found = np.unique(units, return_inverse=True)
+            texts = [_price(int(item), self.tick_scale) for item in unique.tolist()]
+            codes = found.reshape(-1).astype(np.intp)
+        else:
+            table, codes = hs.price_table(
+                [_price(values[number - 1], self.tick_scale) for number in range(start, stop)]
+            )
+            texts = list(table.texts)
+        if first == 0:
+            texts.append(columns.table.texts[int(columns.codes[0])])
+            codes = np.concatenate(([len(texts) - 1], codes)).astype(np.intp)
+        return hs.PriceTable(texts), codes
 
     def records(self) -> Iterable[hs.HostInput]:
         return self.source.records()

@@ -32,7 +32,7 @@ import json
 import os
 import re
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -41,6 +41,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from buoh_research import evaluator as ev
+from buoh_research import host as hs
 from buoh_research import position_kernels as kernels
 from buoh_research.amounts import MAX_SAFE_INTEGER, fixed_product, parse_fixed
 from buoh_research.indicators import decimal_to_binary64
@@ -2057,6 +2058,13 @@ def _split_fixed(text: str) -> tuple[int, int]:
         value = parse_fixed(text)
     except ValueError:
         return 0, -1
+    return _split_value(value)
+
+
+def _split_value(value: int | None) -> tuple[int, int]:
+    """Lo de `_split_fixed` con lo que da `parse_fixed`, o `None` si no lo lee."""
+    if value is None:
+        return 0, -1
     whole, fraction = divmod(value, _ONE)
     if abs(whole) >= _WHOLE_LIMIT:
         return 0, -1
@@ -2092,6 +2100,11 @@ class _Encoder:
         self.last_instant = -1
         self.window = _W_BEFORE
         self.points = 0
+        # Lo de `_prices` de la última tabla de precios de un tramo de ticks.
+        self._table: (
+            tuple[hs.PriceTable, tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]]
+            | None
+        ) = None
         self._block()
 
     def _block(self) -> None:
@@ -2144,6 +2157,111 @@ class _Encoder:
         if not self.candles and kind == K_DERIV:
             return False
         return self._event(index, event)
+
+    def add_ticks(self, events: hs.TickEvents) -> bool:
+        """Pasa de una vez los `TickEvent` de un tramo de ticks (`StrategyHost.step_block`), con
+        las mismas filas y el mismo estado que `add` con cada uno, y da `True`; si `add`
+        rechazaría alguno, o no se sabe sin pasarlos de uno en uno, no pasa ninguno y da `False`.
+        Lo comprueba como `add` y `_tick`, de una vez."""
+        count = len(events)
+        if count == 0:
+            return True
+        if self.window == _W_CLOSED or self.candles:
+            return False
+        columns = events.columns
+        instants, sources = events.instants, columns.sources
+        if (
+            int(instants[0]) < max(self.last_instant, 0)
+            or int(instants[-1]) > _SAFE
+            or int(instants[-1]) // _DAY_MS > _MAX_INSTANT_DAY
+            or (count > 1 and bool((instants[1:] < instants[:-1]).any()))
+            or int(sources.min()) < 0
+            or int(sources.max()) > _SAFE
+            or int(sources.max()) // _DAY_MS > _MAX_DAY
+            or (self.last_data is not None and int(sources[0]) < self.last_data)
+            or (count > 1 and bool((sources[1:] < sources[:-1]).any()))
+            or not bool(columns.table.valid[columns.codes].all())
+            or not columns.typed()
+            or not _profile_typed(events.profile)
+        ):
+            return False
+        closed_at = events.closed_at
+        if self.interval == 0:
+            if closed_at.size:
+                return False
+        elif closed_at.size and bool(
+            # Como `_tick` con cada vela que cierra: de su intervalo, y antes del dato del tick.
+            (
+                (events.closed_end - events.closed_start != self.interval)
+                | (events.closed_start % self.interval != 0)
+                | (sources[closed_at] < events.closed_end)
+            ).any()
+        ):
+            return False
+        whole, fraction, price_ok = self._prices(columns.table)
+        codes = columns.codes
+        if columns.history:
+            origins: NDArray[np.int64] | int = _ORIGINS["history_download"]
+        else:
+            assert columns.origins is not None
+            origins = np.where(
+                columns.origins == 1, _ORIGINS["history_recovery"], _ORIGINS["stream"]
+            )
+        closed = np.zeros(count, dtype=np.int64)
+        incomplete = np.zeros(count, dtype=np.int64)
+        closed[closed_at] = 1
+        incomplete[closed_at] = events.closed_incomplete
+        profile_ok = _profile_ok(self.market, events.profile)
+        prices = columns.table.values[codes]
+        done = 0
+        while done < count:
+            if self.row == _BLOCK_ROWS:
+                self.flush()
+            rows = min(_BLOCK_ROWS - self.row, count - done)
+            part = slice(done, done + rows)
+            here = slice(self.row, self.row + rows)
+            integers = self.integers
+            integers[here, E_KIND] = K_TICK
+            integers[here, E_INSTANT] = instants[part]
+            integers[here, E_SRC] = sources[part]
+            integers[here, E_ORIGIN] = origins if isinstance(origins, int) else origins[part]
+            integers[here, E_PROFILE_OK] = profile_ok
+            integers[here, E_PRICE_OK] = price_ok[codes[part]]
+            if self.interval > 0:
+                integers[here, E_HAS_CLOSED] = closed[part]
+                integers[here, E_INCOMPLETE] = incomplete[part]
+            self.numbers[here, F_PRICE] = prices[part]
+            self.exact[here, _X_PRICE] = whole[codes[part]]
+            self.exact[here, _X_PRICE + 1] = fraction[codes[part]]
+            self.row += rows
+            done += rows
+        self.count += count
+        self._day(int(instants[0]) // _DAY_MS)
+        self._day(int(instants[-1]) // _DAY_MS)
+        self.last_instant = int(instants[-1])
+        self.last_data = int(sources[-1])
+        self.points += count if self.interval == 0 else int(closed_at.size)
+        return True
+
+    def _prices(
+        self, table: hs.PriceTable
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+        """De cada precio de `table`, su parte entera y sus decimales (`_split_fixed`) y si la
+        posición lo acepta (`_price_ok`: `parse_fixed` lo lee y es mayor que cero), guardados
+        para la tabla siguiente, que suele ser la misma."""
+        if self._table is not None and self._table[0] is table:
+            return self._table[1]
+        parts = [_split_value(value) for value in table.fixed]
+        found = (
+            np.array([whole for whole, _fraction in parts], dtype=np.int64),
+            np.array([fraction for _whole, fraction in parts], dtype=np.int64),
+            np.array(
+                [1 if value is not None and value > 0 else 0 for value in table.fixed],
+                dtype=np.int64,
+            ),
+        )
+        self._table = (table, found)
+        return found
 
     def _event(self, index: int, event: ev.EvaluatorEvent) -> bool:
         row = self.integers[index]
@@ -2582,6 +2700,18 @@ class SeriesBuilder:
         except AttributeError, KeyError, TypeError, ValueError:
             # Un evento que no es de su tipo: la referencia da su error, en su orden.
             self.ok = False
+
+    def add_ticks(self, events: hs.TickEvents) -> None:
+        """Lo de `add` con cada evento de un tramo de ticks (`StrategyHost.step_block`), de una
+        vez; de uno en uno si alguno no se pasa así."""
+        if self.ok and not self.encoder.add_ticks(events):
+            self._add_each(events.events())
+
+    def _add_each(self, events: Iterable[ev.EvaluatorEvent]) -> None:
+        for event in events:
+            if not self.ok:
+                return
+            self.add(event)
 
     def finish(self, events: Sequence[ev.EvaluatorEvent] | None = None) -> CompiledSeries | None:
         """La serie, o `None` si alguno de sus eventos no se compila. `events`, si se dan, son los

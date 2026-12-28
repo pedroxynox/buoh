@@ -28,9 +28,12 @@ quien lee los datasets le da sus registros, con la forma de `HostInput`.
 import dataclasses
 import functools
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
+
+import numpy as np
+from numpy.typing import NDArray
 
 from buoh_research import evaluator as ev
 from buoh_research.amounts import MAX_SAFE_INTEGER, parse_fixed
@@ -611,6 +614,243 @@ class HostConfig:
 type _Synthetic = tuple[int, int, Literal["close", "sessions", "open", "indicators", "aggregate"]]
 
 
+# ---------------------------------------------------------------------------------------------
+# Los tramos de ticks (precisión del PR que arma cada grupo más barato de ADR-0023 §14)
+#
+# Al armar un grupo de la búsqueda, casi todos los registros son ticks seguidos de la serie del
+# mercado, y casi todos solo dan su `TickEvent`. `merge_host_blocks` deja los ticks seguidos de la
+# fuente de datos en tramos, en columnas (`TickBlock`), y `StrategyHost.step_block` pasa de una
+# vez los que solo dan su `TickEvent`, con el mismo estado y los mismos eventos que `step` con
+# cada uno (`TickEvents`, que `events` da de uno en uno); los demás ticks van por `step`. No
+# cambia nada de lo que da el anfitrión: solo cuántos objetos crea.
+
+#: Los ticks que `step_block` mira de una vez después de uno que va por `step`, y como mucho: lo
+#: que mira se dobla mientras todo pasa de una vez.
+_BLOCK_FIRST: Final = 64
+_BLOCK_MOST: Final = 16_384
+
+
+class PriceTable:
+    """Los precios distintos de un tramo de ticks, en su texto, con su valor en binario64
+    (`decimal_to_binary64`) y si lo tienen, y en punto fijo (`parse_fixed`): el de un texto que no
+    es un decimal canónico es NaN y `None`. `typed` dice si todos son `str` exactos."""
+
+    __slots__ = ("fixed", "texts", "typed", "valid", "values")
+
+    def __init__(self, texts: Sequence[str]) -> None:
+        self.texts: Final = tuple(texts)
+        self.typed: Final = all(type(text) is str for text in self.texts)
+        values = np.full(len(self.texts), np.nan, dtype=np.float64)
+        valid = np.zeros(len(self.texts), dtype=np.bool_)
+        fixed: list[int | None] = []
+        for index, text in enumerate(self.texts):
+            try:
+                fixed.append(parse_fixed(text))
+            except ValueError:
+                fixed.append(None)
+            try:
+                values[index] = decimal_to_binary64(text)
+            except ValueError:
+                continue
+            valid[index] = True
+        values.flags.writeable = False
+        valid.flags.writeable = False
+        self.values: Final[NDArray[np.float64]] = values
+        self.valid: Final[NDArray[np.bool_]] = valid
+        self.fixed: Final = tuple(fixed)
+
+
+def price_table(texts: Sequence[str]) -> tuple[PriceTable, NDArray[np.intp]]:
+    """La tabla de los precios de `texts` y el lugar en ella de cada uno."""
+    places: dict[str, int] = {}
+    codes = np.fromiter(
+        (places.setdefault(text, len(places)) for text in texts), dtype=np.intp, count=len(texts)
+    )
+    return PriceTable(list(places)), codes
+
+
+def price_table_of_bytes(values: NDArray[np.bytes_]) -> tuple[PriceTable, NDArray[np.intp]]:
+    """Lo de `price_table` con los precios en UTF-8, como los guarda la caché del motor."""
+    unique, codes = np.unique(values, return_inverse=True)
+    texts = [item.decode("utf-8") for item in unique.tolist()]
+    return PriceTable(texts), codes.reshape(-1).astype(np.intp, copy=False)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TickColumns:
+    """Ticks seguidos de la fuente de datos, todos de una clase (de la historia o de la vista), de
+    un símbolo, con el mismo lugar y el mismo perfil, en columnas: el de `index` es el registro de
+    `input(index)`. `raw` es el instante de cada uno antes de que su fuente lo deje sin retroceder
+    (`host_input_instant`), y `codes`, el lugar de su precio en `table`."""
+
+    history: bool
+    symbol: str
+    raw: NDArray[np.int64]
+    sources: NDArray[np.int64]
+    codes: NDArray[np.intp]
+    table: PriceTable
+    # El `observation_id` de cada uno, en texto o en UTF-8.
+    observations: Sequence[str] | NDArray[np.bytes_]
+    sequence: str
+    log_number: int
+    profile: ev.EvaluatorProfile
+    # En la vista, de cada uno: `history_recovery` (1) o `stream` (0), y `after_unrecorded`.
+    origins: NDArray[np.uint8] | None = None
+    after: NDArray[np.bool_] | None = None
+    # Los registros mismos, si las columnas salen de ellos (`group_ticks`).
+    inputs: Sequence[ViewTickInput | HistoryTickInput] | None = None
+
+    def __len__(self) -> int:
+        return len(self.raw)
+
+    def take(self, start: int, stop: int) -> TickColumns:
+        """Los ticks de `start` a `stop`, sin copiar sus columnas."""
+        return dataclasses.replace(
+            self,
+            raw=self.raw[start:stop],
+            sources=self.sources[start:stop],
+            codes=self.codes[start:stop],
+            observations=self.observations[start:stop],
+            origins=None if self.origins is None else self.origins[start:stop],
+            after=None if self.after is None else self.after[start:stop],
+            inputs=None if self.inputs is None else self.inputs[start:stop],
+        )
+
+    def with_prices(self, table: PriceTable, codes: NDArray[np.intp]) -> TickColumns:
+        """Los mismos ticks con otros precios, como los de la serie barajada."""
+        return dataclasses.replace(self, table=table, codes=codes, inputs=None)
+
+    def observation(self, index: int) -> str:
+        value = self.observations[index]
+        return value.decode("utf-8") if isinstance(value, bytes) else value
+
+    def input(self, index: int) -> ViewTickInput | HistoryTickInput:
+        """El registro de `index`, igual al que da la fuente de uno en uno."""
+        if self.inputs is not None:
+            return self.inputs[index]
+        place = ev.ObservationRef(
+            sequence=self.sequence,
+            log_number=self.log_number,
+            observation_id=self.observation(index),
+        )
+        price = self.table.texts[int(self.codes[index])]
+        source = int(self.sources[index])
+        if self.history:
+            return HistoryTickInput(
+                symbol=self.symbol,
+                price=price,
+                source_time_ms=source,
+                place=place,
+                profile=self.profile,
+            )
+        if self.origins is None or self.after is None:
+            raise TypeError("Un tick de la vista lleva su origen y si sigue a un tramo sin datos.")
+        return ViewTickInput(
+            instant_ms=int(self.raw[index]),
+            symbol=self.symbol,
+            price=price,
+            source_time_ms=source,
+            origin="history_recovery" if int(self.origins[index]) == 1 else "stream",
+            place=place,
+            after_unrecorded=bool(self.after[index]),
+            profile=self.profile,
+        )
+
+    def typed(self) -> bool:
+        """Si lo que comparten sus ticks es del tipo exacto que declaran sus clases, como lo pide
+        el bucle compilado de cada evento (`compiled_loop._typed`)."""
+        profile = self.profile
+        return (
+            type(self.symbol) is str
+            and type(self.sequence) is str
+            and type(self.log_number) is int
+            and type(profile) is ev.EvaluatorProfile
+            and type(profile.id) is str
+            and type(profile.sha256) is str
+            and self.table.typed
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TickBlock:
+    """Ticks seguidos en el orden de `merge_host_inputs`, sin registros de otra fuente entre
+    ellos, con su instante en la serie: el de `index` es el `HostItem` de `item(index)`."""
+
+    columns: TickColumns
+    instants: NDArray[np.int64]
+
+    def __len__(self) -> int:
+        return len(self.instants)
+
+    def take(self, start: int, stop: int) -> TickBlock:
+        return TickBlock(self.columns.take(start, stop), self.instants[start:stop])
+
+    def item(self, index: int) -> HostItem:
+        return HostItem(input=self.columns.input(index), instant_ms=int(self.instants[index]))
+
+    def items(self) -> Iterator[HostItem]:
+        return (self.item(index) for index in range(len(self)))
+
+
+_NO_INDEX: Final = np.zeros(0, dtype=np.intp)
+_NO_TIME: Final = np.zeros(0, dtype=np.int64)
+_NO_FLOAT: Final = np.zeros(0, dtype=np.float64)
+_NO_BOOL: Final = np.zeros(0, dtype=np.bool_)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TickEvents:
+    """Los `TickEvent` de unos ticks seguidos que solo dan el suyo, en columnas
+    (`StrategyHost.step_block`): `events` los da de uno en uno, iguales a los de `step`. Con velas
+    de buoh, `closed_at` es el lugar de cada tick que cierra una vela, y `closed_close`,
+    `closed_high`, `closed_low` y `closed_incomplete`, su cierre, su máximo y su mínimo en
+    binario64 y si está incompleta; `closed_start` y `closed_end`, su principio y su fin."""
+
+    columns: TickColumns
+    instants: NDArray[np.int64]
+    profile: ev.DataProfile
+    closed_at: NDArray[np.intp] = dataclasses.field(default_factory=lambda: _NO_INDEX)
+    closed_start: NDArray[np.int64] = dataclasses.field(default_factory=lambda: _NO_TIME)
+    closed_end: NDArray[np.int64] = dataclasses.field(default_factory=lambda: _NO_TIME)
+    closed_close: NDArray[np.float64] = dataclasses.field(default_factory=lambda: _NO_FLOAT)
+    closed_high: NDArray[np.float64] = dataclasses.field(default_factory=lambda: _NO_FLOAT)
+    closed_low: NDArray[np.float64] = dataclasses.field(default_factory=lambda: _NO_FLOAT)
+    closed_incomplete: NDArray[np.bool_] = dataclasses.field(default_factory=lambda: _NO_BOOL)
+    # Las velas de `closed_at`, de una en una, en su orden.
+    candles: Callable[[], Iterator[ev.EvaluatorCandle]] = lambda: iter(())
+
+    def __len__(self) -> int:
+        return len(self.instants)
+
+    def events(self) -> Iterator[ev.TickEvent]:
+        columns = self.columns
+        closed = dict(zip(self.closed_at.tolist(), self.candles(), strict=True))
+        for index in range(len(self)):
+            if columns.history:
+                origin: Literal["stream", "history_recovery", "history_download"] = (
+                    "history_download"
+                )
+            else:
+                assert columns.origins is not None
+                origin = "history_recovery" if int(columns.origins[index]) == 1 else "stream"
+            yield ev.TickEvent(
+                instant_ms=int(self.instants[index]),
+                tick=ev.EvaluatorTick(
+                    price=columns.table.texts[int(columns.codes[index])],
+                    source_time_ms=int(columns.sources[index]),
+                    origin=origin,
+                    place=ev.ObservationRef(
+                        sequence=columns.sequence,
+                        log_number=columns.log_number,
+                        observation_id=columns.observation(index),
+                    ),
+                    after_unrecorded=False,
+                ),
+                profile=self.profile,
+                closed_candle=closed.get(index),
+            )
+
+
 class StrategyHost:
     """El estado del anfitrión de una estrategia, de registro en registro.
 
@@ -618,6 +858,7 @@ class StrategyHost:
     que ocurre sin registros hasta un instante. Los dos dan los eventos que pasa al evaluador, en
     orden. Como en TypeScript, un registro con un instante anterior al último lleva el del último
     (ADR-0024 §3), y el estado se puede copiar (`copy.deepcopy`) para seguir después.
+    `step_block` aplica un tramo de ticks seguidos (`TickBlock`), como `step` con cada uno.
     """
 
     def __init__(
@@ -643,6 +884,8 @@ class StrategyHost:
             id=market["quality_profile_id"], sha256=market["quality_profile_sha256"]
         )
         self._interval = _TIMEFRAME_MS[market["timeframe"]]
+        # Si arma sus velas con ticks: con velas de Deriv, `step_block` pasa todo por `step`.
+        self._ticks = market["data"] != "deriv_candles"
         self._max_age = ev.data_age_limit(definition)
         # El instante del último registro aplicado, o hasta el que se pasó el tiempo.
         self.last_instant_ms: int | None = None
@@ -1162,6 +1405,264 @@ class StrategyHost:
         self.last_instant_ms = until_ms
         return self._take()
 
+    # -- Un tramo de ticks
+
+    def step_block(self, block: TickBlock) -> Iterator[tuple[ev.EvaluatorEvent, ...] | TickEvents]:
+        """Como `step` con cada tick de `block`, en su orden, con el mismo estado y los mismos
+        eventos: los ticks seguidos que solo dan su `TickEvent` van juntos, en columnas
+        (`TickEvents`), y los demás, por `step`, con sus eventos en una tupla, si dan alguno."""
+        total = len(block)
+        position = 0
+        look = _BLOCK_FIRST
+        while position < total:
+            limit = min(total, position + look)
+            stop = self._quiet_stop(block, position, limit)
+            if stop > position:
+                yield self._quiet(block, position, stop)
+                position = stop
+                if stop == limit:
+                    look = min(2 * look, _BLOCK_MOST)
+                    continue
+            # El tick de `position` da algo más que su `TickEvent`, o no se sabe sin `step`.
+            events = self.step(block.item(position))
+            if events:
+                yield events
+            position += 1
+            look = _BLOCK_FIRST
+
+    def _quiet_stop(self, block: TickBlock, start: int, limit: int) -> int:
+        """Hasta dónde, desde `start` y hasta `limit` como mucho, cada tick de `block` solo daría
+        su `TickEvent` con `step`, sin nada antes: ni un plazo, ni lo que pasa sin registros, ni
+        un tramo sin datos, ni un tick repetido de la historia. Es `start` si el primero no, o si
+        no se sabe sin `step`. Lo comprueba como `step`, `_on_tick` y `_pass`, de una vez."""
+        columns = block.columns
+        event_ms = self._event_ms
+        if (
+            not self._ticks
+            or not self.started
+            or not self.indicators_started
+            or self.window_closed
+            or self._evaluator_closed
+            or event_ms is None
+            or self.pending_unrecorded
+            or self.aggregate is not None
+            or columns.symbol != self._symbol
+        ):
+            return start
+        instants = block.instants[start:limit]
+        if self.last_instant_ms is not None and int(instants[0]) < self.last_instant_ms:
+            return start
+        candle = self.candle
+        if candle is not None and not all(
+            _canonical(text) for text in (candle.close, candle.high, candle.low)
+        ):
+            # Una vela abierta con un precio que no es canónico: `step` la cierra sin leerlo, o la
+            # alarga y falla, según el tick siguiente.
+            return start
+        # El plan del próximo plazo, como `_deadline`: el día y el horario no cambian antes de
+        # `best`, así que el plazo de cada tick solo depende del dato anterior
+        # (`DeadlinePlan.span`).
+        schedules = self._evaluator_schedules
+        if self._plan_schedules is not schedules:
+            self._plan = ev.DeadlinePlan(schedules)
+            self._plan_schedules = schedules
+        assert self._plan is not None
+        best, open_, reopen = self._plan.span(event_ms)
+        sources = columns.sources[start:limit]
+        count = len(instants)
+        ok = instants < best
+        ok[1:] &= instants[1:] >= instants[:-1]
+        synthetic = self._next_synthetic()
+        if synthetic is not None:
+            at, rank = synthetic[0], synthetic[1]
+            ok &= (instants < at) | ((instants == at) & (rank > _RANK_DATA))
+        ok &= (sources >= 0) & (sources <= MAX_SAFE_INTEGER)
+        # El dato de cada uno no va antes que el anterior: ni del último tick, ni del último dato
+        # que usó el evaluador. En la historia, un tick que no pasa del anterior no se usa (§4).
+        previous = np.empty(count, dtype=np.int64)
+        previous[1:] = sources[:-1]
+        known = [value for value in (self.last_tick_ms, self._last_data_ms) if value is not None]
+        previous[0] = max(known) if known else -1
+        ok &= sources > previous if columns.history else sources >= previous
+        if not columns.history:
+            assert columns.after is not None
+            ok &= ~columns.after[start:limit]
+        ok &= columns.table.valid[columns.codes[start:limit]]
+        interval = self._interval
+        if interval > 0:
+            buckets = sources // interval * interval
+            ok &= buckets >= self.config.indicators_from_ms
+            if self.candle is not None and int(buckets[0]) < self.candle.start_ms:
+                ok[0] = False
+        if open_:
+            # `DeadlinePlan.deadline` con el instante del evento anterior y su dato: el primer
+            # milisegundo con los datos más viejos que su máximo, y el fin de la gracia de la
+            # reapertura, no caen entre el evento anterior y el tick.
+            before = np.empty(count, dtype=np.int64)
+            before[0] = event_ms
+            before[1:] = instants[:-1]
+            age = self._max_age + 1
+            data = np.empty(count, dtype=np.int64)
+            data[1:] = sources[:-1]
+            first = self._last_data_ms
+            if reopen is not None:
+                grace = reopen + age
+                ok &= ~((before < grace) & (grace < instants))
+                data[0] = reopen if first is None else max(first, reopen)
+                stale = np.maximum(data, reopen) + age
+            else:
+                data[0] = 0 if first is None else first
+                stale = data + age
+                if first is None:
+                    stale[0] = event_ms
+            ok &= ~((before < stale) & (stale < instants))
+        if bool(ok.all()):
+            return limit
+        return start + int(np.argmin(ok))
+
+    def _quiet(self, block: TickBlock, start: int, stop: int) -> TickEvents:
+        """Pasa los ticks de `start` a `stop` de `block`, que `_quiet_stop` dio por tranquilos, y
+        da sus `TickEvent` en columnas, con el estado que dejaría `step` con cada uno."""
+        columns = block.columns.take(start, stop)
+        instants = block.instants[start:stop]
+        sources = columns.sources
+        count = stop - start
+        history_profile = self.config.history_profile
+        profile = columns.profile
+        equivalent = (
+            columns.history
+            and history_profile is not None
+            and profile.id == history_profile.id
+            and profile.sha256 == history_profile.sha256
+        ) or equivalent_publication_profile(profile, self._declared)
+        data_profile = ev.DataProfile(id=profile.id, sha256=profile.sha256, equivalent=equivalent)
+        events = TickEvents(columns, instants, data_profile)
+        if self._interval > 0:
+            events = self._quiet_candles(columns, events)
+        # `_prune_schedules` del último tick, con el tick anterior: cada tick poda desde un día
+        # que no retrocede, así que el último deja lo mismo que todos.
+        previous_tick = int(sources[-2]) if count > 1 else self.last_tick_ms
+        last_instant = int(instants[-1])
+        keep_from = _day_of(last_instant) - 1
+        for value in (previous_tick, self.last_deriv_end_ms):
+            if value is not None:
+                keep_from = min(keep_from, _day_of(value))
+        first = _date_of(keep_from)
+        self.schedules = [item for item in self.schedules if item.date >= first]
+        self.last_instant_ms = last_instant
+        self.last_tick_history = columns.history
+        self.last_tick_ms = int(sources[-1])
+        self.pending_unrecorded = False
+        # `_apply` de cada `TickEvent`: los horarios del evaluador ya se podaron con el día del
+        # evento anterior, que es el mismo.
+        self._event_ms = last_instant
+        self._last_data_ms = int(sources[-1])
+        return events
+
+    def _quiet_candles(self, columns: TickColumns, events: TickEvents) -> TickEvents:
+        """Las velas de buoh de unos ticks tranquilos, como `_on_tick` con cada uno: cada intervalo
+        es una vela, que cierra el primer tick del siguiente; el máximo y el mínimo son el primer
+        precio con el mayor y el menor valor (`_higher` y `_lower`). Deja en `candle` la última."""
+        interval = self._interval
+        texts, codes = columns.table.texts, columns.codes
+        values = columns.table.values[codes]
+        buckets = columns.sources // interval * interval
+        count = len(values)
+        starts = np.concatenate(([0], np.flatnonzero(buckets[1:] != buckets[:-1]) + 1))
+        ends = np.append(starts[1:], count)
+        lengths = ends - starts
+        highest = np.maximum.reduceat(values, starts)
+        lowest = np.minimum.reduceat(values, starts)
+        places = np.arange(count)
+        high_at = np.minimum.reduceat(
+            np.where(values == np.repeat(highest, lengths), places, count), starts
+        )
+        low_at = np.minimum.reduceat(
+            np.where(values == np.repeat(lowest, lengths), places, count), starts
+        )
+        close_values = values[ends - 1]
+        high_values = highest.copy()
+        low_values = lowest.copy()
+        current = self.candle
+        continues = current is not None and int(buckets[0]) == current.start_ms
+        extended: ev.EvaluatorCandle | None = None
+        if continues:
+            assert current is not None
+            high, high_value = current.high, decimal_to_binary64(current.high)
+            if highest[0] > high_value:
+                high, high_value = texts[int(codes[high_at[0]])], float(highest[0])
+            low, low_value = current.low, decimal_to_binary64(current.low)
+            if lowest[0] < low_value:
+                low, low_value = texts[int(codes[low_at[0]])], float(lowest[0])
+            extended = ev.EvaluatorCandle(
+                start_ms=current.start_ms,
+                end_ms=current.end_ms,
+                open=current.open,
+                high=high,
+                low=low,
+                close=texts[int(codes[ends[0] - 1])],
+                incomplete=current.incomplete,
+            )
+            high_values[0] = high_value
+            low_values[0] = low_value
+
+        def candle(index: int) -> ev.EvaluatorCandle:
+            if index == 0 and extended is not None:
+                return extended
+            bucket = int(buckets[starts[index]])
+            return ev.EvaluatorCandle(
+                start_ms=bucket,
+                end_ms=bucket + interval,
+                open=texts[int(codes[starts[index]])],
+                high=texts[int(codes[high_at[index]])],
+                low=texts[int(codes[low_at[index]])],
+                close=texts[int(codes[ends[index] - 1])],
+                incomplete=False,
+            )
+
+        segments = len(starts)
+        # Cada vela menos la última la cierra el primer tick de la siguiente; la que estaba
+        # abierta antes del tramo, si el primero empieza otra, la cierra él.
+        closed_at = starts[1:].astype(np.intp)
+        closed_close = close_values[:-1]
+        closed_high = high_values[:-1]
+        closed_low = low_values[:-1]
+        incomplete = np.zeros(segments - 1, dtype=np.bool_)
+        closed_start = buckets[starts[:-1]]
+        closed_end = closed_start + interval
+        if continues and segments > 1:
+            assert current is not None
+            incomplete[0] = current.incomplete
+            closed_end[0] = current.end_ms
+        before = current if current is not None and not continues else None
+        if before is not None:
+            closed_at = np.concatenate(([0], closed_at)).astype(np.intp)
+            closed_close = np.concatenate(([decimal_to_binary64(before.close)], closed_close))
+            closed_high = np.concatenate(([decimal_to_binary64(before.high)], closed_high))
+            closed_low = np.concatenate(([decimal_to_binary64(before.low)], closed_low))
+            incomplete = np.concatenate(([before.incomplete], incomplete))
+            closed_start = np.concatenate(([before.start_ms], closed_start))
+            closed_end = np.concatenate(([before.end_ms], closed_end))
+
+        def candles() -> Iterator[ev.EvaluatorCandle]:
+            if before is not None:
+                yield before
+            for index in range(segments - 1):
+                yield candle(index)
+
+        self.candle = candle(segments - 1)
+        return dataclasses.replace(
+            events,
+            closed_at=closed_at,
+            closed_start=closed_start.astype(np.int64),
+            closed_end=closed_end.astype(np.int64),
+            closed_close=closed_close,
+            closed_high=closed_high,
+            closed_low=closed_low,
+            closed_incomplete=incomplete,
+            candles=candles,
+        )
+
 
 def _with_schedule(
     schedules: list[DaySession], event: ev.EvaluatorEvent, keep_from: str | None
@@ -1212,3 +1713,246 @@ def host_events(
     for item in items:
         yield from host.step(item)
     yield from host.advance(until_ms)
+
+
+def host_blocks(
+    definition: Mapping[str, Any],
+    config: HostConfig,
+    prelude: HostPrelude,
+    items: Iterable[HostItem | TickBlock],
+    until_ms: int,
+) -> Iterator[tuple[ev.EvaluatorEvent, ...] | TickEvents]:
+    """Lo de `host_events` con los registros en tramos de ticks (`merge_host_blocks`): los eventos
+    van en tuplas, y los de unos ticks seguidos que solo dan su `TickEvent`, en columnas
+    (`TickEvents`). `block_events` los da de uno en uno, iguales a los de `host_events`."""
+    host = StrategyHost(definition, config, prelude)
+    for item in items:
+        if isinstance(item, TickBlock):
+            yield from host.step_block(item)
+            continue
+        events = host.step(item)
+        if events:
+            yield events
+    events = host.advance(until_ms)
+    if events:
+        yield events
+
+
+def block_events(
+    outputs: Iterable[tuple[ev.EvaluatorEvent, ...] | TickEvents],
+) -> Iterator[ev.EvaluatorEvent]:
+    """Los eventos de `host_blocks`, de uno en uno."""
+    for output in outputs:
+        if isinstance(output, TickEvents):
+            yield from output.events()
+        else:
+            yield from output
+
+
+def block_items(items: Iterable[HostItem | TickBlock]) -> Iterator[HostItem]:
+    """Los registros de `merge_host_blocks`, de uno en uno, como los da `merge_host_inputs`."""
+    for item in items:
+        if isinstance(item, TickBlock):
+            yield from item.items()
+        else:
+            yield item
+
+
+def blocks_until(
+    items: Iterable[HostItem | TickBlock], until_ms: int
+) -> Iterator[HostItem | TickBlock]:
+    """Los registros con un instante hasta `until_ms`, como `itertools.takewhile`: el tramo que
+    pasa de él se corta, y no sigue nada después."""
+    for item in items:
+        if isinstance(item, TickBlock):
+            keep = int(np.searchsorted(item.instants, until_ms, side="right"))
+            if keep == len(item):
+                yield item
+                continue
+            if keep:
+                yield item.take(0, keep)
+            return
+        if item.instant_ms > until_ms:
+            return
+        yield item
+
+
+def _canonical(text: str) -> bool:
+    """Si `text` es un decimal canónico que cabe en binario64 (`decimal_to_binary64`)."""
+    try:
+        decimal_to_binary64(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _goes_before(head: HostItem, instant: int, rank: int) -> bool:
+    """Si un registro de otra fuente va antes que uno de los datos con ese instante y ese lugar:
+    con los dos iguales, van antes los datos, que son la primera fuente (`merge_host_inputs`)."""
+    return head.instant_ms < instant or (head.instant_ms == instant and _rank_of(head.input) < rank)
+
+
+def merge_host_blocks(
+    data: Iterable[HostInput | TickColumns], others: Sequence[Iterable[HostInput]]
+) -> Iterator[HostItem | TickBlock]:
+    """`merge_host_inputs([datos, *others])`, con los ticks seguidos de los datos en tramos: cada
+    `TickColumns` de `data` son registros seguidos de esa fuente. Da los mismos registros, en el
+    mismo orden y con el mismo instante (`block_items`), y un tramo nunca tiene en medio un
+    registro de `others`."""
+    rest = merge_host_inputs(others)
+    head = next(rest, None)
+    last: int | None = None
+    for value in data:
+        if isinstance(value, TickColumns):
+            raw = value.raw
+            total = len(raw)
+            if total == 0:
+                continue
+            if int(raw.min()) < 0 or int(raw.max()) > MAX_SAFE_INTEGER:
+                # El instante de alguno no se admite: de uno en uno, con el error de su registro.
+                inputs: Iterable[HostInput] = (value.input(index) for index in range(total))
+            else:
+                instants = np.maximum.accumulate(raw if last is None else np.maximum(raw, last))
+                last = int(instants[-1])
+                start = 0
+                while start < total:
+                    first = int(instants[start])
+                    while head is not None and _goes_before(head, first, _RANK_DATA):
+                        yield head
+                        head = next(rest, None)
+                    stop = total
+                    if head is not None:
+                        # Con el mismo instante, los ticks van antes que una cotización y
+                        # después de un horario o de un contrato (`_rank_of`).
+                        side: Literal["left", "right"] = (
+                            "right" if _rank_of(head.input) >= _RANK_DATA else "left"
+                        )
+                        stop = int(np.searchsorted(instants, head.instant_ms, side=side))
+                    if stop <= start:
+                        # No pasa: el registro que lo corta va después del primer tick.
+                        raise RuntimeError("Un tramo de ticks no avanza.")
+                    yield TickBlock(value.take(start, stop), instants[start:stop])
+                    start = stop
+                continue
+        else:
+            inputs = (value,)
+        for input_ in inputs:
+            raw_instant = _check_time(host_input_instant(input_), "El instante")
+            instant = last if last is not None and raw_instant < last else raw_instant
+            last = instant
+            rank = _rank_of(input_)
+            while head is not None and _goes_before(head, instant, rank):
+                yield head
+                head = next(rest, None)
+            yield HostItem(input=input_, instant_ms=instant)
+    while head is not None:
+        yield head
+        head = next(rest, None)
+
+
+def _plain_time(value: object) -> bool:
+    """Un instante que `_check_time` admite, de tipo `int` exacto."""
+    return type(value) is int and 0 <= value <= MAX_SAFE_INTEGER
+
+
+def _tick_key(input_: HostInput) -> tuple[Any, ...] | None:
+    """Lo que comparten los ticks de un tramo (`group_ticks`), si cada campo de `input_` es del
+    tipo exacto de su clase; si no, `None`, y va solo."""
+    if type(input_) is ViewTickInput:
+        if (
+            not _plain_time(input_.instant_ms)
+            or input_.origin not in ("stream", "history_recovery")
+            or type(input_.after_unrecorded) is not bool
+        ):
+            return None
+    elif type(input_) is not HistoryTickInput:
+        return None
+    place = input_.place
+    if (
+        type(input_.symbol) is not str
+        or type(input_.price) is not str
+        or not _plain_time(input_.source_time_ms)
+        or type(place) is not ev.ObservationRef
+        or type(place.sequence) is not str
+        or type(place.log_number) is not int
+        or type(place.observation_id) is not str
+        or type(input_.profile) is not ev.EvaluatorProfile
+    ):
+        return None
+    return type(input_), input_.symbol, place.sequence, place.log_number, input_.profile
+
+
+def _columns_of(inputs: Sequence[ViewTickInput | HistoryTickInput]) -> TickColumns:
+    first = inputs[0]
+    table, codes = price_table([item.price for item in inputs])
+    view = [item for item in inputs if isinstance(item, ViewTickInput)]
+    return TickColumns(
+        history=isinstance(first, HistoryTickInput),
+        symbol=first.symbol,
+        raw=np.array([host_input_instant(item) for item in inputs], dtype=np.int64),
+        sources=np.array([item.source_time_ms for item in inputs], dtype=np.int64),
+        codes=codes,
+        table=table,
+        observations=[item.place.observation_id for item in inputs],
+        sequence=first.place.sequence,
+        log_number=first.place.log_number,
+        profile=first.profile,
+        origins=None
+        if not view
+        else np.array([1 if item.origin == "history_recovery" else 0 for item in view], np.uint8),
+        after=None if not view else np.array([item.after_unrecorded for item in view], np.bool_),
+        inputs=tuple(inputs),
+    )
+
+
+def tick_columns(inputs: Iterable[HostInput]) -> Iterator[HostInput | TickColumns]:
+    """Los registros de una fuente de datos, con los ticks seguidos de una misma clase, un mismo
+    símbolo, un mismo lugar y un mismo perfil en columnas, para `merge_host_blocks`."""
+    pending: list[ViewTickInput | HistoryTickInput] = []
+    key: tuple[Any, ...] | None = None
+    for input_ in inputs:
+        found = _tick_key(input_)
+        if found is not None and found == key:
+            pending.append(input_)  # type: ignore[arg-type]
+            continue
+        if pending:
+            yield _columns_of(pending)
+        pending = []
+        key = found
+        if found is None:
+            yield input_
+        else:
+            pending.append(input_)  # type: ignore[arg-type]
+    if pending:
+        yield _columns_of(pending)
+
+
+def group_ticks(items: Iterable[HostItem]) -> Iterator[HostItem | TickBlock]:
+    """Los registros de `items`, con los ticks seguidos de una misma clase, un mismo símbolo, un
+    mismo lugar y un mismo perfil en tramos, como `merge_host_blocks` con una serie en memoria."""
+    pending: list[HostItem] = []
+    key: tuple[Any, ...] | None = None
+
+    def block() -> TickBlock:
+        inputs = [item.input for item in pending]
+        return TickBlock(
+            _columns_of(inputs),  # type: ignore[arg-type]
+            np.array([item.instant_ms for item in pending], dtype=np.int64),
+        )
+
+    for item in items:
+        found = _tick_key(item.input) if _plain_time(item.instant_ms) else None
+        # Un tramo no retrocede: `blocks_until` y `step_block` lo cortan por su instante.
+        if found is not None and found == key and item.instant_ms >= pending[-1].instant_ms:
+            pending.append(item)
+            continue
+        if pending:
+            yield block()
+        pending = []
+        key = found
+        if found is None:
+            yield item
+        else:
+            pending.append(item)
+    if pending:
+        yield block()

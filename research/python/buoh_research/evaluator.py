@@ -754,16 +754,27 @@ class DeadlinePlan:
             return False
         return next(((start, end) for start, end in intervals if start <= instant_ms < end), None)
 
-    def deadline(self, now_ms: int, last_data_ms: int | None, max_age_ms: int) -> int:
+    def span(self, now_ms: int) -> tuple[int, bool, int | None]:
+        """Lo que `deadline` saca de `now_ms` sin el último dato: el siguiente día UTC o el
+        siguiente cambio del horario, el que llegue antes; si el horario da abierto el mercado en
+        `now_ms`; y, entonces, el inicio de su intervalo si el milisegundo anterior estaba cerrado
+        (`_reopen_at`). Es lo mismo para cualquier instante desde `now_ms` hasta antes de ese
+        límite, porque ni el día ni el horario cambian entre ellos: el anfitrión lo usa para un
+        tramo de ticks (`buoh_research.host.StrategyHost.step_block`)."""
         best = (_day_of(now_ms) + 1) * _DAY_MS
         boundaries = self._boundaries
         index = bisect.bisect_right(boundaries, now_ms)
         if index < len(boundaries) and boundaries[index] < best:
             best = boundaries[index]
         interval = self._open_interval(now_ms)
-        if interval:
-            # `_reopen_at`: el inicio del intervalo, si el milisegundo anterior estaba cerrado.
-            reopen = interval[0] if self._open_interval(interval[0] - 1) is None else None
+        if not interval:
+            return best, False, None
+        # `_reopen_at`: el inicio del intervalo, si el milisegundo anterior estaba cerrado.
+        return best, True, interval[0] if self._open_interval(interval[0] - 1) is None else None
+
+    def deadline(self, now_ms: int, last_data_ms: int | None, max_age_ms: int) -> int:
+        best, open_, reopen = self.span(now_ms)
+        if open_:
             bases = [value for value in (last_data_ms, reopen) if value is not None]
             extra = []
             if bases:
