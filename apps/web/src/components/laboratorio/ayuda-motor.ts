@@ -149,7 +149,7 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
       },
       {
         term: 'Ritmo',
-        help: 'Las candidatas que el motor evaluó por hora, de media en las últimas 3 horas, o desde que empezó la primera serie de la búsqueda si fue después.',
+        help: 'Las candidatas por hora, de media en las últimas 3 horas o desde la primera serie si empezó después; sin serie empezada, las de la última hora.',
       },
       {
         term: 'Pronóstico',

@@ -309,7 +309,10 @@ def _series_estimate(
     - Las candidatas al azar se reparten entre las temporalidades; las de la evolución y de Optuna,
       las finalistas y las de la PBO cuentan todas con la más cara, porque se concentran en las
       mejores, que pueden ser de cualquiera.
-    - La validación arma un grupo por finalista, como mucho uno por grupo de entrenamiento."""
+    - La validación arma un grupo por finalista, como mucho uno por grupo de entrenamiento.
+    - No cuenta los grupos de entrenamiento que la PBO volvería a armar si la validación los sacó
+      de la carpeta: con las entradas de hoy caben todos, y con sus costos serían como mucho unas
+      0,11 horas por serie."""
     per_day = TICKS_PER_DAY[series["symbol"]] if spec["market"]["data"] == "ticks" else None
     per_day = CANDLES_PER_DAY if per_day is None else per_day
     train_events = per_day * (days["warmup"] + days["train"])

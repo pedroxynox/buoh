@@ -1186,3 +1186,18 @@ def test_la_evolucion_y_optuna_cuentan_con_la_temporalidad_mas_cara() -> None:
         after = duration(timeframes, 4096, 2)
         assert (after > before) is longer
         assert after >= before
+
+
+def test_con_velas_cada_dia_cuenta_una_vela_por_minuto() -> None:
+    """Una búsqueda en velas de Deriv cuenta 1440 velas por día de calendario, como mucho, en lugar
+    de los ticks de su símbolo."""
+    (entry,) = (
+        item
+        for item in ag.load_agenda().entries
+        if item.name == "oro-ticks-sube-baja-hasta-2026-12-21"
+    )
+    spec = _probe(entry)
+    spec["market"]["data"] = "deriv_candles"
+    market = ag.estimate_search(spec).series[0]
+    assert market.train_events == 46 * ag.CANDLES_PER_DAY
+    assert market.validation_events == 92 * ag.CANDLES_PER_DAY
