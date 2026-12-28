@@ -16,7 +16,7 @@ import copy
 import dataclasses
 import itertools
 import random
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Final
 
@@ -667,6 +667,75 @@ def test_con_velas_un_precio_que_no_es_canonico_da_el_mismo_error(index: int) ->
     with pytest.raises(ValueError, match="decimal canónico") as found:
         list(hs.block_events(hs.host_blocks(definition, config, prelude, series.blocks(), UNTIL)))
     assert str(found.value) == str(expected.value)
+
+
+def lone(definition: dict[str, Any]) -> Mixed:
+    """Ticks cada 5 s, y un tick solo, con un precio que no es canónico, al principio de un
+    intervalo de 15 s: el siguiente tick llega 15 s después."""
+    declared = _declared(definition)
+    numbers = itertools.count()
+    data: list[hs.HostInput] = [
+        hs.HealthInput(MONDAY + HOUR, ev.EvaluatorHealth("healthy", (), False, None))
+    ]
+
+    def tick(at: int, price: str) -> None:
+        data.append(
+            hs.ViewTickInput(
+                instant_ms=at,
+                symbol="R_100",
+                price=price,
+                source_time_ms=at,
+                origin="stream",
+                place=ev.ObservationRef("R_100", 1, ds.observation(next(numbers))),
+                after_unrecorded=False,
+                profile=declared,
+            )
+        )
+
+    for at in range(MONDAY + HOUR, MONDAY + HOUR + 10 * MINUTE, 5000):
+        tick(at, "1000")
+    alone = MONDAY + HOUR + 10 * MINUTE + 15_000
+    tick(alone, "01.5")
+    for at in range(alone + 15_000, alone + 15_000 + 5 * MINUTE, 5000):
+        tick(at, "1000.5")
+    records: list[hs.HostInput] = [_session(0, MONDAY, [(0, DAY)]), _offer(MONDAY, True)]
+    quotes: list[hs.HostInput] = [
+        _quote(MONDAY, 0, True, "0.36"),
+        _quote(MONDAY, 1, False, "19.5"),
+    ]
+    return Mixed(data, records, quotes)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [index for index, item in enumerate(DEFINITIONS) if item["market"]["timeframe"] != "tick"],
+)
+def test_una_vela_abierta_con_un_precio_que_no_es_canonico(index: int) -> None:
+    """Con velas de 15 s, el tick siguiente cierra la vela del precio que no es canónico sin
+    leerlo, y no hay error; con velas más largas, la alarga y falla. Los tramos dan lo mismo."""
+    definition = DEFINITIONS[index]
+    series = lone(definition)
+    config = PAUSE_CONFIGS[0]
+    prelude = _prelude(definition, series)
+
+    def outcome(events: Callable[[], Iterator[ev.EvaluatorEvent]]) -> list[Any] | tuple[str, str]:
+        try:
+            return list(events())
+        except ValueError as error:
+            return ("error", str(error))
+
+    expected = outcome(
+        lambda: hs.host_events(definition, config, prelude, series.items(), PAUSE_UNTIL)
+    )
+    found = outcome(
+        lambda: hs.block_events(
+            hs.host_blocks(definition, config, prelude, series.blocks(), PAUSE_UNTIL)
+        )
+    )
+    assert found == expected
+    assert isinstance(expected, list) == (definition["market"]["timeframe"] == "15s")
+    if isinstance(expected, list):
+        _compare(definition, config, series, PAUSE_UNTIL)
 
 
 def test_un_tramo_se_corta_en_el_cierre_como_takewhile() -> None:

@@ -1452,6 +1452,13 @@ class StrategyHost:
         instants = block.instants[start:limit]
         if self.last_instant_ms is not None and int(instants[0]) < self.last_instant_ms:
             return start
+        candle = self.candle
+        if candle is not None and not all(
+            _canonical(text) for text in (candle.close, candle.high, candle.low)
+        ):
+            # Una vela abierta con un precio que no es canónico: `step` la cierra sin leerlo, o la
+            # alarga y falla, según el tick siguiente.
+            return start
         # El plan del próximo plazo, como `_deadline`: el día y el horario no cambian antes de
         # `best`, así que el plazo de cada tick solo depende del dato anterior
         # (`DeadlinePlan.span`).
@@ -1770,6 +1777,15 @@ def blocks_until(
         yield item
 
 
+def _canonical(text: str) -> bool:
+    """Si `text` es un decimal canónico que cabe en binario64 (`decimal_to_binary64`)."""
+    try:
+        decimal_to_binary64(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _goes_before(head: HostItem, instant: int, rank: int) -> bool:
     """Si un registro de otra fuente va antes que uno de los datos con ese instante y ese lugar:
     con los dos iguales, van antes los datos, que son la primera fuente (`merge_host_inputs`)."""
@@ -1812,6 +1828,9 @@ def merge_host_blocks(
                             "right" if _rank_of(head.input) >= _RANK_DATA else "left"
                         )
                         stop = int(np.searchsorted(instants, head.instant_ms, side=side))
+                    if stop <= start:
+                        # No pasa: el registro que lo corta va después del primer tick.
+                        raise RuntimeError("Un tramo de ticks no avanza.")
                     yield TickBlock(value.take(start, stop), instants[start:stop])
                     start = stop
                 continue
