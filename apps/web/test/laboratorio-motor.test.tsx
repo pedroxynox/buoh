@@ -979,6 +979,10 @@ describe('la vista del motor, de sus búsquedas y de sus informes, en cada estad
     expect(html).toContain('Medición en validación · Mercado: pendiente');
     expect(html).toContain('Repetición de las finalistas: pendiente');
     expect(html).toContain('41000 de un presupuesto de 428000');
+    // El ritmo es el medio de las últimas horas (ADR-0027 §4, precisión del PR que avisa antes de
+    // una entrada que no cabe).
+    expect(html).toContain('Ritmo medio de las últimas horas');
+    expect(html).toContain('52000 candidatas por hora');
     expect(html).toContain('Tope de 48 horas');
     expect(html).toContain('25 nov 2026, 01:00:00 UTC');
     expect(html).toContain(

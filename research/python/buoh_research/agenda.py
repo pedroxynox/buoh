@@ -40,6 +40,13 @@ semana y, en cada semana empezada, con un día cerrado por un festivo y otro con
 (precisión del PR del arranque de la agenda en ADR-0023 §14). Una entrada de un símbolo sin sus
 horas en `MARKET_HOURS` no carga.
 
+Al cargarla, la agenda rechaza también una entrada cuya búsqueda no cabe en su tope de 48 horas
+(`search_too_long`; precisión del PR que avisa antes de una entrada que no cabe en ADR-0023 §14):
+lo estima `estimate_search` con los grupos de cada serie, los eventos de los días de cada grupo y
+los tiempos medidos en el VPS, en el peor caso de lo que no se sabe sin correrla. Como cualquier
+cambio de la agenda, llega al VPS con el actualizador, que antes pasa las pruebas: una agenda que
+no carga no llega.
+
 Desde el PR de la agenda (ADR-0023 §14, precisión de ese PR), la agenda lee los datos de
 `GET /api/v2/investigacion/datasets`, que da también, de cada secuencia, si su último dataset está
 en un tramo y cuándo se publicó, y no compone una búsqueda que la API rechazaría por ellos:
@@ -77,6 +84,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from buoh_research import grammar as gr
+from buoh_research import search as se
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.evaluator import STRATEGY_EVALUATOR_VERSION
 from buoh_research.service import utc_text
@@ -194,6 +202,206 @@ def _warmup(document: Mapping[str, Any], name: str) -> None:
                 f"{name}: su arranque de {days} días da {worst} ms de mercado de {symbol} en el "
                 f"peor caso, y su gramática pide {needed} (warmup_too_short)."
             )
+
+
+# ---------------------------------------------------------------------------------------------
+# Lo que tardaría la búsqueda de una entrada (precisión del PR que avisa antes de una entrada que
+# no cabe en ADR-0023 §14)
+
+#: Los procesos de la búsqueda en el VPS del motor: los 4 núcleos de su VPS-2, que `preparar.sh`
+#: da a `processes` con `nproc` (ADR-0023 §11).
+VPS_PROCESSES: Final = 4
+#: Los ticks de cada símbolo por día de calendario en producción: R_100, uno cada 2 segundos; el
+#: oro, unos 56 500 (ADR-0023 §14, precisión de la búsqueda del oro).
+TICKS_PER_DAY: Final[Mapping[str, int]] = {"R_100": 43_200, "frxXAUUSD": 56_500}
+#: Las velas de Deriv de un día, como mucho: una por minuto.
+CANDLES_PER_DAY: Final = 1440
+#: Lo que cuesta armar un grupo en el VPS, en nanosegundos de un proceso por evento: unos 143 µs
+#: antes del PR que arma cada grupo más barato, calibrados con las tandas de la búsqueda del oro
+#: del 2026-12-26 (descripción del PR #296, «El modelo»), y unas 12 veces menos desde él, como lo
+#: midió en local (descripción del PR #300, «En local»).
+GROUP_NS_PER_EVENT: Final = 12_000
+#: Lo que cuesta medir una candidata en el VPS, en nanosegundos de un proceso por evento de su
+#: grupo, según su temporalidad. Sale de las dos búsquedas medidas en el VPS (descripción del PR
+#: #296, «El modelo»): unos 1,125 s por candidata con 1m y 5m en la de R_100 del 2026-12-14, con
+#: 92 días de arranque y entrenamiento (3 974 400 eventos), y unos 1,26 s con tick, 15s, 1m y 5m en
+#: la del oro del 2026-12-26, con 46 días (2 599 000). Dan unos 283 ns en las temporalidades que
+#: no son `tick` y unos 1091 con `tick`, que se redondean hacia arriba. `5s`, sin medir, cuenta como
+#: `tick`. El PR que arma cada grupo más barato no cambió el bucle, las reglas ni los indicadores.
+CANDIDATE_NS_PER_EVENT: Final[Mapping[str, int]] = {
+    "tick": 1_100,
+    "5s": 1_100,
+    "15s": 300,
+    "1m": 300,
+    "5m": 300,
+    "15m": 300,
+    "60m": 300,
+}
+#: Lo que ocupa en el disco un grupo por evento, sin los huecos de sus archivos: unos 80 bytes, y
+#: unos 105 con `tick`, con ticks sintéticos del oro (ADR-0023 §14, precisión del PR que hace
+#: caber los grupos en la carpeta de trabajo).
+GROUP_BYTES_PER_EVENT: Final[Mapping[str, int]] = {
+    "tick": 105,
+    "5s": 105,
+    "15s": 80,
+    "1m": 80,
+    "5m": 80,
+    "15m": 80,
+    "60m": 80,
+}
+#: La lectura de los datos y el estudio del mercado, antes de las series: unas 1,4 horas en la
+#: búsqueda del oro del 2026-12-26, redondeadas a 1,5.
+PREPARE_MS: Final = 5_400_000
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesEstimate:
+    """Lo que tardaría una serie de una búsqueda en el VPS, con lo que lo decide."""
+
+    role: str
+    #: Los grupos distintos de su entrenamiento: temporalidad, contrato sin sus importes, lado y
+    #: antigüedad máxima de los datos (`search._group_key`).
+    groups: int
+    #: Los eventos de un grupo de entrenamiento (el arranque y el entrenamiento) y de uno de
+    #: validación (la serie entera), con los ticks o las velas de un día de calendario.
+    train_events: int
+    validation_events: int
+    #: Los grupos de entrenamiento que arma la serie, con los que vuelve a armar si no caben en la
+    #: carpeta de trabajo (`search.WORK_BYTES`).
+    builds: int
+    duration_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class SearchEstimate:
+    """Lo que tardaría la búsqueda de una entrada en el VPS: la lectura de los datos y el estudio,
+    y sus series, una detrás de otra."""
+
+    series: tuple[SeriesEstimate, ...]
+    duration_ms: int
+
+
+def _role_options(grammar: gr.Grammar, role: str, symbol: str) -> int:
+    """Los contratos distintos sin sus importes de una serie: los multiplicadores y las duraciones,
+    que en el control de R_100 son los más cercanos a los de la búsqueda (`Grammar.role`)."""
+    found = grammar.role(role, symbol, "", "")
+    return len(set(found.multipliers)) + len(set(found.durations))
+
+
+def _series_estimate(
+    spec: Mapping[str, Any],
+    grammar: gr.Grammar,
+    series: Mapping[str, Any],
+    days: Mapping[str, int],
+    *,
+    group_ns: int,
+    bytes_per_event: Mapping[str, int],
+) -> SeriesEstimate:
+    """El modelo de una serie, en segundos de los procesos del VPS repartidos entre
+    `VPS_PROCESSES`: armar sus grupos y medir sus candidatas, en las tres etapas, en validación y en
+    la PBO.
+
+    - Cada grupo de entrenamiento se arma una vez si todos caben en `search.WORK_BYTES`. Si no,
+      cada lote, de la etapa al azar (`search.RANDOM_BATCH`), de cada generación y de cada
+      estructura de Optuna, vuelve a armar los que no caben, como en el peor caso de la
+      descripción del PR #296 («Lo que no se sabe sin correrlo: la evolución»): todos los lotes
+      usan todos los grupos.
+    - Las candidatas al azar se reparten entre las temporalidades; las de la evolución y de Optuna,
+      las finalistas y las de la PBO cuentan todas con la más cara, porque se concentran en las
+      mejores, que pueden ser de cualquiera.
+    - La validación arma un grupo por finalista, como mucho uno por grupo de entrenamiento."""
+    per_day = TICKS_PER_DAY[series["symbol"]] if spec["market"]["data"] == "ticks" else None
+    per_day = CANDLES_PER_DAY if per_day is None else per_day
+    train_events = per_day * (days["warmup"] + days["train"])
+    validation_events = per_day * (days["warmup"] + days["train"] + days["validation"])
+    timeframes = grammar.timeframes
+    per_timeframe = (
+        _role_options(grammar, series["role"], series["symbol"])
+        * len(grammar.sides)
+        * len(grammar.data_ages)
+    )
+    groups = per_timeframe * len(timeframes)
+    group_bytes = sum(per_timeframe * train_events * bytes_per_event[item] for item in timeframes)
+    methods = spec["methods"]
+    lots = (
+        -(-methods["random"]["candidates"] // se.RANDOM_BATCH)
+        + methods["evolutionary"]["generations"]
+        + methods["optuna"]["structures"]
+    )
+    builds = groups
+    if group_bytes > se.WORK_BYTES:
+        fitting = se.WORK_BYTES * groups // group_bytes
+        builds += max(0, lots - 1) * (groups - fitting)
+    finalists = int(series["validation_finalists"])
+    mean_ns = sum(CANDIDATE_NS_PER_EVENT[item] for item in timeframes) // len(timeframes)
+    top_ns = max(CANDIDATE_NS_PER_EVENT[item] for item in timeframes)
+    focused = (
+        methods["evolutionary"]["generations"] * methods["evolutionary"]["population"]
+        + methods["optuna"]["structures"] * methods["optuna"]["trials_per_structure"]
+    )
+    process_ns = (
+        builds * train_events * group_ns
+        + min(groups, finalists) * validation_events * group_ns
+        + methods["random"]["candidates"] * train_events * mean_ns
+        + (focused + se.PBO_STRUCTURES) * train_events * top_ns
+        + finalists * validation_events * top_ns
+    )
+    duration_ms = -(-process_ns // (VPS_PROCESSES * 1_000_000))
+    return SeriesEstimate(
+        role=series["role"],
+        groups=groups,
+        train_events=train_events,
+        validation_events=validation_events,
+        builds=builds,
+        duration_ms=duration_ms,
+    )
+
+
+def estimate_search(
+    spec: Mapping[str, Any],
+    *,
+    group_ns: int = GROUP_NS_PER_EVENT,
+    bytes_per_event: Mapping[str, int] = GROUP_BYTES_PER_EVENT,
+) -> SearchEstimate:
+    """Lo que tardaría en el VPS una búsqueda con la especificación `spec`, con los días de sus
+    ventanas: una estimación, con los tiempos medidos de este módulo. `group_ns` y
+    `bytes_per_event` dejan rehacerla con los de una versión anterior del motor."""
+    grammar = gr.Grammar(spec)
+    windows = spec["windows"]
+    period_from = instant_ms(spec["period"]["from_utc"])
+    train_from = instant_ms(windows["train"]["from_utc"])
+    validation_from = instant_ms(windows["validation"]["from_utc"])
+    end = instant_ms(windows["validation"]["to_utc"])
+    days = {
+        "warmup": (train_from - period_from) // DAY_MS,
+        "train": (validation_from - train_from) // DAY_MS,
+        "validation": (end - validation_from) // DAY_MS,
+    }
+    series = tuple(
+        _series_estimate(
+            spec, grammar, item, days, group_ns=group_ns, bytes_per_event=bytes_per_event
+        )
+        for item in spec["series"]
+    )
+    return SearchEstimate(series, PREPARE_MS + sum(item.duration_ms for item in series))
+
+
+def _fits(probe: Mapping[str, Any], name: str) -> None:
+    """Rechaza una entrada cuya búsqueda no cabe en su tope de 48 horas (`search.MAX_SEARCH_MS`)
+    según `estimate_search`, con sus grupos, los eventos de cada grupo y las horas de cada serie."""
+    estimate = estimate_search(probe)
+    if estimate.duration_ms <= se.MAX_SEARCH_MS:
+        return
+    parts = "; ".join(
+        f"{item.role}: {item.groups} grupos de {item.train_events} eventos en entrenamiento y "
+        f"{item.validation_events} en validación, {item.builds} armados, unas "
+        f"{item.duration_ms / 3_600_000:.1f} horas"
+        for item in estimate.series
+    )
+    raise AgendaError(
+        f"{name}: su búsqueda tardaría unas {estimate.duration_ms / 3_600_000:.1f} horas en el "
+        f"VPS, más que su tope de {se.MAX_SEARCH_MS // 3_600_000} ({parts}) (search_too_long)."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +527,7 @@ def parse_agenda(document: Any) -> Agenda:
         if errors:
             raise AgendaError(f"{name}: no da una especificación válida: {', '.join(errors)}.")
         _warmup(item, name)
+        _fits(probe, name)
         entries.append(entry)
     return Agenda(tuple(entries))
 

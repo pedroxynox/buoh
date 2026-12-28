@@ -386,7 +386,7 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
     );
   });
 
-  it('al ritmo de la última hora, desde la hora de la nota: el ejemplo llega antes del tope', () => {
+  it('al ritmo medio de las últimas horas, desde la hora de la nota: el ejemplo llega antes del tope', () => {
     // 387 000 que faltan a 52 000 por hora: 7 h 26 min 32,308 s después de las 12:00:00.
     expect(forecast()).toEqual({
       kind: 'in_time',

@@ -1060,3 +1060,129 @@ def test_la_validacion_del_oro_en_ticks_tiene_la_muestra_minima_de_dias() -> Non
         )
         assert weekdays == 32
         assert weekdays >= ev.MIN_DAYS
+
+
+# -- Lo que tardaría cada búsqueda (precisión del PR que avisa antes de una entrada que no cabe)
+
+#: Los costos de antes del PR que arma cada grupo más barato y del que hace caber los grupos en la
+#: carpeta de trabajo: unos 143 µs por evento al armar un grupo y 272 bytes por evento, 304 con
+#: `tick` (descripción del PR #296, «Dónde va el tiempo» y «El modelo»).
+BEFORE: Final[dict[str, Any]] = {
+    "group_ns": 143_000,
+    "bytes_per_event": {
+        key: 304 if value == ag.GROUP_BYTES_PER_EVENT["tick"] else 272
+        for key, value in ag.GROUP_BYTES_PER_EVENT.items()
+    },
+}
+
+
+def _probe(entry: ag.AgendaEntry) -> dict[str, Any]:
+    end = ag._PROBE_END_MS if entry.end_ms is None else entry.end_ms
+    return ag._spec(entry, end - entry.total_days * DAY, end)
+
+
+def test_los_grupos_y_los_eventos_son_los_de_cada_gramatica() -> None:
+    """Los grupos de entrenamiento de cada serie del mercado, como los contó la descripción del PR
+    #296 («Dónde va el tiempo»): 96 en la del oro en curso, con 4 niveles de la antigüedad, y en
+    las demás, con uno solo, 40, 50, 40, 24, 12 y 12. Un grupo del oro tiene los 2,6 millones de
+    ticks de 46 días de arranque y entrenamiento, y uno de R_100, los de 93 días, de 43 200."""
+    estimates = {
+        entry.name: ag.estimate_search(_probe(entry)) for entry in ag.load_agenda().entries
+    }
+    assert [item.series[0].groups for item in estimates.values()] == [96, 40, 50, 40, 24, 12, 12]
+    gold = estimates["oro-ticks-sube-baja-hasta-2026-12-21"].series
+    assert [item.role for item in gold] == ["market", "shuffled", "r_100"]
+    assert gold[0].train_events == 46 * 56_500 == 2_599_000
+    assert gold[0].validation_events == 92 * 56_500
+    assert gold[2].train_events == 46 * 43_200
+    r100 = estimates["r100-ticks-multiplicadores"].series[0]
+    assert r100.train_events == 93 * 43_200
+    # El control de R_100 de una gramática con multiplicadores toma los más cercanos de R_100: dos
+    # de los cinco de la de ruptura coinciden, y quedan 4 contratos por lado, 40 grupos.
+    assert [item.groups for item in estimates[GOLD_TICKS[2]].series] == [50, 50, 40]
+
+
+def test_con_los_costos_de_antes_el_azar_de_la_busqueda_del_oro_tarda_lo_medido() -> None:
+    """Calibración con producción: las 46 000 al azar de la serie del mercado de
+    `sha256:01587b8d…` tardaron 20,6 horas, con 96 grupos que no cabían en la carpeta y unos 49
+    vueltos a armar en cada uno de los 11 lotes después del primero (descripción del PR #296, «La
+    búsqueda en curso, en sus notas» y «Dónde va el tiempo»). Con los costos de antes, el modelo
+    las da en el peor caso de la validación, un grupo por finalista, sin pasar de un 20 % más."""
+    (entry,) = (item for item in ag.load_agenda().entries if item.name == GOLD_TICKS[0])
+    spec = _probe(entry)
+    spec["methods"]["evolutionary"]["generations"] = 0
+    spec["methods"]["optuna"]["structures"] = 0
+    market = ag.estimate_search(spec, **BEFORE).series[0]
+    assert market.builds == 96 + 11 * (96 - 47)
+    assert 20.6 <= market.duration_ms / 3_600_000 <= 20.6 * 1.2
+    # Con los costos de hoy, sus grupos caben, y cada uno se arma una vez.
+    assert ag.estimate_search(spec).series[0].builds == 96
+
+
+def test_cada_entrada_de_la_agenda_cabe_en_su_tope() -> None:
+    for entry in ag.load_agenda().entries:
+        assert ag.estimate_search(_probe(entry)).duration_ms <= se.MAX_SEARCH_MS
+
+
+def test_una_entrada_que_no_cabe_en_48_horas_no_carga() -> None:
+    """La de sube/baja con 400 000 al azar en cada serie, en lugar de 14 000, no cabe, y el error
+    dice sus grupos, sus eventos y sus horas."""
+    (entry,) = (
+        item
+        for item in ag.load_agenda().entries
+        if item.name == "oro-ticks-sube-baja-hasta-2026-12-21"
+    )
+    document = copy.deepcopy(dict(entry.document))
+    document["methods"]["random"]["candidates"] = 400_000
+    with pytest.raises(ag.AgendaError, match=r"search_too_long") as error:
+        ag.parse_agenda(_agenda(document))
+    assert "market: 40 grupos de 2599000 eventos en entrenamiento y 5198000 en validación" in str(
+        error.value
+    )
+
+
+def test_la_frontera_del_tope_es_la_de_la_busqueda(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Una búsqueda que tardaría justo su tope cabe, como una que llega a su tope en el motor
+    (`search.MAX_SEARCH_MS`); un milisegundo más, no."""
+    for duration, loads in ((se.MAX_SEARCH_MS, True), (se.MAX_SEARCH_MS + 1, False)):
+        monkeypatch.setattr(
+            ag, "estimate_search", lambda spec, d=duration: ag.SearchEstimate((), d)
+        )
+        if loads:
+            ag.parse_agenda(_agenda(_entry()))
+        else:
+            with pytest.raises(ag.AgendaError, match="search_too_long"):
+                ag.parse_agenda(_agenda(_entry()))
+
+
+def test_los_ticks_por_dia_son_los_de_medir_oro_para_cada_simbolo_con_horario() -> None:
+    assert set(ag.TICKS_PER_DAY) == set(ag.MARKET_HOURS)
+    assert dict(ag.TICKS_PER_DAY) == dict(mo.PRODUCTION_TICKS_PER_DAY)
+    assert set(ag.CANDIDATE_NS_PER_EVENT) == set(ag.WARMUP_INTERVAL_MS)
+    assert set(ag.GROUP_BYTES_PER_EVENT) == set(ag.WARMUP_INTERVAL_MS)
+
+
+def test_la_evolucion_y_optuna_cuentan_con_la_temporalidad_mas_cara() -> None:
+    """Las candidatas al azar se reparten entre las temporalidades, y las de la evolución y de
+    Optuna se concentran en las mejores, que pueden ser de cualquiera: en el peor caso cuentan con
+    la más cara. Pasar 1000 del azar a la evolución alarga la búsqueda si sus temporalidades cuestan
+    distinto, y no la cambia si cuestan igual, con los grupos en la carpeta."""
+    (entry,) = (
+        item
+        for item in ag.load_agenda().entries
+        if item.name == "oro-ticks-sube-baja-hasta-2026-12-21"
+    )
+
+    def duration(timeframes: list[str], random: int, generations: int) -> int:
+        spec = _probe(entry)
+        spec["grammar"]["timeframes"] = timeframes
+        spec["methods"]["random"]["candidates"] = random
+        spec["methods"]["evolutionary"]["generations"] = generations
+        spec["methods"]["evolutionary"]["population"] = 500
+        return ag.estimate_search(spec).duration_ms
+
+    for timeframes, longer in ((["tick", "1m"], True), (["1m", "5m"], False)):
+        before = duration(timeframes, 5096, 0)
+        after = duration(timeframes, 4096, 2)
+        assert (after > before) is longer
+        assert after >= before

@@ -26,12 +26,13 @@ resumen. Antes de dormir, el aviso anuncia lo que duerme más 5 minutos. Así la
 después de su último aviso.
 
 El proceso de las notas lee los dos archivos cada minuto, suma el disco y la memoria
-(`SystemProbe`), las candidatas de la última hora, desde la cuenta del parte, sus muestras de cada
-hora y los errores de la última hora, la valida con su contrato y sus reglas (`note_rule_errors`)
-y la escribe. Las muestras de cada hora van en `muestras.json`, en la misma carpeta, junto al
-registro del ciclo, así que sobreviven a un reinicio. Un fallo al escribir se cuenta en los
-errores de la nota siguiente y no corta nada. Sin parte o sin aviso, como antes del primero del
-ciclo, no escribe. Sale cuando su proceso padre ya no es el que lo arrancó.
+(`SystemProbe`), desde la cuenta del parte el ritmo medio de las últimas horas y las candidatas de
+la última hora, que van a sus muestras de cada hora, y los errores de la última hora, la valida con
+su contrato y sus reglas (`note_rule_errors`) y la escribe. Las muestras de cada hora van en
+`muestras.json`, en la misma carpeta, junto al registro del ciclo, así que sobreviven a un reinicio.
+Un fallo al escribir se cuenta en los errores de la nota siguiente y no corta nada. Sin parte o sin
+aviso, como antes del primero del ciclo, no escribe. Sale cuando su proceso padre ya no es el que lo
+arrancó.
 
 Como el estado, la nota nunca lleva un mensaje, una variable del entorno, una dirección ni una
 credencial: solo campos de listas cerradas, números, fechas UTC, hashes y los nombres de la
@@ -68,6 +69,10 @@ SAMPLES_FILE: Final = "muestras.json"
 MINUTE_MS: Final = 60_000
 HOUR_MS: Final = 3_600_000
 SAMPLE_HOURS: Final = 48
+#: Las horas del ritmo medio de la nota (`candidates_per_hour`): más que un lote de 4096 al azar,
+#: que en el VPS llegó a durar casi 3 horas, así que entre lotes no da 0 (ADR-0027 §4, precisión del
+#: PR que avisa antes de una entrada que no cabe).
+AVERAGE_MS: Final = 3 * HOUR_MS
 #: El plazo más largo que admite el contrato para el siguiente aviso: el tope de una búsqueda.
 MAX_NEXT_MS: Final = 48 * HOUR_MS
 #: Lo que anuncia un aviso sin plazo propio: los 5 minutos de la regla 2 de ADR-0027 §5.
@@ -400,6 +405,17 @@ def _count(value: Any) -> int:
     return value
 
 
+def _series_since(search: Any) -> int | None:
+    """La hora en que empezó la primera fase de una serie de la búsqueda del parte, o `None` si no
+    hay búsqueda o ninguna serie empezó."""
+    if search is None:
+        return None
+    for item in search["phases"]:
+        if item["phase"] in SERIES_PHASES:
+            return utc_ms(item["started_at_utc"])
+    return None
+
+
 def _error_times(parte: Mapping[str, Any]) -> dict[str, list[int]]:
     errors = parte["errors"]
     if not isinstance(errors, dict):
@@ -453,15 +469,37 @@ class NoteWriter:
     def error(self, code: str, now_ms: int) -> None:
         self._errors.setdefault(code, deque(maxlen=MAX_ERROR_TIMES)).append(now_ms)
 
-    def _per_hour(self, written: int, measured: int) -> int:
-        """Lo contado desde la última nota de hace una hora o más o, si no hay, desde que arrancó
-        este proceso. Si la cuenta baja, como tras un reinicio, vuelve a contar desde ahí."""
+    def _base(self, limit: int) -> tuple[int, int]:
+        """La última nota contada a la hora `limit` o antes o, si no hay, la más vieja."""
+        found = self._counts[0]
+        for item in self._counts:
+            if item[0] > limit:
+                break
+            found = item
+        return found
+
+    def _per_hour(self, written: int, measured: int, since_ms: int | None) -> tuple[int, int]:
+        """Las candidatas de la última hora y el ritmo medio de las últimas horas.
+
+        Las de la última hora son lo contado desde la última nota de hace una hora o más o, si no
+        hay, desde que arrancó este proceso. El ritmo medio es lo contado desde la última nota de
+        hace `AVERAGE_MS` o más, por hora del tiempo entre las dos notas, con una hora como mínimo:
+        con menos de una hora contada, es lo contado. Con `since_ms`, la hora en que empezó la
+        primera serie de la búsqueda en curso, no cuenta lo de antes, así que no baja con la
+        lectura de los datos ni con la búsqueda anterior. Sin ella, como entre búsquedas, el ritmo
+        medio es el de la última hora. Si la cuenta baja, como tras un reinicio, las dos vuelven a
+        contar desde ahí."""
         if self._counts and measured < self._counts[-1][1]:
             self._counts.clear()
         self._counts.append((written, measured))
-        while len(self._counts) > 1 and self._counts[1][0] <= written - HOUR_MS:
+        start = written - HOUR_MS if since_ms is None else max(written - AVERAGE_MS, since_ms)
+        keep = min(start, written - HOUR_MS)
+        while len(self._counts) > 1 and self._counts[1][0] <= keep:
             self._counts.popleft()
-        return max(0, measured - self._counts[0][1])
+        last_hour = max(0, measured - self._base(written - HOUR_MS)[1])
+        at, counted = self._base(start)
+        average = max(0, measured - counted) * HOUR_MS // max(written - at, HOUR_MS)
+        return last_hour, average
 
     def _hourly(self, written: int, per_hour: int, anon: int, used: int) -> list[dict[str, Any]]:
         """Las muestras de las últimas 48 horas, con una nueva si la última tiene una hora."""
@@ -521,11 +559,13 @@ class NoteWriter:
         self._oom_kills = oom_kills
         used, total = self._probe.disk()
         used = min(used, total)
-        per_hour = self._per_hour(written, _count(parte["measured"]))
-        hourly = self._hourly(written, per_hour, anon, used)
+        last_hour, average = self._per_hour(
+            written, _count(parte["measured"]), _series_since(parte["search"])
+        )
+        hourly = self._hourly(written, last_hour, anon, used)
         return {
             "agenda": parte["agenda"],
-            "candidates_per_hour": per_hour,
+            "candidates_per_hour": average,
             "disk": {"total_bytes": total, "used_bytes": used},
             "engine_version": parte["engine_version"],
             "errors": self._note_errors(written, parte),

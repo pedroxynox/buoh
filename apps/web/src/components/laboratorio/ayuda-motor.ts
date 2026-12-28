@@ -147,10 +147,13 @@ export const ENGINE_HELP: readonly HelpGroup[] = [
         term: 'Presupuesto',
         help: 'Cuántas candidatas puede probar como mucho cada serie de la búsqueda.',
       },
-      { term: 'Ritmo', help: 'Las candidatas que el motor evaluó en la última hora.' },
+      {
+        term: 'Ritmo',
+        help: 'Las candidatas que el motor evaluó por hora, de media en las últimas 3 horas, o desde que empezó la primera serie de la búsqueda si fue después.',
+      },
       {
         term: 'Pronóstico',
-        help: 'Cuándo terminarían las candidatas al ritmo de la última hora: es una estimación, y no el final de la búsqueda.',
+        help: 'Cuándo terminarían las candidatas al ritmo medio de las últimas horas: es una estimación, y no el final de la búsqueda.',
       },
       {
         term: 'Tope de 48 horas',

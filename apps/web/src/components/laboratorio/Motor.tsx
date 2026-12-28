@@ -112,7 +112,10 @@ function Progress({ note, search }: { readonly note: Note; readonly search: Note
             'Candidatas evaluadas',
             `${String(progress.evaluated)} de un presupuesto de ${String(progress.budget)}`,
           ],
-          ['Ritmo en la última hora', `${String(note.candidates_per_hour)} candidatas`],
+          [
+            'Ritmo medio de las últimas horas',
+            `${String(note.candidates_per_hour)} candidatas por hora`,
+          ],
           ['Tope de 48 horas', formatUtc(capAt)],
           ['Pronóstico (estimación)', forecastText(engineForecast({ ...note, search }))],
         ]}
@@ -139,7 +142,7 @@ function Progress({ note, search }: { readonly note: Note; readonly search: Note
       </div>
       <p className="b-secondary w-small">
         El presupuesto es un techo: el motor no evalúa dos veces la misma candidata. El pronóstico
-        es el final de las candidatas al ritmo de la última hora, no el de la búsqueda: la
+        es el final de las candidatas al ritmo medio de las últimas horas, no el de la búsqueda: la
         validación, la PBO y el resumen tardan además.
       </p>
     </>
