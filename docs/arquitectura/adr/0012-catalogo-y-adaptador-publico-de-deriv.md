@@ -67,6 +67,12 @@ El `pip_size` del catálogo no es el del tick: en `ticks_response` es el número
 
 En algún momento del 2026-11-24, entre las 13:18:04 y las 14:12:44 UTC, Deriv empezó a mandar cada entrada de `active_symbols` sin `underlying_symbol_type`, en `"brief"` y en `"full"`. El esquema de la release fijada lo sigue exigiendo, y el de `production_v20261119_0`, la última release ese día, es el mismo archivo. Así lo muestran los frames de producción y una consulta al canal público del 2026-11-25: las 95 entradas traen los otros nueve campos. Lo que buoh hace con eso está en §2 y §7 (precisiones del 2026-11-25).
 
+### Hechos verificados el 2026-12-28
+
+El 2026-12-22, entre las 08:11:20 y las 09:11:21 UTC, Deriv empezó a mandar con exponente el `pip_size` de 21 de las 95 entradas de `active_symbols`: `1e-05` en lugar de `0.00001`. Son 18 pares de divisas y tres mercados más. Los de R_100 y del oro siguen en `0.01`. JSON lo permite, y esas respuestas cumplen el esquema de la release fijada: no fallan la regla 2 de §7, sino la 4. Así lo muestran las 182 respuestas a `active_symbols` del log 9 de R_100: sin exponente hasta las 08:11:20, y con él las 146 desde las 09:11:21.
+
+Con la regla 4 de §7, cada uno de esos catálogos era inválido, y la captura siguió con la última versión válida de su log, sin ningún aviso. En el corte semanal del 2026-12-28, los logs nuevos, el 10 de R_100 y el 6 del oro, no tenían ninguna: desde las 00:00 UTC, la captura de los dos se quedó sin suscribirse, y volvía a empezar cada 5 minutos con `catalog_invalid`. Lo que buoh hace con eso está en §7 (precisión del 2026-12-28).
+
 ## Decisión
 
 ### 1. Fuente, conector y operaciones
@@ -181,6 +187,12 @@ La forma exacta de `SourceCatalogSnapshot` está en los [contratos de dominio](.
   6. un código se repite: `catalog_duplicate_symbol`.
 - **Qué pasa:** no crea versión, y el último snapshot válido sigue vigente. Además deja la incidencia de §6 con ese motivo.
 - **Sin snapshot válido:** el adaptador no se suscribe y termina con salud `failed`.
+
+(Precisión del 2026-12-28.) Desde el PR de esta precisión, la captura en vivo deriva el catálogo con el normalizador 2.1.0 (`LIVE_CATALOG_NORMALIZER_VERSION`), por lo que pasó del 2026-12-22 al 2026-12-28 («Hechos verificados el 2026-12-28»):
+
+- **Un `pip_size` con exponente** se guarda como su decimal exacto, sacado del lexema y sin pasar por un número binario: `1e-05` da `0.00001`. La regla 4 queda solo para un exponente de más de 20 en valor absoluto. El snapshot sigue siendo el 2.0.0, con el normalizador en `catalog_normalizer_version`, y `1e-05` da el mismo `content_sha256` que el `0.00001` de antes: si Deriv vuelve a mandarlo así, no hay versión nueva.
+- **Las reglas de los lotes** siguen con el normalizador 2.0.0, para que sus datasets publicados se vuelvan a derivar igual: cada respuesta a `active_symbols` con exponente les deja su incidencia `catalog_exponent_not_supported`, sin registros, como desde el 2026-12-22 (contratos de dominio, «Semántica ejecutable de las reglas de los lotes 4.0.0»).
+- **Un catálogo inválido se avisa.** Además de su incidencia, deja el aviso `catalog_rejected`, con su motivo, también cuando sigue vigente el último snapshot válido (runbook de ingesta, «Respuestas pedidas»). En el VPS de producción, la vigilancia «salud» falla durante 2 horas tras uno (ADR-0028 §10). Así, un cambio del formato de Deriv se ve el mismo día, y no en el corte semanal, cuando el log nuevo ya no tiene catálogo.
 
 Así se cumple la aceptación de `F1-CATALOG-001`. El catálogo no decide el universo comercial, que sigue pendiente en `PROJECT_STATUS.md`.
 

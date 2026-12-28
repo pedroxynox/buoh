@@ -34,6 +34,10 @@ const SNAPSHOT_ID_OTHER_OBSERVATION =
 // el 2026-11-24.
 const CONTENT_SHA256_V1 = '61998c161db0da302eb8cc7ecc7b758b1893307fbff3a113cb0d2886901f9a00';
 const SNAPSHOT_ID_V1 = 'sha256:798f2b62fe4b048789a9d3f51ee3099b49300dfb87e9d448bedb7b4bc81ab51e';
+// El fixture 2.0.0 con el normalizador 2.1.0, el de la captura en vivo desde la precisión del
+// 2026-12-28 de ADR-0012 §7: el mismo contenido, otra identidad.
+const SNAPSHOT_ID_NORMALIZER_2_1 =
+  'sha256:246f62320140bc2af64bbb70e74bc8adce67d4d46f0e04c75eadb52ff4eb3876';
 
 const FIXTURES = {
   '1.0.0': './fixtures/source-catalog-snapshot.json',
@@ -275,7 +279,9 @@ describe('SourceCatalogSnapshot', () => {
       ['schema_version', '3.0.0', '2.0.0'],
       ['catalog_normalizer_version', '1.0.0', '2.0.0'],
       ['catalog_normalizer_version', '3.0.0', '2.0.0'],
+      ['catalog_normalizer_version', '2.2.0', '2.0.0'],
       ['catalog_normalizer_version', '2.0.0', '1.0.0'],
+      ['catalog_normalizer_version', '2.1.0', '1.0.0'],
       ['catalog_format', 'mt5_symbols', '2.0.0'],
       ['catalog_format', 'mt5_symbols', '1.0.0'],
     ] as const) {
@@ -291,6 +297,20 @@ describe('SourceCatalogSnapshot', () => {
         `${version}: ${field}=${value}`,
       ).toEqual([field]);
     }
+  });
+});
+
+describe('SourceCatalogSnapshot 2.0.0 con el normalizador 2.1.0', () => {
+  it('se acepta, con su identidad, y el mismo contenido que con el 2.0.0', () => {
+    const snapshot = variant((draft) => {
+      draft['catalog_normalizer_version'] = '2.1.0';
+    }) as SourceCatalogSnapshot;
+
+    expect(snapshot.snapshot_id).toBe(SNAPSHOT_ID_NORMALIZER_2_1);
+    expect(snapshot.content_sha256).toBe(CONTENT_SHA256);
+    expect(sourceCatalogSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    // Con la identidad del 2.0.0, no: el normalizador entra en `snapshot_id`.
+    expect(issuePaths({ ...snapshot, snapshot_id: SNAPSHOT_ID })).toEqual(['snapshot_id']);
   });
 });
 

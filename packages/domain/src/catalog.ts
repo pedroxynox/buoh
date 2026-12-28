@@ -91,6 +91,64 @@ export type CatalogConversionResult =
   | { readonly ok: true; readonly snapshot: SourceCatalogSnapshot }
   | { readonly ok: false; readonly reason: RequestedResponseInvalidReason };
 
+/**
+ * Los normalizadores del catálogo de `SourceCatalogSnapshot` 2.0.0 (contratos de dominio,
+ * «SourceCatalogSnapshot»; ADR-0012 §7). El 2.0.0 rechaza un `pip_size` con exponente
+ * (`catalog_exponent_not_supported`); el 2.1.0, desde la precisión del 2026-12-28, lo guarda como su
+ * decimal exacto, sin exponente, porque Deriv manda `1e-05` en lugar de `0.00001` desde el
+ * 2026-12-22. Las reglas de los lotes siguen con el 2.0.0, así que sus datasets publicados se
+ * vuelven a derivar igual; la captura en vivo usa el 2.1.0 (`LIVE_CATALOG_NORMALIZER_VERSION`).
+ */
+export type CatalogNormalizerVersion = '2.0.0' | '2.1.0';
+
+/** El normalizador del catálogo de la captura en vivo (precisión del 2026-12-28 de ADR-0012 §7). */
+export const LIVE_CATALOG_NORMALIZER_VERSION: CatalogNormalizerVersion = '2.1.0';
+
+/** El exponente de un `pip_size`, como mucho en valor absoluto: los de Deriv van de 0 a -5. */
+const MAX_PIP_SIZE_EXPONENT = 20;
+
+/** Un número JSON (RFC 8259 §6): signo, parte entera, fracción y exponente. */
+const JSON_NUMBER = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u;
+
+/**
+ * El valor exacto de un lexema numérico de JSON como decimal sin exponente, con dígitos y sin pasar
+ * por un número binario: `1e-05` da `0.00001`, `1.5E-3`, `0.0015`, y `2e2`, `200`. Sin ceros a la
+ * izquierda de más ni a la derecha de la fracción, y `0` sin signo. `null` si no es un número JSON
+ * o si su exponente pasa de `MAX_PIP_SIZE_EXPONENT`, para no armar un texto enorme.
+ */
+export function exactDecimalOfLexeme(lexeme: string): string | null {
+  const match = JSON_NUMBER.exec(lexeme);
+  if (match === null) {
+    return null;
+  }
+  const [, sign = '', integer = '', fraction = '', exponentText] = match;
+  const exponent = exponentText === undefined ? 0 : Number(exponentText);
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > MAX_PIP_SIZE_EXPONENT) {
+    return null;
+  }
+  let digits = integer + fraction;
+  // Dónde va la coma entre los dígitos: tras la parte entera, movida por el exponente.
+  let point = integer.length + exponent;
+  if (point <= 0) {
+    digits = '0'.repeat(1 - point) + digits;
+    point = 1;
+  } else if (point > digits.length) {
+    digits += '0'.repeat(point - digits.length);
+  }
+  const whole = digits.slice(0, point).replace(/^0+(?=[0-9])/u, '');
+  const decimals = digits.slice(point).replace(/0+$/u, '');
+  const value = decimals === '' ? whole : `${whole}.${decimals}`;
+  return value === '0' ? value : `${sign}${value}`;
+}
+
+/** El `pip_size` de una entrada: el lexema recibido o, con exponente y el normalizador 2.1.0, su decimal exacto. */
+function pipSizeText(lexeme: string, normalizer: CatalogNormalizerVersion): string | undefined {
+  if (!/[eE]/u.test(lexeme)) {
+    return lexeme;
+  }
+  return normalizer === '2.1.0' ? (exactDecimalOfLexeme(lexeme) ?? undefined) : undefined;
+}
+
 const TEXT_FIELDS = [
   'underlying_symbol',
   'underlying_symbol_name',
@@ -102,11 +160,14 @@ const FLAG_FIELDS = ['exchange_is_open', 'is_trading_suspended'] as const;
 
 /**
  * Proyecta los ocho campos del contrato 2.0.0 desde el árbol que conserva los lexemas: los textos
- * tal cual, `pip_size` como el lexema recibido y los indicadores como número. `trade_count`,
- * `underlying_symbol_type`, aunque llegue, y cualquier otro campo quedan fuera. `null` si la entrada
- * no cumple el contrato.
+ * tal cual, `pip_size` como el lexema recibido (o, con exponente y el normalizador 2.1.0, su decimal
+ * exacto) y los indicadores como número. `trade_count`, `underlying_symbol_type`, aunque llegue, y
+ * cualquier otro campo quedan fuera. `null` si la entrada no cumple el contrato.
  */
-function projectEntry(node: JsonNode): DerivActiveSymbolEntry | null {
+function projectEntry(
+  node: JsonNode,
+  normalizer: CatalogNormalizerVersion,
+): DerivActiveSymbolEntry | null {
   if (node.type !== 'object') {
     return null;
   }
@@ -116,7 +177,8 @@ function projectEntry(node: JsonNode): DerivActiveSymbolEntry | null {
     candidate[field] = value?.type === 'string' ? value.value : undefined;
   }
   const pipSize = node.entries.get('pip_size');
-  candidate['pip_size'] = pipSize?.type === 'number' ? pipSize.lexeme : undefined;
+  candidate['pip_size'] =
+    pipSize?.type === 'number' ? pipSizeText(pipSize.lexeme, normalizer) : undefined;
   for (const field of FLAG_FIELDS) {
     const value = node.entries.get(field);
     candidate[field] = value?.type === 'number' ? Number(value.lexeme) : undefined;
@@ -127,9 +189,10 @@ function projectEntry(node: JsonNode): DerivActiveSymbolEntry | null {
 
 /**
  * Convierte un frame durable de respuesta a `active_symbols` en un `SourceCatalogSnapshot` 2.0.0,
- * con el normalizador de catálogo 2.0.0 (contratos de dominio, «SourceCatalogSnapshot»; ADR-0012
- * §7). Es pura: el mismo frame y el mismo esquema dan siempre el mismo resultado, así que el
- * snapshot y la incidencia se pueden volver a derivar del frame.
+ * con el normalizador de catálogo de `options.normalizer`, el 2.0.0 si no se dice (contratos de
+ * dominio, «SourceCatalogSnapshot»; ADR-0012 §7). Es pura: el mismo frame, el mismo esquema y el
+ * mismo normalizador dan siempre el mismo resultado, así que el snapshot y la incidencia se pueden
+ * volver a derivar del frame.
  *
  * Las comprobaciones van en el orden del contrato, y la primera que falla da el motivo. El frame
  * tiene que ser JSON, porque quien lo correlacionó ya lo leyó con el mismo lector; si no lo es, es un
@@ -138,7 +201,9 @@ function projectEntry(node: JsonNode): DerivActiveSymbolEntry | null {
 export function deriveCatalogSnapshot(
   frame: RawSourceFrame,
   schema: CatalogResponseSchema,
+  options: { readonly normalizer?: CatalogNormalizerVersion } = {},
 ): CatalogConversionResult {
+  const normalizer = options.normalizer ?? '2.0.0';
   let root: JsonNode;
   try {
     root = parseJsonPreservingNumbers(frame.payload_utf8);
@@ -161,12 +226,17 @@ export function deriveCatalogSnapshot(
     return { ok: false, reason: 'catalog_empty' };
   }
 
-  // 4: un `pip_size` con exponente. Va antes que el contrato de la entrada, que también rechazaría
-  // el exponente, para que el motivo sea el preciso.
+  // 4: un `pip_size` con exponente: con el normalizador 2.0.0, siempre; con el 2.1.0, solo si no
+  // tiene un decimal exacto que quepa (`exactDecimalOfLexeme`). Va antes que el contrato de la
+  // entrada, que también rechazaría el exponente, para que el motivo sea el preciso.
   if (
     list.items.some((item) => {
       const pipSize = getMember(item, 'pip_size');
-      return pipSize?.type === 'number' && /[eE]/u.test(pipSize.lexeme);
+      return (
+        pipSize?.type === 'number' &&
+        /[eE]/u.test(pipSize.lexeme) &&
+        pipSizeText(pipSize.lexeme, normalizer) === undefined
+      );
     })
   ) {
     return { ok: false, reason: 'catalog_exponent_not_supported' };
@@ -175,7 +245,7 @@ export function deriveCatalogSnapshot(
   // 5: cada entrada cumple el contrato del snapshot.
   const entries: DerivActiveSymbolEntry[] = [];
   for (const item of list.items) {
-    const entry = projectEntry(item);
+    const entry = projectEntry(item, normalizer);
     if (entry === null) {
       return { ok: false, reason: 'catalog_entry_invalid' };
     }
@@ -193,7 +263,7 @@ export function deriveCatalogSnapshot(
 
   const body = {
     catalog_format: 'deriv_active_symbols' as const,
-    catalog_normalizer_version: '2.0.0' as const,
+    catalog_normalizer_version: normalizer,
     connector_version: frame.connector_version,
     content_sha256: deriveCatalogContentSha256(entries),
     entries,

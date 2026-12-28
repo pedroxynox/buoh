@@ -605,6 +605,19 @@ describe('un log de los lotes', () => {
       ticks: [],
     });
   });
+
+  it('un catálogo con un `pip_size` con exponente sigue dando catalog_exponent_not_supported', () => {
+    // Las reglas de los lotes siguen con el normalizador de catálogo 2.0.0, aunque la captura en
+    // vivo use el 2.1.0: así sus datasets publicados desde el 2026-12-22, cuando Deriv empezó a
+    // mandar `1e-05`, se vuelven a derivar igual (precisión del 2026-12-28 de ADR-0012 §7).
+    const catalog = frame(
+      `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"SYNTH_GOLD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`,
+    );
+    forbidAmbientEffects();
+    expect(deriveBatchLog([catalog], config).incidents).toEqual([
+      invalidOf(catalog, 'catalog_exponent_not_supported', null),
+    ]);
+  });
 });
 
 // --- las velas que faltan dentro del horario -----------------------------------------------------
