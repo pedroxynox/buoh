@@ -41,8 +41,11 @@ export {
   CATALOG_FIELDS_NO_LONGER_SENT,
   createCatalogResponseSchema,
   deriveCatalogSnapshot,
+  exactDecimalOfLexeme,
+  LIVE_CATALOG_NORMALIZER_VERSION,
   relaxCatalogResponseSchema,
   type CatalogConversionResult,
+  type CatalogNormalizerVersion,
   type CatalogResponseSchema,
 } from './catalog.js';
 export {

@@ -689,6 +689,40 @@ describe('runDerivAdapter: catálogo (F1-CATALOG-001, ADR-0012 §7)', () => {
       closure_type: 'requested',
       reason: 'catalog_invalid',
     });
+    // El aviso del catálogo rechazado, con su motivo (precisión del 2026-12-28 de ADR-0012 §7).
+    expect(run.alerts).toContainEqual({ event: 'catalog_rejected', reason: 'catalog_empty' });
+  });
+
+  it('un `pip_size` con exponente, como desde el 2026-12-22, crea su versión y se suscribe, sin versión anterior', async () => {
+    // Lo que pasó el 2026-12-28 en el corte semanal: el log 10 de R_100 y el 6 del oro, sin
+    // ninguna versión, y Deriv mandando `1e-05` en lugar de `0.00001` en 21 mercados (precisión
+    // del 2026-12-28 de ADR-0012 §7). Con el normalizador 2.1.0 se guarda `0.00001`.
+    const run = await harness();
+    const socket = run.socket();
+    socket.open();
+    await settle();
+    const fx = {
+      ...withoutType(catalogEntry('SYNTH_FX', 'Synthetic FX Pair')),
+      market: 'forex',
+      pip_size: 0.00001,
+    };
+    const text = derivMessages.catalog(1, [withoutType(SYNTH_100), withoutType(SYNTH_50), fx]);
+    expect(text).toContain('"pip_size":0.00001');
+    socket.text(text.replace('"pip_size":0.00001', '"pip_size":1e-05'));
+    await settle();
+
+    expect(run.requested.incidents).toEqual([]);
+    expect(run.alerts.filter((alert) => alert['event'] === 'catalog_rejected')).toEqual([]);
+    expect(run.catalog.versions).toHaveLength(1);
+    expect(socket.requests()[1]).toEqual({ req_id: 2, subscribe: 1, ticks: 'SYNTH_100' });
+    socket.emit({ code: 1000, kind: 'closed' });
+    const result = await run.run;
+    expect(result.catalog).toMatchObject({ status: 'created', version: 1 });
+    expect(result.catalog?.snapshot.catalog_normalizer_version).toBe('2.1.0');
+    expect(
+      result.catalog?.snapshot.entries.find((entry) => entry.underlying_symbol === 'SYNTH_FX')
+        ?.pip_size,
+    ).toBe('0.00001');
   });
 
   it('sin `underlying_symbol_type`, como desde el 2026-11-24, crea su versión y se suscribe, sin versión anterior', async () => {
@@ -765,6 +799,12 @@ describe('runDerivAdapter: catálogo (F1-CATALOG-001, ADR-0012 §7)', () => {
     expect(run.requested.incidents.map((incident) => incident.evidence)).toEqual([
       expect.objectContaining({ reason: 'source_error_response' }),
     ]);
+    // Sigue vigente la anterior, pero el rechazo se avisa igual: así no queda escondido hasta el
+    // corte semanal (precisión del 2026-12-28 de ADR-0012 §7).
+    expect(run.alerts).toContainEqual({
+      event: 'catalog_rejected',
+      reason: 'source_error_response',
+    });
     expect(run.socket().requests()[1]).toEqual({ req_id: 2, subscribe: 1, ticks: 'SYNTH_100' });
     run.socket().emit({ code: 1000, kind: 'closed' });
     const result = await run.run;
@@ -1789,6 +1829,11 @@ describe('runDerivAdapter: después de decidir el cierre', () => {
         observed_ref: catalogFrame?.observation_id,
       }),
     ]);
+    // Y su aviso, como antes del cierre (precisión del 2026-12-28 de ADR-0012 §7).
+    expect(run.alerts).toContainEqual({
+      event: 'catalog_rejected',
+      reason: 'source_error_response',
+    });
     // Ya no se suscribe.
     expect(socket.requests()).toHaveLength(1);
   });

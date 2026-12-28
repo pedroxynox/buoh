@@ -65,7 +65,7 @@ Crea estas siete vigilancias con **Add Check**, cada una con su nombre, su **Per
 | Nombre | Period | Grace Time | Falla si |
 |---|---|---|---|
 | `operaciones` | 5 minutos | 10 minutos | una ejecución de `buoh-operaciones` falla o no llega en 15 minutos |
-| `salud` | 5 minutos | 10 minutos | R_100 o el oro, con el mercado abierto, no dan `healthy` |
+| `salud` | 5 minutos | 10 minutos | R_100 o el oro, con el mercado abierto, no dan `healthy`, o su captura rechazó el catálogo de Deriv en las últimas 2 horas |
 | `web` | 5 minutos | 10 minutos | `/api/salud` no responde o el certificado no vale |
 | `copias` | 5 minutos | 25 minutos | un WAL o una copia fallan, o no llegan en 30 minutos |
 | `sistema` | 1 hora | 1 hora | el disco pasa del 70 %, la hora no está sincronizada o hay un reinicio pendiente de más de 7 días |
@@ -73,6 +73,8 @@ Crea estas siete vigilancias con **Add Check**, cada una con su nombre, su **Per
 | `actualizador` | 15 minutos | 45 minutos | un commit de `main` no pasa sus comprobaciones, su versión no se arma o no se despliega, o el actualizador no da una vuelta en una hora |
 
 Si preparaste el VPS antes del PR 2, crea solo `actualizador`: al repetir el paso 6 sin `--ensayo` (`sudo infra/vps-produccion/preparar.sh`, con el commit nuevo), solo te pide su **Ping URL**. De cada una, copia su **Ping URL**, `https://hc-ping.com/…`, en un archivo de texto de tu PC: las pegas en el paso 6 y lo borras después. Son secretas: con una, cualquiera podría mandar señales falsas. Una vigilancia que nunca recibió una señal está en **new** y no avisa, así que `operaciones`, `salud`, `web` y `copias` no te escriben hasta la mudanza.
+
+Si `salud` te avisa con «catálogo de Deriv rechazado», la captura rechazó un catálogo de Deriv, con el motivo entre paréntesis: pásale el aviso al agente enseguida, en una sesión nueva. Si no trae otro motivo de ese símbolo y su mercado está abierto, la captura sigue con el último catálogo válido de su log, y hay tiempo hasta el corte semanal siguiente, el lunes a las 00:00 UTC: el log nuevo empieza sin catálogo y, sin uno válido, la captura no se suscribe, como el 2026-12-28 (ADR-0012, «Hechos verificados el 2026-12-28»). Si trae además otro motivo, como `paused` o `failed`, o su mercado está cerrado, cuando «salud» no da el motivo de la salud, puede que su log ya no tenga ningún catálogo válido y que la captura no se suscriba: es urgente. Si es uno solo y los siguientes se aceptan, `salud` vuelve a bien a las 2 horas.
 
 Cada entrada del agente pone `entrada del agente` en fallo, y te llega un correo de **down**. Healthchecks.io solo escribe cuando una vigilancia cambia de estado, así que la entrada la pone antes en bien: si la vigilancia ya estaba en fallo, porque había otra sesión del agente abierta o porque salió hace menos de 5 minutos, llega primero un correo de **up** y enseguida el de **down**. En los 5 minutos siguientes a su salida llega otro de **up**. Si te llega uno que no corresponde a una tarea que le pediste, sigue «Si alguien ajeno entró» (abajo).
 

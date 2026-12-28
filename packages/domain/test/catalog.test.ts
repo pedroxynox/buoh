@@ -10,6 +10,8 @@ import {
   createCatalogResponseSchema,
   deriveCatalogSnapshot,
   deriveRequestedResponseIncident,
+  exactDecimalOfLexeme,
+  LIVE_CATALOG_NORMALIZER_VERSION,
   parseJsonPreservingNumbers,
   relaxCatalogResponseSchema,
   type RequestedResponseInvalidReason,
@@ -43,6 +45,17 @@ const CATALOG_PAYLOAD_WITHOUT_TYPE =
 const WITHOUT_TYPE_RAW_SHA256 = '57d6f78b771fd2ceb26945884b0caca94b0e9422129cecd26efd20c0563df951';
 const WITHOUT_TYPE_SNAPSHOT_ID =
   'sha256:ffda02ee67ac2820a39cc5bfba50fb0276617376ef6c4042299dcb830d5a646c';
+// El mismo catálogo con el `pip_size` de SYNTH_FX en exponente, `1e-05`, como manda Deriv sus 21
+// mercados de `0.00001` desde el 2026-12-22, recibido en la observación 3. Con el normalizador 2.1.0
+// da las mismas entradas, así que el mismo hash de contenido (precisión del 2026-12-28 de ADR-0012
+// §7).
+const CATALOG_PAYLOAD_WITH_EXPONENT = CATALOG_PAYLOAD.replace(
+  '"pip_size":0.00001',
+  '"pip_size":1e-05',
+);
+const WITH_EXPONENT_RAW_SHA256 = '02736cf86b967fb8eb422ab7dafa592053ef3d4a34cc97fda28212123d22ac06';
+const WITH_EXPONENT_SNAPSHOT_ID =
+  'sha256:8fe159b5fa8ee3faafde6f4d46658cb3ff8bc64da7185c836320267fd656279a';
 const EMPTY_PAYLOAD =
   '{"active_symbols":[],"echo_req":{"active_symbols":"brief","req_id":2},"msg_type":"active_symbols","req_id":2}';
 const EMPTY_RAW_SHA256 = 'ebd74416b301543a17c3f1cb287d20a32db5304371687afe01a56280a2c8acc9';
@@ -354,6 +367,136 @@ describe('deriveCatalogSnapshot', () => {
     expect(() => deriveCatalogSnapshot(frame(response([], ',"req_id":3')), schema)).toThrow(
       TypeError,
     );
+  });
+});
+
+describe('el normalizador 2.1.0 (precisión del 2026-12-28 de ADR-0012 §7)', () => {
+  const live = (payload: string) => {
+    const result = deriveCatalogSnapshot(frame(payload), schema, { normalizer: '2.1.0' });
+    return result.ok ? 'ok' : result.reason;
+  };
+
+  it('es el de la captura en vivo', () => {
+    expect(LIVE_CATALOG_NORMALIZER_VERSION).toBe('2.1.0');
+  });
+
+  it('guarda el decimal exacto de un `pip_size` con exponente: las mismas entradas que sin él', () => {
+    expect(CATALOG_PAYLOAD_WITH_EXPONENT).not.toBe(CATALOG_PAYLOAD);
+    const before = deriveCatalogSnapshot(frame(CATALOG_PAYLOAD), schema);
+    const result = deriveCatalogSnapshot(
+      frame(CATALOG_PAYLOAD_WITH_EXPONENT, 3, '2026-01-01T00:00:02.100Z'),
+      schema,
+      { normalizer: '2.1.0' },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok && before.ok) {
+      expect(result.snapshot.catalog_normalizer_version).toBe('2.1.0');
+      expect(result.snapshot.schema_version).toBe('2.0.0');
+      expect(result.snapshot.raw_payload_sha256).toBe(WITH_EXPONENT_RAW_SHA256);
+      expect(result.snapshot.snapshot_id).toBe(WITH_EXPONENT_SNAPSHOT_ID);
+      expect(result.snapshot.content_sha256).toBe(CONTENT_SHA256);
+      expect(result.snapshot.entries).toEqual(before.snapshot.entries);
+      expect(result.snapshot.entries[2]?.pip_size).toBe('0.00001');
+      expect(sourceCatalogSnapshotSchema.safeParse(result.snapshot).success).toBe(true);
+    }
+  });
+
+  it('el 2.0.0, el de las reglas de los lotes, la sigue rechazando: sus datasets no cambian', () => {
+    expect(reasonOf(CATALOG_PAYLOAD_WITH_EXPONENT)).toBe('catalog_exponent_not_supported');
+    expect(
+      deriveCatalogSnapshot(frame(CATALOG_PAYLOAD_WITH_EXPONENT), schema, { normalizer: '2.0.0' }),
+    ).toEqual({ ok: false, reason: 'catalog_exponent_not_supported' });
+  });
+
+  it('sin exponente, da lo mismo que el 2.0.0 salvo su versión', () => {
+    const before = deriveCatalogSnapshot(frame(CATALOG_PAYLOAD), schema);
+    const result = deriveCatalogSnapshot(frame(CATALOG_PAYLOAD), schema, { normalizer: '2.1.0' });
+
+    expect(result.ok && before.ok).toBe(true);
+    if (result.ok && before.ok) {
+      expect({ ...result.snapshot, catalog_normalizer_version: '2.0.0', snapshot_id: '' }).toEqual({
+        ...before.snapshot,
+        snapshot_id: '',
+      });
+      expect(result.snapshot.snapshot_id).not.toBe(before.snapshot.snapshot_id);
+    }
+    // Un cero final, como en el 2.0.0, se conserva tal cual llega.
+    const zero = deriveCatalogSnapshot(
+      frame(response([entry('SYNTH_A', { pip_size: '0.010' })])),
+      schema,
+      { normalizer: '2.1.0' },
+    );
+    expect(zero.ok && zero.snapshot.entries[0]?.pip_size).toBe('0.010');
+  });
+
+  it('mantiene el orden de las comprobaciones, y solo rechaza un exponente sin decimal que quepa', () => {
+    const cases: readonly (readonly [string, RequestedResponseInvalidReason | 'ok', string])[] = [
+      ['exponente en mayúscula', 'ok', response([entry('SYNTH_A', { pip_size: '1E-3' })])],
+      // El esquema y la lista van antes; un código repetido, después.
+      [
+        'esquema y exponente',
+        'schema_validation_failed',
+        response([entry('SYNTH_A', { pip_size: '1e-3', trade_count: '"x"' })]),
+      ],
+      ['lista vacía', 'catalog_empty', response([])],
+      [
+        'exponente y repetido',
+        'catalog_duplicate_symbol',
+        response([entry('SYNTH_A', { pip_size: '1e-3' }), entry('SYNTH_A')]),
+      ],
+      // Un exponente de más de 20 no da un decimal razonable: sigue siendo un exponente no admitido.
+      [
+        'exponente enorme y repetido',
+        'catalog_exponent_not_supported',
+        response([entry('SYNTH_A', { pip_size: '1e-21' }), entry('SYNTH_A')]),
+      ],
+      ['exponente de 20', 'ok', response([entry('SYNTH_A', { pip_size: '1e-20' })])],
+    ];
+
+    for (const [label, reason, payload] of cases) {
+      expect(live(payload), label).toBe(reason);
+    }
+  });
+});
+
+describe('exactDecimalOfLexeme', () => {
+  it('da el valor exacto, sin exponente ni ceros de más, sin pasar por un número binario', () => {
+    const cases: readonly (readonly [string, string | null])[] = [
+      ['1e-05', '0.00001'],
+      ['1E-5', '0.00001'],
+      ['1e-5', '0.00001'],
+      ['1.5E-3', '0.0015'],
+      ['1.0e-5', '0.00001'],
+      ['5e-1', '0.5'],
+      ['2e2', '200'],
+      ['2e+2', '200'],
+      ['12.5e1', '125'],
+      ['0.001e3', '1'],
+      ['0e0', '0'],
+      ['-0e-3', '0'],
+      ['-2.5e-1', '-0.25'],
+      // 0.1 + 0.2 en binario no es 0.3; aquí no hay binario.
+      ['3e-1', '0.3'],
+      ['1e-20', '0.00000000000000000001'],
+      ['1e20', '100000000000000000000'],
+      ['0.01', '0.01'],
+      ['10', '10'],
+      // Fuera del límite de 20, o lo que no es un número JSON.
+      ['1e-21', null],
+      ['1e21', null],
+      ['1e-9999999999999999999', null],
+      ['01e-5', null],
+      ['.5e-1', null],
+      ['1.e-5', null],
+      ['+1e-5', null],
+      ['1e', null],
+      ['', null],
+    ];
+
+    for (const [lexeme, expected] of cases) {
+      expect(exactDecimalOfLexeme(lexeme), lexeme).toBe(expected);
+    }
   });
 });
 
