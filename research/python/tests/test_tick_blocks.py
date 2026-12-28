@@ -29,7 +29,7 @@ from buoh_research import host as hs
 from buoh_research import search as se
 from buoh_research.cache import BatchDataset, CachedSeries, DatasetView, SeriesCache
 from scripts import datos_sinteticos as ds
-from tests.test_host import PROFILES
+from tests.test_host import PROFILES, items, prepare, project
 from tests.vectors import read_json
 
 CASES: Final[list[dict[str, Any]]] = read_json("strategy-host/v1", "host.json")
@@ -213,8 +213,11 @@ def mixed(
         _offer(T0 + 100 * MINUTE, True),
         _session(day1, T0 + 110 * MINUTE, [(0, 30 * MINUTE), (50 * MINUTE, 22 * HOUR)]),
     ]
+    # Un contrato y unas cotizaciones en el mismo instante que un tick de la vista: con el mismo
+    # instante, los contratos van antes que los datos, y las cotizaciones, después.
+    ticks = [item.instant_ms for item in data if isinstance(item, hs.ViewTickInput)]
+    records.append(_offer(rng.choice(ticks), True))
     records.sort(key=hs.host_input_instant)
-    ticks = [item.source_time_ms for item in data if isinstance(item, hs.ViewTickInput)]
     quotes: list[hs.HostInput] = []
     times = sorted(
         [ds.START + 12 * HOUR, ds.START + DAY, T0 + 61 * MINUTE + 1]
@@ -265,6 +268,20 @@ def test_los_tramos_dan_los_registros_de_merge_host_inputs(seed: int) -> None:
             assert bool((np.diff(item.instants) >= 0).all())
 
 
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_con_los_vectores_del_anfitrion_dan_sus_mismos_eventos(case: dict[str, Any]) -> None:
+    definition = case["definition"]
+    host = prepare(case)
+    found = [
+        event
+        for output in hs.host_blocks(
+            definition, host.config, host.prelude, hs.group_ticks(items(case)), case["until_ms"]
+        )
+        for event in (output.events() if isinstance(output, hs.TickEvents) else output)
+    ]
+    assert [project(definition, event) for event in found] == case["expected"]
+
+
 def _state(host: hs.StrategyHost) -> dict[str, Any]:
     state = dict(vars(host))
     for name in ("_plan", "_plan_schedules", "_out", "definition", "config", "prelude"):
@@ -272,15 +289,12 @@ def _state(host: hs.StrategyHost) -> dict[str, Any]:
     return state
 
 
-@pytest.mark.parametrize(("seed", "index", "config_index"), CASES_OF)
-def test_host_blocks_da_los_eventos_y_el_estado_de_cada_paso(
-    seed: int, index: int, config_index: int
-) -> None:
-    definition, config = DEFINITIONS[index], CONFIGS[config_index]
-    # Sin velas, un precio que no es canónico pasa el anfitrión, y el bucle no compila la serie.
-    series = mixed(
-        seed, definition, invalid=seed == 2 and definition["market"]["timeframe"] == "tick"
-    )
+def _compare(
+    definition: dict[str, Any], config: hs.HostConfig, series: Mixed, until: int
+) -> tuple[int, int]:
+    """`step_block` con cada tramo y `step` con cada registro, frente a `step` con cada registro
+    de uno en uno: los mismos eventos, y el mismo estado después de cada tramo y de cada registro.
+    Da cuántos ticks pasaron en columnas y cuántos `TickEvent` hubo."""
     prelude = _prelude(definition, series)
     reference = hs.StrategyHost(definition, config, prelude)
     host = hs.StrategyHost(definition, config, prelude)
@@ -301,15 +315,129 @@ def test_host_blocks_da_los_eventos_y_el_estado_de_cada_paso(
             expected.extend(reference.step(item))
             found.extend(host.step(item))
         assert _state(host) == _state(reference)
-    expected.extend(reference.advance(UNTIL))
-    found.extend(host.advance(UNTIL))
+    expected.extend(reference.advance(until))
+    found.extend(host.advance(until))
     assert found == expected
     assert _state(host) == _state(reference)
-    ticks = sum(isinstance(event, ev.TickEvent) for event in expected)
-    assert quiet > ticks // 2
     # Lo mismo de una vez, con `host_blocks`.
-    events = hs.block_events(hs.host_blocks(definition, config, prelude, series.blocks(), UNTIL))
-    assert list(events) == list(hs.host_events(definition, config, prelude, series.items(), UNTIL))
+    events = hs.block_events(hs.host_blocks(definition, config, prelude, series.blocks(), until))
+    assert list(events) == list(hs.host_events(definition, config, prelude, series.items(), until))
+    return quiet, sum(isinstance(event, ev.TickEvent) for event in expected)
+
+
+@pytest.mark.parametrize(("seed", "index", "config_index"), CASES_OF)
+def test_host_blocks_da_los_eventos_y_el_estado_de_cada_paso(
+    seed: int, index: int, config_index: int
+) -> None:
+    definition, config = DEFINITIONS[index], CONFIGS[config_index]
+    # Sin velas, un precio que no es canónico pasa el anfitrión, y el bucle no compila la serie.
+    series = mixed(
+        seed, definition, invalid=seed == 2 and definition["market"]["timeframe"] == "tick"
+    )
+    quiet, ticks = _compare(definition, config, series, UNTIL)
+    assert quiet > ticks // 2
+
+
+# Una serie de varios días, del lunes 2026-01-05 al viernes 2026-01-09 (`ds.START`), con el mercado
+# abierto todo el día salvo el jueves, sin ticks ese día: un tick justo a la medianoche del
+# miércoles, cuando el evaluador todavía guarda el horario del lunes, seguido de una cotización
+# que corta su tramo; el primer tick del viernes, tras más de un día sin ticks y después de una
+# cotización de ese día, en un tramo de un solo tick; y, en la vela de las 23:55 del martes, el
+# mismo precio escrito de dos formas («1000.5» y «1000.50», «999.3» y «999.30») a los dos lados de
+# una cotización. Con el mismo valor, la vela se queda con el primer texto (`_higher`).
+MONDAY: Final = ds.START
+MIDNIGHT: Final = MONDAY + 2 * DAY
+FRIDAY: Final = MONDAY + 4 * DAY
+TIE: Final = MIDNIGHT - 5 * MINUTE
+PAUSE_UNTIL: Final = FRIDAY + 2 * HOUR
+PAUSE_CONFIGS: Final = (
+    hs.HostConfig(
+        indicators_from_ms=MONDAY + HOUR,
+        window_from_ms=MONDAY + HOUR + 5 * MINUTE,
+        window_to_ms=FRIDAY + HOUR,
+        history_profile=None,
+    ),
+    hs.HostConfig(
+        indicators_from_ms=MONDAY + HOUR + 333,
+        window_from_ms=MONDAY + 2 * HOUR,
+        window_to_ms=None,
+        history_profile=None,
+    ),
+)
+
+
+def pauses(definition: dict[str, Any]) -> Mixed:
+    """La serie de varios días de esta prueba, con su horario de cada día recibido la víspera."""
+    declared = _declared(definition)
+    numbers = itertools.count()
+    data: list[hs.HostInput] = [
+        hs.HealthInput(MONDAY + HOUR, ev.EvaluatorHealth("healthy", (), False, None))
+    ]
+
+    def tick(at: int, price: str) -> None:
+        data.append(
+            hs.ViewTickInput(
+                instant_ms=at,
+                symbol="R_100",
+                price=price,
+                source_time_ms=at,
+                origin="stream",
+                place=ev.ObservationRef("R_100", 1, ds.observation(next(numbers))),
+                after_unrecorded=False,
+                profile=declared,
+            )
+        )
+
+    for at in range(MONDAY + HOUR, MONDAY + HOUR + 10 * MINUTE, 5000):
+        tick(at, "1000")
+    ties = {TIE: "1000.5", TIE + 5000: "1000.50", TIE + 10_000: "999.3", TIE + 14_000: "999.30"}
+    times = sorted({*range(MIDNIGHT - 10 * MINUTE, MIDNIGHT + 10 * MINUTE + 1, 5000), *ties})
+    for at in times:
+        tick(at, ties.get(at, "999.9" if at < TIE else "999.8"))
+    tick(FRIDAY + 30 * MINUTE + 5000, "1001")
+    for at in range(FRIDAY + 30 * MINUTE + 10_000, FRIDAY + 40 * MINUTE, 5000):
+        tick(at, "1001.5")
+    records: list[hs.HostInput] = [
+        _session(0, MONDAY, [(0, DAY)]),
+        _session(1, MONDAY + 20 * HOUR, [(0, DAY)]),
+        _session(2, MONDAY + DAY + 20 * HOUR, [(0, DAY)]),
+        _session(3, MONDAY + 2 * DAY + 20 * HOUR, []),
+        _session(4, MONDAY + 3 * DAY + 20 * HOUR, [(0, DAY)]),
+        _offer(MONDAY, True),
+    ]
+    records.sort(key=hs.host_input_instant)
+    quotes: list[hs.HostInput] = []
+    for number, received in enumerate(
+        (
+            MONDAY,
+            TIE + 2000,
+            TIE + 12_000,
+            MIDNIGHT + 2000,
+            FRIDAY + 30 * MINUTE,
+            FRIDAY + 30 * MINUTE + 7000,
+        )
+    ):
+        quotes.append(_quote(received, 2 * number, True, "0.36"))
+        quotes.append(_quote(received, 2 * number + 1, False, "19.5"))
+    return Mixed(data, records, quotes)
+
+
+@pytest.mark.parametrize("config_index", range(len(PAUSE_CONFIGS)))
+@pytest.mark.parametrize("index", range(len(DEFINITIONS)))
+def test_tras_una_pausa_y_a_medianoche_da_los_eventos_y_el_estado_de_cada_paso(
+    index: int, config_index: int
+) -> None:
+    definition = DEFINITIONS[index]
+    series = pauses(definition)
+    blocks = [item for item in series.blocks() if isinstance(item, hs.TickBlock)]
+    # Los tramos que pide la prueba: uno que termina con el tick de la medianoche y otro de un solo
+    # tick, el primero del viernes.
+    assert any(int(item.instants[-1]) == MIDNIGHT for item in blocks)
+    assert any(
+        len(item) == 1 and int(item.instants[0]) == FRIDAY + 30 * MINUTE + 5000 for item in blocks
+    )
+    quiet, ticks = _compare(definition, PAUSE_CONFIGS[config_index], series, PAUSE_UNTIL)
+    assert quiet > ticks // 2
 
 
 def _built(
@@ -392,13 +520,19 @@ def test_las_filas_del_bucle_y_los_puntos_son_los_de_cada_evento(
                 assert (directory / "b" / path.name).read_bytes() == path.read_bytes(), path.name
 
 
-def _tick_events(price: str, *, history: bool = False) -> hs.TickEvents:
+def _tick_events(
+    price: str,
+    *,
+    history: bool = False,
+    instants: tuple[int, int] = (10, 20),
+    sources: tuple[int, int] = (10, 20),
+) -> hs.TickEvents:
     table, codes = hs.price_table([price, "10.5"])
     columns = hs.TickColumns(
         history=history,
         symbol="R_100",
-        raw=np.array([10, 20], dtype=np.int64),
-        sources=np.array([10, 20], dtype=np.int64),
+        raw=np.array(instants, dtype=np.int64),
+        sources=np.array(sources, dtype=np.int64),
         codes=codes,
         table=table,
         observations=[ds.observation(1), ds.observation(2)],
@@ -426,6 +560,22 @@ def test_un_tramo_que_el_bucle_rechazaria_va_de_uno_en_uno(price: str) -> None:
     assert _arrays(found.finish()) == _arrays(expected.finish())
 
 
+def test_un_tramo_cuyo_dato_retrocede_va_de_uno_en_uno() -> None:
+    """El bucle rechaza un tick cuya hora de la fuente es anterior a la del dato anterior, también
+    si llega en un tramo: el anfitrión no da un tramo así, y el bucle lo comprueba igual."""
+    definition = DEFINITIONS[0]
+    first = _tick_events("10.25", instants=(5, 6), sources=(15, 16))
+    later = _tick_events("10.25")
+    expected = loop.SeriesBuilder(definition, ev.EvaluatorExecution(1000, "1"))
+    for event in [*first.events(), *later.events()]:
+        expected.add(event)
+    found = loop.SeriesBuilder(definition, ev.EvaluatorExecution(1000, "1"))
+    found.add_ticks(first)
+    found.add_ticks(later)
+    assert not expected.ok
+    assert found.ok == expected.ok
+
+
 def test_los_puntos_de_unos_ticks_que_no_cierran_velas() -> None:
     definition = DEFINITIONS[2]
     assert definition["market"]["timeframe"] == "15s"
@@ -439,7 +589,17 @@ def test_el_tramo_de_la_cache_es_el_de_sus_registros(tmp_path: Path) -> None:
     series = mixed(4, definition)
     cache = SeriesCache(tmp_path)
     history = [item for item in series.data if isinstance(item, hs.HistoryTickInput)]
-    gaps = tuple(item for item in series.data if isinstance(item, hs.UnrecordedInput))
+    # Con el mismo instante que el tick que lo sigue, un tramo sin datos va después de él.
+    exact = [
+        hs.UnrecordedInput("R_100", item.source_time_ms - 10, item.source_time_ms)
+        for item in history[100::400]
+    ]
+    gaps = tuple(
+        sorted(
+            [item for item in series.data if isinstance(item, hs.UnrecordedInput)] + exact,
+            key=hs.host_input_instant,
+        )
+    )
     parts = []
     for start in range(0, len(history), 700):
         sha = f"{start:064x}"

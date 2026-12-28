@@ -1806,8 +1806,8 @@ def merge_host_blocks(
                         head = next(rest, None)
                     stop = total
                     if head is not None:
-                        # Con el mismo instante, van antes las cotizaciones y después los
-                        # horarios y los contratos.
+                        # Con el mismo instante, los ticks van antes que una cotización y
+                        # después de un horario o de un contrato (`_rank_of`).
                         side: Literal["left", "right"] = (
                             "right" if _rank_of(head.input) >= _RANK_DATA else "left"
                         )
