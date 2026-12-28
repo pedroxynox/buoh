@@ -26,8 +26,9 @@ const entryFields = {
 /**
  * Entrada del catálogo `active_symbols` de Deriv en `SourceCatalogSnapshot` 2.0.0 (contratos de
  * dominio, «SourceCatalogSnapshot»; ADR-0012 §7). Conserva los nombres y valores oficiales sin
- * traducirlos. `pip_size` es el lexema decimal recibido, sin exponente: la variación mínima que
- * publica Deriv (por ejemplo `0.01`), no los decimales de `MarketTick`. `trade_count` no entra,
+ * traducirlos. `pip_size` es el lexema decimal recibido, sin exponente, o, con el normalizador 2.1.0,
+ * el decimal exacto de uno con exponente (`1e-05` da `0.00001`): la variación mínima que publica
+ * Deriv (por ejemplo `0.01`), no los decimales de `MarketTick`. `trade_count` no entra,
  * porque cambia en cada consulta, y `underlying_symbol_type` tampoco: Deriv dejó de mandarlo el
  * 2026-11-24, aunque su esquema publicado lo sigue exigiendo.
  */
@@ -57,7 +58,8 @@ const snapshotFields = {
  * `SourceCatalogSnapshot`: una versión inmutable del catálogo oficial de una fuente, derivada de un
  * `RawSourceFrame` durable con la respuesta completa. La 2.0.0 es la que deriva buoh desde la
  * precisión del 2026-11-25 de ADR-0012 §7, sin `underlying_symbol_type`; la 1.0.0, con él, sigue teniendo lector, porque los logs
- * guardan sus documentos hasta que vencen. El esquema `…Structural` describe la forma y se publica
+ * guardan sus documentos hasta que vencen. Una 2.0.0 lleva el normalizador 2.0.0 o, desde la
+ * precisión del 2026-12-28, el 2.1.0, que guarda el decimal exacto de un `pip_size` con exponente. El esquema `…Structural` describe la forma y se publica
  * como JSON Schema; el refinado añade orden, conteo y hashes.
  */
 export const sourceCatalogSnapshotStructuralSchema = z
@@ -65,7 +67,7 @@ export const sourceCatalogSnapshotStructuralSchema = z
     z.strictObject({
       schema_version: z.literal('2.0.0'),
       ...snapshotFields,
-      catalog_normalizer_version: z.literal('2.0.0'),
+      catalog_normalizer_version: z.enum(['2.0.0', '2.1.0']),
       entries: z.array(derivActiveSymbolEntrySchema).min(1),
     }),
     z.strictObject({

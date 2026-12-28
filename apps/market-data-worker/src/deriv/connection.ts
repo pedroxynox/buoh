@@ -14,6 +14,7 @@ import {
   deriveRequestedResponseIncident,
   evaluateSourceLimit,
   JsonLexemeError,
+  LIVE_CATALOG_NORMALIZER_VERSION,
   parseJsonPreservingNumbers,
   type CatalogResponseSchema,
   type JsonNode,
@@ -70,6 +71,13 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 export const MARKET_IS_CLOSED = 'MarketIsClosed';
 /** El motivo del cierre y del fin de una conexión a un mercado cerrado (ADR-0021 §2). */
 export const MARKET_CLOSED = 'market_closed';
+/**
+ * El aviso de un catálogo rechazado, con su motivo: va siempre, también cuando sigue vigente el
+ * último válido, para que un cambio del formato de Deriv se vea el mismo día y no en el corte
+ * semanal, con un log sin catálogo (precisión del 2026-12-28 de ADR-0012 §7). La vigilancia «salud»
+ * del VPS de producción lo lee del diario de la captura (ADR-0028 §10).
+ */
+export const CATALOG_REJECTED = 'catalog_rejected';
 
 /**
  * La hora UTC de apertura que trae el mensaje de `MarketIsClosed` («Market will open at
@@ -1270,9 +1278,10 @@ export class DerivConnection {
   }
 
   /**
-   * Guarda la respuesta a `active_symbols` (ADR-0012 §7): un snapshot válido va al almacén, que crea
-   * versión solo si cambió el contenido; uno inválido deja su incidencia y sigue vigente la última
-   * versión válida, si existe.
+   * Guarda la respuesta a `active_symbols` (ADR-0012 §7), con el normalizador del catálogo de la
+   * captura en vivo (`LIVE_CATALOG_NORMALIZER_VERSION`): un snapshot válido va al almacén, que crea
+   * versión solo si cambió el contenido; uno inválido deja su incidencia y el aviso
+   * `catalog_rejected`, y sigue vigente la última versión válida, si existe.
    */
   async #storeCatalog(raw: RawSourceFrame): Promise<
     | {
@@ -1283,7 +1292,9 @@ export class DerivConnection {
     | { readonly code: string; readonly status: 'store_failed' }
   > {
     const { catalog } = this.#input;
-    const conversion = deriveCatalogSnapshot(raw, this.#input.catalogSchema);
+    const conversion = deriveCatalogSnapshot(raw, this.#input.catalogSchema, {
+      normalizer: LIVE_CATALOG_NORMALIZER_VERSION,
+    });
     try {
       if (conversion.ok) {
         const stored = await catalog.record(conversion.snapshot);
@@ -1295,6 +1306,7 @@ export class DerivConnection {
         return { current: this.#catalog, invalid: null, status: 'stored' };
       }
       await this.#recordIncident(raw, conversion.reason);
+      this.#input.alert({ event: CATALOG_REJECTED, reason: conversion.reason });
       const previous = await catalog.latest(raw.source, 'deriv_active_symbols');
       if (previous !== null) {
         this.#catalog = { ...previous, status: 'previous' };

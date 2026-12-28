@@ -9,6 +9,10 @@
 //   opens_at_utc o el final de su wait_ms, lo que llegue después, y 10 minutos más para volver a
 //   conectar (runbook de ingesta, «Mercado cerrado»). La captura deja un solo aviso por espera, y la
 //   del fin de semana del oro dura unas 49 horas.
+// - «salud» también recibe un fallo si la captura de un símbolo rechazó el catálogo de Deriv en las
+//   últimas 2 horas (el aviso catalog_rejected, con su motivo), aunque dé healthy: sigue con el último
+//   catálogo válido de su log, y el log siguiente, sin ninguno, no podría suscribirse (precisión del
+//   2026-12-28 de ADR-0012 §7). La captura pide el catálogo en cada conexión, más o menos cada hora.
 //
 // Las direcciones de Healthchecks.io son secretas: se leen de las credenciales de la unidad y nunca
 // se escriben en el diario. Lo que manda es el motivo, sin datos de mercado.
@@ -23,6 +27,10 @@ const INVOCATION = /^[0-9a-f]{32}$/u;
 export const VENTANA_INGESTA_MS = 7 * 24 * 60 * 60 * 1000;
 /** Lo que tiene la captura, tras la reapertura, para volver a conectar y dar healthy. */
 export const MARGEN_REAPERTURA_MS = 10 * 60 * 1000;
+/** Lo que un catálogo rechazado deja a «salud» en fallo: más que lo que suele durar una conexión. */
+export const VENTANA_CATALOGO_MS = 2 * 60 * 60 * 1000;
+/** Los avisos de la captura que «salud» lee de su diario (`journalctl --grep`, PCRE2). */
+export const AVISOS_DE_LA_CAPTURA = 'market_closed|catalog_rejected';
 
 /** Los objetos JSON de las líneas de un diario en `journalctl -o json`, con su hora en ms. */
 export function lineasDelDiario(texto) {
@@ -79,34 +87,62 @@ export function mercadoCerrado(avisos, simbolo, ahora) {
 }
 
 /**
+ * El motivo del último aviso `catalog_rejected` de la captura del símbolo en las últimas 2 horas
+ * (`VENTANA_CATALOGO_MS`), o `null` si no hay ninguno.
+ */
+export function catalogoRechazado(avisos, simbolo, ahora) {
+  const ultimo = avisos
+    .filter(
+      ({ ms, mensaje }) =>
+        mensaje.event === 'catalog_rejected' &&
+        mensaje.symbol === simbolo &&
+        ms <= ahora &&
+        ahora - ms <= VENTANA_CATALOGO_MS,
+    )
+    .sort((a, b) => a.ms - b.ms)
+    .at(-1);
+  if (ultimo === undefined) {
+    return null;
+  }
+  return typeof ultimo.mensaje.reason === 'string' ? ultimo.mensaje.reason : 'sin motivo';
+}
+
+/** Lo que falla de la salud del símbolo en la ejecución, o `null` si da healthy o su mercado está cerrado. */
+function motivoDeLaSalud(pasos, avisos, simbolo, ahora) {
+  const linea = pasos.find(
+    ({ mensaje }) =>
+      mensaje.event === 'operations_step' &&
+      mensaje.step === 'health' &&
+      mensaje.report?.sequence === simbolo,
+  );
+  if (linea === undefined) {
+    return `${simbolo}: sin informe de salud`;
+  }
+  if (linea.mensaje.status !== 'completed') {
+    return `${simbolo}: el paso de la salud falló`;
+  }
+  const salud = linea.mensaje.report?.report?.service_health;
+  if (salud === 'healthy' || mercadoCerrado(avisos, simbolo, ahora)) {
+    return null;
+  }
+  return `${simbolo}: ${typeof salud === 'string' ? salud : 'sin estado'}`;
+}
+
+/**
  * La salud de una ejecución: `{ bien, motivos }`. `pasos` son las líneas de la ejecución; `avisos`,
- * las de la captura.
+ * las de la captura. De cada símbolo, primero su salud y después su catálogo.
  */
 export function decidirSalud({ pasos, avisos, simbolos, ahora }) {
   const motivos = [];
   for (const simbolo of simbolos) {
-    const linea = pasos.find(
-      ({ mensaje }) =>
-        mensaje.event === 'operations_step' &&
-        mensaje.step === 'health' &&
-        mensaje.report?.sequence === simbolo,
-    );
-    if (linea === undefined) {
-      motivos.push(`${simbolo}: sin informe de salud`);
-      continue;
+    const salud = motivoDeLaSalud(pasos, avisos, simbolo, ahora);
+    if (salud !== null) {
+      motivos.push(salud);
     }
-    if (linea.mensaje.status !== 'completed') {
-      motivos.push(`${simbolo}: el paso de la salud falló`);
-      continue;
+    const catalogo = catalogoRechazado(avisos, simbolo, ahora);
+    if (catalogo !== null) {
+      motivos.push(`${simbolo}: catálogo de Deriv rechazado (${catalogo})`);
     }
-    const salud = linea.mensaje.report?.report?.service_health;
-    if (salud === 'healthy') {
-      continue;
-    }
-    if (mercadoCerrado(avisos, simbolo, ahora)) {
-      continue;
-    }
-    motivos.push(`${simbolo}: ${typeof salud === 'string' ? salud : 'sin estado'}`);
   }
   return { bien: motivos.length === 0, motivos };
 }
@@ -182,6 +218,19 @@ export function diario(argumentos, ejecutar = spawnSync) {
   );
 }
 
+/**
+ * Los argumentos de `journalctl` que leen los avisos de la captura (`AVISOS_DE_LA_CAPTURA`) de los
+ * últimos 7 días (`VENTANA_INGESTA_MS`).
+ */
+export function argumentosDeLosAvisos(ahora) {
+  return [
+    '-u',
+    'buoh-ingesta@*.service',
+    `--grep=${AVISOS_DE_LA_CAPTURA}`,
+    `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
+  ];
+}
+
 async function principal() {
   const resultado = process.env.MONITOR_SERVICE_RESULT;
   const ejecucion = process.env.MONITOR_INVOCATION_ID ?? '';
@@ -198,14 +247,7 @@ async function principal() {
     `operaciones: ${resultado} (${process.env.MONITOR_EXIT_STATUS ?? '?'})`,
   );
   const pasos = lineasDelDiario(diario([`_SYSTEMD_INVOCATION_ID=${ejecucion}`]));
-  const avisos = lineasDelDiario(
-    diario([
-      '-u',
-      'buoh-ingesta@*.service',
-      '--grep=market_closed',
-      `--since=@${String(Math.floor((ahora - VENTANA_INGESTA_MS) / 1000))}`,
-    ]),
-  );
+  const avisos = lineasDelDiario(diario(argumentosDeLosAvisos(ahora)));
   const salud = decidirSalud({
     ahora,
     avisos,
@@ -215,7 +257,9 @@ async function principal() {
   await senal(
     'hc-salud',
     !salud.bien,
-    salud.bien ? 'salud: healthy o mercado cerrado' : `salud: ${salud.motivos.join('; ')}`,
+    salud.bien
+      ? 'salud: healthy o mercado cerrado, y el catálogo aceptado'
+      : `salud: ${salud.motivos.join('; ')}`,
   );
 }
 

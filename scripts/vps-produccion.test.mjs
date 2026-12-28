@@ -17,10 +17,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  argumentosDeLosAvisos,
+  catalogoRechazado,
   decidirSalud,
   diario,
   lineasDelDiario,
   simbolosDe,
+  VENTANA_CATALOGO_MS,
   VENTANA_INGESTA_MS,
 } from '../infra/vps-produccion/vigilar-operaciones.mjs';
 
@@ -574,6 +577,54 @@ test('la salud: healthy en cada símbolo, o el mercado cerrado según el último
   ]);
 });
 
+const rechazado = (symbol, msAntes, reason = 'catalog_exponent_not_supported') => ({
+  ms: AHORA - msAntes,
+  mensaje: { event: 'catalog_rejected', reason, symbol },
+});
+
+test('la salud: un catálogo de Deriv rechazado en las últimas 2 horas es un fallo, aunque dé healthy', () => {
+  // Lo que pasó del 2026-12-22 al 2026-12-28: la captura seguía healthy con el catálogo anterior
+  // de su log, y el corte semanal la dejó sin suscribirse (precisión del 2026-12-28 de ADR-0012 §7).
+  const salud = (pasos, avisos = []) =>
+    decidirSalud({ ahora: AHORA, avisos, pasos, simbolos: SIMBOLOS });
+  const sanos = [paso('R_100', 'healthy'), paso('frxXAUUSD', 'healthy')];
+  assert.deepEqual(salud(sanos, [rechazado('R_100', 60_000)]), {
+    bien: false,
+    motivos: ['R_100: catálogo de Deriv rechazado (catalog_exponent_not_supported)'],
+  });
+  // Cuenta el último aviso del símbolo, con su motivo; el de otro símbolo no.
+  assert.deepEqual(
+    salud(sanos, [
+      rechazado('frxXAUUSD', 90 * 60_000, 'schema_validation_failed'),
+      rechazado('frxXAUUSD', 30 * 60_000),
+    ]).motivos,
+    ['frxXAUUSD: catálogo de Deriv rechazado (catalog_exponent_not_supported)'],
+  );
+  // Pasadas las 2 horas sin otro rechazo, vuelve a estar bien; justo en el límite, todavía no.
+  assert.equal(salud(sanos, [rechazado('R_100', VENTANA_CATALOGO_MS + 1)]).bien, true);
+  assert.equal(salud(sanos, [rechazado('R_100', VENTANA_CATALOGO_MS)]).bien, false);
+  // Un aviso de otro tipo o del futuro no cuenta.
+  assert.equal(salud(sanos, [cerrado('R_100', 60_000, null)]).bien, true);
+  assert.equal(salud(sanos, [rechazado('R_100', -60_000)]).bien, true);
+  // Con el mercado cerrado, la salud no falla, pero el catálogo rechazado sí.
+  const oroCerrado = [paso('R_100', 'healthy'), paso('frxXAUUSD', 'recovering')];
+  assert.deepEqual(
+    salud(oroCerrado, [
+      cerrado('frxXAUUSD', 60_000, '2026-12-14T23:00:00.000Z'),
+      rechazado('frxXAUUSD', 60_000),
+    ]).motivos,
+    ['frxXAUUSD: catálogo de Deriv rechazado (catalog_exponent_not_supported)'],
+  );
+  // Sin suscribirse, los dos motivos: primero la salud y después el catálogo.
+  assert.deepEqual(
+    salud([paso('R_100', 'paused'), paso('frxXAUUSD', 'healthy')], [rechazado('R_100', 1000)])
+      .motivos,
+    ['R_100: paused', 'R_100: catálogo de Deriv rechazado (catalog_exponent_not_supported)'],
+  );
+  assert.equal(catalogoRechazado([rechazado('R_100', 1000, 7)], 'R_100', AHORA), 'sin motivo');
+  assert.equal(catalogoRechazado([], 'R_100', AHORA), null);
+});
+
 test('lee las líneas JSON del diario y los símbolos de BUOH_OPERACIONES_SIMBOLOS', () => {
   const texto = [
     JSON.stringify({
@@ -591,6 +642,28 @@ test('lee las líneas JSON del diario y los símbolos de BUOH_OPERACIONES_SIMBOL
   assert.deepEqual(simbolosDe('R_100,frxXAUUSD'), SIMBOLOS);
   assert.deepEqual(simbolosDe(' R_100 , '), ['R_100']);
   assert.deepEqual(simbolosDe(undefined), []);
+});
+
+test('del diario de la captura, «salud» lee los avisos del mercado cerrado y del catálogo rechazado', () => {
+  // La captura los escribe como una línea JSON con `symbol` (runbook de ingesta, «Respuestas
+  // pedidas» y «Mercado cerrado»); journalctl --grep usa PCRE2, que aquí hace lo mismo que RegExp.
+  const argumentos = argumentosDeLosAvisos(AHORA);
+  assert.deepEqual(argumentos.slice(0, 2), ['-u', 'buoh-ingesta@*.service']);
+  assert.equal(
+    argumentos[3],
+    `--since=@${String(Math.floor((AHORA - VENTANA_INGESTA_MS) / 1000))}`,
+  );
+  const grep = argumentos.find((argumento) => argumento.startsWith('--grep='));
+  assert.notEqual(grep, undefined);
+  const patron = new RegExp((grep ?? '').slice('--grep='.length), 'u');
+  for (const aviso of [
+    { event: 'market_closed', opens_at_utc: null, symbol: 'R_100', wait_ms: '3600000' },
+    { event: 'catalog_rejected', reason: 'catalog_exponent_not_supported', symbol: 'R_100' },
+  ]) {
+    assert.equal(patron.test(JSON.stringify(aviso)), true);
+  }
+  const reinicio = { event: 'ingest_capture_restart', reason: 'catalog_invalid', symbol: 'R_100' };
+  assert.equal(patron.test(JSON.stringify(reinicio)), false);
 });
 
 test('journalctl con --grep y sin coincidencias es un diario vacío; sin permisos, un fallo', () => {
