@@ -1215,6 +1215,12 @@ export const researchEngineNoteStructuralSchema = z
           .max(RESEARCH_SERIES_ROLES.length),
       })
       .nullable(),
+    /**
+     * Las candidatas por hora, de media en las 3 últimas horas, o desde que empezó la primera serie
+     * de la búsqueda en curso si fue después; sin una serie empezada, las de la última hora (ADR-0027
+     * §4, precisión del PR que avisa antes de una entrada que no cabe). Las de `hourly` siguen siendo
+     * las de la hora anterior a cada muestra.
+     */
     candidates_per_hour: statusShape.candidates_per_hour,
     last_checkpoint_utc: statusShape.last_checkpoint_utc,
     last_update: statusShape.last_update,

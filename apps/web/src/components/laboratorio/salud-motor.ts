@@ -287,8 +287,8 @@ export function engineProgress(search: NoteSearch): {
 
 /**
  * El pronóstico de las candidatas (§4): sin ritmo medido, ninguno; sin candidatas por evaluar,
- * hecho; y si no, el final al ritmo de la última hora desde la hora de la nota, que llega si no
- * pasa del tope, la hora de inicio más 48 horas, o no llega.
+ * hecho; y si no, el final al ritmo medio de las últimas horas desde la hora de la nota, que llega
+ * si no pasa del tope, la hora de inicio más 48 horas, o no llega.
  */
 export type EngineForecast =
   | { readonly kind: 'capped'; readonly capAtUtc: string }
@@ -330,7 +330,7 @@ export function forecastText(forecast: EngineForecast): string {
     case 'done':
       return 'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.';
     case 'no_rate':
-      return 'Todavía no hay un ritmo medido en la última hora, así que no doy un final.';
+      return 'Todavía no hay un ritmo medido, así que no doy un final.';
     case 'in_time':
       return `A este ritmo, las candidatas terminarían hacia el ${formatUtc(forecast.finishAtUtc)}, sin pasar del tope del ${formatUtc(forecast.capAtUtc)}.`;
     case 'late':

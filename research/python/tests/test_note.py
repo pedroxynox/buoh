@@ -423,6 +423,86 @@ def test_las_candidatas_de_la_ultima_hora_y_una_muestra_cada_hora(tmp_path: Path
     assert writer.step()["candidates_per_hour"] == 0
 
 
+def _search(*phases: tuple[str, str | None, int]) -> dict[str, Any]:
+    """Una búsqueda del parte que empezó a la hora de su primera fase, con estas fases."""
+    return {
+        "phases": [
+            {"phase": phase, "role": role, "started_at_utc": nt.utc_text(at)}
+            for phase, role, at in phases
+        ],
+        "search_id": SEARCH,
+        "series": [
+            {"budget": 60_000, "candidates_evaluated": 0, "role": "market"},
+            {"budget": 60_000, "candidates_evaluated": 0, "role": "shuffled"},
+        ],
+        "started_at_utc": nt.utc_text(phases[0][2]),
+    }
+
+
+def test_entre_dos_lotes_el_ritmo_medio_no_baja_a_0(tmp_path: Path) -> None:
+    """ADR-0027 §4, precisión del PR que avisa antes de una entrada que no cabe: con lotes de más
+    de una hora, la última hora puede no contar ninguno, y el ritmo es el medio de las 3 últimas
+    horas, desde que empezó la primera serie."""
+    writer = Writer(tmp_path)
+    search = _search(("data", None, NOW), ("random", "market", NOW))
+    measured = 0
+    for minute in range(1, 261):
+        # Un lote de 4096 cada 100 minutos.
+        if minute % 100 == 0:
+            measured += 4096
+        writer.tell(_parte(measured=measured, search=search))
+        note = writer.step()
+        if minute == 99:
+            # Antes del primer lote: nada contado todavía.
+            assert note["candidates_per_hour"] == 0
+        if minute == 100:
+            # Desde la primera nota, la del minuto 1: 4096 en 99 minutos, por hora.
+            assert note["candidates_per_hour"] == 4096 * 60 // 99
+        if minute == 170:
+            # Sin lote en la última hora: 4096 en 169 minutos.
+            assert note["candidates_per_hour"] == 4096 * 60 // 169
+    # A los 260 minutos: dos lotes en las 3 últimas horas, desde la nota del minuto 80, y ninguno
+    # en la última hora, desde la del minuto 200, que ya contaba el segundo.
+    assert note["candidates_per_hour"] == 8192 * 60 // 180
+    assert [item["candidates"] for item in note["hourly"]] == [0, 0, 4096, 0, 4096]
+
+
+def test_el_ritmo_medio_no_cuenta_lo_de_antes_de_la_primera_serie(tmp_path: Path) -> None:
+    """Ni la búsqueda anterior ni la lectura de los datos bajan el ritmo de la búsqueda en curso:
+    cuenta desde la última nota a la hora en que empezó su primera serie, o antes. Las muestras de
+    cada hora siguen con las de la hora anterior, también las de antes de la serie."""
+    writer = Writer(tmp_path)
+    for minute in range(1, 76):
+        # La búsqueda anterior: 20 candidatas por minuto, sin búsqueda en el parte.
+        writer.tell(_parte(measured=20 * minute))
+        note = writer.step()
+    # Sin búsqueda, el ritmo medio es el de la última hora, desde la nota del minuto 15.
+    assert note["candidates_per_hour"] == 1500 - 300
+    start = NOW + 76 * MINUTE
+    series_at = NOW + 90 * MINUTE
+    for minute in range(76, 131):
+        phases: list[tuple[str, str | None, int]] = [("data", None, start)]
+        if minute >= 90:
+            phases.append(("random", "market", series_at))
+        measured = 1500 + (4096 if minute >= 100 else 0)
+        writer.tell(_parte(measured=measured, search=_search(*phases)))
+        note = writer.step()
+        if minute == 89:
+            # Sin serie empezada, el de la última hora, desde la nota del minuto 29.
+            assert note["candidates_per_hour"] == 1500 - 580
+    # A los 130 minutos: 4096 desde la nota del minuto 90, con 40 minutos contados, como una hora.
+    assert note["candidates_per_hour"] == 4096
+    # Las muestras de los minutos 1, 61 y 121, cada una con lo de la hora anterior.
+    assert [item["candidates"] for item in note["hourly"]] == [0, 1220 - 20, 5596 - 1220]
+    # Pasado el tope de 3 horas, solo cuentan las 3 últimas.
+    for _minute in range(131, 371):
+        writer.tell(_parte(measured=5596 + 9000, search=_search(*phases)))
+        note = writer.step()
+    assert note["candidates_per_hour"] == 0
+    writer.tell(_parte(measured=5596 + 9000 + 360, search=_search(*phases)))
+    assert writer.step()["candidates_per_hour"] == 360 * 60 // 180
+
+
 def test_las_muestras_sobreviven_a_un_reinicio_y_duran_48_horas(tmp_path: Path) -> None:
     writer = Writer(tmp_path)
     writer.tell(_parte())
