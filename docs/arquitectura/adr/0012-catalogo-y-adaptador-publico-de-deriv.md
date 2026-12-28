@@ -158,7 +158,7 @@ Las reglas 2.0.0 no miran las respuestas declaradas. Quien pidió una respuesta 
 - `symbol: null`, porque ninguna respuesta declarada es de un símbolo. Es una diferencia deliberada con la atribución de las reglas 2.0.0, que acabaría en el único símbolo del perfil;
 - `evidence`: `raw_payload_sha256` y el motivo, por ejemplo `source_error_response` o `schema_validation_failed`.
 
-Así, la incidencia se puede volver a derivar del frame durable. Se guarda en una tabla PostgreSQL append-only propia (`requested_response_incidents`), fuera de los datasets y del registro operativo, porque no abre condiciones ni cambia la salud. Las consecuencias para el flujo están en §5 y §7.
+Así, la incidencia se puede volver a derivar del frame durable, con el normalizador de catálogo que corría al recibirlo (contratos de dominio, «Incidencias de respuestas pedidas»). Se guarda en una tabla PostgreSQL append-only propia (`requested_response_incidents`), fuera de los datasets y del registro operativo, porque no abre condiciones ni cambia la salud. Las consecuencias para el flujo están en §5 y §7.
 
 ### 7. Catálogo: forma del snapshot y versiones
 
