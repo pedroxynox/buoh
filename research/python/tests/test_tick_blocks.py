@@ -16,6 +16,7 @@ import copy
 import dataclasses
 import itertools
 import random
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Final
@@ -518,6 +519,12 @@ def test_las_filas_del_bucle_y_los_puntos_son_los_de_cada_evento(
         if directory is not None and not invalid:
             for path in sorted((directory / "a").iterdir()):
                 assert (directory / "b" / path.name).read_bytes() == path.read_bytes(), path.name
+        if directory is not None:
+            # pytest guarda la carpeta de cada prueba hasta el final de la suite, y en el /tmp de
+            # buoh-motor-probar, que en Ubuntu 26.04 es por defecto un tmpfs, sus archivos cuentan
+            # en su MemoryMax: unos 77 MiB entre los 43 casos.
+            shutil.rmtree(directory / "a")
+            shutil.rmtree(directory / "b")
 
 
 def _tick_events(
@@ -783,8 +790,11 @@ def test_la_busqueda_da_lo_mismo_que_sin_tramos(
     )
     with monkeypatch.context() as patch:
         patch.setattr(se, "_group_blocks", _one_by_one)
+        # La referencia, en un solo proceso: la búsqueda da lo mismo con 1 y con 4 procesos
+        # (`test_search.py`). Con 4 procesos que arman los eventos de uno en uno, con la suite
+        # entera la prueba pasaba del MemoryMax=1G de buoh-motor-probar.
         expected = se.run_search(
-            spec, data, responsible=RESPONSIBLE, processes=processes, work_dir=tmp_path / "g"
+            spec, data, responsible=RESPONSIBLE, processes=1, work_dir=tmp_path / "g"
         )
     assert found == expected
     for first, second in zip(found.series, expected.series, strict=True):
