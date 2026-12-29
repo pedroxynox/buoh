@@ -451,7 +451,7 @@ const FIRST_SCHEDULES_DAY_EPOCH = 1_795_737_600;
  * 2026-11-26, los dos incluidos, para los símbolos de `lotes_horarios`. Son los días entre el final
  * de la historia de R_100 y el primero de `lotes_horarios`, y contienen el 2026-11-26, el que le
  * falta al oro. El 2026-12-17 Deriv dio el `trading_times` de días pasados, con sus cierres
- * tempranos, como el del oro a las 16:30 del 2026-11-26. Sigue con las reglas 4.0.0, las de
+ * tempranos, como el del oro a las 16:30 del 2026-11-26. Sigue con las reglas 4.0.0, las del v1 de
  * `lotes_horarios`.
  */
 export function derivScheduleHistoryProfile(): ScheduleHistoryProfile {

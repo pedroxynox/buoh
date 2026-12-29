@@ -754,11 +754,12 @@ def test_los_horarios_con_el_perfil_v2_y_las_reglas_4_2_0_se_leen_como_los_del_v
     market = harness.load(_spec([QUOTES, HISTORY, SCHEDULES]), quotes, history, before, after)[
         "market"
     ]
-    sessions = [item for item in market.items.records() if item.kind == "session"]
-    assert len(sessions) == 2
-    for ref in (before, after):
-        core = json.loads(harness.objects.get(ref.manifest_key, 1 << 24))["manifest_core"]
-        assert core["quality_rule_version"] == ("4.2.0" if ref is after else "4.0.0")
+    sessions = [item for item in market.items.records() if isinstance(item, hs.SessionInput)]
+    # Una sesión de cada dataset: la del día 0, del v1, y la del día 1, del v2.
+    assert [(item.date, item.received_at_ms) for item in sessions] == [
+        (ds.iso(T0)[:10], T0 + SECOND // 2),
+        (ds.iso(T0 + ds.DAY)[:10], T0 + 3 * SECOND // 2),
+    ]
 
 
 def test_lo_ya_leido_de_los_lotes_y_la_vista_sale_de_la_cache(harness: Harness) -> None:

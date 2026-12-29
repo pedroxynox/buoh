@@ -262,8 +262,7 @@ export function deriveHistoryDownloadTicks(
  * Los esquemas de respuesta de la release fijada que compila quien llama, y lo que dice el perfil:
  * los símbolos que se buscan en `trading_times`, sus reglas (las 4.0.0 si no lo dice; las 4.2.0 en
  * el perfil v2 de los horarios) y, con las 4.1.0, el umbral del tramo sin ticks de cada símbolo de
- * la historia (`maximum_tick_gap_ms`, en
- * segundos enteros). Un símbolo sin umbral no se comprueba.
+ * la historia (`maximum_tick_gap_ms`, en segundos enteros). Un símbolo sin umbral no se comprueba.
  */
 export interface BatchLogConfig {
   readonly maximum_tick_gap_ms?: Readonly<Record<string, number>>;
