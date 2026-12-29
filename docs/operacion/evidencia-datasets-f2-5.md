@@ -169,15 +169,15 @@ Evidencia de la precisión de ADR-0020 §7 del PR del arreglo urgente de la publ
 | R_100, 130 a 147 | 147,9 MiB | 839 ms | 134,4 MiB | 591 ms | 143,4 MiB | 840 ms |
 | Oro, 130 a 147 | 160,9 MiB | 1368 ms | 149,0 MiB | 704 ms | 159,6 MiB | 1149 ms |
 
-**El peor caso**, con `scripts/evidencia-f2-5/medir-datasets.mjs --historia <ticks>`: un dataset que llega al techo y cuyo primer segmento trae la historia de un hueco de `<ticks>` ticks que empezó en el dataset anterior. Con 37 630, los del oro, y con 49 998, los que caben en las 50 páginas de ADR-0015 §4 con sus extremos; y, para comparar, el caso del PR 3c, sin historia. Cada cifra es la mayor de 3 repeticiones:
+**El peor caso de un intento**, con `scripts/evidencia-f2-5/medir-datasets.mjs --historia <ticks>`: un dataset que llega al techo y cuyo primer segmento trae la historia de un hueco de `<ticks>` ticks que empezó en el dataset anterior, con sus páginas en el orden en que las pide la sesión. Con 37 630, los del oro, y con 49 998, los que caben en las 50 páginas de un intento de ADR-0015 §4 con sus extremos; y, para comparar, el caso del PR 3c, sin historia. Cada cifra es la mayor de 3 repeticiones:
 
 | Caso | Dataset | Elementos | Publicar | Su duración | `--verify-only` | Su duración | Recomputación | Su duración |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | Sin historia | 0 a 101 | 15 984 | 200,2 MiB | 9081 ms | 177,3 MiB | 1396 ms | 205,7 MiB | 2407 ms |
-| Historia de 37 630 ticks | 2 a 102 | 15 861 | 202,3 MiB | 6636 ms | 178,5 MiB | 1389 ms | 204,7 MiB | 2478 ms |
-| Historia de 49 998 ticks | 2 a 102 | 15 873 | 209,2 MiB | 6920 ms | 176,0 MiB | 1407 ms | 208,2 MiB | 2611 ms |
+| Historia de 37 630 ticks | 2 a 102 | 15 861 | 202,3 MiB | 9147 ms | 177,9 MiB | 1334 ms | 203,4 MiB | 2419 ms |
+| Historia de 49 998 ticks | 2 a 102 | 15 873 | 217,7 MiB | 8085 ms | 173,6 MiB | 1390 ms | 207,7 MiB | 2402 ms |
 
-En los dos casos con historia, el dataset anterior es el de los segmentos 0 y 1, sin un final limpio, y el que se mide no tiene ningún tick de la historia: cuenta solo sus source events. La única línea de stderr de cada publicación es su aviso `publication_attempt` (ADR-0020 §8). Las duraciones son las de la medición del PR 3c: la que informa la publicación y la de cada verificación medida desde fuera.
+En los dos casos con historia, el dataset anterior es el de los segmentos 0 y 1, sin un final limpio, y el que se mide no tiene ningún tick de la historia: cuenta solo sus source events. La única línea de stderr de cada publicación es su aviso `publication_attempt` (ADR-0020 §8). Las duraciones se miden como en el PR 3c: la que informa la publicación y la de cada verificación medida desde fuera.
 
 ```bash
 pnpm exec node scripts/evidencia-f2-5/medir-datasets.mjs --historia 49998 --salida <archivo.json>
@@ -185,6 +185,6 @@ pnpm exec node scripts/evidencia-f2-5/medir-datasets.mjs --historia 49998 --sali
 
 **Lectura.**
 
-- **Memoria.** Todos quedan por debajo de los 256 MiB de ADR-0020 §7 y §8, con unos 47 MiB de margen el más alto, 209,2 MiB al publicar el peor caso. Las páginas de la historia suman como mucho unos 9 MiB al caso sin historia, del orden de lo que varía entre repeticiones, que sin historia fue de 179,8 a 200,2 MiB al publicar. Con el proceso principal de `buoh-operaciones` de producción, que llegó a 109 629 440 bytes en las 24 horas anteriores a las 22:05 UTC del 2026-12-28 (paso `memory`), la suma con el hijo más alto sería de unos 329 MB, por debajo de los 384 MB de las decisiones vigentes («Memoria medida de `buoh-operaciones`»). Es una estimación: el sandbox no es el VPS.
-- **Duración.** Como mucho 9,1 s al publicar, sin historia, y 2,6 s al reproducir, dentro de los 60 s de cada paso.
-- **Límites.** Los ticks de una historia así no entran en ningún dataset: quedan solo en los frames de la historia, en los `source_events` del dataset que empieza con ella. Los datasets de producción se midieron en el sandbox, no en el VPS, y este documento no trae ningún dato de mercado.
+- **Memoria.** Todos quedan por debajo de los 256 MiB de ADR-0020 §7 y §8, con unos 38 MiB de margen el más alto, 217,7 MiB al publicar con 49 998 ticks. Con la historia, el más alto sube unos 17,5 MiB sobre el caso sin historia, del orden de lo que varía entre repeticiones: al publicar, de 179,8 a 200,2 MiB sin historia y de 188,6 a 217,7 MiB con 49 998 ticks. Con el proceso principal de `buoh-operaciones` de producción, que llegó a 109 629 440 bytes en las 24 horas anteriores a las 22:05 UTC del 2026-12-28 (paso `memory`), la suma con el hijo más alto sería de unos 338 MB, por debajo de los 384 MB de las decisiones vigentes («Memoria medida de `buoh-operaciones`»). Es una estimación: el sandbox no es el VPS.
+- **Duración.** Como mucho 9,1 s al publicar y 2,4 s al reproducir, dentro de los 60 s de cada paso.
+- **Límites.** El peor caso medido es el de un intento, con 50 páginas. ADR-0015 §4 permite tres intentos, y las páginas de los que fallan también quedan en el log, así que un primer segmento podría llevar hasta unas 150, sin medir. Los ticks de una historia así no entran en ningún dataset: quedan solo en los frames de la historia, en los `source_events` del dataset que empieza con ella. Los datasets de producción se midieron en el sandbox, no en el VPS, y este documento no trae ningún dato de mercado.
