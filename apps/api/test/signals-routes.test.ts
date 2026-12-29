@@ -125,6 +125,7 @@ function fakeSessions(calls: string[]): SessionService {
 
 function fakeReader(calls: string[], log: StrategyEngineLog | null = LOG): SignalsReader {
   return {
+    driftSample: () => Promise.resolve(null),
     engine: (accountId) => {
       calls.push(`engine:${accountId}`);
       return Promise.resolve(ENGINE);

@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createSignalsReader,
+  driftRowOf,
   ENGINE_EVENTS_PREDICATE,
   mergeNewest,
   parseChainRow,
@@ -339,6 +340,92 @@ describe('createSignalsReader', () => {
     const predicate = /WHERE (\(\(row_jcs[\s\S]*?\)\));/u.exec(migration)?.[1];
     expect(predicate).toBeDefined();
     expect(flat(reader.calls[0]?.sql ?? '')).toContain(flat(predicate ?? ''));
+  });
+});
+
+describe('lo que mira la deriva de la cadena (PR 7b de ADR-0026 §13)', () => {
+  const SESSION = {
+    schema_version: '1.0.0',
+    observation_id: '01947a00-0000-7000-8000-0000000000c1',
+    source: 'deriv',
+    connector_version: 'deriv-batch-1.0.0',
+    symbol: 'R_100',
+    trading_date: '2027-01-21',
+    intervals: [
+      { opens_at_utc: '2027-01-21T00:00:00.000Z', closes_at_utc: '2027-01-21T22:00:00.000Z' },
+    ],
+    received_at_utc: '2027-01-21T00:04:00.000Z',
+    raw_payload_sha256: 'c'.repeat(64),
+  };
+  const sessionRow = () =>
+    parseChainRow(
+      rehashed(at(fixture.chain, 1), {
+        instant_utc: '2027-01-21T00:05:00.000Z',
+        record: { ...(at(fixture.chain, 1)['record'] as Json), record_class: 'trading_session' },
+      }),
+    ) as ShadowChainRow & { record: Json };
+
+  it('cada horario desde su instante, cada detener y reanudar y cada falta del motor; lo demás, no', () => {
+    expect(driftRowOf(sessionRow(), JSON.stringify(SESSION))).toEqual({
+      kind: 'schedule',
+      instant_ms: Date.parse('2027-01-21T00:05:00.000Z'),
+      date: '2027-01-21',
+      intervals: [[Date.parse('2027-01-21T00:00:00.000Z'), Date.parse('2027-01-21T22:00:00.000Z')]],
+    });
+    expect(() => driftRowOf(sessionRow(), null)).toThrow(TypeError);
+    expect(driftRowOf(parseChainRow(JSON.stringify(STOP)), null)).toEqual({
+      kind: 'stop',
+      instant_ms: Date.parse(String(STOP['instant_utc'])),
+    });
+    expect(driftRowOf(parseChainRow(MORE['reanudar'] ?? ''), null)?.kind).toBe('resume');
+    expect(driftRowOf(parseChainRow(MORE['engine_unavailable'] ?? ''), null)).toEqual({
+      kind: 'unavailable',
+      from_ms: Date.parse('2027-01-20T00:00:06.001Z'),
+      to_ms: Date.parse('2027-01-20T00:05:00.000Z'),
+    });
+    // Una cotización de los lotes, el paso del tiempo, el entrar, una omisión o una pausa no cuentan.
+    for (const jcs of [1, 2, 3, 5].map((index) => JSON.stringify(fixture.chain[index]))) {
+      expect(driftRowOf(parseChainRow(jcs), null)).toBeNull();
+    }
+    expect(driftRowOf(parseChainRow(MORE['pause'] ?? ''), null)).toBeNull();
+  });
+
+  it('espera mientras la cadena no pasó el corte, y lee sus filas y sus posiciones antes de él', async () => {
+    const api = fakePool(() => []);
+    const before = fakePool(() => [{ instant: '2027-01-21T23:59:59.999Z' }]);
+    expect(
+      await createSignalsReader({
+        pool: api.pool,
+        reader: before.pool,
+        clock: () => NOW,
+      }).driftSample(VERSION, '2027-01-22T00:00:00.000Z'),
+    ).toBeNull();
+    expect(before.calls).toHaveLength(1);
+    const reader = fakePool((sql) => {
+      if (sql.includes('ORDER BY chain_number DESC LIMIT 1')) {
+        return [{ instant: '2027-01-22T00:00:00.000Z' }];
+      }
+      if (sql.includes('positions')) {
+        return [];
+      }
+      return [
+        { row_jcs: JSON.stringify(fixture.chain[0]), record_jcs: null },
+        { row_jcs: JSON.stringify(STOP), record_jcs: null },
+      ];
+    });
+    const sample = await createSignalsReader({
+      pool: api.pool,
+      reader: reader.pool,
+      clock: () => NOW,
+    }).driftSample(VERSION, '2027-01-22T00:00:00.000Z');
+    expect(sample).toEqual({
+      activationMs: Date.parse(String(at(fixture.chain, 0)['instant_utc'])),
+      rows: [{ kind: 'stop', instant_ms: Date.parse(String(STOP['instant_utc'])) }],
+      trades: [],
+    });
+    for (const call of reader.calls) {
+      expect(call.values[0]).toBe(VERSION);
+    }
   });
 });
 

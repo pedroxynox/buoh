@@ -24,7 +24,7 @@ import {
   normalQuantile,
 } from '../src/estadistica/index.js';
 import { MemoryResultStore } from '../src/index.js';
-import { SpecRun, type BacktestEnvironment } from '../src/run.js';
+import { SpecRun, type BacktestEnvironment, type BacktestOutput } from '../src/run.js';
 import { toInput } from './support/vector-inputs.js';
 
 // Los vectores de los filtros de ADR-0025 §4 que comparte `buoh-backtest` con el motor de
@@ -163,6 +163,15 @@ const ENVIRONMENT: BacktestEnvironment = {
 
 /** Los resultados diarios del backtest de un caso, en su recorrido (`run.ts`). */
 async function dailyOf(vector: RunCase): Promise<DailyResults> {
+  const output = await outputOf(vector);
+  if (output.daily === null) {
+    throw new TypeError('El backtest no dio sus resultados diarios.');
+  }
+  return output.daily;
+}
+
+/** Lo que da el backtest de un caso, en su recorrido (`run.ts`). */
+async function outputOf(vector: RunCase): Promise<BacktestOutput> {
   const { config, definition } = vector;
   const inputs = vector.sources.map((source) => source.map((raw) => toInput(definition, raw)));
   const spec: BacktestSpec = {
@@ -191,10 +200,7 @@ async function dailyOf(vector: RunCase): Promise<DailyResults> {
   run.end();
   const output = await run.finish(new Map());
   expect(output.result.status).toBe('completed');
-  if (output.daily === null) {
-    throw new TypeError('El backtest no dio sus resultados diarios.');
-  }
-  return output.daily;
+  return output;
 }
 
 describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
@@ -227,6 +233,25 @@ describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
       const { daily_cents: dailyCents, ...expected } = vector.expected;
       expect(daily.daily_cents).toEqual(dailyCents);
       expect(documentOf(daily, vector.input)).toEqual(expected);
+    },
+  );
+
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s da las horas en que podía decidir: con R_100 abierto todo el día, la ventana menos lo detenido',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva (ADR-0025 §9; PR 7b de ADR-0026 §13), contra las métricas,
+      // que cuentan lo detenido por su lado: cada día de la ventana tiene su horario de 24 horas,
+      // recibido antes de empezar, y la estrategia entra a cualquier hora.
+      expect(vector.definition.entry).toMatchObject({ hours_utc: null, weekdays_utc: null });
+      const output = await outputOf(vector);
+      const stopped = (output.result.metrics?.stopped_ms_by_cause ?? []).reduce(
+        (total, item) => total + item.ms,
+        0,
+      );
+      expect(stopped).toBeGreaterThan(0);
+      expect(output.decidable_ms).toBe(
+        vector.config.window_to_ms - vector.config.window_from_ms - stopped,
+      );
     },
   );
 

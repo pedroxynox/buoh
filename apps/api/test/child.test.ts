@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  DRIFT_CHILD_LIMITS,
   LINUX_CHILD_SYSTEM,
   startChild,
   STATISTICS_CHILD_LIMITS,
@@ -157,6 +158,16 @@ describe('startChild', () => {
       oomScoreAdj: 1000,
       nodeFlags: ['--max-semi-space-size=1', '--max-old-space-size=96'],
       timeoutMs: 3_600_000,
+    });
+  });
+
+  it('los límites del hijo de la deriva: los de los estadísticos, con 30 minutos de plazo', () => {
+    expect(DRIFT_CHILD_LIMITS).toEqual({
+      maxResidentBytes: 180 * MIB,
+      sampleIntervalMs: 100,
+      oomScoreAdj: 1000,
+      nodeFlags: ['--max-semi-space-size=1', '--max-old-space-size=96'],
+      timeoutMs: 1_800_000,
     });
   });
 });

@@ -71,6 +71,7 @@ function queueWith(ready: { value: boolean }) {
     },
     reviews: null,
     outOfSample: null,
+    drift: null,
     schedule: scheduler.schedule,
   });
   return { queue, scheduler, queries, lines };

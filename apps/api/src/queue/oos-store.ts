@@ -198,9 +198,10 @@ export async function listSymbolFreezes(
 /**
  * Guarda la prueba fuera de muestra de una versión, una sola vez, con el bloqueo de la investigación
  * de su cuenta (`lockAccountResearch`), como la congelación: su entrada `oos_test_completed`, su
- * resultado con su informe y sus partes. No cambia su ciclo de vida: sigue en `reviewed` hasta que el
- * propietario la apruebe o la rechace (ADR-0025 §11). `false` si ya tenía la suya, sin cambiar nada.
- * Va dentro de una transacción.
+ * resultado con su informe y sus partes y, desde el PR 7b de ADR-0026 §13, las horas de su ventana en
+ * que la estrategia podía decidir (`strategy_oos_decidable`, migración `0013_deriva.sql`). No cambia
+ * su ciclo de vida: sigue en `reviewed` hasta que el propietario la apruebe o la rechace (ADR-0025
+ * §11). `false` si ya tenía la suya, sin cambiar nada. Va dentro de una transacción.
  */
 export async function insertOutOfSample(
   client: Queryable,
@@ -214,6 +215,8 @@ export async function insertOutOfSample(
     readonly reportId: string;
     readonly reportJcs: string;
     readonly parts: readonly { readonly objectSha256: string; readonly bytes: Uint8Array }[];
+    /** Las horas de su ventana en que podía decidir, solo con resultado (PR 7b de ADR-0026 §13). */
+    readonly decidableMs: number | null;
     readonly audit: AuditEvent;
   },
 ): Promise<boolean> {
@@ -250,6 +253,13 @@ export async function insertOutOfSample(
       `INSERT INTO buoh_api.strategy_oos_parts (account_id, version_id, object_sha256, object_bytes)
        VALUES ($1, $2, $3, $4)`,
       [test.accountId, test.versionId, part.objectSha256, Buffer.from(part.bytes)],
+    );
+  }
+  if (test.decidableMs !== null) {
+    await client.query(
+      `INSERT INTO buoh_api.strategy_oos_decidable (account_id, version_id, decidable_ms)
+       VALUES ($1, $2, $3)`,
+      [test.accountId, test.versionId, test.decidableMs],
     );
   }
   return true;

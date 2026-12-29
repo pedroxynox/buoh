@@ -7,6 +7,7 @@ import {
   deriveShadowRowSha256,
   deriveSignalEventId,
   deriveStrategyVersionId,
+  sha256Hex,
   signalsEngineEventsSchema,
   signalsEngineSchema,
   signalsSchema,
@@ -472,6 +473,108 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     expect(await reader.log(ACCOUNT_B, SHADOW.version_id)).toBeNull();
     // La congelada es de la cuenta, y el motor no la sigue: su registro está vacío.
     expect((await reader.log(ACCOUNT_A, FROZEN.version_id))?.rows).toEqual([]);
+  });
+
+  it('lo que mira la deriva: la activación, los horarios, cada detener y reanudar antes del corte, y solo con la cadena pasada el corte (PR 7b de ADR-0026 §13)', async () => {
+    const version = `sha256:${'d'.repeat(64)}`;
+    const session = {
+      schema_version: '1.0.0',
+      observation_id: '01947a00-0000-7000-8000-0000000000d1',
+      source: 'deriv',
+      connector_version: 'deriv-batch-1.0.0',
+      symbol: 'R_100',
+      trading_date: '2027-01-20',
+      intervals: [
+        { opens_at_utc: '2027-01-20T00:00:00.000Z', closes_at_utc: '2027-01-20T22:00:00.000Z' },
+      ],
+      received_at_utc: '2027-01-20T00:04:00.000Z',
+      raw_payload_sha256: 'c'.repeat(64),
+    };
+    const sessionJcs = canonicalJson(session);
+    const source = fixture.chain as unknown as Record<string, unknown>[];
+    const recordRow = at(source, 1);
+    const stopRow = at(source, 4);
+    // La cadena del fixture y, después, el horario del día, un reanudar y una fila pasado el corte.
+    const extra: [Record<string, unknown>, string | null][] = [
+      [
+        {
+          ...recordRow,
+          instant_utc: '2027-01-20T00:10:00.000Z',
+          record: {
+            ...(recordRow['record'] as Record<string, unknown>),
+            record_class: 'trading_session',
+            record_sha256: sha256Hex(sessionJcs),
+          },
+        },
+        sessionJcs,
+      ],
+      [
+        {
+          ...stopRow,
+          decision: 'reanudar',
+          cause: 'owner_resume',
+          instant_utc: '2027-01-20T00:20:00.000Z',
+        },
+        null,
+      ],
+      [{ ...at(source, 5), instant_utc: '2027-01-20T01:00:00.000Z' }, null],
+    ];
+    let previous: string | null = null;
+    const rows = [
+      ...fixture.chain
+        .filter((row) => row['input'] !== 'batch_record')
+        .map((row) => [row as unknown as Record<string, unknown>, null] as const),
+      ...extra,
+    ].map(([row, record], index) => {
+      const value = {
+        ...row,
+        strategy_version_id: version,
+        chain_number: index,
+        previous_row_sha256: previous,
+      } as unknown as ShadowChainRow;
+      const hashed = { ...value, row_sha256: deriveShadowRowSha256(value) } as ShadowChainRow;
+      previous = hashed.row_sha256;
+      return [hashed, record] as const;
+    });
+    for (const [row, record] of rows) {
+      await ready(admin).query(
+        `INSERT INTO buoh_senales.chain_rows
+           (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs,
+            record_jcs, written_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          row.strategy_version_id,
+          row.chain_number,
+          row.row_sha256,
+          row.previous_row_sha256,
+          canonicalJson(row),
+          record,
+          '2027-01-20T01:00:30.000Z',
+        ],
+      );
+    }
+    // Sin una fila desde el corte, el motor todavía no lo pasó: espera.
+    expect(await reader.driftSample(version, '2027-01-20T01:00:00.001Z')).toBeNull();
+    expect(await reader.driftSample(version, '2027-01-20T00:30:00.000Z')).toEqual({
+      activationMs: Date.parse('2027-01-20T00:00:00.000Z'),
+      rows: [
+        { kind: 'stop', instant_ms: Date.parse('2027-01-20T00:00:06.001Z') },
+        {
+          kind: 'schedule',
+          instant_ms: Date.parse('2027-01-20T00:10:00.000Z'),
+          date: '2027-01-20',
+          intervals: [
+            [Date.parse('2027-01-20T00:00:00.000Z'), Date.parse('2027-01-20T22:00:00.000Z')],
+          ],
+        },
+        { kind: 'resume', instant_ms: Date.parse('2027-01-20T00:20:00.000Z') },
+      ],
+      trades: [],
+    });
+    // Con el corte en el horario, lo de ese instante ya no cuenta.
+    expect(
+      (await reader.driftSample(version, '2027-01-20T00:10:00.000Z'))?.rows.map((row) => row.kind),
+    ).toEqual(['stop']);
   });
 
   it('PostgreSQL usa los índices de la migración 0002', async () => {

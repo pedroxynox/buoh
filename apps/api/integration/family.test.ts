@@ -381,6 +381,7 @@ function queueWith(
     startStatistics,
     reviews: null,
     outOfSample: null,
+    drift: null,
     schedule: () => () => undefined,
   });
   return { queue, lines };

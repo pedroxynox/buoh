@@ -11,7 +11,9 @@ import type { ResultPartWriter, ResultStore } from '@buoh/backtest/ejecutar';
 /**
  * Lo que el hijo de la API lee de las partes de sus backtests (ADR-0024 §10; ADR-0025 §7 y §10):
  * NDJSON, una fila en JCS por línea, en gzip de varios miembros, cada uno con líneas enteras
- * (`PartSequence` de `apps/backtest`). Solo lo usan el hijo y sus pruebas.
+ * (`PartSequence` de `apps/backtest`). Lo usan el hijo y sus pruebas y, desde el PR 7b de ADR-0026
+ * §13, la base de la deriva en el padre, que solo lee las partes de posiciones
+ * (`positionCentsOf`).
  */
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
@@ -88,6 +90,38 @@ export class TradeCentsStore implements ResultStore {
     }
     return cents;
   }
+}
+
+/**
+ * El resultado en centavos de cada operación de un backtest terminado, en su orden, de sus partes de
+ * posiciones en un almacén en memoria, sin leer las de decisiones: lo que remuestrea la prueba del
+ * resultado de la deriva (PR 7b de ADR-0026 §13). Comprueba cada fila con su contrato.
+ */
+export function positionCentsOf(
+  result: BacktestResult,
+  objects: ReadonlyMap<string, Uint8Array>,
+): number[] {
+  if (result.status !== 'completed') {
+    throw new TypeError('Solo un backtest terminado tiene sus operaciones.');
+  }
+  const cents: number[] = [];
+  for (const part of result.parts) {
+    if (part.part_class !== 'positions') {
+      continue;
+    }
+    const bytes = objects.get(part.object_sha256);
+    if (bytes === undefined) {
+      throw new TypeError('Falta una parte de posiciones.');
+    }
+    const lines = linesOf(gunzipSync(bytes));
+    if (lines.length !== part.row_count) {
+      throw new TypeError('Una parte no tiene sus filas.');
+    }
+    for (const line of lines) {
+      cents.push(backtestPositionSchema.parse(JSON.parse(line) as unknown).result_cents);
+    }
+  }
+  return cents;
 }
 
 /** Una operación fuera de muestra, con lo que usan la prueba por apuestas y la línea base. */

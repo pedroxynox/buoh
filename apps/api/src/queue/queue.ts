@@ -1,8 +1,11 @@
 import {
+  backtestResultSchema,
   canonicalJson,
+  deriveBacktestResultLogicalSha256,
   deriveResearchSearchStatisticsId,
   researchSearchSummarySchema,
   sha256Hex,
+  strategyDefinitionSchema,
   type BacktestResult,
   type JsonValue,
   type NotValidatedCode,
@@ -16,6 +19,16 @@ import { StorageUnavailableError } from '../errors.js';
 import { errorName, type ApiLog } from '../log.js';
 import { withTransaction } from '../postgres/transaction.js';
 import type { ResearchStoredDataset } from '../research/datasets.js';
+import {
+  driftBasisSchema,
+  driftDay,
+  driftOutcomeSchema,
+  validationJob,
+  type DriftBasis,
+  type DriftBasisFailure,
+  type DriftJob,
+  type DriftStatistics,
+} from '../research/drift.js';
 import { composeEvidenceReport, type OutOfSampleStatistics } from '../research/evidence.js';
 import {
   OUT_OF_SAMPLE_PARTS_MAX_BYTES,
@@ -35,6 +48,7 @@ import {
   type ReplicaJob,
 } from '../research/replica.js';
 import type { ReplicaPreparation } from '../research/replica-plan.js';
+import { positionCentsOf } from '../research/result-parts.js';
 import {
   checkRegistered,
   deriveReplicaId,
@@ -54,7 +68,17 @@ import {
   type SearchStatistics,
   type StatisticsJob,
 } from '../research/statistics.js';
+import type { DriftSample } from '../signals/reader.js';
 import type { ChildOutcome, RunningChild } from './child.js';
+import {
+  insertDriftAttempt,
+  insertDriftBasis,
+  insertDriftTest,
+  listDriftVersions,
+  readOutOfSampleParts,
+  readOutOfSampleWindow,
+  type DriftVersionRow,
+} from './drift-store.js';
 import {
   insertSearchStatistics,
   insertStatisticsAttempt,
@@ -143,7 +167,20 @@ export interface EvaluationQueueDeps {
    * entonces la cola no corre ninguna, y esperan.
    */
   readonly outOfSample: OutOfSampleQueueDeps | null;
+  /**
+   * Lo que usa la prueba diaria de la deriva, o `null` sin `buoh_api_lectura`: entonces la cola no
+   * corre ninguna. La base de cada versión usa además la réplica (`reviews`), y sin ella espera.
+   */
+  readonly drift: DriftQueueDeps | null;
   readonly schedule: (run: () => void, ms: number) => () => void;
+}
+
+/** Lo que usa la deriva de cada versión en `shadow` (ADR-0025 §9; ADR-0026 §7; PR 7b de su §13). */
+export interface DriftQueueDeps {
+  /** Lo que registró el motor de una versión hasta un corte, con `buoh_api_lectura` (`driftSample`). */
+  readonly sample: (versionId: string, cutoffUtc: string) => Promise<DriftSample | null>;
+  /** Arranca el hijo de la prueba diaria con su trabajo. */
+  readonly start: (job: DriftJob) => RunningChild;
 }
 
 /** Lo que usa la prueba fuera de muestra de una versión revisada (ADR-0025 §7). */
@@ -544,6 +581,8 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
           readonly resultJcs: string;
           readonly statistics: OutOfSampleStatistics;
           readonly parts: readonly { readonly objectSha256: string; readonly bytes: Uint8Array }[];
+          /** Las horas de su ventana en que podía decidir, para la base de la deriva. */
+          readonly decidableMs: number;
         }
       | { readonly code: NotValidatedCode },
     startedAt: number,
@@ -578,6 +617,7 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
         reportId,
         reportJcs: jcs,
         parts: 'code' in finished ? [] : finished.parts,
+        decidableMs: 'code' in finished ? null : finished.decidableMs,
         audit: {
           schema_version: '1.3.0',
           audit_event_id: deps.newId(),
@@ -618,7 +658,7 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     if (parsed.data.kind === 'storage_unavailable') {
       return 'storage_unavailable';
     }
-    const { result, parts, statistics } = parsed.data;
+    const { result, parts, statistics, decidable_ms: decidableMs } = parsed.data;
     if (result.backtest_id !== backtestId || result.environment.runner !== 'api') {
       return null;
     }
@@ -642,6 +682,7 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     }
     if (
       statistics === null ||
+      decidableMs === null ||
       objects.size !== cited.size ||
       statistics.betting.trades !== result.metrics?.trade_count ||
       bytes > OUT_OF_SAMPLE_PARTS_MAX_BYTES
@@ -653,6 +694,7 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
       resultJcs: canonicalJson(result),
       statistics,
       parts: [...objects].map(([objectSha256, object]) => ({ objectSha256, bytes: object })),
+      decidableMs,
     };
   };
 
@@ -726,14 +768,380 @@ export function createEvaluationQueue(deps: EvaluationQueueDeps): EvaluationQueu
     return true;
   };
 
+  const logDrift = (
+    job: 'drift_basis' | 'drift',
+    outcome: string,
+    code: string | null,
+    startedAt: number,
+    paused?: boolean,
+  ): void => {
+    const durationMs = deps.clock() - startedAt;
+    if (job === 'drift_basis') {
+      deps.log({
+        event: 'api_queue_job',
+        job,
+        outcome: outcome as 'computed' | 'failed' | 'retry',
+        code,
+        duration_ms: durationMs,
+      });
+      return;
+    }
+    deps.log({
+      event: 'api_queue_job',
+      job,
+      outcome: outcome as 'no_drift' | 'drift' | 'failed' | 'retry',
+      code,
+      ...(paused === undefined ? {} : { paused }),
+      duration_ms: durationMs,
+    });
+  };
+
+  /** Guarda la base de la deriva de una versión: calculada, o fallida con su código. */
+  const storeBasis = async (
+    row: DriftVersionRow,
+    basis: { readonly basis: DriftBasis } | { readonly code: DriftBasisFailure },
+    startedAt: number,
+  ): Promise<void> => {
+    await withTransaction(deps.pool, async (client) => {
+      await insertDriftBasis(client, {
+        accountId: row.accountId,
+        versionId: row.versionId,
+        outcome: 'basis' in basis ? 'computed' : 'failed',
+        code: 'basis' in basis ? null : basis.code,
+        basisJcs: 'basis' in basis ? canonicalJson(basis.basis) : null,
+        computedAtUtc: iso(deps.clock()),
+      });
+    });
+    logDrift(
+      'drift_basis',
+      'basis' in basis ? 'computed' : 'failed',
+      'basis' in basis ? null : basis.code,
+      startedAt,
+    );
+  };
+
+  /**
+   * La base de la deriva de una versión en `shadow` (precisión del PR 7b de ADR-0026 §13), una vez:
+   * de la versión congelada de la que viene, las operaciones y el resultado de cada una de su
+   * validación, de su réplica, y de su prueba fuera de muestra, de sus partes, con las horas de esa
+   * ventana en que podía decidir, que guardó la prueba; y las de su validación, que da su backtest
+   * repetido en el hijo de la réplica, que tiene que salir con el hash lógico de la réplica. Un corte,
+   * un hijo sin un mensaje válido o R2 sin responder no dejan base, y se repiten; lo demás la deja
+   * fallida con su código.
+   */
+  const runBasis = async (row: DriftVersionRow, reviews: ReviewQueueDeps): Promise<void> => {
+    const startedAt = deps.clock();
+    await insertDriftAttempt(deps.pool, {
+      attemptId: deps.newId(),
+      accountId: row.accountId,
+      versionId: row.versionId,
+      kind: 'basis',
+      testDate: null,
+      startedAtUtc: iso(startedAt),
+    });
+    if (isStopped()) {
+      return;
+    }
+    const input = await readOutOfSampleInput(deps.pool, row.accountId, row.frozenVersionId);
+    if (input === null) {
+      throw new TypeError('La versión congelada de la versión en shadow no tiene su revisión.');
+    }
+    const ready = checkOutOfSampleInput(input);
+    const window = await readOutOfSampleWindow(deps.pool, row.accountId, row.frozenVersionId);
+    if (window?.decidableMs == null) {
+      await storeBasis(row, { code: 'out_of_sample_unavailable' }, startedAt);
+      return;
+    }
+    const oosResult = backtestResultSchema.parse(JSON.parse(window.resultJcs));
+    const positions = oosResult.parts
+      .filter((part) => part.part_class === 'positions')
+      .map((part) => part.object_sha256);
+    const oosCents = positionCentsOf(
+      oosResult,
+      await readOutOfSampleParts(deps.pool, row.accountId, row.frozenVersionId, positions),
+    );
+    let preparation: ReplicaPreparation;
+    try {
+      preparation = await reviews.prepare(ready);
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) {
+        logDrift('drift_basis', 'retry', 'storage_unavailable', startedAt);
+        return;
+      }
+      throw error;
+    }
+    if (preparation.kind === 'failed') {
+      await storeBasis(row, { code: preparation.code }, startedAt);
+      return;
+    }
+    const job = validationJob(preparation.job, ready.validation.backtestId);
+    if (job === null) {
+      throw new TypeError('La réplica de la versión congelada no tiene su validación.');
+    }
+    if (isStopped()) {
+      return;
+    }
+    const child = reviews.start(job);
+    current = child;
+    let outcome: ChildOutcome;
+    try {
+      outcome = await child.result;
+    } finally {
+      current = null;
+    }
+    if (stopped || outcome.kind === 'interrupted' || outcome.kind === 'crashed') {
+      logDrift('drift_basis', 'retry', stopped ? 'interrupted' : outcome.kind, startedAt);
+      return;
+    }
+    if (outcome.kind === 'out_of_memory' || outcome.kind === 'timeout') {
+      await storeBasis(row, { code: outcome.kind }, startedAt);
+      return;
+    }
+    const outputs = replicaOutputsOf(outcome.message, [ready.validation.backtestId]);
+    if (outputs === null || outputs === 'storage_unavailable') {
+      logDrift('drift_basis', 'retry', outputs ?? 'crashed', startedAt);
+      return;
+    }
+    const output = outputs.get(ready.validation.backtestId);
+    if (
+      output?.result.status !== 'completed' ||
+      output.decidable_ms === null ||
+      deriveBacktestResultLogicalSha256(output.result) !== ready.validation.logicalSha256
+    ) {
+      await storeBasis(row, { code: 'basis_mismatch' }, startedAt);
+      return;
+    }
+    await storeBasis(
+      row,
+      {
+        basis: {
+          schema_version: '1.0.0',
+          version_id: row.versionId,
+          frozen_version_id: row.frozenVersionId,
+          validation: {
+            backtest_id: ready.validation.backtestId,
+            logical_sha256: ready.validation.logicalSha256,
+            trades: ready.validationTradeCents.length,
+            decidable_ms: output.decidable_ms,
+          },
+          out_of_sample: {
+            backtest_id: oosResult.backtest_id,
+            logical_sha256: deriveBacktestResultLogicalSha256(oosResult),
+            trades: oosCents.length,
+            decidable_ms: window.decidableMs,
+          },
+          trade_cents: [...ready.validationTradeCents, ...oosCents],
+        },
+      },
+      startedAt,
+    );
+  };
+
+  /** Guarda la prueba de un día de una versión y, con una deriva, la pausa. */
+  const storeDriftTest = async (
+    row: DriftVersionRow,
+    testDate: string,
+    finished:
+      | { readonly statistics: DriftStatistics }
+      | { readonly code: 'interrupted' | 'out_of_memory' | 'timeout' },
+    startedAt: number,
+  ): Promise<void> => {
+    const nowUtc = iso(deps.clock());
+    const reason = 'statistics' in finished ? finished.statistics.drift : null;
+    const outcome = 'code' in finished ? 'failed' : reason === null ? 'no_drift' : 'drift';
+    const stored = await withTransaction(deps.pool, (client) =>
+      insertDriftTest(client, {
+        accountId: row.accountId,
+        versionId: row.versionId,
+        testDate,
+        outcome,
+        reason,
+        code: 'code' in finished ? finished.code : null,
+        statisticsJcs:
+          'statistics' in finished
+            ? canonicalJson(finished.statistics as unknown as JsonValue)
+            : null,
+        completedAtUtc: nowUtc,
+        pause:
+          reason === null
+            ? null
+            : {
+                lifecycleEventId: deps.newId(),
+                audit: {
+                  schema_version: '1.5.0',
+                  audit_event_id: deps.newId(),
+                  occurred_at_utc: nowUtc,
+                  account_id: row.accountId,
+                  actor: 'system',
+                  action: 'strategy_drift_detected',
+                  reason,
+                  objects: auditObjects(
+                    { kind: 'account', id: row.accountId },
+                    { kind: 'strategy_version', id: row.versionId },
+                  ),
+                  request_id: null,
+                },
+              },
+      }),
+    );
+    logDrift(
+      'drift',
+      outcome,
+      'code' in finished ? finished.code : reason,
+      startedAt,
+      outcome === 'drift' ? stored.paused : undefined,
+    );
+  };
+
+  /**
+   * La prueba de un día de una versión en `shadow` (ADR-0025 §9; ADR-0026 §7; precisión del PR 7b
+   * de su §13), con lo que registró el motor hasta las 00:00 UTC: solo cuando su cadena ya pasó ese
+   * instante (`driftSample`), y entonces guarda su intento, corre el hijo y guarda lo que sale. Un
+   * corte o un hijo sin un mensaje válido no dejan prueba, y se repiten, tres veces como mucho ese
+   * día; la memoria y el plazo del hijo la dejan fallida con su código. `false` si todavía no se puede
+   * correr.
+   */
+  const runDriftTest = async (
+    row: DriftVersionRow,
+    drift: DriftQueueDeps,
+    day: { readonly testDate: string; readonly cutoffMs: number },
+  ): Promise<boolean> => {
+    const sample = await drift.sample(row.versionId, iso(day.cutoffMs));
+    if (sample === null) {
+      return false;
+    }
+    const startedAt = deps.clock();
+    await insertDriftAttempt(deps.pool, {
+      attemptId: deps.newId(),
+      accountId: row.accountId,
+      versionId: row.versionId,
+      kind: 'test',
+      testDate: day.testDate,
+      startedAtUtc: iso(startedAt),
+    });
+    if (isStopped()) {
+      return true;
+    }
+    const basis = driftBasisSchema.parse(JSON.parse(row.basisJcs ?? 'null'));
+    const definition = strategyDefinitionSchema.parse(JSON.parse(row.definitionJcs));
+    const child = drift.start({
+      version_id: row.versionId,
+      test_date: day.testDate,
+      cutoff_ms: day.cutoffMs,
+      activation_ms: sample.activationMs,
+      resumed_ms: row.driftResumedAtUtc === null ? null : Date.parse(row.driftResumedAtUtc),
+      entry: {
+        hours_utc: definition.entry.hours_utc,
+        weekdays_utc: definition.entry.weekdays_utc,
+      },
+      reference: {
+        trades: basis.validation.trades + basis.out_of_sample.trades,
+        decidable_ms: basis.validation.decidable_ms + basis.out_of_sample.decidable_ms,
+        trade_cents: basis.trade_cents,
+      },
+      rows: [...sample.rows],
+      trades: [...sample.trades],
+    });
+    current = child;
+    let outcome: ChildOutcome;
+    try {
+      outcome = await child.result;
+    } finally {
+      current = null;
+    }
+    if (stopped || outcome.kind === 'interrupted' || outcome.kind === 'crashed') {
+      logDrift('drift', 'retry', stopped ? 'interrupted' : outcome.kind, startedAt);
+      return true;
+    }
+    if (outcome.kind === 'out_of_memory' || outcome.kind === 'timeout') {
+      await storeDriftTest(row, day.testDate, { code: outcome.kind }, startedAt);
+      return true;
+    }
+    const parsed = driftOutcomeSchema.safeParse(outcome.message);
+    if (
+      !parsed.success ||
+      parsed.data.statistics.version_id !== row.versionId ||
+      parsed.data.statistics.test_date !== day.testDate
+    ) {
+      logDrift('drift', 'retry', 'crashed', startedAt);
+      return true;
+    }
+    await storeDriftTest(row, day.testDate, { statistics: parsed.data.statistics }, startedAt);
+    return true;
+  };
+
+  /**
+   * La siguiente base o prueba diaria de la deriva que se puede correr ahora, por la hora de la
+   * aprobación de su versión; `false` si no hay ninguna. Una versión pide su base una vez, también en
+   * pausa; y su prueba de cada día desde el siguiente al de su aprobación, mientras está `active`, con
+   * su base calculada. Tras seis intentos cortados, la base falla con `interrupted`; tras tres el
+   * mismo día, la prueba de ese día.
+   */
+  const runNextDrift = async (skipped: Set<string>): Promise<boolean> => {
+    const drift = deps.drift;
+    if (drift === null) {
+      return false;
+    }
+    const now = deps.clock();
+    const day = driftDay(now);
+    for (const row of await listDriftVersions(deps.pool, day.testDate)) {
+      const key = `drift ${row.accountId} ${row.versionId}`;
+      if (skipped.has(key)) {
+        continue;
+      }
+      try {
+        if (row.basisOutcome === null) {
+          const reviews = deps.reviews;
+          if (
+            reviews === null ||
+            waiting(
+              { attempts: row.basisAttempts, thirdAttemptAtUtc: row.basisThirdAttemptAtUtc },
+              now,
+            )
+          ) {
+            continue;
+          }
+          if (row.basisAttempts >= QUEUE_ATTEMPTS_PER_ROUND * QUEUE_ROUNDS) {
+            await storeBasis(row, { code: 'interrupted' }, now);
+          } else {
+            await runBasis(row, reviews);
+          }
+          return true;
+        }
+        if (
+          row.basisOutcome !== 'computed' ||
+          row.state !== 'active' ||
+          row.tested ||
+          Date.parse(row.activatedAtUtc) >= day.cutoffMs
+        ) {
+          continue;
+        }
+        if (row.testAttempts >= QUEUE_ATTEMPTS_PER_ROUND) {
+          await storeDriftTest(row, day.testDate, { code: 'interrupted' }, now);
+          return true;
+        }
+        if (await runDriftTest(row, drift, day)) {
+          return true;
+        }
+      } catch (error) {
+        skipped.add(key);
+        deps.log({ event: 'api_queue_failed', error: errorName(error) });
+        return true;
+      }
+    }
+    return false;
+  };
+
   /**
    * El siguiente trabajo que se puede correr ahora; `false` si no hay ninguno. Primero los
-   * estadísticos, después las réplicas y después las pruebas fuera de muestra (ADR-0025 §10). Un
-   * trabajo que no se puede leer o guardar queda en `skipped` hasta la vuelta siguiente, para que no
-   * detenga la cola.
+   * estadísticos, después la deriva, que puede pausar una versión que ya está en `shadow` (precisión
+   * de ADR-0026 §7 en ADR-0025 §10), después las réplicas y después las pruebas fuera de muestra
+   * (ADR-0025 §10). Un trabajo que no se puede leer o guardar queda en `skipped` hasta la vuelta
+   * siguiente, para que no detenga la cola.
    */
   const runNext = async (skipped: Set<string>): Promise<boolean> =>
     (await runNextStatistics(skipped)) ||
+    (await runNextDrift(skipped)) ||
     (await runNextReview(skipped)) ||
     (await runNextOutOfSample(skipped));
 

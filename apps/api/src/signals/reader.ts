@@ -5,7 +5,9 @@ import {
   shadowDecisionSchema,
   shadowEngineStatusSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   signalEventSchema,
+  tradingSessionSchema,
   type ShadowChainRow,
   type ShadowEngineStatus,
   type ShadowRegistryEntry,
@@ -18,6 +20,7 @@ import {
 import type { Pool } from 'pg';
 
 import type { Queryable } from '../accounts/store.js';
+import type { DriftRow } from '../research/drift.js';
 
 /**
  * Las lecturas del motor de señales (ADR-0026 §4 y §6; PR 5 de su §13): su último estado, las
@@ -219,6 +222,71 @@ export interface SignalsReader {
    * del servicio de un minuto anterior no lo vio (`actions.ts`).
    */
   latestIntegrityIncidentAt(versionId: string): Promise<string | null>;
+  /**
+   * Lo que mira la prueba diaria de la deriva de una versión hasta `cutoffUtc` (PR 7b de ADR-0026
+   * §13), o `null` mientras su cadena no tenga una fila desde ese instante: los instantes de la
+   * cadena no bajan y cada fila se escribe después de las anteriores, así que con una así ya están
+   * todas las de antes, y sin ella el motor todavía no pasó el corte, o está parado.
+   */
+  driftSample(versionId: string, cutoffUtc: string): Promise<DriftSample | null>;
+}
+
+/** Lo que el motor registró de una versión antes de un corte, para su prueba diaria de la deriva. */
+export interface DriftSample {
+  /** El instante de su activación, la primera fila de su cadena. */
+  readonly activationMs: number;
+  /** Sus horarios, sus `detener` y `reanudar` y las faltas del motor, en el orden de su cadena. */
+  readonly rows: readonly DriftRow[];
+  /** Cada posición liquidada antes del corte, en el orden de su `liquidar`. */
+  readonly trades: readonly { readonly settled_ms: number; readonly cents: number }[];
+}
+
+/**
+ * Las filas de la cadena que mira la deriva, con el predicado de la consulta: la activación, las
+ * faltas del motor, cada `detener` y `reanudar`, y cada horario de los lotes, que trae su registro.
+ */
+const DRIFT_ROWS_PREDICATE = `((row_jcs::jsonb ->> 'input') IN ('activation', 'engine_unavailable')
+     OR (row_jcs::jsonb ->> 'decision') IN ('detener', 'reanudar')
+     OR (record_jcs IS NOT NULL AND (row_jcs::jsonb #>> '{record,record_class}') = 'trading_session'))`;
+
+/** Una fila de la cadena como la mira la deriva, o `null` si no cuenta. */
+export function driftRowOf(row: ShadowChainRow, recordJcs: string | null): DriftRow | null {
+  const instant = Date.parse(row.instant_utc);
+  if ('input' in row) {
+    if (row.input === 'engine_unavailable') {
+      return {
+        kind: 'unavailable',
+        from_ms: Date.parse(row.unavailable_from_utc),
+        to_ms: Date.parse(row.unavailable_until_utc),
+      };
+    }
+    if (row.input === 'batch_record' && row.record.record_class === 'trading_session') {
+      if (recordJcs === null) {
+        throw new TypeError('Un horario de la cadena no tiene su registro.');
+      }
+      const session = tradingSessionSchema.parse(JSON.parse(recordJcs) as unknown);
+      return {
+        kind: 'schedule',
+        instant_ms: instant,
+        date: session.trading_date,
+        intervals: session.intervals.map(
+          (interval) =>
+            [Date.parse(interval.opens_at_utc), Date.parse(interval.closes_at_utc)] as [
+              number,
+              number,
+            ],
+        ),
+      };
+    }
+    return null;
+  }
+  if (row.decision === 'detener') {
+    return { kind: 'stop', instant_ms: instant };
+  }
+  if (row.decision === 'reanudar') {
+    return { kind: 'resume', instant_ms: instant };
+  }
+  return null;
 }
 
 export interface SignalsReaderDeps {
@@ -293,8 +361,68 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
     chain: entry.chain_number,
   });
 
+  const driftSample = async (versionId: string, cutoffUtc: string): Promise<DriftSample | null> =>
+    unlessNotCreated(async () => {
+      const { rows: last } = await deps.reader.query<{ instant: string }>(
+        `SELECT row_jcs::jsonb ->> 'instant_utc' AS instant FROM ${SIGNALS_SCHEMA}.chain_rows
+          WHERE strategy_version_id = $1 ORDER BY chain_number DESC LIMIT 1`,
+        [versionId],
+      );
+      const lastInstant = last[0]?.instant;
+      if (lastInstant === undefined || lastInstant < cutoffUtc) {
+        return null;
+      }
+      const { rows: chain } = await deps.reader.query<{
+        row_jcs: string;
+        record_jcs: string | null;
+      }>(
+        `SELECT row_jcs, record_jcs FROM ${SIGNALS_SCHEMA}.chain_rows
+          WHERE strategy_version_id = $1 AND (row_jcs::jsonb ->> 'instant_utc') < $2
+            AND ${DRIFT_ROWS_PREDICATE}
+          ORDER BY chain_number`,
+        [versionId, cutoffUtc],
+      );
+      let activationMs: number | null = null;
+      const rows: DriftRow[] = [];
+      for (const item of chain) {
+        const row = parseChainRow(item.row_jcs);
+        if ('input' in row && row.input === 'activation') {
+          activationMs ??= Date.parse(row.instant_utc);
+          continue;
+        }
+        const drift = driftRowOf(row, item.record_jcs);
+        if (drift !== null) {
+          rows.push(drift);
+        }
+      }
+      if (activationMs === null) {
+        throw new TypeError('La cadena de la versión no empieza en su activación.');
+      }
+      const { rows: positions } = await deps.reader.query<{
+        position_jcs: string;
+        settled_at: string;
+      }>(
+        `SELECT p.position_jcs, c.row_jcs::jsonb ->> 'instant_utc' AS settled_at
+           FROM ${SIGNALS_SCHEMA}.positions p
+           JOIN ${SIGNALS_SCHEMA}.chain_rows c
+             ON c.strategy_version_id = p.strategy_version_id AND c.chain_number = p.chain_number
+          WHERE p.strategy_version_id = $1 AND (c.row_jcs::jsonb ->> 'instant_utc') < $2
+          ORDER BY p.chain_number`,
+        [versionId, cutoffUtc],
+      );
+      return {
+        activationMs,
+        rows,
+        trades: positions.map((item) => ({
+          settled_ms: Date.parse(item.settled_at),
+          cents: shadowPositionSchema.parse(JSON.parse(item.position_jcs) as unknown).result_cents,
+        })),
+      };
+    });
+
   return {
     latestStatus,
+    driftSample,
     latestIntegrityIncidentAt: async (versionId) => {
       const rows = await unlessNotCreated(async () => {
         const result = await deps.reader.query<{ written_at_utc: string }>(

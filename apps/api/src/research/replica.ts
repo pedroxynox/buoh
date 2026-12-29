@@ -95,8 +95,10 @@ export const TRADES_MAX = 1_000_000;
 
 /**
  * Lo que devuelve el hijo: de cada backtest, en el orden del trabajo, su `BacktestResult`, sus
- * resultados diarios si terminó y, si el trabajo los pidió y terminó, el resultado en centavos de
- * cada operación, en su orden; o `storage_unavailable` si R2 no respondió, que se repite.
+ * resultados diarios y las horas en que la estrategia podía decidir, en milisegundos
+ * (`decidable_ms`, PR 7b de ADR-0026 §13), si terminó, y, si el trabajo los pidió y terminó, el
+ * resultado en centavos de cada operación, en su orden; o `storage_unavailable` si R2 no respondió,
+ * que se repite.
  */
 export const replicaOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -106,6 +108,7 @@ export const replicaOutcomeSchema = z.discriminatedUnion('kind', [
         z.strictObject({
           result: backtestResultSchema,
           daily: dailySchema.nullable(),
+          decidable_ms: safeMs.nullable(),
           trade_cents: z.array(safeCents).max(TRADES_MAX).nullable(),
         }),
       )

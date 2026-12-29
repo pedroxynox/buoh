@@ -64,7 +64,7 @@ const withText = (label: string, text: string | null): string =>
 
 /**
  * Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10;
- * ADR-0025 §12; ADR-0026 §4).
+ * ADR-0025 §9 y §12; ADR-0026 §4 y §7).
  */
 export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
@@ -109,6 +109,10 @@ export function eventLabel(event: AuditEvent): string {
       return withText('Versión aprobada para shadow', event.text);
     case 'strategy_rejected':
       return withText('Versión rechazada', event.text);
+    case 'strategy_drift_detected':
+      return event.reason === 'frequency'
+        ? 'Versión de shadow pausada por deriva: opera con otra frecuencia que en sus pruebas'
+        : 'Versión de shadow pausada por deriva: gana menos que en sus pruebas';
     case 'strategy_paused':
       return withText('Versión de shadow pausada', event.text);
     case 'strategy_resumed':

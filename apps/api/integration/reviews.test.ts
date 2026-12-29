@@ -52,6 +52,7 @@ import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.
 import { migrate } from '../src/postgres/migrate.js';
 import { createPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
 import {
+  DRIFT_CHILD_LIMITS,
   REPLICA_CHILD_LIMITS,
   startChild,
   type ChildOutcome,
@@ -59,6 +60,16 @@ import {
 } from '../src/queue/child.js';
 import { createEvaluationQueue, QUEUE_ROUND_WAIT_MS } from '../src/queue/queue.js';
 import type { StatisticsJob } from '../src/research/statistics.js';
+import {
+  driftBasisSchema,
+  driftJobSchema,
+  driftOutcomeSchema,
+  driftStatisticsSchema,
+  driftTestOf,
+  type DriftJob,
+  type DriftRow,
+} from '../src/research/drift.js';
+import type { DriftSample } from '../src/signals/reader.js';
 import type { ResearchStoredDataset } from '../src/research/datasets.js';
 import { ResearchFreezeRejectedError } from '../src/research/freezes.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
@@ -549,6 +560,9 @@ function child(
   };
 }
 
+/** Las horas en que podía decidir de cada backtest de mentira: 30 días. */
+const VALIDATION_DECIDABLE_MS = 30 * 86_400_000;
+
 /** Los resultados de la réplica que coinciden con las repeticiones, con la validación que gana. */
 function matching(from: string, cents: Partial<Record<string, number>> = {}) {
   return (job: ReplicaJob): ChildOutcome => ({
@@ -559,6 +573,8 @@ function matching(from: string, cents: Partial<Record<string, number>> = {}) {
       backtests: orderOf(job).map((id, index) => ({
         result: handResult(id, cents[id] ?? 4800, 'api'),
         daily: index <= 1 ? winningDaily(from) : null,
+        // Las horas en que podía decidir, que usa la base de la deriva (PR 7b de ADR-0026 §13).
+        decidable_ms: VALIDATION_DECIDABLE_MS,
         trade_cents: index === 1 ? [(cents[id] ?? 4800) + 500, -500] : null,
       })),
     },
@@ -584,6 +600,7 @@ function queueWith(
         ? null
         : { prepare: (item) => prepareReplica(item, { objects, datasets }), start },
     outOfSample: null,
+    drift: null,
     schedule: () => () => undefined,
   });
   return { queue, lines };
@@ -931,6 +948,7 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
               backtests: orderOf(job).map((id) => ({
                 result: handResult(id, 4800, 'vps'),
                 daily: null,
+                decidable_ms: null,
                 trade_cents: null,
               })),
             },
@@ -959,7 +977,12 @@ describe('la revisión técnica en la cola, contra PostgreSQL y el S3 local (ADR
               message: {
                 kind: 'completed',
                 backtests: [
-                  { result: handResult(other.ids.train, 1, 'api'), daily: null, trade_cents: null },
+                  {
+                    result: handResult(other.ids.train, 1, 'api'),
+                    daily: null,
+                    decidable_ms: null,
+                    trade_cents: null,
+                  },
                 ],
               },
             }
@@ -1355,6 +1378,7 @@ function oosQueueWith(
       start: review,
     },
     outOfSample: start === null ? null : { datasets, start },
+    drift: null,
     schedule: () => () => undefined,
   });
   return { queue, lines };
@@ -1753,6 +1777,33 @@ describe('la prueba fuera de muestra en la cola, contra PostgreSQL (ADR-0025 §7
     expect(await oosRow(rosa, item.versionId)).toMatchObject({ code: 'insufficient_sample' });
   });
 
+  it('un resultado completo sin las horas de su ventana en que podía decidir no deja prueba, y se repite (PR 7b de ADR-0026 §13)', async () => {
+    const owner = await account('zoe');
+    const item = await revised(owner, 97);
+    const base = await templateOutcome();
+    now = Date.parse(item.windows.to);
+    const { queue, lines } = oosQueueWith(
+      oosChild((job): ChildOutcome =>
+        job.spec.strategy_version_id === item.versionId
+          ? asJob(job, base, { decidable_ms: null })
+          : { kind: 'crashed' },
+      ),
+      () => Promise.resolve(liveDatasets(item.windows.indicators, item.windows.to)),
+    );
+    await queue.drain();
+    expect(await oosAttempts(owner, item.versionId)).toBe(3);
+    expect(await oosRow(owner, item.versionId)).toBeNull();
+    expect(
+      lines
+        .filter((line) => line.event === 'api_queue_job' && line.job === 'oos')
+        .map((line) => [line.outcome, line.code]),
+    ).toEqual([
+      ['retry', 'crashed'],
+      ['retry', 'crashed'],
+      ['retry', 'crashed'],
+    ]);
+  });
+
   it('las pruebas van detrás de las réplicas (ADR-0025 §10)', async () => {
     const tested = await revised(pablo, 89);
     // La pendiente se congela un milisegundo después: su ventana sigue abierta al probar la otra.
@@ -2043,6 +2094,448 @@ describe('la aprobación y el rechazo del propietario, contra PostgreSQL (ADR-00
     expect(await lastState(jorge, item.versionId)).toBe('retired');
   });
 });
+
+const DRIFT_CHILD = fileURLToPath(new URL('../dist/cli/deriva.js', import.meta.url));
+
+/** Una cola con la deriva: lo que registró el motor, de mentira, y la réplica para su base. */
+function driftQueueWith(
+  sample: (versionId: string, cutoffUtc: string) => Promise<DriftSample | null>,
+  start: (job: DriftJob) => RunningChild,
+  review: (job: ReplicaJob) => RunningChild = (job) => child(matching(VALIDATION_FROM))(job),
+) {
+  const lines: ApiLogLine[] = [];
+  const queue = createEvaluationQueue({
+    pool: ready(api),
+    clock,
+    newId,
+    log: (line) => lines.push(line),
+    isReady: () => true,
+    startStatistics: null,
+    reviews: {
+      prepare: (item) =>
+        prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
+      start: review,
+    },
+    outOfSample: null,
+    drift: { sample, start },
+    schedule: () => () => undefined,
+  });
+  return { queue, lines };
+}
+
+/** Un hijo de mentira de la prueba diaria, que la calcula aquí (`driftTestOf`), o lo que se le pide. */
+function driftChild(jobs: DriftJob[], respond?: (job: DriftJob) => ChildOutcome) {
+  return (job: DriftJob): RunningChild => {
+    jobs.push(job);
+    const outcome = respond?.(job) ?? {
+      kind: 'message' as const,
+      message: JSON.parse(
+        JSON.stringify({ kind: 'tested', statistics: driftTestOf(job) }),
+      ) as unknown,
+    };
+    return { result: Promise.resolve(outcome), stop: () => undefined };
+  };
+}
+
+/**
+ * Lo que registró el motor de una versión de R_100 hasta un corte, de mentira: su horario de 24
+ * horas cada día desde el siguiente a su activación, aplicado a las 00:05, y `trades` operaciones
+ * repartidas por esos días, con su resultado.
+ */
+function r100Sample(
+  activationMs: number,
+  days: number,
+  trades: number,
+  cents: number,
+): DriftSample {
+  const first = (Math.floor(activationMs / DAY_MS) + 1) * DAY_MS;
+  const rows: DriftRow[] = [];
+  for (let day = 0; day < days; day += 1) {
+    const start = first + day * DAY_MS;
+    rows.push({
+      kind: 'schedule',
+      instant_ms: start + 5 * 60_000,
+      date: new Date(start).toISOString().slice(0, 10),
+      intervals: [[start, start + DAY_MS]],
+    });
+  }
+  const span = days * DAY_MS - 10 * 60_000;
+  return {
+    activationMs,
+    rows,
+    trades: Array.from({ length: trades }, (_, index) => ({
+      settled_ms: first + 10 * 60_000 + Math.floor((index * span) / trades),
+      cents,
+    })),
+  };
+}
+
+async function driftRows(owner: Account, versionId: string) {
+  const { rows } = await ready(admin).query<{
+    test_date: string;
+    outcome: string;
+    reason: string | null;
+    code: string | null;
+    statistics_jcs: string | null;
+    lifecycle_event_id: string | null;
+    audit_event_id: string | null;
+  }>(
+    `SELECT test_date, outcome, reason, code, statistics_jcs, lifecycle_event_id, audit_event_id
+       FROM buoh_api.strategy_drift_tests WHERE account_id = $1 AND version_id = $2
+      ORDER BY test_date`,
+    [owner.accountId, versionId],
+  );
+  return rows;
+}
+
+async function driftBasis(owner: Account, versionId: string) {
+  const { rows } = await ready(admin).query<{
+    outcome: string;
+    code: string | null;
+    basis_jcs: string | null;
+  }>(
+    `SELECT outcome, code, basis_jcs FROM buoh_api.strategy_drift_bases
+      WHERE account_id = $1 AND version_id = $2`,
+    [owner.accountId, versionId],
+  );
+  return rows[0] ?? null;
+}
+
+/** Aprueba una versión de demostración probada y da su versión de shadow y la hora. */
+async function promoted(owner: Account, entries: number) {
+  const item = await tested(owner, entries, true);
+  const decided = strategyDecisionSchema.parse(
+    await registry().decide({
+      session: sessionOf(owner),
+      versionId: item.versionId,
+      request: { decision: 'approve', text: null },
+      requestId: '00000000-0000-4000-8000-000000000801',
+    }),
+  );
+  return { item, shadowId: must(decided.shadow_version_id), decided };
+}
+
+describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 y §10; ADR-0026 §7; PR 7b)', () => {
+  let valeria: Account;
+  let walter: Account;
+
+  beforeAll(async () => {
+    valeria = await account('valeria');
+    walter = await account('walter');
+  });
+
+  it('calcula su base una vez, prueba cada día desde el siguiente y, con una deriva, la pausa con strategy_drift_detected', async () => {
+    const { item, shadowId, decided } = await promoted(valeria, 71);
+    // La prueba fuera de muestra guardó las horas de su ventana en que podía decidir.
+    const { rows: decidable } = await ready(admin).query<{ decidable_ms: string }>(
+      `SELECT decidable_ms::text FROM buoh_api.strategy_oos_decidable
+        WHERE account_id = $1 AND version_id = $2`,
+      [valeria.accountId, item.versionId],
+    );
+    const base = await templateOutcome();
+    expect(Number(must(decidable[0]).decidable_ms)).toBe(base.decidable_ms);
+    expect(must(base.decidable_ms)).toBeGreaterThan(0);
+    const activation = Date.parse(decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    const jobs: DriftJob[] = [];
+    const cutoffs: string[] = [];
+    // Las horas de la entrada de la definición son de 08:00 a 20:00, de lunes a viernes: en diez
+    // días pasa de las 72 horas en que podía decidir.
+    let sample: DriftSample | null = r100Sample(activation, 10, 200, -500);
+    const queue = driftQueueWith((versionId, cutoffUtc) => {
+      // Solo la de esta prueba: las versiones de las demás cuentas esperan.
+      if (versionId !== shadowId) {
+        return Promise.resolve(null);
+      }
+      cutoffs.push(cutoffUtc);
+      return Promise.resolve(sample);
+    }, driftChild(jobs));
+
+    // El mismo día de la aprobación calcula su base, pero todavía no la prueba.
+    await queue.queue.drain();
+    const basis = must(await driftBasis(valeria, shadowId));
+    expect(basis).toMatchObject({ outcome: 'computed', code: null });
+    const parsed = driftBasisSchema.parse(JSON.parse(must(basis.basis_jcs)));
+    expect(parsed).toMatchObject({
+      version_id: shadowId,
+      frozen_version_id: item.versionId,
+      validation: { trades: 2, decidable_ms: VALIDATION_DECIDABLE_MS },
+      out_of_sample: { decidable_ms: base.decidable_ms },
+    });
+    // Las operaciones de la validación de la réplica, y después las de la prueba fuera de muestra.
+    expect(parsed.trade_cents.slice(0, 2)).toEqual([5300, -500]);
+    expect(parsed.trade_cents).toHaveLength(2 + parsed.out_of_sample.trades);
+    expect(jobs).toEqual([]);
+
+    // Al día siguiente de diez, con 200 operaciones donde la referencia espera muchas menos.
+    now = firstDay + 10 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect(cutoffs.at(-1)).toBe(new Date(firstDay + 10 * DAY_MS).toISOString());
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      version_id: shadowId,
+      test_date: new Date(firstDay + 10 * DAY_MS).toISOString().slice(0, 10),
+      activation_ms: activation,
+      resumed_ms: null,
+      reference: {
+        trades: parsed.validation.trades + parsed.out_of_sample.trades,
+        decidable_ms: VALIDATION_DECIDABLE_MS + must(base.decidable_ms),
+        trade_cents: parsed.trade_cents,
+      },
+    });
+    const [first] = await driftRows(valeria, shadowId);
+    expect(first).toMatchObject({ outcome: 'drift', reason: 'frequency', code: null });
+    const statistics = driftStatisticsSchema.parse(JSON.parse(must(first?.statistics_jcs)));
+    expect(statistics).toMatchObject({ drift: 'frequency', shadow: { trades: 200 } });
+    expect(statistics.frequency?.drift).toBe(true);
+    // La pausa del sistema, con su entrada de auditoría.
+    expect((await lifecycle(valeria, shadowId)).at(-1)).toEqual(['paused', 'system', 'drift']);
+    const { rows: entries } = await ready(admin).query<{ event_jcs: string }>(
+      `SELECT event_jcs FROM buoh_api.audit_events
+        WHERE account_id = $1 AND action = 'strategy_drift_detected'`,
+      [valeria.accountId],
+    );
+    const [entry] = entries.map((row) => auditEventSchema.parse(JSON.parse(row.event_jcs)));
+    expect(entry).toMatchObject({
+      schema_version: '1.5.0',
+      actor: 'system',
+      reason: 'frequency',
+      request_id: null,
+      audit_event_id: first?.audit_event_id,
+    });
+    expect(entry?.objects).toEqual([
+      { kind: 'account', id: valeria.accountId },
+      { kind: 'strategy_version', id: shadowId },
+    ]);
+    expect(queue.lines).toContainEqual(
+      expect.objectContaining({ job: 'drift', outcome: 'drift', code: 'frequency', paused: true }),
+    );
+
+    // El mismo día no la vuelve a probar, y en pausa tampoco al siguiente.
+    await queue.queue.drain();
+    now += DAY_MS;
+    await queue.queue.drain();
+    expect(jobs).toHaveLength(1);
+
+    // El propietario la reanuda: la muestra empieza de nuevo en su reanudación.
+    const resumedAt = new Date(now).toISOString();
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'active', 'account', 'resumed', $4, $5)`,
+      [newId(), valeria.accountId, shadowId, resumedAt, decided.audit_event_id],
+    );
+    now += DAY_MS;
+    sample = r100Sample(activation, 12, 20, -500);
+    await queue.queue.drain();
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]?.resumed_ms).toBe(Date.parse(resumedAt));
+    const second = must((await driftRows(valeria, shadowId)).at(-1));
+    expect(second).toMatchObject({ outcome: 'no_drift', reason: null, lifecycle_event_id: null });
+    expect(
+      driftStatisticsSchema.parse(JSON.parse(must(second.statistics_jcs))).sample_from_utc,
+    ).toBe(resumedAt);
+
+    // Sin la cadena del motor pasado el corte, espera sin intentarlo.
+    now += DAY_MS;
+    sample = null;
+    await queue.queue.drain();
+    expect(jobs).toHaveLength(2);
+    const { rows: attemptRows } = await ready(admin).query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM buoh_api.strategy_drift_attempts
+        WHERE account_id = $1 AND version_id = $2 AND kind = 'test'`,
+      [valeria.accountId, shadowId],
+    );
+    expect(must(attemptRows[0]).n).toBe(2);
+    expect(await lastState(valeria, shadowId)).toBe('active');
+  });
+
+  it('el plazo del hijo deja la prueba del día fallida, sin pausa; tres cortes el mismo día, interrupted', async () => {
+    const { shadowId, decided } = await promoted(walter, 73);
+    const activation = Date.parse(decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    const sample = (versionId: string) =>
+      Promise.resolve(versionId === shadowId ? r100Sample(activation, 4, 200, -500) : null);
+    now = firstDay + 4 * DAY_MS + 60_000;
+    const jobs: DriftJob[] = [];
+    await driftQueueWith(
+      sample,
+      driftChild(jobs, () => ({ kind: 'timeout' })),
+    ).queue.drain();
+    expect((await driftRows(walter, shadowId)).at(-1)).toMatchObject({
+      outcome: 'failed',
+      code: 'timeout',
+      statistics_jcs: null,
+      lifecycle_event_id: null,
+    });
+    expect(await lastState(walter, shadowId)).toBe('active');
+    // Al día siguiente, tres cortes seguidos, y la prueba del día falla con interrupted.
+    now += DAY_MS;
+    const cuts = driftQueueWith(
+      sample,
+      driftChild(jobs, () => ({ kind: 'interrupted' })),
+    );
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await cuts.queue.drain();
+    }
+    expect((await driftRows(walter, shadowId)).at(-1)).toMatchObject({
+      outcome: 'failed',
+      code: 'interrupted',
+    });
+    expect(jobs).toHaveLength(4);
+  });
+
+  it('una deriva de una versión que el propietario pausó mientras corría el hijo se guarda sin pausarla otra vez', async () => {
+    const owner = await account('yago');
+    const { shadowId, decided } = await promoted(owner, 83);
+    const activation = Date.parse(decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    now = firstDay + 10 * DAY_MS + 60_000;
+    const lines = driftQueueWith(
+      (versionId) =>
+        Promise.resolve(versionId === shadowId ? r100Sample(activation, 10, 200, -500) : null),
+      (job) => ({
+        result: (async (): Promise<ChildOutcome> => {
+          // La pausa del propietario llega antes de que la cola guarde la prueba.
+          await ready(admin).query(
+            `INSERT INTO buoh_api.strategy_lifecycle_events
+               (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+             VALUES ($1, $2, $3, 'paused', 'account', 'paused', $4, $5)`,
+            [
+              newId(),
+              owner.accountId,
+              shadowId,
+              new Date(now).toISOString(),
+              decided.audit_event_id,
+            ],
+          );
+          return {
+            kind: 'message',
+            message: JSON.parse(
+              JSON.stringify({ kind: 'tested', statistics: driftTestOf(job) }),
+            ) as unknown,
+          };
+        })(),
+        stop: () => undefined,
+      }),
+    );
+    await lines.queue.drain();
+    expect((await driftRows(owner, shadowId)).at(-1)).toMatchObject({
+      outcome: 'drift',
+      reason: 'frequency',
+      lifecycle_event_id: null,
+      audit_event_id: null,
+    });
+    expect((await lifecycle(owner, shadowId)).at(-1)).toEqual(['paused', 'account', 'paused']);
+    const { rows: entries } = await ready(admin).query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM buoh_api.audit_events
+        WHERE account_id = $1 AND action = 'strategy_drift_detected'`,
+      [owner.accountId],
+    );
+    expect(must(entries[0]).n).toBe(0);
+    expect(lines.lines).toContainEqual(
+      expect.objectContaining({ job: 'drift', outcome: 'drift', paused: false }),
+    );
+  });
+
+  it('una validación repetida que no sale como la de la réplica deja la base fallida, y sin pruebas', async () => {
+    const owner = await account('ximena');
+    const { item, shadowId, decided } = await promoted(owner, 79);
+    const validation = must((await readReviewValidation(owner, item.versionId)).validation);
+    const jobs: DriftJob[] = [];
+    now = (Math.floor(Date.parse(decided.decided_at_utc) / DAY_MS) + 5) * DAY_MS + 60_000;
+    await driftQueueWith(
+      (versionId) =>
+        Promise.resolve(
+          versionId === shadowId
+            ? r100Sample(Date.parse(decided.decided_at_utc), 4, 10, 100)
+            : null,
+        ),
+      driftChild(jobs),
+      (job) => child(matching(VALIDATION_FROM, { [validation]: 1 }))(job),
+    ).queue.drain();
+    expect(await driftBasis(owner, shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'basis_mismatch',
+      basis_jcs: null,
+    });
+    expect(jobs).toEqual([]);
+    expect(await driftRows(owner, shadowId)).toEqual([]);
+  });
+
+  it('las tablas de la deriva son append-only y comprueban sus filas', async () => {
+    const { rows } = await ready(admin).query<{ account_id: string; version_id: string }>(
+      `SELECT account_id, version_id FROM buoh_api.strategy_drift_tests LIMIT 1`,
+    );
+    const row = must(rows[0]);
+    for (const statement of [
+      'UPDATE buoh_api.strategy_drift_tests SET code = NULL',
+      'DELETE FROM buoh_api.strategy_drift_bases',
+      'TRUNCATE buoh_api.strategy_drift_attempts',
+      'DELETE FROM buoh_api.strategy_oos_decidable',
+    ]) {
+      await expect(ready(api).query(statement), statement).rejects.toMatchObject({
+        code: '42501',
+      });
+    }
+    // Una deriva sin motivo, o un fallo con su prueba, no entran.
+    await expect(
+      ready(admin).query(
+        `INSERT INTO buoh_api.strategy_drift_tests
+           (account_id, version_id, test_date, outcome, completed_at_utc, statistics_jcs)
+         VALUES ($1, $2, '2030-01-01', 'drift', '2030-01-01T00:01:00.000Z', '{"test_date":"2030-01-01"}')`,
+        [row.account_id, row.version_id],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      ready(admin).query(
+        `INSERT INTO buoh_api.strategy_drift_tests
+           (account_id, version_id, test_date, outcome, code, completed_at_utc, statistics_jcs)
+         VALUES ($1, $2, '2030-01-01', 'failed', 'timeout', '2030-01-01T00:01:00.000Z', '{"test_date":"2030-01-01"}')`,
+        [row.account_id, row.version_id],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('el hijo compilado, con un entorno vacío y sus límites, da la prueba de driftTestOf, y sin un trabajo válido sale sin mensaje', async () => {
+    const vectors = JSON.parse(
+      readFileSync(
+        new URL('../../../test-vectors/evaluation-drift/v1/drift.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { readonly cases: readonly { readonly name: string; readonly job: unknown }[] };
+    const job = driftJobSchema.parse(
+      must(vectors.cases.find((vector) => vector.name === 'frecuencia-y-resultado')).job,
+    );
+    const outcome = await startChild({
+      script: DRIFT_CHILD,
+      env: {},
+      limits: DRIFT_CHILD_LIMITS,
+      message: job,
+    }).result;
+    expect(outcome.kind).toBe('message');
+    const parsed = driftOutcomeSchema.parse(outcome.kind === 'message' ? outcome.message : null);
+    expect(parsed.statistics).toEqual(driftTestOf(job));
+    expect(parsed.statistics.drift).toBe('frequency');
+    const invalid = await startChild({
+      script: DRIFT_CHILD,
+      env: {},
+      limits: DRIFT_CHILD_LIMITS,
+      message: { ...job, cutoff_ms: -1 },
+    }).result;
+    expect(invalid.kind).toBe('crashed');
+  });
+});
+
+/** La validación de la réplica de una versión, por su identidad de backtest. */
+async function readReviewValidation(owner: Account, versionId: string) {
+  const { rows } = await ready(admin).query<{ freeze_jcs: string }>(
+    `SELECT freeze_jcs FROM buoh_api.research_freezes WHERE account_id = $1 AND version_id = $2`,
+    [owner.accountId, versionId],
+  );
+  const freeze = JSON.parse(must(rows[0]).freeze_jcs) as ResearchCandidateFreeze;
+  return { validation: freeze.backtests.validation };
+}
 
 describe('las tablas de la prueba fuera de muestra son append-only y comprueban sus documentos (ADR-0019 §7)', () => {
   it('con el rol de la API, UPDATE, DELETE y TRUNCATE fallan con 42501; como su dueño, 23001', async () => {

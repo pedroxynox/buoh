@@ -53,7 +53,8 @@ export function fromReader(error: unknown): boolean {
  * de cada backtest, con su código; un fallo del lector que no es de los datos, como R2 sin
  * responder, sale como `storage_unavailable`, que se repite; y cualquier otro error sale tal cual, y
  * el hijo termina sin mensaje (`crashed`). De los backtests que lo piden (`trades`), devuelve el
- * resultado de cada operación (PR 5b de ADR-0025).
+ * resultado de cada operación (PR 5b de ADR-0025), y de cada uno que terminó, las horas en que podía
+ * decidir, que usa la base de la deriva (PR 7b de ADR-0026 §13).
  */
 export async function runReplica(job: ReplicaJob, source: ObjectReader): Promise<ReplicaOutcome> {
   const environment = backtestEnvironment('api');
@@ -80,6 +81,7 @@ export async function runReplica(job: ReplicaJob, source: ObjectReader): Promise
       const daily = output.daily;
       backtests.push({
         result: output.result,
+        decidable_ms: output.decidable_ms,
         trade_cents:
           group.backtests[index]?.trades === true ? store.tradeCents(output.result) : null,
         daily:

@@ -25,8 +25,9 @@ import { outOfSampleTrades } from './result-parts.js';
  * fallo de los datos queda en el `BacktestResult`, con su código; un fallo del lector que no es de
  * los datos sale como `storage_unavailable`, que se repite; y cualquier otro error sale tal cual, y
  * el hijo termina sin mensaje (`crashed`). Si terminó, lee sus operaciones de sus partes y calcula
- * la prueba por apuestas, el contexto y la línea base (`outOfSampleStatistics`); con partes de más
- * de 8 MiB en gzip, no las devuelve (`parts_too_large`).
+ * la prueba por apuestas, el contexto y la línea base (`outOfSampleStatistics`), y da las horas de
+ * su ventana en que la estrategia podía decidir, la base de tiempo de la deriva (PR 7b de ADR-0026
+ * §13); con partes de más de 8 MiB en gzip, no las devuelve (`parts_too_large`).
  */
 export async function runOutOfSample(
   job: OutOfSampleJob,
@@ -56,11 +57,25 @@ export async function runOutOfSample(
   }
   const { result, daily } = output;
   if (result.status !== 'completed' || daily === null) {
-    return { kind: 'completed', result, parts: [], parts_too_large: false, statistics: null };
+    return {
+      kind: 'completed',
+      result,
+      parts: [],
+      parts_too_large: false,
+      statistics: null,
+      decidable_ms: null,
+    };
   }
   const bytes = result.parts.reduce((sum, part) => sum + part.object_bytes, 0);
   if (bytes > partsMaxBytes) {
-    return { kind: 'completed', result, parts: [], parts_too_large: true, statistics: null };
+    return {
+      kind: 'completed',
+      result,
+      parts: [],
+      parts_too_large: true,
+      statistics: null,
+      decidable_ms: null,
+    };
   }
   const statistics = outOfSampleStatistics({
     versionId: job.spec.strategy_version_id,
@@ -75,5 +90,12 @@ export async function runOutOfSample(
     }
     return { object_sha256: sha256, base64: Buffer.from(object).toString('base64') };
   });
-  return { kind: 'completed', result, parts, parts_too_large: false, statistics };
+  return {
+    kind: 'completed',
+    result,
+    parts,
+    parts_too_large: false,
+    statistics,
+    decidable_ms: output.decidable_ms,
+  };
 }
