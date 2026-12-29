@@ -226,7 +226,7 @@ Cada mensaje de texto recibe su `observation_id` y su `received_at_utc` al llega
 | error del transporte | `transport_error` | el código saneado del error | `disconnected`: `transport_error` |
 | cierre del servidor | `remote`; `transport_error` si se cortó sin cierre ordenado (1006) | `close_code_<código>` | `disconnected`: `remote_closed`, o `transport_error` con 1006 |
 | una petición sin respuesta en 15 000 ms, salvo una página de historia, que no cierra | `timeout` | `<operación>_timeout` | `disconnected`: `request_timeout` |
-| una respuesta a `ping` con error o que no cumple su esquema | `timeout` | `ping_invalid` | `disconnected`: `ping_invalid` |
+| una respuesta a `ping` con error o que no cumple su esquema; desde el PR del arreglo urgente de la publicación detenida, el aviso `ServerClosing` solo si se repite en el `ping` siguiente (ADR-0012 §6, precisión de ese PR) | `timeout` | `ping_invalid` | `disconnected`: `ping_invalid` |
 
 Los cierres `requested` no pierden datos: o no hubo suscripción, o se pidió `forget_all`. Los demás, incluido el reparado, abren `connection_lost` en las reglas y dejan pendiente la continuidad del símbolo suscrito. El `ConnectionOpened` siguiente supera esa conexión, así que las reglas resuelven su `connection_lost` (`connection_reestablished`), pero la continuidad sigue pendiente: con el perfil de medición, solo la decide un `HistoryRecoveryResult` (ADR-0015 §2). Si el `ConnectionClosed` no queda durable, el log falló: un resultado `completed` o `disconnected` pasa a `paused` con `persistence_unavailable`, y la ejecución siguiente repara ese cierre (paso 2).
 
