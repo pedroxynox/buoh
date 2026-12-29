@@ -6,10 +6,11 @@
 -- solo inserta y lee. Los nombres van sin esquema: la migración corre con el search_path en
 -- buoh_senales.
 
--- La señal emitida de un entrar, por su fila y su identidad, para que una posición la cite así.
+-- La señal emitida de un entrar, por su identidad y su fila, para que una posición la cite así. Su
+-- índice empieza por signal_id, para no competir con el de 0002 en las lecturas de la API por versión.
 ALTER TABLE signal_events
-  ADD CONSTRAINT signal_events_decision_signal
-  UNIQUE (strategy_version_id, chain_number, row_sha256, signal_id);
+  ADD CONSTRAINT signal_events_signal_decision
+  UNIQUE (signal_id, strategy_version_id, chain_number, row_sha256);
 
 CREATE TABLE positions (
   strategy_version_id text NOT NULL CHECK (strategy_version_id ~ '^sha256:[0-9a-f]{64}$'),
@@ -26,8 +27,8 @@ CREATE TABLE positions (
   PRIMARY KEY (strategy_version_id, position_number),
   FOREIGN KEY (strategy_version_id, chain_number, row_sha256)
     REFERENCES chain_rows (strategy_version_id, chain_number, row_sha256),
-  FOREIGN KEY (strategy_version_id, entry_chain_number, entry_row_sha256, signal_id)
-    REFERENCES signal_events (strategy_version_id, chain_number, row_sha256, signal_id),
+  FOREIGN KEY (signal_id, strategy_version_id, entry_chain_number, entry_row_sha256)
+    REFERENCES signal_events (signal_id, strategy_version_id, chain_number, row_sha256),
   CHECK (entry_chain_number < chain_number),
   CHECK ((position_jcs::jsonb ->> 'strategy_version_id') IS NOT DISTINCT FROM strategy_version_id),
   CHECK ((position_jcs::jsonb ->> 'position_number')::bigint IS NOT DISTINCT FROM position_number),

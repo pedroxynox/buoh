@@ -353,6 +353,7 @@ beforeAll(async () => {
   expect((await migrateSignals(admin)).applied).toEqual([
     '0001_senales.sql',
     '0002_indices_de_la_api.sql',
+    '0003_posiciones.sql',
   ]);
   expect((await migrateSignals(admin)).applied).toEqual([]);
   await admin.query(senalesGrantsSql(SCHEMA, ENGINE_USER));
