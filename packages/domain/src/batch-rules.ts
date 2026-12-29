@@ -31,6 +31,11 @@ import { epochSecondsToUtc, isEpochSecondsLexeme } from './normalizer.js';
  * `contracts_for` o `proposal`; las velas, los ticks de la historia y un log, `batch-series.ts`.
  */
 export const BATCH_RULE_SET = {
+  /**
+   * El normalizador de catálogo con que se comprueba una respuesta a `active_symbols` (ADR-0012
+   * §7): el 2.0.0, que rechaza un `pip_size` con exponente (`catalog_exponent_not_supported`).
+   */
+  catalog_normalizer_version: '2.0.0',
   /** Registros de cada parte de un rol derivado de un dataset de los lotes, como las 3.0.0. */
   derived_part_records: 5000,
   incident_schema_version: '3.0.0',
@@ -42,24 +47,47 @@ export const BATCH_RULE_SET = {
 /**
  * Reglas de los lotes 4.1.0 (PR 6b de ADR-0021 §9): las 4.0.0 más el tramo sin ticks de la historia
  * dentro del horario (`tick_gap`), con el umbral de cada símbolo que da el perfil, y sus incidencias
- * con el esquema 3.1.0. Las usan los perfiles de la historia de ticks; los de los horarios, las
- * cotizaciones, las velas y, desde el PR 6d, la historia de las velas siguen con las 4.0.0, que no
- * cambian (contratos de dominio, «Versionado y compatibilidad»).
+ * con el esquema 3.1.0. Las usan los perfiles de la historia de ticks; los de las cotizaciones, las
+ * velas, el v1 de los horarios y, desde el PR 6d, la historia de las velas siguen con las 4.0.0, que
+ * no cambian, y el v2 de los horarios va con las 6.0.0 (contratos de dominio, «Versionado y
+ * compatibilidad»).
  */
 export const BATCH_HISTORY_RULE_SET = {
+  catalog_normalizer_version: '2.0.0',
   derived_part_records: 5000,
   incident_schema_version: '3.1.0',
   normalizer_version: '4.1.0',
   quality_rule_version: '4.1.0',
 } as const;
 
+/**
+ * Reglas de los lotes 6.0.0 (precisión del PR del catálogo de los horarios en ADR-0012 §7): las
+ * 4.0.0 con el normalizador de catálogo 2.1.0 en `active_symbols`, que guarda el decimal exacto de
+ * un `pip_size` con exponente, así que esa respuesta ya no da `catalog_exponent_not_supported`,
+ * salvo con un exponente de más de 20 en valor absoluto. Son mayores, el número que sigue a las
+ * reglas 5.0.0, porque cambian el resultado de una respuesta que las 4.0.0 ya definen. Sus
+ * incidencias usan el esquema 3.0.0. Las usa el perfil v2 de los horarios, el de los logs nuevos de
+ * `lotes_horarios`; sus logs anteriores, con el v1, y las demás secuencias siguen con las 4.0.0 y las
+ * 4.1.0, que no cambian, así que lo ya publicado se vuelve a derivar igual (contratos de dominio,
+ * «Versionado y compatibilidad»).
+ */
+export const BATCH_SCHEDULES_RULE_SET = {
+  catalog_normalizer_version: '2.1.0',
+  derived_part_records: 5000,
+  incident_schema_version: '3.0.0',
+  normalizer_version: '6.0.0',
+  quality_rule_version: '6.0.0',
+} as const;
+
 /** Un conjunto de reglas de los lotes. */
-export type BatchRuleSet = typeof BATCH_RULE_SET | typeof BATCH_HISTORY_RULE_SET;
+export type BatchRuleSet =
+  typeof BATCH_RULE_SET | typeof BATCH_HISTORY_RULE_SET | typeof BATCH_SCHEDULES_RULE_SET;
 
 /** Los conjuntos de reglas de los lotes, por su `quality_rule_version`. */
 export const BATCH_RULE_SETS: Readonly<Record<string, BatchRuleSet>> = {
   [BATCH_RULE_SET.quality_rule_version]: BATCH_RULE_SET,
   [BATCH_HISTORY_RULE_SET.quality_rule_version]: BATCH_HISTORY_RULE_SET,
+  [BATCH_SCHEDULES_RULE_SET.quality_rule_version]: BATCH_SCHEDULES_RULE_SET,
 };
 
 /** El conjunto de reglas de los lotes de una versión, o `null` si no es de los lotes. */

@@ -12,7 +12,7 @@ import {
 import { z } from 'zod';
 
 import { ConfigError, loadConfig, type WorkerConfig } from '../config.js';
-import { DERIV_BATCH_CONNECTOR_VERSION, derivBatchLogProfileRow } from '../deriv/batch-profile.js';
+import { batchLogProfileVersion, DERIV_BATCH_CONNECTOR_VERSION } from '../deriv/batch-profile.js';
 import {
   runBatchExchange,
   writeFailureOf,
@@ -521,7 +521,7 @@ export async function runSequence(
     }
     requests.push({ operation: request.operation, reqId, text });
   }
-  const expectedProfile = derivBatchLogProfileRow(batchProfileKindOf(sequence));
+  const kind = batchProfileKindOf(sequence);
 
   let lock: SessionLock | null;
   try {
@@ -554,10 +554,10 @@ export async function runSequence(
       if (profile === null) {
         return outcome('failed', { detail: 'profile_missing', reason: 'log_not_derivable' });
       }
-      if (
-        profile.profile_id !== expectedProfile.profile_id ||
-        profile.quality_profile_sha256 !== expectedProfile.quality_profile_sha256
-      ) {
+      // Cualquier versión del perfil de su clase que arma este código (precisión del PR del
+      // catálogo de los horarios en ADR-0012 §7): los logs de los horarios preparados antes siguen
+      // con el v1, y los nuevos llevan el v2. Las dos piden lo mismo.
+      if (batchLogProfileVersion(profile, kind) === null) {
         return outcome('failed', { detail: 'profile_mismatch', reason: 'log_not_derivable' });
       }
     } catch (error) {

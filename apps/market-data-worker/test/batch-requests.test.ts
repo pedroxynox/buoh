@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 
-import { rawSourceFrameSchema, type RawSourceFrame } from '@buoh/contracts';
+import {
+  canonicalJson,
+  rawSourceFrameSchema,
+  type JsonValue,
+  type RawSourceFrame,
+} from '@buoh/contracts';
 import {
   BATCH_RULE_SET,
   BATCH_SOURCE_SCHEMA_OPERATIONS,
@@ -16,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   batchLogConfigOptions,
+  batchLogProfileVersion,
   batchProfileBytes,
   DERIV_BATCH_CONNECTOR_VERSION,
   derivBatchLogProfileRow,
@@ -25,6 +31,7 @@ import {
   derivQuotesProfile,
   derivScheduleHistoryProfile,
   derivSchedulesProfile,
+  newBatchProfileVersion,
   type CandleHistoryProfile,
 } from '../src/deriv/batch-profile.js';
 import {
@@ -223,6 +230,89 @@ describe('perfiles de los lotes (ADR-0021 §3)', () => {
         "schedules": "ef33c15d14efdb75c86a14b77bd504bdb57b3bb358ca2e9f0b45003be37121c7",
       }
     `);
+  });
+
+  // Precisión del PR del catálogo de los horarios en ADR-0012 §7: el v2 de los horarios, con las
+  // reglas 6.0.0, para los logs nuevos de `lotes_horarios`; el v1 no cambia, y cada lector arma el
+  // de la fila de su log.
+  it('los horarios tienen el v2, con las reglas 6.0.0, que piden lo mismo que el v1 y reciben sus logs nuevos', () => {
+    const v1 = derivSchedulesProfile('v1');
+    const v2 = derivSchedulesProfile('v2');
+    expect(derivSchedulesProfile()).toEqual(v1);
+    expect(v2).toEqual({
+      ...v1,
+      profile_id: 'deriv_options-lotes-v2-horarios',
+      quality_rule_version: '6.0.0',
+    });
+    for (const day of ['2026-11-25', '2027-01-11']) {
+      expect(scheduleRequests(v2, day)).toEqual(scheduleRequests(v1, day));
+    }
+    const row = derivBatchLogProfileRow('schedules', 'v2');
+    const text = new TextDecoder().decode(batchProfileBytes('schedules', 'v2'));
+    expect(row.profile_id).toBe('deriv_options-lotes-v2-horarios');
+    expect(row.quality_profile_sha256).toBe(sha256(text));
+    expect(text).toBe(canonicalJson(v2 as unknown as JsonValue));
+    // Fijado, como los v1: cambiar el v2 sin cambiar su `profile_id` haría fallar esta prueba.
+    expect(row.quality_profile_sha256).toMatchInlineSnapshot(
+      `"6b5dbe54cfe62c04c74955f4ee6a7bf597cce6008fdd75fef42e44586a2b2a68"`,
+    );
+    expect(batchLogConfigOptions('schedules', 'v2')).toEqual({
+      quality_rule_version: '6.0.0',
+      trading_times_symbols: v1.symbols,
+    });
+    expect(batchLogConfigOptions('schedules')).toEqual({
+      quality_rule_version: '4.0.0',
+      trading_times_symbols: v1.symbols,
+    });
+    // Los logs nuevos de los horarios reciben el v2; los de las demás clases, su v1, la única.
+    const kinds = [
+      'candles',
+      'quotes',
+      'schedules',
+      'history_r_100',
+      'history_frxxauusd',
+      'history_candles',
+      'history_schedules',
+      'history_schedules_b',
+    ] as const;
+    expect(Object.fromEntries(kinds.map((kind) => [kind, newBatchProfileVersion(kind)]))).toEqual({
+      candles: 'v1',
+      history_candles: 'v1',
+      history_frxxauusd: 'v1',
+      history_r_100: 'v1',
+      history_schedules: 'v1',
+      history_schedules_b: 'v1',
+      quotes: 'v1',
+      schedules: 'v2',
+    });
+    for (const kind of kinds) {
+      if (kind !== 'schedules') {
+        expect(() => derivBatchLogProfileRow(kind, 'v2'), kind).toThrow(TypeError);
+      }
+    }
+  });
+
+  it('la versión de la fila de un log es la de su clase con el mismo profile_id y el mismo SHA-256', () => {
+    const v1 = derivBatchLogProfileRow('schedules', 'v1');
+    const v2 = derivBatchLogProfileRow('schedules', 'v2');
+    expect(batchLogProfileVersion(v1, 'schedules')).toBe('v1');
+    expect(batchLogProfileVersion(v2, 'schedules')).toBe('v2');
+    expect(batchLogProfileVersion(derivBatchLogProfileRow('quotes'), 'quotes')).toBe('v1');
+    // Otra clase, el SHA-256 de otra versión o un perfil que este código no arma: ninguna.
+    expect(batchLogProfileVersion(v2, 'quotes')).toBeNull();
+    expect(batchLogProfileVersion(derivBatchLogProfileRow('quotes'), 'schedules')).toBeNull();
+    expect(
+      batchLogProfileVersion(
+        { profile_id: v2.profile_id, quality_profile_sha256: v1.quality_profile_sha256 },
+        'schedules',
+      ),
+    ).toBeNull();
+    expect(
+      batchLogProfileVersion(
+        { profile_id: 'deriv_options-lotes-v3-horarios', quality_profile_sha256: 'a'.repeat(64) },
+        'schedules',
+      ),
+    ).toBeNull();
   });
 });
 

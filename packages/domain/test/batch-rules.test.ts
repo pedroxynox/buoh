@@ -11,8 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   appendSegmentStats,
+  BATCH_HISTORY_RULE_SET,
   BATCH_RULE_SET,
+  BATCH_RULE_SETS,
+  BATCH_SCHEDULES_RULE_SET,
   BATCH_SEGMENT_POLICY,
+  batchRuleSetFor,
   compareBatchRecords,
   compileSourceSchema,
   CONTRACTS_FOR_FIELDS_NOT_IN_RELEASE,
@@ -22,6 +26,7 @@ import {
   EMPTY_SEGMENT_STATS,
   evaluateSegmentRotation,
   relaxContractsForResponseSchema,
+  RULE_SETS,
   SEGMENT_POLICY,
   type SegmentStats,
 } from '../src/index.js';
@@ -111,13 +116,44 @@ afterEach(() => {
 });
 
 describe('conjunto de reglas de los lotes', () => {
-  it('es el 4.0.0, con el esquema de incidencias 3.0.0, su normalizador y partes de 5000', () => {
+  it('es el 4.0.0, con el esquema de incidencias 3.0.0, su normalizador, el catálogo 2.0.0 y partes de 5000', () => {
     expect(BATCH_RULE_SET).toEqual({
+      catalog_normalizer_version: '2.0.0',
       derived_part_records: 5000,
       incident_schema_version: '3.0.0',
       normalizer_version: '4.0.0',
       quality_rule_version: '4.0.0',
     });
+  });
+
+  it('las 4.1.0 siguen con el catálogo 2.0.0, y las 6.0.0, las del perfil v2 de los horarios, usan el 2.1.0', () => {
+    // Precisión del PR del catálogo de los horarios en ADR-0012 §7: las 6.0.0 son las 4.0.0 con el
+    // normalizador de catálogo 2.1.0, con el mismo esquema de incidencias y las mismas partes.
+    expect(BATCH_HISTORY_RULE_SET).toEqual({
+      catalog_normalizer_version: '2.0.0',
+      derived_part_records: 5000,
+      incident_schema_version: '3.1.0',
+      normalizer_version: '4.1.0',
+      quality_rule_version: '4.1.0',
+    });
+    expect(BATCH_SCHEDULES_RULE_SET).toEqual({
+      catalog_normalizer_version: '2.1.0',
+      derived_part_records: 5000,
+      incident_schema_version: '3.0.0',
+      normalizer_version: '6.0.0',
+      quality_rule_version: '6.0.0',
+    });
+    expect(Object.keys(BATCH_RULE_SETS).sort()).toEqual(['4.0.0', '4.1.0', '6.0.0']);
+    expect(batchRuleSetFor('6.0.0')).toBe(BATCH_SCHEDULES_RULE_SET);
+    // El nombre que tuvieron las 6.0.0 hasta la revisión de su PR no tiene lector.
+    expect(batchRuleSetFor('4.2.0')).toBeNull();
+    expect(batchRuleSetFor('4.3.0')).toBeNull();
+    expect(batchRuleSetFor('toString')).toBeNull();
+    // Las reglas en vivo y las de los lotes no comparten ninguna versión (`profile.ts`):
+    // `data:replay` reconoce por su versión las de los lotes de un core 1.1.0 (`replay.ts`).
+    expect(
+      Object.keys(RULE_SETS).filter((version) => Object.hasOwn(BATCH_RULE_SETS, version)),
+    ).toEqual([]);
   });
 });
 

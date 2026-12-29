@@ -3,12 +3,12 @@ import {
   BATCH_QUOTES_SEQUENCE,
   BATCH_SCHEDULES_SEQUENCE,
   batchLogConfigOptions,
+  batchLogProfileVersion,
   checkStoredCheckpoint,
   contentKey,
   createDerivLogProfile,
   DERIV_SCHEMA_RELEASE,
   DERIV_SOURCE,
-  derivBatchLogProfileRow,
   findActiveLog,
   listCaptureLogs,
   liveCheckpointVersionsSha256,
@@ -101,8 +101,10 @@ export interface CaptureSource {
 export interface LogSource extends CaptureSource {
   /**
    * Las reglas de los lotes de un log de los horarios o de las cotizaciones (ADR-0021 §4), con el
-   * esquema de fuente que guardó en él el paso de los lotes, o `null` si todavía no lo guardó.
-   * Rechaza si el log tiene otro perfil o otro esquema que los de este código y su release.
+   * esquema de fuente que guardó en él el paso de los lotes, o `null` si todavía no lo guardó. Son
+   * las de la versión del perfil de su fila: en los horarios, las 4.0.0 del v1 o las 6.0.0 del v2
+   * (precisión del PR del catálogo de los horarios en ADR-0012 §7). Rechaza si el log tiene un perfil
+   * que este código no arma para su secuencia u otro esquema que el de su release.
    */
   batchConfig(sequence: ShadowBatchSequence, logNumber: number): Promise<BatchLogConfig | null>;
   /** Los números de los logs de la secuencia que se pueden leer, en orden. */
@@ -191,15 +193,12 @@ export class LogCapture implements LogSource {
     }
     const kind = BATCH_KINDS[sequence];
     const row = await readLogQualityProfile(this.#pool, location.schema);
-    const expected = derivBatchLogProfileRow(kind);
     if (row === null) {
       // El paso de los lotes todavía no preparó el log.
       return null;
     }
-    if (
-      row.profile_id !== expected.profile_id ||
-      row.quality_profile_sha256 !== expected.quality_profile_sha256
-    ) {
+    const version = batchLogProfileVersion(row, kind);
+    if (version === null) {
       throw new TypeError(`El log ${location.schema} no tiene el perfil de sus lotes.`);
     }
     const stored = await readStoredBatchSourceSchema(this.objects(location), this.#release);
@@ -212,7 +211,7 @@ export class LogCapture implements LogSource {
         );
       case 'found': {
         const config = createBatchLogConfig({
-          ...batchLogConfigOptions(kind),
+          ...batchLogConfigOptions(kind, version),
           source_schema_bytes: stored.bytes,
           source_schema_release: this.#release.release,
         });

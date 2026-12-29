@@ -5620,11 +5620,12 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       'login:buoh_lotes',
       'password:buoh_lotes',
     ]);
-    // Cada log con el perfil de su clase, y el escritor de su secuencia.
+    // Cada log con el perfil de su clase, y el escritor de su secuencia. Los de los horarios, con el
+    // v2 desde el PR del catálogo de los horarios (precisión de ADR-0012 §7); los demás, con su v1.
     expect(Object.fromEntries(db.profiles)).toEqual({
       1: { ...derivLogProfileRow('R_100', 'v2'), assigned_at_utc: NOW, run_id: uuid(1) },
       [SCHEDULES_1]: {
-        ...derivBatchLogProfileRow('schedules'),
+        ...derivBatchLogProfileRow('schedules', 'v2'),
         assigned_at_utc: NOW,
         run_id: uuid(1),
       },
@@ -5720,6 +5721,29 @@ describe('las secuencias por lotes en el paso 1 (ADR-0021 §3, precisión del PR
       run_id: uuid(1),
     });
     expect(db.writers.get(quotes2)).toEqual({ grant: batch, profile: batch });
+
+    // Un log de los horarios preparado con el v1, como los de antes del PR del catálogo de los
+    // horarios, se queda con él; con una escritura, su log siguiente recibe el v2.
+    const v1 = { ...derivBatchLogProfileRow('schedules'), assigned_at_utc: NOW, run_id: uuid(1) };
+    db.profiles.set(SCHEDULES_1, v1);
+    state.logs = state.logs.map((item) =>
+      item.location.schema === SCHEDULES_1 ? { ...item, lastWriteUtc: NOW } : item,
+    );
+    const fourth = await run(db, fakeChildren(), { config: BATCH_CONFIG });
+    const schedules2 = schemaOf(BATCH_SCHEDULES_SEQUENCE, 2);
+    expect(fourth.lines[0]).toMatchObject({
+      report: {
+        failures: [],
+        prepared: [{ log: 2, sequence: 'lotes_horarios' }],
+        profiles_assigned: [{ log: 2, sequence: 'lotes_horarios' }],
+      },
+    });
+    expect(db.profiles.get(SCHEDULES_1)).toEqual(v1);
+    expect(db.profiles.get(schedules2)).toEqual({
+      ...derivBatchLogProfileRow('schedules', 'v2'),
+      assigned_at_utc: NOW,
+      run_id: uuid(1),
+    });
   });
 
   it('si no puede crear buoh_lotes, no prepara ningún log de los lotes ni le pone la contraseña; el paso termina failed con batch_role y lo demás sigue', async () => {

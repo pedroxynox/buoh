@@ -366,4 +366,98 @@ describe('buildBatchDatasetPublication', () => {
       }
     });
   });
+
+  // Precisión del PR del catálogo de los horarios en ADR-0012 §7: el perfil v2 de los horarios, con
+  // las reglas 6.0.0, publica un `active_symbols` con un `pip_size` con exponente sin incidencia, y el
+  // v1, con las 4.0.0, con la suya, como desde el 2026-12-22.
+  describe('con el perfil v2 de los horarios', () => {
+    const SCHEDULES = {
+      days_ahead: 1,
+      profile_id: 'deriv_options-lotes-v1-horarios',
+      quality_rule_version: '4.0.0',
+      source: 'deriv_options',
+      symbols: ['SYNTH_GOLD'],
+    };
+    const V2 = {
+      ...SCHEDULES,
+      profile_id: 'deriv_options-lotes-v2-horarios',
+      quality_rule_version: '6.0.0',
+    };
+    const catalogText = `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"SYNTH_GOLD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
+    const unknownDay = `{"echo_req":{"req_id":1,"trading_times":"today"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[]}}`;
+    /** El motivo de una incidencia `invalid_source_frame`, o `null` si su evidencia no lo tiene. */
+    const reasonOf = ({ evidence }: { readonly evidence: object }) =>
+      'reason' in evidence ? evidence.reason : null;
+
+    it('publica un core con las reglas 6.0.0 y las incidencias 3.0.0, sin la del catálogo con exponente', () => {
+      const segments = [
+        [frame(sessionText, NEXT), frame(catalogText, NEXT + 1), frame(unknownDay, NEXT + 2)],
+      ];
+      const v2 = buildBatchDatasetPublication(
+        input(segments, { quality_profile_bytes: profileBytes(V2) }),
+      );
+      const v1 = buildBatchDatasetPublication(
+        input(segments, { quality_profile_bytes: profileBytes(SCHEDULES) }),
+      );
+      const core = v2.manifest.manifest_core;
+      expect([
+        core.quality_profile_id,
+        core.quality_profile_sha256,
+        core.quality_rule_version,
+        core.normalizer_version,
+        core.incident_schema_version,
+        core.incident_count,
+        core.trading_session_count,
+      ]).toEqual([
+        'deriv_options-lotes-v2-horarios',
+        sha256(canonicalJson(V2)),
+        '6.0.0',
+        '6.0.0',
+        '3.0.0',
+        1,
+        1,
+      ]);
+      expect(
+        v2.derived.incidents.map((incident) => [
+          incident.quality_rule_version,
+          incident.schema_version,
+          reasonOf(incident),
+        ]),
+      ).toEqual([['6.0.0', '3.0.0', 'trading_date_unknown']]);
+      expect(v2.derived.sessions).toEqual(v1.derived.sessions);
+      const before = v1.manifest.manifest_core;
+      expect([
+        before.quality_rule_version,
+        before.normalizer_version,
+        before.incident_count,
+      ]).toEqual(['4.0.0', '4.0.0', 2]);
+      expect(v1.derived.incidents.map(reasonOf).sort()).toEqual([
+        'catalog_exponent_not_supported',
+        'trading_date_unknown',
+      ]);
+      expect(v2.dataset_id).not.toBe(v1.dataset_id);
+    });
+
+    it('rechaza las reglas 6.0.0 con el símbolo y el umbral de una historia', () => {
+      const session = frame(sessionText, NEXT);
+      for (const profile of [
+        { ...V2, maximum_tick_gap_ms: 2000, symbol: 'SYNTH_GOLD', symbols: undefined },
+        { ...V2, maximum_tick_gap_ms: 2000 },
+        { ...V2, quality_rule_version: '4.2.0' },
+        { ...V2, quality_rule_version: '4.3.0' },
+      ]) {
+        expect(() =>
+          buildBatchDatasetPublication(
+            input([[session]], {
+              quality_profile_bytes: profileBytes(
+                Object.fromEntries(
+                  Object.entries(profile).filter(([, value]) => value !== undefined),
+                ),
+              ),
+            }),
+          ),
+        ).toThrow();
+      }
+    });
+  });
 });

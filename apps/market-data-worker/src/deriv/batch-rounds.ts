@@ -108,6 +108,8 @@ function roundAt(
   switch (kind) {
     case 'schedules': {
       const round = utcDay(nowMs);
+      // El v1 y el v2 del perfil piden lo mismo (`derivSchedulesProfile`): la vuelta no depende de
+      // la versión del perfil del log en el que se escribe.
       const requests = scheduleRequests(derivSchedulesProfile(), round);
       return { requests, round, until: requests.length };
     }

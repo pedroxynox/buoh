@@ -10,6 +10,7 @@ import { historyPlan } from '../src/deriv/history-pages.js';
 import {
   BATCH_CANDLES_SEQUENCE,
   BATCH_QUOTES_SEQUENCE,
+  BATCH_SCHEDULES_SEQUENCE,
   contentKey,
   HISTORY_GOLD_SEQUENCE,
   DATASETS_PREFIX,
@@ -25,6 +26,7 @@ import {
   type PublishCommandDependencies,
 } from '../src/index.js';
 import {
+  catalogExponentText,
   historyPageText,
   historyRateLimitText,
   pageText,
@@ -273,12 +275,105 @@ describe('datasets:publish --sequence (precisión del PR 5d2 de ADR-0021 §9)', 
     });
   });
 
+  it('cada semana de los horarios se publica con la versión del perfil de su log, y data:replay la reproduce en los dos modos', async () => {
+    // Precisión del PR del catálogo de los horarios en ADR-0012 §7: el log 1, preparado antes, con el
+    // v1 y las reglas 4.0.0, que marcan el catálogo con exponente; los logs 2 y 3, nuevos, con el v2
+    // y las 6.0.0, que no lo marcan. El log 2 termina cuando el 3 tiene escrituras.
+    const week = (...days: string[]): BatchRun[] =>
+      days.map((date) => ({
+        atUtc: `${date}T00:01:00.000Z`,
+        texts: [sessionText(date), catalogExponentText],
+      }));
+    const v2 = { profile: derivBatchLogProfileRow('schedules', 'v2') };
+    const one = await batchLog(
+      BATCH_SCHEDULES_SEQUENCE,
+      1,
+      'schedules',
+      week('2026-11-26', '2026-11-27'),
+    );
+    const two = await batchLog(
+      BATCH_SCHEDULES_SEQUENCE,
+      2,
+      'schedules',
+      week('2026-11-30', '2026-12-01'),
+      v2,
+    );
+    const three = await batchLog(BATCH_SCHEDULES_SEQUENCE, 3, 'schedules', week('2026-12-07'), v2);
+    const { datasets, replay, run } = harness([one, two, three], '2026-12-07T00:10:00.000Z');
+    const first = await run(['--sequence', 'lotes_horarios']);
+    const second = await run(['--sequence', 'lotes_horarios']);
+    for (const [result, log, incidents] of [
+      [first, 1, 2],
+      [second, 2, 0],
+    ] as const) {
+      expect(result.exitCode).toBe(0);
+      expect(result.report).toMatchObject({
+        first_segment: 0,
+        incident_count: incidents,
+        last_segment: 1,
+        log,
+        sequence: 'lotes_horarios',
+        status: 'published',
+      });
+    }
+    const before = String(first.report['dataset_id']);
+    const after = String(second.report['dataset_id']);
+    expect(coreOf(datasets, before)).toMatchObject({
+      incident_count: 2,
+      incident_schema_version: '3.0.0',
+      normalizer_version: '4.0.0',
+      quality_profile_id: 'deriv_options-lotes-v1-horarios',
+      quality_profile_sha256: derivBatchLogProfileRow('schedules').quality_profile_sha256,
+      quality_rule_version: '4.0.0',
+      trading_session_count: 2,
+    });
+    expect(coreOf(datasets, after)).toMatchObject({
+      incident_count: 0,
+      incident_schema_version: '3.0.0',
+      normalizer_version: '6.0.0',
+      quality_profile_id: 'deriv_options-lotes-v2-horarios',
+      quality_profile_sha256: derivBatchLogProfileRow('schedules', 'v2').quality_profile_sha256,
+      quality_rule_version: '6.0.0',
+      trading_session_count: 2,
+    });
+    expect(
+      datasets.incidents
+        .get(before)
+        ?.map(({ evidence, incident_type }) => [
+          incident_type,
+          'reason' in evidence ? evidence.reason : null,
+        ]),
+    ).toEqual([
+      ['invalid_source_frame', 'catalog_exponent_not_supported'],
+      ['invalid_source_frame', 'catalog_exponent_not_supported'],
+    ]);
+    expect(datasets.incidents.get(after)).toEqual([]);
+    for (const mode of ['verify-only', 'recompute'] as const) {
+      expect(await replay(before, mode), mode).toMatchObject({
+        dataset_id: before,
+        incident_count: 2,
+        trading_session_count: 2,
+      });
+      expect(await replay(after, mode), mode).toMatchObject({
+        dataset_id: after,
+        incident_count: 0,
+        trading_session_count: 2,
+      });
+    }
+    // El log 3 todavía no termina, y su semana no llega a su lunes.
+    expect((await run(['--sequence', 'lotes_horarios'])).report).toMatchObject({
+      status: 'nothing_due',
+    });
+  });
+
   it('sin el esquema de fuente del log, sin la fila de su perfil o con otra, no se deriva', async () => {
     const runs = [quotes('2026-11-26T00:00:30.000Z'), quotes('2026-11-26T03:00:30.000Z')];
     for (const [options, detail] of [
       [{ schema: false }, 'source_schema_missing'],
       [{ profile: null }, 'profile_missing'],
       [{ profile: derivBatchLogProfileRow('candles') }, 'profile_mismatch'],
+      // El v2 de los horarios no es un perfil de las cotizaciones.
+      [{ profile: derivBatchLogProfileRow('schedules', 'v2') }, 'profile_mismatch'],
       [
         {
           profile: { ...derivBatchLogProfileRow('quotes'), quality_profile_sha256: 'f'.repeat(64) },

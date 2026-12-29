@@ -24,9 +24,9 @@ import {
 /**
  * Versiones de `DataQualityIncident` con lector. 2.0.0 solo difiere de 1.0.0 en que admite
  * `symbol = null` en `invalid_source_frame` (reglas de calidad 2.0.0). 3.0.0, la de las reglas de
- * los lotes (4.0.0), suma `contract_rejected` y también admite `symbol = null` en
- * `invalid_source_frame`; desde el PR 4d de ADR-0021, también `candle_repeated`, y desde el 5d1,
- * `candle_missing`. 3.1.0, la de las reglas de los lotes 4.1.0 (PR 6b de ADR-0021), es la 3.0.0
+ * los lotes 4.0.0 y, desde el PR del catálogo de los horarios, 6.0.0, suma `contract_rejected` y
+ * también admite `symbol = null` en `invalid_source_frame`; desde el PR 4d de ADR-0021, también
+ * `candle_repeated`, y desde el 5d1, `candle_missing`. 3.1.0, la de las reglas de los lotes 4.1.0 (PR 6b de ADR-0021), es la 3.0.0
  * con `tick_gap`, que solo existe con ella. Otra versión se rechaza.
  */
 export const INCIDENT_SCHEMA_VERSIONS = ['1.0.0', '2.0.0', '3.0.0', '3.1.0'] as const;
