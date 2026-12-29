@@ -45,7 +45,10 @@ export type DatasetPlan =
   | {
       /** Si su derivación termina sin continuidad pendiente ni `connection_lost` abierta. */
       readonly clean: boolean;
-      /** Sus source events más el `recovered_event_count` de sus resultados `complete`. */
+      /**
+       * Sus source events más el `recovered_event_count` de sus resultados `complete`. Si su primer
+       * segmento pasaba el techo solo, de ese segmento cuenta lo que deriva (`derivedElementsOf`).
+       */
       readonly elements: number;
       readonly from: number;
       readonly open: DatasetOpenState;
@@ -62,7 +65,8 @@ export type DatasetPlan =
   /** Un log terminado sin segmentos desde `from`: no queda nada que publicar. */
   | { readonly status: 'nothing_due' }
   /**
-   * El primer segmento pasa el techo por sí solo: no se carga (`publication_segment_too_large`).
+   * El primer segmento pasa el techo por sí solo, también con lo que deriva: no se carga
+   * (`publication_segment_too_large`).
    */
   | {
       readonly elements: number;
@@ -79,6 +83,19 @@ function elementsOf(events: readonly SourceEvent[]): number {
     }
   }
   return events.length + recovered;
+}
+
+/**
+ * Los elementos que deriva de verdad el primer segmento de un dataset: sus source events más los
+ * ticks de la historia que su derivación, desde el estado vacío, convierte en `MarketTick`. Un
+ * `complete` da sus ticks solo si resuelve un hueco que quedó pendiente en esa derivación, así que
+ * no los da el de un hueco que empezó en un segmento anterior, que queda en el dataset anterior
+ * (ADR-0020 §7, «Lo que quedó abierto» y precisión del PR del arreglo urgente de la publicación
+ * detenida). Lanza lo que lance la derivación, como una que aborta.
+ */
+function derivedElementsOf(events: readonly SourceEvent[], profile: PipelineProfile): number {
+  const { ticks } = deriveMarketData([events], profile);
+  return events.length + ticks.filter((tick) => tick.origin === 'history_recovery').length;
 }
 
 /** La primera marca posterior a `instantUtc`: múltiplos de 6 horas desde la medianoche UTC. */
@@ -98,7 +115,11 @@ function nextMark(instantUtc: string): number {
  *   `from`) no deja continuidad pendiente ni `connection_lost` abierta. Una `event_gap_unresolved`
  *   abierta no cuenta;
  * - si ninguno es limpio, termina en el último segmento que cabe en el techo, o en el último del log
- *   si está terminado, con lo que quedó abierto.
+ *   si está terminado, con lo que quedó abierto;
+ * - si su primer segmento pasa el techo solo, cuenta de él lo que deriva (`derivedElementsOf`): sus
+ *   source events y los ticks de la historia que entran en él, sin los de la historia de un hueco
+ *   que empezó antes. Solo si eso también pasa el techo, el segmento no se carga
+ *   (`segment_too_large`).
  *
  * Lee los segmentos de uno en uno, solo hasta donde lo necesita, y nunca más allá del techo. Lanza lo
  * que lance la derivación, como una que aborta.
@@ -136,10 +157,18 @@ export async function planDataset(input: PlanDatasetInput): Promise<DatasetPlan>
   const readUpTo = async (index: number): Promise<void> => {
     while (!reading.ceilingReached && input.from + segments.length <= Math.min(index, lastClosed)) {
       const events = await input.readSegment(input.from + segments.length);
-      const total = (cumulative.at(-1) ?? 0) + elementsOf(events);
+      let elements = elementsOf(events);
+      if (segments.length === 0 && elements > ceiling) {
+        // El primer segmento, solo, pasa el techo: antes de no cargarlo, cuenta lo que deriva. Los
+        // ticks de la historia de un hueco que empezó antes no entran en este dataset, así que no
+        // cuentan (ADR-0020 §7, precisión del PR del arreglo urgente de la publicación
+        // detenida).
+        elements = derivedElementsOf(events, input.profile);
+      }
+      const total = (cumulative.at(-1) ?? 0) + elements;
       if (total > ceiling) {
         reading.ceilingReached = true;
-        reading.overflowElements = elementsOf(events);
+        reading.overflowElements = elements;
         return;
       }
       segments.push(events);

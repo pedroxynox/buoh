@@ -138,7 +138,7 @@ Se descarta el `WebSocket` global de Node porque reúne el mensaje entero antes 
   |---|---|---|
   | `active_symbols` | `active_symbols` | §7: no crea versión; sin snapshot válido, salud `failed` |
   | `ticks` con `subscribe` | `tick`; si falla, `ticks` con `error` | solo para la respuesta `ticks` con `error`: la ingesta termina con salud `failed` y el cierre es `requested`, porque sin suscripción no hay datos que perder. Un `tick` que no cumple el esquema sigue las reglas 2.0.0 |
-  | `ping` | `ping` | como un keepalive sin respuesta: cierre `timeout` |
+  | `ping` | `ping` | como un keepalive sin respuesta: cierre `timeout`; desde el PR del arreglo urgente de la publicación detenida, salvo el aviso `ServerClosing`, que espera el cierre de Deriv (§6) |
   | `time` | `time` | solo lo pide el smoke, que da el desfase como no disponible |
   | `forget_all` | `forget_all` | se registra y el cierre previsto sigue (`requested`) |
 
@@ -159,6 +159,8 @@ Las reglas 2.0.0 no miran las respuestas declaradas. Quien pidió una respuesta 
 - `evidence`: `raw_payload_sha256` y el motivo, por ejemplo `source_error_response` o `schema_validation_failed`.
 
 Así, la incidencia se puede volver a derivar del frame durable, con el normalizador de catálogo que corría al recibirlo (contratos de dominio, «Incidencias de respuestas pedidas»). Se guarda en una tabla PostgreSQL append-only propia (`requested_response_incidents`), fuera de los datasets y del registro operativo, porque no abre condiciones ni cambia la salud. Las consecuencias para el flujo están en §5 y §7.
+
+(Precisión del PR del arreglo urgente de la publicación detenida.) Desde ese PR, el aviso de Deriv de que cierra el servidor, un `error` con el código `ServerClosing` («server is shutting down, reconnect») en la respuesta a `ping`, `time` o `forget_all`, no deja incidencia: no es una respuesta inválida, sino el anuncio del cierre que Deriv hace unos milisegundos después, con `close_code_3000`. Del 2026-12-15 al 2026-12-28 llegó a la captura siempre en la respuesta al `ping`, casi siempre una hora después de abrir la conexión, y dejaba en la Auditoría una «Respuesta de Deriv no válida» de severidad `error` (las cifras, en la descripción de ese PR). Tras ese `ping`, la captura ya no cierra la conexión como un keepalive sin respuesta (§5): espera el cierre de Deriv, y el keepalive sigue. Así queda en el log el cierre de Deriv, `remote` con `close_code_3000`, y la vista, la salud y los datasets lo siguen tratando como cualquier cierre no pedido. Si Deriv no cierra y repite el aviso en el `ping` siguiente, la captura cierra entonces como antes, con `ping_invalid`. En `time` y `forget_all`, la conexión sigue como con cualquier otra respuesta que no es válida. Las incidencias ya guardadas se quedan, y la regla sale de la versión del código que corría al recibir el frame, como el normalizador del catálogo. El mismo aviso en otra respuesta no cambia: en la de `active_symbols` deja la incidencia de este apartado, y en la de la suscripción o la de una página de historia, que no dejan incidencia de respuesta pedida, la `source_error_response` de las reglas 2.0.0, en la derivación.
 
 ### 7. Catálogo: forma del snapshot y versiones
 

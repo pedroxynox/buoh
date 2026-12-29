@@ -65,7 +65,7 @@ Nada en los contratos ni en las reglas:
 
 No cambian. Una `event_gap_unresolved` abierta sigue sin bloquear el corte (ADR-0018 §6) ni el final limpio de un dataset (ADR-0020 §7): un reintento puede llegar horas después, y ni el corte ni la publicación lo esperan. Si el `complete` cae en un dataset posterior, allí no resuelve nada, porque ese dataset empieza desde el estado vacío (ADR-0020 §7), y el dataset del hueco sigue diciendo en `dataset_log_ranges` que lo dejó abierto. Lo que resuelve es la condición del log, la que ven la salud y la vista.
 
-El `recovered_event_count` del `complete` de un reintento, caiga en el dataset del hueco o en uno posterior, cuenta para el techo de 16 000 elementos (ADR-0020 §7; `elementsOf` en `apps/market-data-worker/src/datasets/plan.ts`) aunque sus ticks no entren. Con un hueco de horas, el dataset termina antes, y con uno de más de unas 8 horas y media de R_100, la publicación del log se detiene con `publication_segment_too_large`, como con una recuperación inmediata de ese tamaño. Se acepta, porque un hueco de tantas horas es raro y esa alerta, que el runbook trata como urgente, lo hace visible.
+El `recovered_event_count` del `complete` de un reintento, caiga en el dataset del hueco o en uno posterior, cuenta para el techo de 16 000 elementos (ADR-0020 §7; `elementsOf` en `apps/market-data-worker/src/datasets/plan.ts`) aunque sus ticks no entren. Con un hueco de horas, el dataset termina antes, y con uno de más de unas 8 horas y media de R_100, la publicación del log se detiene con `publication_segment_too_large`, como con una recuperación inmediata de ese tamaño. Se acepta, porque un hueco de tantas horas es raro y esa alerta, que el runbook trata como urgente, lo hace visible. (Precisión del PR del arreglo urgente de la publicación detenida.) Desde ese PR, un `complete` así ya no detiene la publicación cuando su segmento empieza un dataset: el plan cuenta de ese segmento lo que deriva, y los ticks del hueco, que no entran, no cuentan ([ADR-0020](0020-datasets-vivos.md) §7, «Un segmento que pasa el techo»). Solo la detiene un segmento que, derivado, también pasa el techo.
 
 ### 7. El hueco del 2026-11-30
 
@@ -106,7 +106,7 @@ La segunda parte de «Huecos de la captura» va después, con su propia ADR.
 
 - Si un reintento no resuelve en la práctica huecos de fallos pasajeros, se revisa la agenda con lo medido.
 - Si los ticks que llegan tarde se necesitan en un dataset, se revisa §4 con otra versión de las reglas.
-- Si un `complete` tardío detiene una publicación por el techo (§6), se revisa cómo lo cuenta el plan de los datasets.
+- Si un `complete` tardío detiene una publicación por el techo (§6), se revisa cómo lo cuenta el plan de los datasets. (Precisión del PR del arreglo urgente de la publicación detenida: revisado en §6, desde la historia de la captura del 2026-12-28.)
 - Si el propietario quiere rellenar el hueco del 2026-11-30, se revisa §7 antes del 2026-11-30 de 2027, mientras Deriv guarde esos ticks.
 
 ## Referencias verificadas

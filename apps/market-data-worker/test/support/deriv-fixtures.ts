@@ -294,6 +294,18 @@ export const derivMessages = {
       req_id: id,
     }),
   /**
+   * El aviso de que cierra el servidor, con la forma de los de la captura del 2026-12-15 al
+   * 2026-12-28: la respuesta a la petición en curso, que allí fue siempre el `ping`, con el código
+   * `ServerClosing`, unos milisegundos antes del cierre con `close_code_3000`.
+   */
+  serverClosing: (id: number, msgType = 'ping', echo: Record<string, unknown> = { ping: 1 }) =>
+    JSON.stringify({
+      echo_req: { ...echo, req_id: id },
+      error: { code: 'ServerClosing', message: 'server is shutting down, reconnect' },
+      msg_type: msgType,
+      req_id: id,
+    }),
+  /**
    * El rechazo de la suscripción `ticks` de un mercado cerrado, con la forma medida el 2026-11-23
    * (ADR-0021 §2): `msg_type` `ticks`, el código `MarketIsClosed` y la hora de apertura, en UTC, en
    * el mensaje. Por defecto abre a las 12:00 del día de `START`.
