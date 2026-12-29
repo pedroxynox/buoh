@@ -39,8 +39,9 @@ import {
 import { MemoryMetadataStore, MemoryObjectStore } from './support/memory-stores.js';
 
 // `data:replay` de un dataset de cada clase de los lotes en los dos modos (ADR-0021 §8; precisión
-// del PR 5d1 de su §9), y las versiones que ata a sus reglas, las 4.0.0 (relevo del PR #139). Las
-// respuestas tienen las formas medidas en Deriv; los precios y los esquemas son sintéticos.
+// del PR 5d1 de su §9), y las versiones que ata a sus reglas, las 4.0.0 (relevo del PR #139) y, desde
+// el PR del catálogo de los horarios, las 4.2.0 del perfil v2 de los horarios (precisión de ADR-0012
+// §7). Las respuestas tienen las formas medidas en Deriv; los precios y los esquemas son sintéticos.
 
 const CONNECTION = '019b76da-a800-7000-8000-00000000c000';
 const CONNECTOR = 'deriv-options-lotes-1.0.0';
@@ -81,6 +82,8 @@ const SOURCE_SCHEMA = sourceSchema();
 const sessionText = `{"echo_req":{"req_id":1,"trading_times":"2026-11-24"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["22:00:00","23:59:59"],"open":["00:00:00","23:00:00"]},"underlying_symbol":"frxXAUUSD"}]}]}]}}`;
 const offerText = `{"contracts_for":{"available":[{"barriers":0,"contract_category":"multiplier","contract_type":"MULTUP","expiry_type":"no_expiry","market":"x","max_contract_duration":"0","min_contract_duration":"0","sentiment":"up","submarket":"x","underlying_symbol":"frxXAUUSD"}],"hit_count":1},"echo_req":{"contracts_for":"frxXAUUSD","req_id":2},"msg_type":"contracts_for","req_id":2}`;
 const catalogText = `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":0.01,"subgroup":"x","submarket":"x","underlying_symbol":"frxXAUUSD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
+/** El catálogo con el `pip_size` de un par de divisas con exponente, como desde el 2026-12-22. */
+const catalogExponentText = `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"frxEURUSD","underlying_symbol_name":"x"},{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":0.01,"subgroup":"x","submarket":"x","underlying_symbol":"frxXAUUSD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
 const quoteText = (multiplier: number) =>
   `{"echo_req":{"amount":10,"basis":"stake","contract_type":"MULTUP","currency":"USD","multiplier":${String(multiplier)},"proposal":1,"req_id":4,"underlying_symbol":"frxXAUUSD"},"msg_type":"proposal","proposal":{"ask_price":10.00,"commission":0.20,"date_start":${String(T)},"id":"x","longcode":"x","multiplier":${String(multiplier)},"payout":0,"spot":1,"spot_time":${String(T)}},"req_id":4}`;
 const pageText = (start: number, end: number, epochs: number[]) =>
@@ -121,10 +124,12 @@ function stores() {
 
 async function publish(
   target: ReturnType<typeof stores>,
-  kind: RoundProfileKind | 'history',
+  kind: RoundProfileKind | 'history' | 'schedules_v2',
   schema = SOURCE_SCHEMA,
 ): Promise<BatchDatasetPublication> {
   const history = kind === 'history';
+  // El perfil v2 de los horarios, con las reglas 4.2.0, y un catálogo con exponente, que no marcan.
+  const v2 = kind === 'schedules_v2';
   const publication = prepareBatchPublication({
     connector_version: CONNECTOR,
     derivedCompression: 'gzip',
@@ -134,8 +139,14 @@ async function publish(
     published_at_utc: '2026-11-25T00:10:00.000Z',
     quality_profile_bytes: history
       ? canonicalJsonBytes(derivHistoryProfile('frxXAUUSD'))
-      : batchProfileBytes(kind),
-    segments: history ? historySegments() : segmentsOf(kind),
+      : v2
+        ? batchProfileBytes('schedules', 'v2')
+        : batchProfileBytes(kind),
+    segments: history
+      ? historySegments()
+      : v2
+        ? [[frame(sessionText, T), frame(catalogExponentText, T + 2)], [frame(offerText, T + 4)]]
+        : segmentsOf(kind),
     source_schema_bytes: schema,
     source_schema_release: 'synthetic-v1',
     zlibVersion: 'test-zlib',
@@ -222,6 +233,8 @@ describe('data:replay de los datasets de los lotes', () => {
     ['candles', { incident_count: 1, market_candle_count: 2, trading_session_count: 1 }],
     // Con las reglas 4.1.0 de la historia (precisión del PR 6b de ADR-0021 §9).
     ['history', { incident_count: 1, normalized_tick_count: 120, trading_session_count: 1 }],
+    // Con las 4.2.0 del perfil v2 de los horarios: el catálogo con exponente, sin incidencia.
+    ['schedules_v2', { contract_offer_count: 1, trading_session_count: 1 }],
   ] as const)(
     'reproduce y verifica uno de %s sin reloj, aleatoriedad ni red',
     async (kind, counts) => {
@@ -302,6 +315,50 @@ describe('data:replay de los datasets de los lotes', () => {
         });
       }
     }
+  });
+
+  it('ata las reglas 4.2.0 al esquema de incidencias 3.0.0 y a su normalizador, el 4.2.0', async () => {
+    const target = stores();
+    const schedules = await publish(target, 'schedules_v2');
+    expect([
+      schedules.core.quality_profile_id,
+      schedules.core.quality_rule_version,
+      schedules.core.normalizer_version,
+      schedules.core.incident_schema_version,
+      schedules.core.incident_count,
+    ]).toEqual(['deriv_options-lotes-v2-horarios', '4.2.0', '4.2.0', '3.0.0', 0]);
+    const newIncidents = resign(target, schedules, (core) => ({
+      ...core,
+      incident_schema_version: '3.1.0',
+    }));
+    const oldNormalizer = resign(target, schedules, (core) => ({
+      ...core,
+      normalizer_version: '4.0.0',
+    }));
+    for (const mode of ['verify-only', 'recompute'] as const) {
+      expect(await failure(replay(target, newIncidents, mode))).toEqual({
+        code: 'VERSION_UNSUPPORTED',
+        details: { fields: ['incident_schema_version'] },
+      });
+    }
+    // El normalizador solo lo necesita la recomputación.
+    expect((await replay(target, oldNormalizer, 'verify-only')).status).toBe('verified');
+    expect(await failure(replay(target, oldNormalizer, 'recompute'))).toEqual({
+      code: 'VERSION_UNSUPPORTED',
+      details: { fields: ['normalizer_version'] },
+    });
+    // Un core que dice las reglas 4.0.0 con el perfil v2 dentro no se reproduce: sus reglas salen
+    // del perfil, y dan otro core.
+    const otherRules = resign(target, schedules, (core) => ({
+      ...core,
+      normalizer_version: '4.0.0',
+      quality_rule_version: '4.0.0',
+    }));
+    expect((await replay(target, otherRules, 'verify-only')).status).toBe('verified');
+    expect(await failure(replay(target, otherRules, 'recompute'))).toMatchObject({
+      code: 'RECOMPUTATION_MISMATCH',
+      details: { recomputed_dataset_id: schedules.dataset_id },
+    });
   });
 
   it('solo recomputa con la política de segmentos 2.0.0 de los lotes', async () => {

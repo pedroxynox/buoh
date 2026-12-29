@@ -1,5 +1,11 @@
 import { canonicalJson, sha256Hex, type ContractDuration, type JsonValue } from '@buoh/contracts';
-import { BATCH_HISTORY_RULE_SET, BATCH_RULE_SET, utf8, type BatchRuleSet } from '@buoh/domain';
+import {
+  BATCH_HISTORY_RULE_SET,
+  BATCH_RULE_SET,
+  BATCH_SCHEDULES_RULE_SET,
+  utf8,
+  type BatchRuleSet,
+} from '@buoh/domain';
 
 import type { LogQualityProfileRow } from './log-profile.js';
 import { DERIV_SOURCE } from './profile.js';
@@ -12,7 +18,10 @@ import { DERIV_SOURCE } from './profile.js';
  * R_100 y la del oro tienen sus perfiles desde el PR 6a (`derivHistoryProfile`), con las reglas
  * 4.1.0 desde el 6b, y sus secuencias desde el 6c. La historia de las velas, la tercera, tiene su
  * perfil y su secuencia desde el 6d (`derivCandleHistoryProfile`), con las reglas 4.0.0, como las
- * velas de cada día.
+ * velas de cada día. Desde el PR del catálogo de los horarios (precisión de ADR-0012 §7), los
+ * horarios tienen además el perfil v2, con las reglas 4.2.0, que `buoh-operaciones` da a sus logs
+ * nuevos (`newBatchProfileVersion`); los ya preparados siguen con el v1, y cada lector arma el de la
+ * fila de su log (`batchLogProfileVersion`).
  */
 
 /**
@@ -30,6 +39,13 @@ export type BatchProfileKind = RoundProfileKind | HistoryProfileKind;
 
 /** Las clases de las secuencias por lotes que van por vueltas (PR 5 de ADR-0021 §9). */
 export type RoundProfileKind = 'candles' | 'quotes' | 'schedules';
+
+/**
+ * La versión del perfil de una clase (precisión del PR del catálogo de los horarios en ADR-0012 §7):
+ * la v1 de todas y, en los horarios, también la v2, con las reglas 4.2.0. Un log se deriva entero con
+ * la de su fila (ADR-0020 §4).
+ */
+export type BatchProfileVersion = 'v1' | 'v2';
 
 /** Las clases de las historias de ticks (precisión del PR 6c de ADR-0021 §9). */
 export type TickHistoryProfileKind = 'history_frxxauusd' | 'history_r_100';
@@ -91,7 +107,7 @@ export interface QuoteMarket {
 
 interface ProfileHeader {
   readonly profile_id: string;
-  readonly quality_rule_version: string;
+  readonly quality_rule_version: BatchRuleSet['quality_rule_version'];
   readonly source: string;
 }
 
@@ -318,8 +334,12 @@ function realMarkets(): string[] {
   ];
 }
 
-const header = (name: string, rules: BatchRuleSet = BATCH_RULE_SET): ProfileHeader => ({
-  profile_id: `${DERIV_SOURCE}-lotes-v1-${name}`,
+const header = (
+  name: string,
+  rules: BatchRuleSet = BATCH_RULE_SET,
+  version: BatchProfileVersion = 'v1',
+): ProfileHeader => ({
+  profile_id: `${DERIV_SOURCE}-lotes-${version}-${name}`,
   quality_rule_version: rules.quality_rule_version,
   source: DERIV_SOURCE,
 });
@@ -327,11 +347,17 @@ const header = (name: string, rules: BatchRuleSet = BATCH_RULE_SET): ProfileHead
 /**
  * Los horarios (§3): una vez al día, `trading_times` del día y de los `days_ahead` siguientes,
  * `active_symbols`, el catálogo de los lotes, y `contracts_for` de cada símbolo. Sus símbolos son
- * los de las cotizaciones, y son también los que buscan en `trading_times` las reglas 4.0.0.
+ * los de las cotizaciones, y son también los que buscan en `trading_times` las reglas de los lotes.
+ * El v1 lleva las reglas 4.0.0, que comprueban `active_symbols` con el normalizador de catálogo
+ * 2.0.0, y el v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7), las 4.2.0, con el
+ * 2.1.0, que acepta un `pip_size` con exponente. Los dos piden lo mismo, así que un log v1 sigue
+ * recibiendo sus mismas peticiones.
  */
-export function derivSchedulesProfile(): SchedulesProfile {
+export function derivSchedulesProfile(version: BatchProfileVersion = 'v1'): SchedulesProfile {
   return {
-    ...header('horarios'),
+    ...(version === 'v1'
+      ? header('horarios')
+      : header('horarios', BATCH_SCHEDULES_RULE_SET, version)),
     days_ahead: 1,
     symbols: quoteMarkets().map((market) => market.symbol),
   };
@@ -473,24 +499,98 @@ const PROFILES = {
   history_r_100: () => derivHistoryProfile('R_100'),
   quotes: derivQuotesProfile,
   schedules: derivSchedulesProfile,
-} as const satisfies Record<BatchProfileKind, () => ProfileHeader>;
+} as const satisfies Record<BatchProfileKind, (version: BatchProfileVersion) => ProfileHeader>;
+
+/**
+ * Las versiones del perfil de cada clase que arma este código, de la más vieja a la más nueva: la
+ * última es la que reciben sus logs nuevos (`newBatchProfileVersion`). Solo los horarios tienen la
+ * v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7): las demás secuencias no piden
+ * `active_symbols`.
+ */
+const PROFILE_VERSIONS: Readonly<Record<BatchProfileKind, readonly BatchProfileVersion[]>> = {
+  candles: ['v1'],
+  history_candles: ['v1'],
+  history_schedules: ['v1'],
+  history_schedules_b: ['v1'],
+  history_frxxauusd: ['v1'],
+  history_r_100: ['v1'],
+  quotes: ['v1'],
+  schedules: ['v1', 'v2'],
+};
+
+/** El perfil de una clase en una versión. Lanza `TypeError` si la clase no tiene esa versión. */
+function profileOf(
+  kind: BatchProfileKind,
+  version: BatchProfileVersion,
+): ProfileHeader & {
+  readonly symbol?: string;
+  readonly symbols?: readonly string[];
+} {
+  if (!PROFILE_VERSIONS[kind].includes(version)) {
+    throw new TypeError(`La clase ${kind} no tiene el perfil ${version}.`);
+  }
+  return PROFILES[kind](version);
+}
 
 /** El JCS del perfil de una clase. Los perfiles solo tienen texto, enteros y listas de ellos. */
-function profileJcs(kind: BatchProfileKind): string {
-  return canonicalJson(PROFILES[kind]() as unknown as JsonValue);
+function profileJcs(kind: BatchProfileKind, version: BatchProfileVersion): string {
+  return canonicalJson(profileOf(kind, version) as unknown as JsonValue);
 }
 
-/** Los bytes del perfil de una clase: su JCS. */
-export function batchProfileBytes(kind: BatchProfileKind): Uint8Array {
-  return utf8(profileJcs(kind));
+/** Los bytes del perfil de una clase, el v1 si no se da otra versión: su JCS. */
+export function batchProfileBytes(
+  kind: BatchProfileKind,
+  version: BatchProfileVersion = 'v1',
+): Uint8Array {
+  return utf8(profileJcs(kind, version));
 }
 
-/** La fila de `log_quality_profile` de un log de los lotes, con el SHA-256 del JCS de su perfil. */
-export function derivBatchLogProfileRow(kind: BatchProfileKind): LogQualityProfileRow {
+/**
+ * La fila de `log_quality_profile` de un log de los lotes, con el SHA-256 del JCS de su perfil, el v1
+ * si no se da otra versión.
+ */
+export function derivBatchLogProfileRow(
+  kind: BatchProfileKind,
+  version: BatchProfileVersion = 'v1',
+): LogQualityProfileRow {
   return {
-    profile_id: PROFILES[kind]().profile_id,
-    quality_profile_sha256: sha256Hex(profileJcs(kind)),
+    profile_id: profileOf(kind, version).profile_id,
+    quality_profile_sha256: sha256Hex(profileJcs(kind, version)),
   };
+}
+
+/**
+ * La versión del perfil que reciben los logs nuevos de una clase (ADR-0020 §4): la más nueva que arma
+ * este código, la v2 en los horarios y la v1 en las demás.
+ */
+export function newBatchProfileVersion(kind: BatchProfileKind): BatchProfileVersion {
+  const versions = PROFILE_VERSIONS[kind];
+  const newest = versions[versions.length - 1];
+  if (newest === undefined) {
+    throw new TypeError(`La clase ${kind} no tiene ningún perfil.`);
+  }
+  return newest;
+}
+
+/**
+ * La versión del perfil de una clase cuya fila es `row`, con el mismo `profile_id` y el mismo
+ * SHA-256, o `null` si no es ninguna de las que arma este código: el log no se puede derivar
+ * (`profile_mismatch`), como una versión sin lector.
+ */
+export function batchLogProfileVersion(
+  row: LogQualityProfileRow,
+  kind: BatchProfileKind,
+): BatchProfileVersion | null {
+  for (const version of PROFILE_VERSIONS[kind]) {
+    const known = derivBatchLogProfileRow(kind, version);
+    if (
+      row.profile_id === known.profile_id &&
+      row.quality_profile_sha256 === known.quality_profile_sha256
+    ) {
+      return version;
+    }
+  }
+  return null;
 }
 
 /**
@@ -498,28 +598,33 @@ export function derivBatchLogProfileRow(kind: BatchProfileKind): LogQualityProfi
  * como en su publicación (`buildBatchDatasetPublication`): sus `symbols`, el `symbol` de una
  * historia de ticks, o ninguno en las cotizaciones.
  */
-export function batchTradingTimesSymbols(kind: BatchProfileKind): readonly string[] {
-  const profile: ProfileHeader & {
-    readonly symbol?: string;
-    readonly symbols?: readonly string[];
-  } = PROFILES[kind]();
+export function batchTradingTimesSymbols(
+  kind: BatchProfileKind,
+  version: BatchProfileVersion = 'v1',
+): readonly string[] {
+  const profile = profileOf(kind, version);
   return profile.symbols ?? (profile.symbol === undefined ? [] : [profile.symbol]);
 }
 
 /**
  * Lo que la configuración de las reglas de los lotes (`createBatchLogConfig`) lee del perfil de una
- * clase, además de su esquema de fuente, como en su publicación (`buildBatchDatasetPublication`):
- * sus símbolos de `trading_times`, sus reglas y, en una historia de ticks, el umbral del tramo sin
- * ticks de su símbolo (precisión del PR 6b de ADR-0021 §9).
+ * clase, el v1 si no se da otra versión, además de su esquema de fuente, como en su publicación
+ * (`buildBatchDatasetPublication`): sus símbolos de `trading_times`, sus reglas (las 4.2.0 en el v2
+ * de los horarios) y, en una historia de ticks, el umbral del tramo sin ticks de su símbolo
+ * (precisión del PR 6b de ADR-0021 §9).
  */
-export function batchLogConfigOptions(kind: BatchProfileKind): {
+export function batchLogConfigOptions(
+  kind: BatchProfileKind,
+  version: BatchProfileVersion = 'v1',
+): {
   readonly maximum_tick_gap_ms?: Readonly<Record<string, number>>;
   readonly quality_rule_version: BatchRuleSet['quality_rule_version'];
   readonly trading_times_symbols: readonly string[];
 } {
-  const trading_times_symbols = batchTradingTimesSymbols(kind);
+  const trading_times_symbols = batchTradingTimesSymbols(kind, version);
+  const { quality_rule_version } = profileOf(kind, version);
   if (!isTickHistoryProfileKind(kind)) {
-    return { quality_rule_version: BATCH_RULE_SET.quality_rule_version, trading_times_symbols };
+    return { quality_rule_version, trading_times_symbols };
   }
   const profile = historyProfileOf(kind);
   return {

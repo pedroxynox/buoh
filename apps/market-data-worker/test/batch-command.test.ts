@@ -435,6 +435,37 @@ describe('batchCommand: el log de cada secuencia', () => {
     expect(env.storesOf(logLocation(2, BATCH_SCHEDULES_SEQUENCE)).store.rows).toHaveLength(13);
   });
 
+  it('un log de los horarios con el perfil v1 o con el v2 pide lo mismo; las cotizaciones con el v2 de los horarios no piden nada', async () => {
+    // Precisión del PR del catálogo de los horarios en ADR-0012 §7: los logs de los horarios
+    // preparados antes siguen con el v1, los nuevos llevan el v2, y los dos piden lo mismo.
+    const v1 = world();
+    await v1.run();
+    const v2 = world({
+      logs: {
+        lotes_cotizaciones: { profile: derivBatchLogProfileRow('schedules', 'v2') },
+        lotes_horarios: { profile: derivBatchLogProfileRow('schedules', 'v2') },
+      },
+    });
+    const { line } = await v2.run();
+    expect(
+      sequencesOf(line)
+        .slice(0, 2)
+        .map((item) => [
+          item['sequence'],
+          item['status'],
+          item['reason'],
+          item['detail'],
+          item['sent'],
+          item['answered'],
+        ]),
+    ).toEqual([
+      ['lotes_horarios', 'completed', null, null, 11, 11],
+      ['lotes_cotizaciones', 'failed', 'log_not_derivable', 'profile_mismatch', 0, 0],
+    ]);
+    expect(v2.sockets[0]?.requests()).toHaveLength(11);
+    expect(v2.sockets[0]?.requests()).toEqual(v1.sockets[0]?.requests());
+  });
+
   it('sin log, sin el perfil de su secuencia o con el bloqueo tomado no pide nada en esa secuencia, y sigue con las demás', async () => {
     const env = world({
       busy: [BATCH_CANDLES_SEQUENCE],

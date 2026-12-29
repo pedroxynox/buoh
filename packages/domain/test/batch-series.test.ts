@@ -607,9 +607,10 @@ describe('un log de los lotes', () => {
   });
 
   it('un catálogo con un `pip_size` con exponente sigue dando catalog_exponent_not_supported', () => {
-    // Las reglas de los lotes siguen con el normalizador de catálogo 2.0.0, aunque la captura en
+    // Las reglas 4.0.0 y 4.1.0 siguen con el normalizador de catálogo 2.0.0, aunque la captura en
     // vivo use el 2.1.0: así sus datasets publicados desde el 2026-12-22, cuando Deriv empezó a
-    // mandar `1e-05`, se vuelven a derivar igual (precisión del 2026-12-28 de ADR-0012 §7).
+    // mandar `1e-05`, se vuelven a derivar igual (precisión del 2026-12-28 de ADR-0012 §7). Las
+    // 4.2.0, las del perfil v2 de los horarios, usan el 2.1.0 (abajo).
     const catalog = frame(
       `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"SYNTH_GOLD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`,
     );
@@ -617,6 +618,128 @@ describe('un log de los lotes', () => {
     expect(deriveBatchLog([catalog], config).incidents).toEqual([
       invalidOf(catalog, 'catalog_exponent_not_supported', null),
     ]);
+    expect(
+      deriveBatchLog([catalog], { ...config, quality_rule_version: '4.1.0' }).incidents.map(
+        (incident) => incident.evidence,
+      ),
+    ).toEqual([
+      { raw_payload_sha256: catalog.raw_payload_sha256, reason: 'catalog_exponent_not_supported' },
+    ]);
+  });
+});
+
+// --- las reglas 4.2.0, las del perfil v2 de los horarios -----------------------------------------
+
+// Precisión del PR del catálogo de los horarios en ADR-0012 §7 (contratos de dominio, «Semántica
+// ejecutable de las reglas de los lotes 4.2.0»): las 4.0.0 con el normalizador de catálogo 2.1.0 en
+// `active_symbols`. Un `pip_size` con exponente ya no invalida el catálogo; uno de más de 20 en valor
+// absoluto, sí. Lo demás da lo mismo que con las 4.0.0, con su versión y el esquema 3.0.0.
+describe('las reglas 4.2.0 del perfil v2 de los horarios', () => {
+  const schedules: BatchLogConfig = { ...config, quality_rule_version: '4.2.0' };
+  const entry = (symbol: string, pip: string) =>
+    `{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":${pip},"subgroup":"x","submarket":"x","underlying_symbol":"${symbol}","underlying_symbol_name":"x"}`;
+  const catalogText = (...entries: string[]) =>
+    `{"active_symbols":[${entries.join(',')}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
+  const nothing = { candles: [], incidents: [], offers: [], quotes: [], sessions: [], ticks: [] };
+
+  /** La incidencia de las 4.0.0 con la versión de las 4.2.0: el mismo esquema 3.0.0, otro ID. */
+  function as420(incident: ReturnType<typeof invalidOf>) {
+    const body: Record<string, unknown> = { ...incident, quality_rule_version: '4.2.0' };
+    delete body['incident_id'];
+    return dataQualityIncidentSchema.parse({
+      ...body,
+      incident_id: deriveEventId(body as Parameters<typeof deriveEventId>[0]),
+    });
+  }
+  const byId = (left: { incident_id: string }, right: { incident_id: string }) =>
+    left.incident_id < right.incident_id ? -1 : 1;
+
+  it('un `pip_size` con exponente no deja incidencia ni registros; con las 4.0.0, sí la deja', () => {
+    const catalog = frame(catalogText(entry('SYNTH_GOLD', '0.01'), entry('SYNTH_EUR', '1e-05')));
+    const upper = frame(catalogText(entry('SYNTH_GOLD', '1E-5'), entry('SYNTH_EUR', '2.5E-3')));
+    forbidAmbientEffects();
+    expect(deriveBatchLog([catalog, upper], schedules)).toEqual(nothing);
+    expect(deriveBatchLog([catalog, upper], config).incidents).toEqual(
+      [
+        invalidOf(catalog, 'catalog_exponent_not_supported', null),
+        invalidOf(upper, 'catalog_exponent_not_supported', null),
+      ].sort(byId),
+    );
+  });
+
+  it('un exponente de más de 20 y los demás motivos de un catálogo inválido siguen dando su incidencia', () => {
+    const huge = frame(catalogText(entry('SYNTH_GOLD', '0.01'), entry('SYNTH_EUR', '1e-21')));
+    const empty = frame(catalogText());
+    const failed = frame(
+      `{"echo_req":{"active_symbols":"brief"},"error":{"code":"RateLimit","message":"synthetic"},"msg_type":"active_symbols"}`,
+    );
+    const repeated = frame(catalogText(entry('SYNTH_GOLD', '1e-05'), entry('SYNTH_GOLD', '0.01')));
+    const entryless = frame(catalogText(entry('', '1e-05')));
+    forbidAmbientEffects();
+    const derived = deriveBatchLog([huge, empty, failed, repeated, entryless], schedules);
+    expect(derived.incidents).toEqual(
+      [
+        invalidOf(huge, 'catalog_exponent_not_supported', null),
+        invalidOf(empty, 'catalog_empty', null),
+        invalidOf(failed, 'source_error_response', null),
+        invalidOf(repeated, 'catalog_duplicate_symbol', null),
+        invalidOf(entryless, 'catalog_entry_invalid', null),
+      ]
+        .map(as420)
+        .sort(byId),
+    );
+    expect(derived.incidents.every((incident) => incident.schema_version === '3.0.0')).toBe(true);
+    expect(
+      deriveBatchLog([huge], {
+        ...schedules,
+        schemas: {
+          ...schedules.schemas,
+          active_symbols: { ...config.schemas.active_symbols, validate: () => false },
+        },
+      }).incidents,
+    ).toEqual([as420(invalidOf(huge, 'schema_validation_failed', null))]);
+  });
+
+  it('con lo demás de una vuelta de los horarios da los mismos registros que las 4.0.0, y sus incidencias con la versión 4.2.0', () => {
+    const sessions = frame(
+      `{"echo_req":{"req_id":1,"trading_times":"2026-11-25"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["23:59:59"],"open":["00:00:00"]},"underlying_symbol":"SYNTH_GOLD"}]}]}]}}`,
+    );
+    const unknownDay = frame(
+      `{"echo_req":{"req_id":1,"trading_times":"today"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[]}}`,
+    );
+    const catalog = frame(catalogText(entry('SYNTH_GOLD', '0.01'), entry('SYNTH_EUR', '1e-05')));
+    const offer = frame(
+      `{"contracts_for":{"available":[{"barriers":0,"contract_category":"multiplier","contract_type":"MULTUP","expiry_type":"no_expiry","market":"x","max_contract_duration":"0","min_contract_duration":"0","sentiment":"up","submarket":"x","underlying_symbol":"SYNTH_GOLD"}],"hit_count":1},"echo_req":{"contracts_for":"SYNTH_GOLD","req_id":2},"msg_type":"contracts_for","req_id":2}`,
+    );
+    const notJson = frame('{');
+    const events = [sessions, unknownDay, catalog, offer, notJson];
+    forbidAmbientEffects();
+    const before = deriveBatchLog(events, config);
+    const after = deriveBatchLog(events, schedules);
+    expect(after.sessions).toHaveLength(1);
+    expect(after.offers).toHaveLength(1);
+    expect({ ...after, incidents: [] }).toEqual({ ...before, incidents: [] });
+    expect(before.incidents).toEqual(
+      [
+        invalidOf(unknownDay, 'trading_date_unknown', null),
+        invalidOf(catalog, 'catalog_exponent_not_supported', null),
+        invalidOf(notJson, 'payload_not_json', null),
+      ].sort(byId),
+    );
+    expect(after.incidents).toEqual(
+      [
+        invalidOf(unknownDay, 'trading_date_unknown', null),
+        invalidOf(notJson, 'payload_not_json', null),
+      ]
+        .map(as420)
+        .sort(byId),
+    );
+  });
+
+  it('no admite el umbral del tramo sin ticks, que solo va con las 4.1.0', () => {
+    expect(() =>
+      deriveBatchLog([], { ...schedules, maximum_tick_gap_ms: { SYNTH_100: 2000 } }),
+    ).toThrow(TypeError);
   });
 });
 

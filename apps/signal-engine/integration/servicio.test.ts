@@ -19,6 +19,7 @@ import {
 import {
   BATCH_QUOTES_SEQUENCE,
   BATCH_SCHEDULES_SEQUENCE,
+  batchLogConfigOptions,
   contentKey,
   createDerivMeasurementProfileFromSourceSchema,
   createS3Client,
@@ -230,6 +231,7 @@ async function createLog(number: number): Promise<SourceEventLog> {
 async function createBatchLog(
   kind: Extract<BatchProfileKind, 'quotes' | 'schedules'>,
   number: number,
+  row = derivBatchLogProfileRow(kind),
 ): Promise<SourceEventLog> {
   const location = logLocation(
     number,
@@ -244,7 +246,6 @@ async function createBatchLog(
   });
   pool.on('error', () => undefined);
   await migrate(pool);
-  const row = derivBatchLogProfileRow(kind);
   await ready(admin).query(
     `INSERT INTO ${location.schema}.log_quality_profile
        (profile_id, quality_profile_sha256, run_id, assigned_at_utc)
@@ -633,6 +634,25 @@ describe('los logs de los lotes (ADR-0026 §2 y §3; PR 3b2)', () => {
     expect(added.filter((row) => 'input' in row && row.input === 'batch_record')).toEqual([]);
     await reopened.stop();
     expect(alerts).toEqual([]);
+  });
+});
+
+describe('los logs de los horarios con el perfil v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7)', () => {
+  it('lee cada log con las reglas de la versión de su perfil, y rechaza uno con un perfil que no es de sus lotes', async () => {
+    await createBatchLog('schedules', 7);
+    await createBatchLog('schedules', 8, derivBatchLogProfileRow('schedules', 'v2'));
+    await createBatchLog('schedules', 9, derivBatchLogProfileRow('quotes'));
+    const reader = capture();
+    const symbols = batchLogConfigOptions('schedules').trading_times_symbols;
+    expect(await reader.batchConfig('lotes_horarios', 7)).toMatchObject({
+      quality_rule_version: '4.0.0',
+      trading_times_symbols: symbols,
+    });
+    expect(await reader.batchConfig('lotes_horarios', 8)).toMatchObject({
+      quality_rule_version: '4.2.0',
+      trading_times_symbols: symbols,
+    });
+    await expect(reader.batchConfig('lotes_horarios', 9)).rejects.toThrow(TypeError);
   });
 });
 

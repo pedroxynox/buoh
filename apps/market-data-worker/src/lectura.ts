@@ -155,11 +155,14 @@ export {
   type StoredSourceSchema,
 } from './deriv/stored-source-schema.js';
 // El perfil y las reglas de los logs de los lotes, para el motor `shadow`, que lee los horarios y las
-// cotizaciones de sus logs (ADR-0026 §2; precisión del PR 3b2 de su §13).
+// cotizaciones de sus logs (ADR-0026 §2; precisión del PR 3b2 de su §13), con la versión del perfil
+// de cada log (precisión del PR del catálogo de los horarios en ADR-0012 §7).
 export {
   batchLogConfigOptions,
+  batchLogProfileVersion,
   derivBatchLogProfileRow,
   type BatchProfileKind,
+  type BatchProfileVersion,
 } from './deriv/batch-profile.js';
 
 // La salud de los datos: la última observación que guardó `buoh-operaciones` en un log (ADR-0019 §8).

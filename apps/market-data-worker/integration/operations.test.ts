@@ -1709,7 +1709,8 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(report.prepared).toContainEqual({ log: 1, sequence: sequence.name });
       expect(report.profiles_assigned).toContainEqual({ log: 1, sequence: sequence.name });
       // Sus siete migraciones, de buoh_dueno; el uso de buoh_lotes y de buoh_lectura, y nada de
-      // buoh_ingesta; y su perfil de los lotes.
+      // buoh_ingesta; y su perfil de los lotes, en su versión más nueva: el v2 en los horarios,
+      // desde el PR del catálogo de los horarios (precisión de ADR-0012 §7), y el v1 en los demás.
       const { rows: applied } = await ready(admin).query<{ n: number }>(
         `SELECT count(*)::int AS n FROM ${schema}.buoh_schema_migrations`,
       );
@@ -1725,8 +1726,9 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(owners, schema).toEqual([
         { batch: true, ingest: false, owner: POSTGRES_ROLES.owner, reader: true },
       ]);
+      const kind = kinds[index] ?? 'schedules';
       expect(await readLogQualityProfile(ready(admin), schema)).toEqual(
-        derivBatchLogProfileRow(kinds[index] ?? 'schedules'),
+        derivBatchLogProfileRow(kind, kind === 'schedules' ? 'v2' : 'v1'),
       );
     }
 

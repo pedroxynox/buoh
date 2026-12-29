@@ -10,7 +10,14 @@ import {
 
 import type { SeriesDataset } from '../../src/index.js';
 import { A, at, liveProfile, Log, MemoryReader, publishLive, T0 } from './datasets.js';
-import { offerFrame, publishRecords, quoteFrame, rejectionFrame, sessionFrame } from './records.js';
+import {
+  catalogFrame,
+  offerFrame,
+  publishRecords,
+  quoteFrame,
+  rejectionFrame,
+  sessionFrame,
+} from './records.js';
 
 // Una serie sintética de R_100 con sus horarios y sus cotizaciones, y una estrategia que opera en
 // ella: la de las pruebas del backtest y del encargo de la repetición.
@@ -65,7 +72,16 @@ export interface Scenario {
 }
 
 /** Una serie de R_100 de 10 minutos en dos datasets del log 1, con sus horarios y cotizaciones. */
-export function scenario(options: { readonly mutate?: (log: Log) => void } = {}): Scenario {
+export function scenario(
+  options: {
+    readonly mutate?: (log: Log) => void;
+    /**
+     * Los horarios con el perfil v1 o el v2 y, con `catalog`, el catálogo de los lotes con un
+     * `pip_size` con exponente (precisión del PR del catálogo de los horarios en ADR-0012 §7).
+     */
+    readonly schedules?: { readonly catalog?: boolean; readonly profile_version?: 'v1' | 'v2' };
+  } = {},
+): Scenario {
   const reader = new MemoryReader();
   const log = new Log('019b76da-a800-7000-8000-0', 'R_100');
   log.opened(A, null, at(0, 500));
@@ -78,9 +94,18 @@ export function scenario(options: { readonly mutate?: (log: Log) => void } = {})
     publishLive(reader, [log.events.slice(first)], { log_number: 1, first_segment: 1 }, PROFILE),
   ];
   const schedules = publishRecords(reader, {
-    segments: [[sessionFrame(DAY, 'R_100', T0 - 3600), offerFrame('R_100', T0 - 3600)]],
+    segments: [
+      [
+        sessionFrame(DAY, 'R_100', T0 - 3600),
+        ...(options.schedules?.catalog === true ? [catalogFrame(T0 - 3600)] : []),
+        offerFrame('R_100', T0 - 3600),
+      ],
+    ],
     sequence: 'lotes_horarios',
     symbols: ['R_100'],
+    ...(options.schedules?.profile_version === undefined
+      ? {}
+      : { profile_version: options.schedules.profile_version }),
   });
   const quotes = publishRecords(reader, {
     segments: [

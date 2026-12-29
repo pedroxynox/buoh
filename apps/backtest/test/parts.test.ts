@@ -21,6 +21,7 @@ import {
   type SeriesDataset,
 } from '../src/index.js';
 import { A, at, Log, MemoryReader, publishHistory, publishLive } from './support/datasets.js';
+import { catalogFrame, publishRecords, sessionFrame } from './support/records.js';
 
 // La lectura por partes (ADR-0024 §8): cada objeto se verifica por su hash físico antes de
 // descomprimirlo, no pasa de 32 MiB físicos ni de 64 MiB lógicos (`part_too_large`), se
@@ -220,6 +221,31 @@ describe('el manifiesto', () => {
       ),
     );
     expect(code).toBe('version_unsupported');
+  });
+
+  it('lee un dataset de los horarios con las reglas 4.2.0 del perfil v2, atadas a las incidencias 3.0.0 y a su normalizador', async () => {
+    // Precisión del PR del catálogo de los horarios en ADR-0012 §7.
+    const reader = new MemoryReader();
+    const dataset = publishRecords(reader, {
+      profile_version: 'v2',
+      segments: [[sessionFrame('2026-01-01', 'R_100', 0), catalogFrame(0)]],
+      sequence: 'lotes_horarios',
+      symbols: ['R_100'],
+    });
+    expect(await codeOf(readDatasetManifest(reader, dataset))).toBe('ok');
+    for (const change of [
+      { incident_schema_version: '3.1.0' },
+      { normalizer_version: '4.0.0' },
+      { normalizer_version: '4.3.0', quality_rule_version: '4.3.0' },
+    ]) {
+      const code = await codeOf(
+        readDatasetManifest(
+          reader,
+          resigned(reader, dataset, (core) => Object.assign(core, change)),
+        ),
+      );
+      expect(code, JSON.stringify(change)).toBe('version_unsupported');
+    }
   });
 
   it.each([

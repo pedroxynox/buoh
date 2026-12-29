@@ -122,8 +122,21 @@ export function rejectionFrame(input: {
 }
 
 /**
+ * El catálogo de los lotes (`active_symbols`) con el `pip_size` de un par de divisas con exponente,
+ * como lo manda Deriv desde el 2026-12-22: lo marcan las reglas 4.0.0 del perfil v1 de los horarios,
+ * y no las 4.2.0 del v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7).
+ */
+export function catalogFrame(receivedSecond: number): SourceEvent {
+  const entry = (symbol: string, pip: string) =>
+    `{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":${pip},"subgroup":"x","submarket":"x","underlying_symbol":"${symbol}","underlying_symbol_name":"x"}`;
+  const text = `{"active_symbols":[${entry('R_100', '0.01')},${entry('frxEURUSD', '1e-05')}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
+  return batchFrame(text, receivedSecond);
+}
+
+/**
  * Publica unos segmentos de frames de los lotes en `lotes_horarios` (con los horarios de `symbols`)
- * o en `lotes_cotizaciones` (sin horarios) y lo guarda.
+ * o en `lotes_cotizaciones` (sin horarios) y lo guarda. Los de `lotes_horarios`, con el perfil v1,
+ * con las reglas 4.0.0, o con el v2, con las 4.2.0.
  */
 export function publishRecords(
   reader: MemoryReader,
@@ -133,16 +146,19 @@ export function publishRecords(
     readonly symbols?: readonly string[];
     readonly log_number?: number;
     readonly first_segment?: number;
+    readonly profile_version?: 'v1' | 'v2';
   },
 ): SeriesDataset {
+  const v2 = input.sequence === 'lotes_horarios' && input.profile_version === 'v2';
   const profile =
     input.sequence !== 'lotes_cotizaciones'
       ? {
-          profile_id:
-            input.sequence === 'lotes_horarios'
+          profile_id: v2
+            ? 'deriv_options-lotes-v2-horarios'
+            : input.sequence === 'lotes_horarios'
               ? 'deriv_options-lotes-v1-horarios'
               : 'deriv_options-lotes-v1-historia-horarios',
-          quality_rule_version: '4.0.0',
+          quality_rule_version: v2 ? '4.2.0' : '4.0.0',
           source: 'deriv_options',
           symbols: input.symbols ?? [],
         }

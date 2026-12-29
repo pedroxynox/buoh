@@ -685,6 +685,82 @@ def test_una_serie_de_ticks_solo_con_la_historia_no_pide_la_vista(harness: Harne
     assert harness.backtest.jobs == 0
 
 
+def test_los_horarios_con_el_perfil_v2_y_las_reglas_4_2_0_se_leen_como_los_del_v1(
+    harness: Harness,
+) -> None:
+    """Precisión del PR del catálogo de los horarios en ADR-0012 §7: los datasets de los horarios de
+    un log nuevo llevan el perfil v2 y las reglas 4.2.0, con sus incidencias en el esquema 3.0.0. El
+    motor no mira la versión de las reglas de los lotes: da sus horarios como los del log anterior,
+    con el v1, en la misma serie, y cada manifiesto y cada incidencia pasan su JSON Schema."""
+    symbols = ["R_100", "frxXAUUSD"]
+    v1 = {
+        "days_ahead": 1,
+        "profile_id": "deriv_options-lotes-v1-horarios",
+        "quality_rule_version": "4.0.0",
+        "source": "deriv_options",
+        "symbols": symbols,
+    }
+    v2 = v1 | {"profile_id": "deriv_options-lotes-v2-horarios", "quality_rule_version": "4.2.0"}
+
+    def rules(version: str) -> Callable[[dict[str, Any]], None]:
+        def edit(manifest: dict[str, Any]) -> None:
+            manifest["manifest_core"].update(
+                incident_schema_version="3.0.0",
+                normalizer_version=version,
+                quality_rule_version=version,
+            )
+
+        return edit
+
+    def unknown_day(observed: float, version: str) -> dict[str, Any]:
+        return {
+            "schema_version": "3.0.0",
+            "incident_id": "sha256:" + hashlib.sha256(str(_next()).encode()).hexdigest(),
+            "severity": "error",
+            "quality_rule_version": version,
+            "source": "deriv_options",
+            "observed_at_utc": _at(observed),
+            "observed_ref": _observation(),
+            "related_refs": [],
+            "incident_type": "invalid_source_frame",
+            "symbol": None,
+            "evidence": {"raw_payload_sha256": RAW, "reason": "trading_date_unknown"},
+        }
+
+    before = harness.publisher.dataset(
+        SCHEDULES,
+        1,
+        0,
+        roles={
+            "trading_sessions": [[session(0.5)]],
+            "quality_incidents": [[unknown_day(0.6, "4.0.0")]],
+        },
+        profile=v1,
+        edit=rules("4.0.0"),
+    )
+    after = harness.publisher.dataset(
+        SCHEDULES,
+        2,
+        0,
+        roles={
+            "trading_sessions": [[session(1.5, day=1)]],
+            "quality_incidents": [[unknown_day(1.6, "4.2.0")]],
+        },
+        profile=v2,
+        edit=rules("4.2.0"),
+    )
+    quotes = harness.publisher.dataset(QUOTES, 1, 0, roles={"contract_quotes": [[quote(2, "0.3")]]})
+    history = _history(harness)
+    market = harness.load(_spec([QUOTES, HISTORY, SCHEDULES]), quotes, history, before, after)[
+        "market"
+    ]
+    sessions = [item for item in market.items.records() if item.kind == "session"]
+    assert len(sessions) == 2
+    for ref in (before, after):
+        core = json.loads(harness.objects.get(ref.manifest_key, 1 << 24))["manifest_core"]
+        assert core["quality_rule_version"] == ("4.2.0" if ref is after else "4.0.0")
+
+
 def test_lo_ya_leido_de_los_lotes_y_la_vista_sale_de_la_cache(harness: Harness) -> None:
     schedules, quotes = _records(harness)
     history, live = _history(harness), _live(harness)

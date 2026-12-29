@@ -6,9 +6,9 @@ import { createBatchLogConfig } from '@buoh/domain';
 import { ConfigError, loadConfig, type WorkerConfig } from '../config.js';
 import {
   batchLogConfigOptions,
+  batchLogProfileVersion,
   batchProfileBytes,
   DERIV_BATCH_CONNECTOR_VERSION,
-  derivBatchLogProfileRow,
   historyProfileOf,
   isHistoryProfileKind,
   type BatchProfileKind,
@@ -387,9 +387,12 @@ function liveProfileVersion(
 
 /**
  * Lo que necesita la publicación de un log, leído de él: en vivo, la fila de su perfil y su esquema
- * de fuente, con los que se arma el perfil de publicación del símbolo con su versión; en los lotes, la fila de su perfil, que tiene que ser
- * la de su secuencia, y su esquema de fuente (precisión del PR 5d2 de ADR-0021 §9). Sin ellos, el log
- * no se puede derivar (`NotDerivableError`).
+ * de fuente, con los que se arma el perfil de publicación del símbolo con su versión; en los lotes,
+ * la fila de su perfil, que tiene que ser una versión del de su secuencia, y su esquema de fuente
+ * (precisión del PR 5d2 de ADR-0021 §9). Con la versión de la fila se arman sus reglas y los bytes de
+ * su perfil: en los horarios, el v1, con las reglas 4.0.0, o el v2, con las 4.2.0 (precisión del PR
+ * del catálogo de los horarios en ADR-0012 §7). Sin ellos, el log no se puede derivar
+ * (`NotDerivableError`).
  */
 async function logDerivation(
   reader: PublicationLogReader,
@@ -411,14 +414,11 @@ async function logDerivation(
     return { plan: (input) => planDataset({ ...input, profile }), source: { profile } };
   }
   const row = await reader.profile();
-  const expected = derivBatchLogProfileRow(args.profile);
   if (row === null) {
     throw new NotDerivableError('profile_missing');
   }
-  if (
-    row.profile_id !== expected.profile_id ||
-    row.quality_profile_sha256 !== expected.quality_profile_sha256
-  ) {
+  const version = batchLogProfileVersion(row, args.profile);
+  if (version === null) {
     throw new NotDerivableError('profile_mismatch');
   }
   const schema = await reader.batchSourceSchema();
@@ -426,7 +426,7 @@ async function logDerivation(
     throw new NotDerivableError(`source_schema_${schema.status}`);
   }
   const config = createBatchLogConfig({
-    ...batchLogConfigOptions(args.profile),
+    ...batchLogConfigOptions(args.profile, version),
     source_schema_bytes: schema.bytes,
     source_schema_release: schemas.release,
   });
@@ -446,7 +446,7 @@ async function logDerivation(
     source: {
       batch: {
         connector_version: DERIV_BATCH_CONNECTOR_VERSION,
-        quality_profile_bytes: batchProfileBytes(args.profile),
+        quality_profile_bytes: batchProfileBytes(args.profile, version),
         source_schema_bytes: schema.bytes,
         source_schema_release: schemas.release,
       },
