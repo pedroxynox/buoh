@@ -471,28 +471,35 @@ describe('runDerivAdapter: keepalive y tiempos de espera (ADR-0012 §5)', () => 
     ]);
   });
 
-  it('el aviso de que cierra el servidor en la respuesta a ping no deja incidencia y cierra igual', async () => {
-    // ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida: el frame queda en el
-    // log, y la conexión termina como con cualquier ping sin respuesta válida.
+  it('el aviso de que cierra el servidor en la respuesta a ping no deja incidencia y espera el cierre de Deriv', async () => {
+    // ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida: el frame queda
+    // en el log, la captura no cierra la conexión, y el keepalive sigue hasta el cierre de Deriv.
     const run = await harness({ durationMs: 600_000 });
     const socket = run.socket();
     await run.openAndListCatalog();
     socket.text(derivMessages.tick(2, START_EPOCH));
     await settle();
     await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    expect(socket.requests()[2]).toEqual({ ping: 1, req_id: 3 });
     socket.text(derivMessages.serverClosing(3));
-    const result = await run.run;
+    await settle();
 
     const pingFrame = (await run.frames()).at(-1);
     expect(JSON.parse(pingFrame?.payload_utf8 ?? '{}')).toMatchObject({
       error: { code: 'ServerClosing' },
       msg_type: 'ping',
     });
+    expect(socket.ended).toBeNull();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    expect(socket.requests()[3]).toEqual({ ping: 1, req_id: 4 });
+    socket.emit({ code: 3000, kind: 'closed' });
+    const result = await run.run;
+
     expect(run.requested.incidents).toEqual([]);
-    expect(result.end).toEqual({ detail: null, reason: 'ping_invalid', status: 'disconnected' });
+    expect(result.end).toEqual({ detail: '3000', reason: 'remote_closed', status: 'disconnected' });
     expect(await run.lastClosed()).toMatchObject({
-      closure_type: 'timeout',
-      reason: 'ping_invalid',
+      closure_type: 'remote',
+      reason: 'close_code_3000',
     });
   });
 
@@ -1882,8 +1889,8 @@ describe('runDerivAdapter: después de decidir el cierre', () => {
   });
 
   it('el aviso de que cierra el servidor y su cierre con 3000, en la misma vuelta: sin incidencia', async () => {
-    // Como en la captura, una hora después de abrir cada conexión: el aviso al ping y, unos
-    // milisegundos después, el cierre de Deriv. El frame queda en el log y el cierre es el de
+    // Como en la captura, casi siempre una hora después de abrir la conexión: el aviso al ping y,
+    // unos milisegundos después, el cierre de Deriv. El frame queda en el log y el cierre es el de
     // Deriv, sin la incidencia del aviso.
     const run = await harness({ durationMs: 600_000 });
     const socket = run.socket();

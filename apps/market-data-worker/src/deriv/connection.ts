@@ -74,9 +74,9 @@ export const MARKET_CLOSED = 'market_closed';
 /**
  * El código del error con que Deriv avisa de que cierra el servidor («server is shutting down,
  * reconnect»), en la respuesta a la petición en curso, unos milisegundos antes de cerrar la
- * conexión con `close_code_3000`: en la captura, al `ping`, una hora después de abrir cada conexión
- * (medido del 2026-12-15 al 2026-12-28). No es una respuesta inválida (ADR-0012 §6, precisión del
- * PR del arreglo urgente de la publicación detenida).
+ * conexión con `close_code_3000`: en la captura, al `ping`, casi siempre una hora después de abrir
+ * la conexión (medido del 2026-12-15 al 2026-12-28). No es una respuesta inválida (ADR-0012 §6,
+ * precisión del PR del arreglo urgente de la publicación detenida).
  */
 export const SERVER_CLOSING = 'ServerClosing';
 /**
@@ -248,6 +248,11 @@ function parseObject(text: string): JsonObject | null {
 function stringMember(node: JsonNode | undefined, key: string): string | null {
   const value = node?.type === 'object' ? node.entries.get(key) : undefined;
   return value?.type === 'string' ? value.value : null;
+}
+
+/** Si la respuesta es el aviso de que cierra el servidor: un `error` con `SERVER_CLOSING`. */
+function isServerClosing(root: JsonObject): boolean {
+  return stringMember(root.entries.get('error'), 'code') === SERVER_CLOSING;
 }
 
 /** Entero positivo escrito sin fracción ni exponente, como los `req_id` del adaptador. */
@@ -1156,8 +1161,11 @@ export class DerivConnection {
         await this.#onCatalog(raw);
         return;
       case 'ping':
-        if (!(await this.#checkResponse(raw, root, 'ping'))) {
-          // Como un keepalive sin respuesta (ADR-0012 §5).
+        // Como un keepalive sin respuesta (ADR-0012 §5), salvo el aviso de que cierra el servidor:
+        // entonces espera el cierre de Deriv, que llega unos milisegundos después, y si no llega,
+        // el keepalive sigue como siempre (ADR-0012 §6, precisión del PR del arreglo urgente de la
+        // publicación detenida).
+        if (!(await this.#checkResponse(raw, root, 'ping')) && !isServerClosing(root)) {
           this.#close({
             closure_type: 'timeout',
             drop_waiting: false,
@@ -1249,9 +1257,10 @@ export class DerivConnection {
 
   /**
    * Comprobaciones comunes de una respuesta declarada; si falla, registra su incidencia, salvo el
-   * aviso de que cierra el servidor (`SERVER_CLOSING`), que no es una respuesta inválida: tampoco es
-   * válida, así que quien llama sigue igual, y el frame y el cierre de Deriv quedan en el log
-   * (ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida).
+   * aviso de que cierra el servidor (`isServerClosing`), que no es una respuesta inválida. Tampoco es
+   * válida, así que da `false`, y quien llama sigue como con cualquier respuesta que no lo es, salvo
+   * el `ping`, que espera el cierre de Deriv (ADR-0012 §6, precisión del PR del arreglo urgente de la
+   * publicación detenida).
    */
   async #checkResponse(
     raw: RawSourceFrame,
@@ -1265,10 +1274,7 @@ export class DerivConnection {
     if (reason === null) {
       return true;
     }
-    if (
-      reason === 'source_error_response' &&
-      stringMember(root.entries.get('error'), 'code') === SERVER_CLOSING
-    ) {
+    if (reason === 'source_error_response' && isServerClosing(root)) {
       return false;
     }
     await this.#recordIncident(raw, reason);
