@@ -196,6 +196,12 @@ La forma exacta de `SourceCatalogSnapshot` está en los [contratos de dominio](.
 - **Las reglas de los lotes** siguen con el normalizador 2.0.0, para que sus datasets publicados se vuelvan a derivar igual: cada respuesta a `active_symbols` con exponente les deja su incidencia `catalog_exponent_not_supported`, sin registros, como desde el 2026-12-22 (contratos de dominio, «Semántica ejecutable de las reglas de los lotes 4.0.0»).
 - **Un catálogo inválido se avisa.** Además de su incidencia, deja el aviso `catalog_rejected`, con su motivo, también cuando sigue vigente el último snapshot válido (runbook de ingesta, «Respuestas pedidas»). En el VPS de producción, la vigilancia «salud» falla durante 2 horas tras uno (ADR-0028 §10). Así, un cambio del formato de Deriv se ve el mismo día, y no en el corte semanal, cuando el log nuevo ya no tiene catálogo.
 
+(Precisión del PR del catálogo de los horarios.) Lo decidió el propietario el 2026-12-28 ([decisiones vigentes](../../gobierno/decisiones-vigentes.md), «Las marcas de los cortes de Deriv en los datasets, el catálogo de los horarios en un PR aparte y las direcciones de los VPS en las capturas»). Cambia el punto «Las reglas de los lotes» de la precisión anterior en los logs nuevos de los horarios, la única secuencia de los lotes que pide `active_symbols`:
+
+- **Las reglas de los lotes 4.2.0** son las 4.0.0 con el normalizador de catálogo 2.1.0 en `active_symbols`, así que un `pip_size` con exponente ya no da `catalog_exponent_not_supported` (contratos de dominio, «Semántica ejecutable de las reglas de los lotes 4.2.0»). Las 4.0.0 y las 4.1.0 no cambian.
+- **Un perfil nuevo en cada log nuevo.** `buoh-operaciones` da a cada log nuevo de `lotes_horarios` el perfil v2, `deriv_options-lotes-v2-horarios`, con esas reglas y las mismas peticiones que el v1. Los logs ya preparados se quedan con el v1, y sus datasets, con sus incidencias: lo ya publicado se vuelve a derivar igual (contratos de dominio, «Versionado y compatibilidad»).
+- **Lo leen los dos perfiles.** El paso de los lotes, la publicación, `data:replay` en los dos modos, el motor `shadow`, el backtest y el motor de investigación aceptan el v1 y el v2. Cualquier otro perfil de los horarios sigue sin derivarse (`profile_mismatch`).
+
 Así se cumple la aceptación de `F1-CATALOG-001`. El catálogo no decide el universo comercial, que sigue pendiente en `PROJECT_STATUS.md`.
 
 ### 8. Perfil de medición
