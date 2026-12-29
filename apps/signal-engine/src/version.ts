@@ -8,6 +8,7 @@ import {
   SHADOW_VERSIONS,
   shadowDecisionSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   shortestDecimal,
   signalEventSchema,
   type DataViewTickFlag,
@@ -16,6 +17,7 @@ import {
   type ShadowDecision,
   type ShadowInput,
   type ShadowIntegrityCheck,
+  type ShadowPosition,
   type ShadowStopCause,
   type SignalEvent,
   type StrategyDefinition,
@@ -33,6 +35,7 @@ import {
   type EvaluatorEvent,
   type EvaluatorHealth,
   type EvaluatorPlace,
+  type EvaluatorPosition,
   type HostItem,
   type HostPrelude,
   type HostState,
@@ -51,7 +54,8 @@ import type { LogInfo, LogPosition } from './sequence.js';
  * Una versión en `shadow` (ADR-0026 §3 a §6): su anfitrión (`strategy-host-1.0.0`), con el
  * evaluador dentro, y su cadena de entradas y decisiones. Cada entrada se guarda antes de aplicarse,
  * y cada decisión del evaluador sale como `ShadowDecision`, con su señal si es un `entrar` o una
- * fila de omisiones de `entrar`. Las omisiones seguidas con la misma causa van en una fila.
+ * fila de omisiones de `entrar`, y su posición si es un `liquidar` (§7; precisión del PR 7a). Las
+ * omisiones seguidas con la misma causa van en una fila.
  */
 
 /** El margen del reloj del motor sobre un plazo antes de pasarlo él (ADR-0026 §2). */
@@ -96,11 +100,25 @@ interface SignalData {
   readonly quality: SignalQuality;
 }
 
-/** El `entrar` cuya señal sigue pendiente: su fila y los datos de su señal. */
+/** El `entrar` cuya señal sigue pendiente: su fila, los datos de su señal y su identidad. */
 interface PendingEntry {
   readonly chain_number: number;
   readonly row_sha256: string;
   readonly signal: SignalData;
+  /** `signal_id` de la señal emitida de su `entrar` (precisión del PR 7a). */
+  readonly signal_id: string;
+}
+
+/**
+ * La posición abierta de una versión (§7; precisión del PR 7a): su número en el evaluador y el
+ * `entrar`, por su fila, y la señal de los que sale. El evaluador la abre en la compra, sin decisión,
+ * y como mucho una a la vez (ADR-0022 §1).
+ */
+export interface OpenPosition {
+  readonly position_number: number;
+  readonly chain_number: number;
+  readonly row_sha256: string;
+  readonly signal_id: string;
 }
 
 /** La fila de omisiones abierta: la primera omisión, cuántas lleva y la última. */
@@ -132,6 +150,8 @@ export interface VersionState {
   readonly log: LogInfo | null;
   readonly group: OpenGroup | null;
   readonly pending_entry: PendingEntry | null;
+  /** La posición abierta, con su `entrar`; sin ella, `null`, o `undefined` en un estado anterior. */
+  readonly open_position?: OpenPosition | null;
   readonly failed_checks: readonly FailedCheck[];
   /** La última salud de la vista, con lo que la impone, o `null`. */
   readonly view_health: EvaluatorHealth | null;
@@ -150,6 +170,8 @@ export interface VersionState {
 export interface Outbox {
   readonly rows: ShadowChainRow[];
   readonly signals: SignalEvent[];
+  /** La posición de cada `liquidar` nuevo (§7; precisión del PR 7a). */
+  readonly positions: ShadowPosition[];
   readonly delays: { readonly instantMs: number; readonly processedMs: number }[];
 }
 
@@ -160,6 +182,7 @@ const PENDING_CAUSES: ReadonlySet<string> = new Set([
 ]);
 const STOP_CAUSES: ReadonlySet<string> = new Set(SHADOW_STOP_CAUSES);
 const OBJECT_CHECKS: ReadonlySet<string> = new Set(['event_object_sha256', 'event_object_size']);
+const HOUR_MS = 3_600_000;
 
 const utc = (ms: number): string => new Date(ms).toISOString();
 
@@ -214,6 +237,15 @@ export class ShadowVersion {
   static restore(state: VersionState): ShadowVersion {
     if (deriveStrategyVersionId(state.context.definition) !== state.strategy_version_id) {
       throw new TypeError('El estado no es el de su definición.');
+    }
+    // Un estado de antes del PR 7a no lleva la señal de su `entrar` pendiente ni la posición abierta,
+    // así que su posición no se podría guardar con su entrar y su señal (§7).
+    const pending: { readonly signal_id?: string } | null = state.pending_entry;
+    if (
+      (pending !== null && pending.signal_id === undefined) ||
+      (state.open_position === undefined && state.host.evaluator.position !== null)
+    ) {
+      throw new TypeError('El estado no lleva la señal de su entrar o su posición abierta.');
     }
     return new ShadowVersion(state);
   }
@@ -440,12 +472,32 @@ export class ShadowVersion {
         this.pushInput({ ...common, cause: action.cause, input: 'pause' }, instantMs, out);
         this.runEvaluator({ cause: action.cause, instantMs, kind: 'pause' }, nowMs, out);
         break;
-      case 'resume':
+      case 'resume': {
         this.pushInput({ ...common, input: 'resume' }, instantMs, out);
         this.runEvaluator({ instantMs, kind: 'resume' }, nowMs, out);
-        this.state = { ...this.state, failed_checks: [] };
+        // El evaluador vacía todas las causas que vuelven a mano, también un incidente de integridad,
+        // pero solo se levantan las comprobaciones que vuelven a pasar (ADR-0026 §4; precisión del PR
+        // 7a): cada una que no, como la de un incidente que el motor registró después de la petición
+        // y antes de aplicarla, vuelve a detenerla en el mismo instante, con su entrada.
+        const failing = this.state.failed_checks
+          .filter((item) => !item.passes_again)
+          .sort((left, right) => (left.check < right.check ? -1 : 1));
+        this.state = { ...this.state, failed_checks: failing };
+        for (const item of failing) {
+          this.pushInput(
+            { cause: 'integrity_incident', failed_check: item.check, input: 'integrity' },
+            instantMs,
+            out,
+          );
+          this.runEvaluator(
+            { cause: 'integrity_incident', instantMs, kind: 'integrity' },
+            nowMs,
+            out,
+          );
+        }
         this.checkSchema(instantMs, nowMs, out);
         break;
+      }
       case 'retirement':
         this.pushInput({ ...common, input: 'retirement' }, instantMs, out);
         this.state = { ...this.state, retired: true };
@@ -785,6 +837,7 @@ export class ShadowVersion {
   ): void {
     const before = this.state.host;
     this.state = { ...this.state, host: step.state };
+    this.noteOpenedPosition(before, step.state);
     let times = 0;
     step.events.forEach((event, index) => {
       if (event.kind === 'time') {
@@ -803,6 +856,33 @@ export class ShadowVersion {
     if (before.evaluator.pending !== null && step.state.evaluator.pending === null) {
       this.state = { ...this.state, pending_entry: null };
     }
+  }
+
+  /**
+   * La posición que abre en este paso la señal pendiente (precisión del PR 7a): el evaluador la abre
+   * en la compra, sin decisión, así que se anota antes de las decisiones del paso, por si se liquida
+   * en él. Sale del `entrar` de la señal pendiente, y no hay otra abierta (ADR-0022 §1).
+   */
+  private noteOpenedPosition(before: HostState, after: HostState): void {
+    const opened = after.evaluator.positionCount - before.evaluator.positionCount;
+    if (opened === 0) {
+      return;
+    }
+    const entry = this.state.pending_entry;
+    if (opened !== 1 || entry === null || (this.state.open_position ?? null) !== null) {
+      throw new TypeError(
+        'Una posición se abre con la señal pendiente de su entrar, de una en una.',
+      );
+    }
+    this.state = {
+      ...this.state,
+      open_position: {
+        chain_number: entry.chain_number,
+        position_number: before.evaluator.positionCount,
+        row_sha256: entry.row_sha256,
+        signal_id: entry.signal_id,
+      },
+    };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -940,11 +1020,23 @@ export class ShadowVersion {
           tick: placeOf(decision.place),
         };
         const ref = this.lastRef();
-        this.state = { ...this.state, pending_entry: { ...ref, signal } };
+        // La señal se arma también al volver a aplicar lo registrado: su identidad va en la posición.
+        const emitted = this.signal(
+          ref,
+          null,
+          signal,
+          'emitted',
+          null,
+          1,
+          fields.instant_utc,
+          fields.instant_utc,
+        );
+        this.state = {
+          ...this.state,
+          pending_entry: { ...ref, signal, signal_id: emitted.signal_id },
+        };
         if (row !== null) {
-          out.signals.push(
-            this.signal(ref, null, signal, 'emitted', null, 1, row.instant_utc, row.instant_utc),
-          );
+          out.signals.push(emitted);
         }
         break;
       }
@@ -963,12 +1055,12 @@ export class ShadowVersion {
           out,
         );
         break;
-      case 'liquidar':
+      case 'liquidar': {
         if (decision.cause === 'window_close') {
           throw new TypeError('En shadow la ventana no se cierra.');
         }
         this.flushGroup(out);
-        this.write(
+        const row = this.write(
           {
             ...fields,
             cause: decision.cause,
@@ -979,7 +1071,16 @@ export class ShadowVersion {
           },
           out,
         );
+        const open = this.state.open_position ?? null;
+        if (open?.position_number !== decision.positionNumber) {
+          throw new TypeError('Una liquidación sin la posición abierta de su entrar.');
+        }
+        this.state = { ...this.state, open_position: null };
+        if (row !== null) {
+          out.positions.push(this.position(decision.position, open, this.lastRef()));
+        }
         break;
+      }
       case 'detener':
         this.flushGroup(out);
         this.write({ ...fields, cause: decision.cause, decision: 'detener' }, out);
@@ -1100,6 +1201,57 @@ export class ShadowVersion {
     }
   }
 
+  /**
+   * La posición de un `liquidar` (§7; precisión del PR 7a): los campos de `BacktestPosition`, como
+   * los arma `apps/backtest`, con su `entrar`, su `liquidar` y la señal de su `entrar`.
+   */
+  private position(
+    position: EvaluatorPosition,
+    open: OpenPosition,
+    close: { chain_number: number; row_sha256: string },
+  ): ShadowPosition {
+    const cause = position.exit.cause;
+    if (cause === 'window_close' || position.liquidatedAtWindowClose) {
+      throw new TypeError('En shadow la ventana no se cierra.');
+    }
+    const quote = position.costs.quote;
+    return shadowPositionSchema.parse({
+      close_decision_number: close.chain_number,
+      close_row_sha256: close.row_sha256,
+      contract: position.contract,
+      costs: {
+        applied: position.costs.applied,
+        basis: position.costs.basis,
+        kind: position.costs.kind,
+        quote: {
+          log_number: quote.logNumber,
+          observation_id: quote.observationId,
+          received_at_utc: utc(quote.receivedAtMs),
+          sequence: quote.sequence,
+        },
+        quoted: position.costs.quoted,
+      },
+      entry: { place: placeOf(position.entry.place), price: position.entry.price },
+      entry_decision_number: open.chain_number,
+      entry_row_sha256: open.row_sha256,
+      estimated: position.estimated,
+      exit: { cause, place: placeOf(position.exit.place), price: position.exit.price },
+      liquidated_at_window_close: false,
+      offer_basis: position.offerBasis,
+      position_number: position.positionNumber,
+      purchase_utc: utc(position.purchaseMs),
+      result_cents: position.resultCents,
+      schema_version: SHADOW_SCHEMA_VERSION,
+      signal_id: open.signal_id,
+      stake: this.state.context.definition.position.stake,
+      stale_quote:
+        position.costs.basis === 'quote' &&
+        position.entry.place.sourceTimeMs - quote.receivedAtMs > HOUR_MS,
+      strategy_version_id: this.state.strategy_version_id,
+      won: position.won,
+    });
+  }
+
   private lastRef(): { chain_number: number; row_sha256: string } {
     const { last_row_sha256, next_number } = this.state.chain;
     if (last_row_sha256 === null) {
@@ -1217,6 +1369,7 @@ export class VersionWarmup {
       host,
       last_lifecycle_event_id: activation.lifecycle_event_id,
       log: this.input.log,
+      open_position: null,
       pending_entry: null,
       position: this.input.position,
       view_health: this.#viewHealth,

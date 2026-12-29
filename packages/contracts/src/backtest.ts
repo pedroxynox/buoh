@@ -379,98 +379,106 @@ function compareDecimal(left: string, right: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * Las reglas de una posición entre sus campos, las mismas en `BacktestPosition` y en
+ * `ShadowPosition` (ADR-0026 §7): su contrato de Deriv (ADR-0022 §5), sus costos y su orden.
+ */
+export function checkPositionRules(
+  value: BacktestPosition,
+  issue: (message: string, path: (number | string)[]) => void,
+): void {
+  const multiplier = 'multiplier' in value.contract;
+  const cause = value.exit.cause;
+
+  if (value.costs.kind !== (multiplier ? 'commission' : 'payout')) {
+    issue('Un multiplicador paga comisión, y un sube/baja cobra un pago.', ['costs', 'kind']);
+  }
+  if (
+    value.costs.kind === 'commission' &&
+    compareDecimal(value.costs.applied, value.costs.quoted) < 0
+  ) {
+    issue('cost_scale no baja la comisión.', ['costs', 'applied']);
+  }
+  if (
+    value.costs.kind === 'payout' &&
+    (compareDecimal(value.costs.applied, value.costs.quoted) > 0 ||
+      compareDecimal(value.costs.applied, STAKE) < 0)
+  ) {
+    issue('El pago usado no sube con cost_scale ni baja de la apuesta.', ['costs', 'applied']);
+  }
+  if (value.costs.basis === 'first_quote_backwards' && value.stale_quote) {
+    issue('Un supuesto de costos no es una cotización vieja.', ['stale_quote']);
+  }
+  if (
+    value.costs.basis === 'quote' &&
+    value.stale_quote !==
+      Date.parse(value.entry.place.source_time_utc) -
+        Date.parse(value.costs.quote.received_at_utc) >
+        HOUR_MS
+  ) {
+    issue('stale_quote es una cotización de más de 1 hora antes de la entrada.', ['stale_quote']);
+  }
+
+  if (multiplier) {
+    if (value.won !== null) {
+      issue('won solo va en un sube/baja.', ['won']);
+    }
+    if (cause === 'expiry') {
+      issue('Un multiplicador no vence.', ['exit', 'cause']);
+    }
+    if (value.result_cents < -STAKE_CENTS) {
+      issue('Un multiplicador no pierde más que la apuesta.', ['result_cents']);
+    }
+    if (cause === 'stop_out' && value.result_cents !== -STAKE_CENTS) {
+      issue('stop_out pierde la apuesta entera.', ['result_cents']);
+    }
+    const contract = value.contract as { stop_loss: string | null; take_profit: string | null };
+    if (cause === 'stop_loss' && contract.stop_loss === null) {
+      issue('stop_loss necesita un stop loss en el contrato.', ['exit', 'cause']);
+    }
+    if (cause === 'take_profit' && contract.take_profit === null) {
+      issue('take_profit necesita un take profit en el contrato.', ['exit', 'cause']);
+    }
+  } else {
+    if (value.won === null) {
+      issue('Un sube/baja gana o pierde.', ['won']);
+    }
+    if (cause !== 'expiry' && cause !== 'window_close') {
+      issue('Un sube/baja sale al vencer o al cerrar la ventana.', ['exit', 'cause']);
+    }
+    if (value.won === false && value.result_cents !== -STAKE_CENTS) {
+      issue('Un sube/baja que pierde pierde la apuesta.', ['result_cents']);
+    }
+    if (value.won === true && value.result_cents < 0) {
+      issue('Un sube/baja que gana no pierde.', ['result_cents']);
+    }
+  }
+
+  if (value.exit.price === null && !['stop_loss', 'stop_out', 'take_profit'].includes(cause)) {
+    issue('Solo un umbral exacto sale sin precio.', ['exit', 'price']);
+  }
+  if (cause === 'window_close' && !value.liquidated_at_window_close) {
+    issue('window_close es una liquidación al cerrar la ventana.', ['liquidated_at_window_close']);
+  }
+  if (value.liquidated_at_window_close && cause !== 'window_close' && cause !== 'expiry') {
+    issue('Al cerrar la ventana se liquida con window_close o con expiry.', ['exit', 'cause']);
+  }
+  if (value.entry.place.source_time_utc < value.purchase_utc) {
+    issue('La posición empieza en la compra o después.', ['entry', 'place']);
+  }
+  if (value.exit.place.source_time_utc < value.entry.place.source_time_utc) {
+    issue('La salida no es anterior a la entrada.', ['exit', 'place']);
+  }
+  if (!(value.close_decision_number > value.entry_decision_number)) {
+    issue('La liquidación va después de la entrada.', ['close_decision_number']);
+  }
+}
+
 export const backtestPositionSchema = backtestPositionStructuralSchema.superRefine(
   (value, context) => {
-    const issue = (message: string, path: (number | string)[]) => {
+    checkPositionRules(value, (message, path) => {
       context.addIssue({ code: 'custom', message, path });
-    };
-    const multiplier = 'multiplier' in value.contract;
-    const cause = value.exit.cause;
-
-    if (value.costs.kind !== (multiplier ? 'commission' : 'payout')) {
-      issue('Un multiplicador paga comisión, y un sube/baja cobra un pago.', ['costs', 'kind']);
-    }
-    if (
-      value.costs.kind === 'commission' &&
-      compareDecimal(value.costs.applied, value.costs.quoted) < 0
-    ) {
-      issue('cost_scale no baja la comisión.', ['costs', 'applied']);
-    }
-    if (
-      value.costs.kind === 'payout' &&
-      (compareDecimal(value.costs.applied, value.costs.quoted) > 0 ||
-        compareDecimal(value.costs.applied, STAKE) < 0)
-    ) {
-      issue('El pago usado no sube con cost_scale ni baja de la apuesta.', ['costs', 'applied']);
-    }
-    if (value.costs.basis === 'first_quote_backwards' && value.stale_quote) {
-      issue('Un supuesto de costos no es una cotización vieja.', ['stale_quote']);
-    }
-    if (
-      value.costs.basis === 'quote' &&
-      value.stale_quote !==
-        Date.parse(value.entry.place.source_time_utc) -
-          Date.parse(value.costs.quote.received_at_utc) >
-          HOUR_MS
-    ) {
-      issue('stale_quote es una cotización de más de 1 hora antes de la entrada.', ['stale_quote']);
-    }
-
-    if (multiplier) {
-      if (value.won !== null) {
-        issue('won solo va en un sube/baja.', ['won']);
-      }
-      if (cause === 'expiry') {
-        issue('Un multiplicador no vence.', ['exit', 'cause']);
-      }
-      if (value.result_cents < -STAKE_CENTS) {
-        issue('Un multiplicador no pierde más que la apuesta.', ['result_cents']);
-      }
-      if (cause === 'stop_out' && value.result_cents !== -STAKE_CENTS) {
-        issue('stop_out pierde la apuesta entera.', ['result_cents']);
-      }
-      const contract = value.contract as { stop_loss: string | null; take_profit: string | null };
-      if (cause === 'stop_loss' && contract.stop_loss === null) {
-        issue('stop_loss necesita un stop loss en el contrato.', ['exit', 'cause']);
-      }
-      if (cause === 'take_profit' && contract.take_profit === null) {
-        issue('take_profit necesita un take profit en el contrato.', ['exit', 'cause']);
-      }
-    } else {
-      if (value.won === null) {
-        issue('Un sube/baja gana o pierde.', ['won']);
-      }
-      if (cause !== 'expiry' && cause !== 'window_close') {
-        issue('Un sube/baja sale al vencer o al cerrar la ventana.', ['exit', 'cause']);
-      }
-      if (value.won === false && value.result_cents !== -STAKE_CENTS) {
-        issue('Un sube/baja que pierde pierde la apuesta.', ['result_cents']);
-      }
-      if (value.won === true && value.result_cents < 0) {
-        issue('Un sube/baja que gana no pierde.', ['result_cents']);
-      }
-    }
-
-    if (value.exit.price === null && !['stop_loss', 'stop_out', 'take_profit'].includes(cause)) {
-      issue('Solo un umbral exacto sale sin precio.', ['exit', 'price']);
-    }
-    if (cause === 'window_close' && !value.liquidated_at_window_close) {
-      issue('window_close es una liquidación al cerrar la ventana.', [
-        'liquidated_at_window_close',
-      ]);
-    }
-    if (value.liquidated_at_window_close && cause !== 'window_close' && cause !== 'expiry') {
-      issue('Al cerrar la ventana se liquida con window_close o con expiry.', ['exit', 'cause']);
-    }
-    if (value.entry.place.source_time_utc < value.purchase_utc) {
-      issue('La posición empieza en la compra o después.', ['entry', 'place']);
-    }
-    if (value.exit.place.source_time_utc < value.entry.place.source_time_utc) {
-      issue('La salida no es anterior a la entrada.', ['exit', 'place']);
-    }
-    if (!(value.close_decision_number > value.entry_decision_number)) {
-      issue('La liquidación va después de la entrada.', ['close_decision_number']);
-    }
+    });
   },
 );
 

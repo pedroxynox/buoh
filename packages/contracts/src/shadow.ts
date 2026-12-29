@@ -1,14 +1,19 @@
 /**
- * Los contratos del motor de señales `shadow` (ADR-0026 §3 y §6; contratos de dominio, «Motor
+ * Los contratos del motor de señales `shadow` (ADR-0026 §3, §6 y §7; contratos de dominio, «Motor
  * `shadow`»), todos en su versión 1.0.0: las entradas del motor (`ShadowInput`), sus decisiones
- * (`ShadowDecision`), las señales (`SignalEvent`) y el estado del servicio de cada minuto
- * (`ShadowEngineStatus`). Las entradas y las decisiones de una versión comparten una cadena: cada
- * fila lleva su número, su hash y el de la fila anterior (§6). Nada de esto es una orden: el modo es
- * siempre `shadow` (ADR-0002).
+ * (`ShadowDecision`), las señales (`SignalEvent`), el estado del servicio de cada minuto
+ * (`ShadowEngineStatus`) y, desde el PR 7a de su §13, las posiciones (`ShadowPosition`). Las entradas
+ * y las decisiones de una versión comparten una cadena: cada fila lleva su número, su hash y el de la
+ * fila anterior (§6). Nada de esto es una orden: el modo es siempre `shadow` (ADR-0002).
  */
 import { z } from 'zod';
 
-import { BACKTEST_VERSIONS, placeSchema } from './backtest.js';
+import {
+  BACKTEST_VERSIONS,
+  backtestPositionStructuralSchema,
+  checkPositionRules,
+  placeSchema,
+} from './backtest.js';
 import { DATA_VIEW_TICK_FLAGS } from './data-view-event.js';
 import { serviceHealthSchema } from './enums.js';
 import { EVALUATION_LIVE_SYMBOLS } from './evaluation.js';
@@ -624,6 +629,47 @@ export function deriveSignalEventId(signal: SignalEvent): `sha256:${string}` {
     Object.fromEntries(Object.entries(signal).filter(([key]) => key !== 'signal_id')),
   );
 }
+
+const backtestPosition = backtestPositionStructuralSchema.shape;
+
+/** El número de una fila de la cadena que es una decisión: nunca la 0, que es la activación. */
+const decisionNumberSchema = z.number().int().min(1).max(MAX_COUNT);
+
+/**
+ * `ShadowPosition` 1.0.0 (ADR-0026 §7; `F2-POSITION-001`; precisión del PR 7a de su §13): cada
+ * posición hipotética de una versión en `shadow`, nunca una orden (ADR-0002). Tiene los campos de
+ * `BacktestPosition` (ADR-0024 §10), con sus reglas (`checkPositionRules`), y sus decisiones `entrar`
+ * y `liquidar` por su número y su hash en la cadena de la versión, y la señal emitida de su
+ * `entrar`. `shadow` no cierra la ventana.
+ */
+export const shadowPositionStructuralSchema = z
+  .strictObject({
+    ...backtestPosition,
+    schema_version: z.literal(SHADOW_SCHEMA_VERSION),
+    /** Su `entrar`, por su número en la cadena de la versión. */
+    entry_decision_number: decisionNumberSchema,
+    /** Su `liquidar`. */
+    close_decision_number: decisionNumberSchema,
+    exit: z.strictObject({ ...backtestPosition.exit.shape, cause: z.enum(SHADOW_CLOSE_CAUSES) }),
+    liquidated_at_window_close: z.literal(false),
+    /** La versión en `shadow`. */
+    strategy_version_id: prefixedSha256Schema,
+    /** El `row_sha256` de su `entrar`. */
+    entry_row_sha256: sha256HexSchema,
+    /** El `row_sha256` de su `liquidar`. */
+    close_row_sha256: sha256HexSchema,
+    /** La señal emitida de su `entrar` (`deriveSignalEventId`). */
+    signal_id: prefixedSha256Schema,
+  })
+  .meta({ id: 'ShadowPosition', title: 'ShadowPosition' });
+
+export const shadowPositionSchema = shadowPositionStructuralSchema.superRefine((value, context) => {
+  checkPositionRules(value, (message, path) => {
+    context.addIssue({ code: 'custom', message, path });
+  });
+});
+
+export type ShadowPosition = z.infer<typeof shadowPositionStructuralSchema>;
 
 /**
  * `ShadowEngineStatus` 1.0.0 (ADR-0026 §6; `F2-SHADOW-001`): el estado del servicio de cada minuto,

@@ -8,6 +8,7 @@ import {
   type ShadowChainRow,
   type ShadowEngineStatus,
   type ShadowIntegrityCheck,
+  type ShadowPosition,
   type SignalEvent,
 } from '@buoh/contracts';
 import type { PipelineProfile } from '@buoh/domain';
@@ -81,7 +82,7 @@ export interface RegisteredRows {
 const LIVE_SYMBOLS: ReadonlySet<string> = new Set(EVALUATION_LIVE_SYMBOLS);
 
 function emptyOutbox(): Outbox {
-  return { delays: [], rows: [], signals: [] };
+  return { delays: [], positions: [], rows: [], signals: [] };
 }
 
 /** La media redondeada al milisegundo, al par (`ShadowEngineStatus`). */
@@ -180,8 +181,9 @@ export class ShadowEngine {
   takeOutput(): {
     readonly rows: readonly ShadowChainRow[];
     readonly signals: readonly SignalEvent[];
+    readonly positions: readonly ShadowPosition[];
   } {
-    const { delays, rows, signals } = this.out;
+    const { delays, positions, rows, signals } = this.out;
     for (const { instantMs, processedMs } of delays) {
       const minute = Math.floor(processedMs / 60_000) * 60_000;
       const delay = Math.max(0, processedMs - instantMs);
@@ -193,7 +195,7 @@ export class ShadowEngine {
       });
     }
     this.out = emptyOutbox();
-    return { rows, signals };
+    return { positions, rows, signals };
   }
 
   /** Si toca guardar el estado: cada 72 segmentos cerrados, en cada corte de log y al activar. */

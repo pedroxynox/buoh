@@ -169,15 +169,17 @@ export const DATASETS_PUBLICATION_TABLES = [
 export const DATASETS_OWNER_TABLES = ['dataset_verifications'] as const;
 
 /**
- * Las tablas de `buoh_senales` en las que el motor lee e inserta (ADR-0026 §6; precisión del PR 3b1
- * de su §13): las filas de la cadena, las señales, el estado de cada minuto y el estado del motor.
- * Son append-only: sus disparadores rechazan `UPDATE`, `DELETE` y `TRUNCATE`, también al dueño.
+ * Las tablas de `buoh_senales` en las que el motor lee e inserta (ADR-0026 §6 y §7; precisiones de
+ * los PR 3b1 y 7a de su §13): las filas de la cadena, las señales, el estado de cada minuto, el
+ * estado del motor y, desde el PR 7a, las posiciones. Son append-only: sus disparadores rechazan
+ * `UPDATE`, `DELETE` y `TRUNCATE`, también al dueño.
  */
 export const SIGNALS_WRITE_TABLES = [
   'chain_rows',
   'signal_events',
   'engine_status',
   'engine_states',
+  'positions',
 ] as const;
 
 /**

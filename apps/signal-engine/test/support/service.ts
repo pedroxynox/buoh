@@ -3,6 +3,7 @@ import {
   sha256Hex,
   type ShadowChainRow,
   type ShadowEngineStatus,
+  type ShadowPosition,
   type SignalEvent,
   type SourceEvent,
 } from '@buoh/contracts';
@@ -178,6 +179,7 @@ export function later(left: LogPosition, right: LogPosition): boolean {
 export class MemoryStore implements SignalStore {
   readonly rows: ShadowChainRow[] = [];
   readonly signals: SignalEvent[] = [];
+  readonly positions: ShadowPosition[] = [];
   readonly statuses: ShadowEngineStatus[] = [];
   readonly states: StoredState[] = [];
   readonly payloads = new Map<string, ShadowBatchRecord>();
@@ -194,6 +196,7 @@ export class MemoryStore implements SignalStore {
     if (
       batch.rows.length === 0 &&
       batch.signals.length === 0 &&
+      batch.positions.length === 0 &&
       batch.statuses.length === 0 &&
       batch.state === null
     ) {
@@ -221,6 +224,7 @@ export class MemoryStore implements SignalStore {
       }
     }
     this.signals.push(...batch.signals);
+    this.positions.push(...batch.positions);
     this.statuses.push(...batch.statuses);
     if (batch.state !== null) {
       this.states.push({

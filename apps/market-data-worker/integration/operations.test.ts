@@ -1895,7 +1895,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       report: {
         failures: [],
         passwords_set: [SIGNALS_ROLE],
-        senales_migrated: ['0001_senales.sql', '0002_indices_de_la_api.sql'],
+        senales_migrated: ['0001_senales.sql', '0002_indices_de_la_api.sql', '0003_posiciones.sql'],
       },
       status: 'completed',
     });

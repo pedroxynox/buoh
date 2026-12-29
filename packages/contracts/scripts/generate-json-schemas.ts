@@ -64,6 +64,7 @@ import {
   shadowDecisionStructuralSchema,
   shadowEngineStatusStructuralSchema,
   shadowInputStructuralSchema,
+  shadowPositionStructuralSchema,
   signalEventStructuralSchema,
 } from '../src/shadow.js';
 import { sourceCatalogSnapshotStructuralSchema } from '../src/source-catalog.js';
@@ -123,6 +124,7 @@ const schemas = [
   ['shadow-decision.schema.json', shadowDecisionStructuralSchema],
   ['shadow-engine-status.schema.json', shadowEngineStatusStructuralSchema],
   ['shadow-input.schema.json', shadowInputStructuralSchema],
+  ['shadow-position.schema.json', shadowPositionStructuralSchema],
   ['signal-event.schema.json', signalEventStructuralSchema],
   ['source-catalog-snapshot.schema.json', sourceCatalogSnapshotStructuralSchema],
   ['source-event.schema.json', sourceEventStructuralSchema],

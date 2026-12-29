@@ -44,6 +44,7 @@ describe('las migraciones de buoh_senales (PR 4 de ADR-0026 §13)', () => {
     expect(migrations.map((item) => item.name)).toEqual([
       '0001_senales.sql',
       '0002_indices_de_la_api.sql',
+      '0003_posiciones.sql',
     ]);
     const created = migrations.flatMap((item) =>
       [...item.sql.matchAll(/^CREATE TABLE ([a-z_]+) \(/gmu)].map((match) => match[1]),

@@ -6,6 +6,7 @@ import {
   type ShadowChainRow,
   type ShadowDecision,
   type ShadowInput,
+  type ShadowPosition,
   type SignalEvent,
   type SourceEvent,
   type StrategyDefinition,
@@ -148,11 +149,13 @@ export function readOf(
 export class Written {
   readonly rows: ShadowChainRow[] = [];
   readonly signals: SignalEvent[] = [];
+  readonly positions: ShadowPosition[] = [];
 
   take(engine: ShadowEngine): void {
     const out = engine.takeOutput();
     this.rows.push(...out.rows);
     this.signals.push(...out.signals);
+    this.positions.push(...out.positions);
   }
 
   of(id: string): ShadowChainRow[] {
