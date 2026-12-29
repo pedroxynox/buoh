@@ -200,7 +200,7 @@ La forma exacta de `SourceCatalogSnapshot` está en los [contratos de dominio](.
 
 - **Las reglas de los lotes 4.2.0** son las 4.0.0 con el normalizador de catálogo 2.1.0 en `active_symbols`, así que un `pip_size` con exponente ya no da `catalog_exponent_not_supported`, salvo con un exponente de más de 20 en valor absoluto (contratos de dominio, «Semántica ejecutable de las reglas de los lotes 4.2.0»). Las 4.0.0 y las 4.1.0 no cambian.
 - **Un perfil nuevo en cada log nuevo.** `buoh-operaciones` da a cada log nuevo de `lotes_horarios` el perfil v2, `deriv_options-lotes-v2-horarios`, con esas reglas y las mismas peticiones que el v1. Los logs ya preparados se quedan con el v1, y sus datasets, con sus incidencias: lo ya publicado se vuelve a derivar igual (contratos de dominio, «Versionado y compatibilidad»).
-- **Lo leen los dos perfiles.** El paso de los lotes, la publicación, `data:replay` en los dos modos, el motor `shadow`, el backtest y el motor de investigación aceptan el v1 y el v2. Un log de los horarios con otra fila de perfil sigue sin derivarse (`profile_mismatch`).
+- **Lo leen los dos perfiles.** El paso de los lotes, la publicación, `data:replay` en los dos modos, el motor `shadow`, el backtest y el motor de investigación aceptan el v1 y el v2. Un log de los horarios con otra fila de perfil sigue sin derivarse: el paso de los lotes y la publicación dan `profile_mismatch`, y el motor `shadow` no lo lee.
 
 Así se cumple la aceptación de `F1-CATALOG-001`. El catálogo no decide el universo comercial, que sigue pendiente en `PROJECT_STATUS.md`.
 

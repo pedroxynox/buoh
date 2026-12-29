@@ -632,8 +632,9 @@ describe('un log de los lotes', () => {
 
 // Precisión del PR del catálogo de los horarios en ADR-0012 §7 (contratos de dominio, «Semántica
 // ejecutable de las reglas de los lotes 4.2.0»): las 4.0.0 con el normalizador de catálogo 2.1.0 en
-// `active_symbols`. Un `pip_size` con exponente ya no invalida el catálogo; uno de más de 20 en valor
-// absoluto, sí. Lo demás da lo mismo que con las 4.0.0, con su versión y el esquema 3.0.0.
+// `active_symbols`. Un `pip_size` con exponente ya no invalida el catálogo; uno con un exponente de
+// más de 20 en valor absoluto, sí. Lo demás da lo mismo que con las 4.0.0, con su versión y el
+// esquema 3.0.0.
 describe('las reglas 4.2.0 del perfil v2 de los horarios', () => {
   const schedules: BatchLogConfig = { ...config, quality_rule_version: '4.2.0' };
   const entry = (symbol: string, pip: string) =>
