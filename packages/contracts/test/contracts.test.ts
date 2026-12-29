@@ -155,7 +155,7 @@ describe('DataQualityIncident', () => {
     };
     expect(dataQualityIncidentSchema.safeParse(withVersion('1.0.0')).success).toBe(false);
     expect(dataQualityIncidentSchema.safeParse(withVersion('2.0.0')).success).toBe(true);
-    // 3.0.0, la de las reglas de los lotes 4.0.0, lo admite igual (PR 4c de ADR-0021).
+    // 3.0.0, la de las reglas de los lotes 4.0.0 y 4.2.0, lo admite igual (PR 4c de ADR-0021).
     expect(dataQualityIncidentSchema.safeParse(withVersion('3.0.0')).success).toBe(true);
     // 3.1.0, la de las reglas de los lotes 4.1.0, también (PR 6b de ADR-0021).
     expect(dataQualityIncidentSchema.safeParse(withVersion('3.1.0')).success).toBe(true);
