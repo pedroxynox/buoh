@@ -443,6 +443,7 @@ describe('buildBatchDatasetPublication', () => {
       for (const profile of [
         { ...V2, maximum_tick_gap_ms: 2000, symbol: 'SYNTH_GOLD', symbols: undefined },
         { ...V2, maximum_tick_gap_ms: 2000 },
+        { ...V2, quality_rule_version: '4.2.0' },
         { ...V2, quality_rule_version: '4.3.0' },
       ]) {
         expect(() =>

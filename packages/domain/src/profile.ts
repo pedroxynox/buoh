@@ -16,7 +16,8 @@ import { compileSourceSchema, parseJsonDocument } from './source-schema.js';
  * - 5.0.0: las 3.0.0 más la continuidad pendiente tras un cierre pedido (`requested_close_pending`,
  *   ADR-0031 §2): un `ConnectionClosed` `requested` la deja pendiente en cada símbolo afectado, como
  *   uno no pedido, sin `connection_lost`. Es mayor porque cambia el resultado de una entrada que 3.0.0
- *   ya define; las 4.x son de los lotes (`batch-rules.ts`).
+ *   ya define; las 4.x y la 6.0.0 son de los lotes (`batch-rules.ts`), y las dos tablas no
+ *   comparten ninguna versión.
  *
  * `derived_part_records` es `null` cuando cada rol derivado va en un solo artefacto.
  */

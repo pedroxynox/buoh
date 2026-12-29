@@ -26,6 +26,7 @@ import {
   EMPTY_SEGMENT_STATS,
   evaluateSegmentRotation,
   relaxContractsForResponseSchema,
+  RULE_SETS,
   SEGMENT_POLICY,
   type SegmentStats,
 } from '../src/index.js';
@@ -144,8 +145,15 @@ describe('conjunto de reglas de los lotes', () => {
     });
     expect(Object.keys(BATCH_RULE_SETS).sort()).toEqual(['4.0.0', '4.1.0', '6.0.0']);
     expect(batchRuleSetFor('6.0.0')).toBe(BATCH_SCHEDULES_RULE_SET);
+    // El nombre que tuvieron las 6.0.0 hasta la revisión de su PR no tiene lector.
+    expect(batchRuleSetFor('4.2.0')).toBeNull();
     expect(batchRuleSetFor('4.3.0')).toBeNull();
     expect(batchRuleSetFor('toString')).toBeNull();
+    // Las reglas en vivo y las de los lotes no comparten ninguna versión (`profile.ts`):
+    // `data:replay` reconoce por su versión las de los lotes de un core 1.1.0 (`replay.ts`).
+    expect(
+      Object.keys(RULE_SETS).filter((version) => Object.hasOwn(BATCH_RULE_SETS, version)),
+    ).toEqual([]);
   });
 });
 

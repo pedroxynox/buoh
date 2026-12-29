@@ -644,7 +644,7 @@ describe('las reglas 6.0.0 del perfil v2 de los horarios', () => {
   const nothing = { candles: [], incidents: [], offers: [], quotes: [], sessions: [], ticks: [] };
 
   /** La incidencia de las 4.0.0 con la versión de las 6.0.0: el mismo esquema 3.0.0, otro ID. */
-  function as420(incident: ReturnType<typeof invalidOf>) {
+  function as600(incident: ReturnType<typeof invalidOf>) {
     const body: Record<string, unknown> = { ...incident, quality_rule_version: '6.0.0' };
     delete body['incident_id'];
     return dataQualityIncidentSchema.parse({
@@ -686,7 +686,7 @@ describe('las reglas 6.0.0 del perfil v2 de los horarios', () => {
         invalidOf(repeated, 'catalog_duplicate_symbol', null),
         invalidOf(entryless, 'catalog_entry_invalid', null),
       ]
-        .map(as420)
+        .map(as600)
         .sort(byId),
     );
     expect(derived.incidents.every((incident) => incident.schema_version === '3.0.0')).toBe(true);
@@ -698,7 +698,7 @@ describe('las reglas 6.0.0 del perfil v2 de los horarios', () => {
           active_symbols: { ...config.schemas.active_symbols, validate: () => false },
         },
       }).incidents,
-    ).toEqual([as420(invalidOf(huge, 'schema_validation_failed', null))]);
+    ).toEqual([as600(invalidOf(huge, 'schema_validation_failed', null))]);
   });
 
   it('con lo demás de una vuelta de los horarios da los mismos registros que las 4.0.0, y sus incidencias con la versión 6.0.0', () => {
@@ -732,7 +732,7 @@ describe('las reglas 6.0.0 del perfil v2 de los horarios', () => {
         invalidOf(unknownDay, 'trading_date_unknown', null),
         invalidOf(notJson, 'payload_not_json', null),
       ]
-        .map(as420)
+        .map(as600)
         .sort(byId),
     );
   });
