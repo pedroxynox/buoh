@@ -985,8 +985,9 @@ describe('el reinicio (ADR-0026 §5)', () => {
   });
 
   it('tras una fila registrada distinta, la versión no guarda más posiciones', () => {
-    // La cadena registrada se separa de la que sale desde su tercera fila: el estado de la versión
-    // sale de lo que volvió a aplicar, y su posición abierta cita un entrar que la base no tiene.
+    // La cadena registrada se separa de la que sale desde su tercera fila: desde entonces el estado
+    // de la versión sale de lo que volvió a aplicar, y la versión no guarda más posiciones, aunque
+    // alguna, como la de aquí, citara filas que la base tiene.
     const run = before(50, 102);
     const rows = run.written.of(run.id).slice(run.saved);
     const altered = rows.map((row, index) =>
@@ -1519,8 +1520,12 @@ describe('las posiciones (ADR-0026 §7; precisión del PR 7a)', () => {
       },
     ] as const satisfies readonly ShadowBatchRecord[];
     const { engine: core, feeder, id, written } = engineWith(strategy, { records });
+    // El precio sube 20 s y después baja: la primera compra gana a su vencimiento, y la segunda,
+    // que vence mientras baja, pierde.
     const log = newLog();
-    zigzag(log, 1, 120);
+    for (let second = 1; second <= 60; second += 1) {
+      log.tick(A, second, (1000 + 0.1 * (second <= 20 ? second : 40 - second)).toFixed(3));
+    }
     feeder.feed(log.events);
     written.take(core);
     const settled = written.decisions(id).filter((row) => row.decision === 'liquidar');
@@ -1536,6 +1541,10 @@ describe('las posiciones (ADR-0026 §7; precisión del PR 7a)', () => {
       expect(position.won).not.toBeNull();
       expect(position.result_cents).toBe(position.won === true ? 950 : -1000);
     }
+    expect(written.positions.map((item) => [item.won, item.result_cents])).toEqual([
+      [true, 950],
+      [false, -1000],
+    ]);
   });
 
   it('un estado de antes del PR 7a, sin la señal de su entrar o sin su posición abierta, no se abre', () => {
