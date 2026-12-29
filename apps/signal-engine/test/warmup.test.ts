@@ -14,12 +14,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MemoryResultStore,
+  readDatasetManifest,
   runBacktests,
   type BacktestEnvironment,
   type SeriesDataset,
 } from '../../backtest/src/index.js';
 import { MemoryReader, publishLive } from '../../backtest/test/support/datasets.js';
 import {
+  catalogFrame,
   offerFrame,
   publishRecords,
   quoteFrame,
@@ -509,6 +511,74 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
         point,
       ),
     ).rejects.toMatchObject({ code: 'warmup_unavailable' });
+  });
+
+  it('de los horarios, lee igual un dataset del perfil v1 y uno del v2, los dos con el catálogo con exponente (precisión del PR del catálogo de los horarios en ADR-0012 §7)', async () => {
+    const prepared = async (profile_version: 'v1' | 'v2') => {
+      const reader = new MemoryReader();
+      const live = new Log('019b76da-a800-7000-8000-8', 'R_100').opened(A, null, at(0)).events;
+      const logs = new MemoryLogs();
+      logs.add('R_100', 1, live);
+      // Los logs 1 de los horarios y de las cotizaciones ya vencieron: solo están sus datasets.
+      const schedules = publishRecords(reader, {
+        profile_version,
+        segments: [
+          [
+            sessionFrame(DAY, 'R_100', T0 - 3600),
+            catalogFrame(T0 - 3600),
+            offerFrame('R_100', T0 - 3600),
+          ],
+        ],
+        sequence: 'lotes_horarios',
+        symbols: ['R_100'],
+      });
+      const quotes = publishRecords(reader, {
+        segments: [
+          [quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' })],
+        ],
+        sequence: 'lotes_cotizaciones',
+      });
+      logs.add('lotes_horarios', 2, [sessionFrame(DAY, 'R_100', T0 - 300)]);
+      logs.add('lotes_cotizaciones', 2, [
+        quoteFrame({ commission: '0.36', receivedSecond: T0 - 600, symbol: 'R_100' }),
+      ]);
+      const warmup = await new WarmupReader({
+        capture: logs,
+        catalog: await catalogOf(reader, [schedules, quotes]),
+        datasets: reader,
+      }).prepare(definitionWith(), Date.parse(at(0)), {
+        batches: new Map([
+          [
+            'lotes_horarios',
+            { log_number: 2, position: 0, segment_index: 0, sequence: 'lotes_horarios' },
+          ],
+          [
+            'lotes_cotizaciones',
+            { log_number: 2, position: 0, segment_index: 0, sequence: 'lotes_cotizaciones' },
+          ],
+        ]),
+        position: { log_number: 1, position: 0, segment_index: 0 },
+      });
+      const inputs = (await collect(warmup.items))
+        .map((item) => item.input)
+        .filter((input) => 'receivedAtMs' in input)
+        .map((input) => `${input.kind}:${String(input.receivedAtMs - T0 * 1000)}`);
+      const core = (await readDatasetManifest(reader, schedules)).manifest_core;
+      return { core: [core.quality_rule_version, core.incident_count], inputs };
+    };
+    const v1 = await prepared('v1');
+    const v2 = await prepared('v2');
+    // El catálogo con exponente es una incidencia con las reglas 4.0.0 del v1, y no con las 4.2.0.
+    expect(v1.core).toEqual(['4.0.0', 1]);
+    expect(v2.core).toEqual(['4.2.0', 0]);
+    expect(v1.inputs).toEqual([
+      'session:-3600000',
+      'offer:-3600000',
+      'quote:-1800000',
+      'quote:-600000',
+      'session:-300000',
+    ]);
+    expect(v2.inputs).toEqual(v1.inputs);
   });
 
   it('de los lotes, solo lo que le toca, recibido desde un día antes de los indicadores, y la cotización antes que un rechazo con su misma recepción', async () => {
