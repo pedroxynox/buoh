@@ -1,8 +1,9 @@
 -- F2.10 · Las posiciones del motor de señales shadow en buoh_senales (ADR-0026 §7; precisión del PR
 -- 7a de su §13). Una fila por cada posición hipotética de una versión, nunca una orden (ADR-0002):
 -- su ShadowPosition en JCS, que el motor escribe con su liquidar, en la misma transacción. La base
--- comprueba que su liquidar es una fila de la cadena de su versión y que su señal es la emitida de su
--- entrar, por su número y su hash. Es append-only, como las demás, y de buoh_dueno: el rol del motor
+-- comprueba que su liquidar es una fila de la cadena de su versión y que su señal es la de la fila
+-- que cita como su entrar, por su número y su hash; que esa fila es un entrar y su señal la emitida lo
+-- comprueba el motor. Es append-only, como las demás, y de buoh_dueno: el rol del motor
 -- solo inserta y lee. Los nombres van sin esquema: la migración corre con el search_path en
 -- buoh_senales.
 

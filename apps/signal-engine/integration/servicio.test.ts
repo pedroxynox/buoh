@@ -737,6 +737,8 @@ describe('las tablas de buoh_senales (ADR-0026 §6 y §12)', () => {
       signal_id: string;
       position_jcs: string;
       entry_chain_number?: string;
+      chain_number?: string;
+      row_sha256?: string;
     }) =>
       ready(engine).query(
         `INSERT INTO ${SCHEMA}.positions
@@ -746,8 +748,8 @@ describe('las tablas de buoh_senales (ADR-0026 §6 y §12)', () => {
         [
           versionId,
           Number(stored.position_number) + 1000,
-          stored.chain_number,
-          stored.row_sha256,
+          values.chain_number ?? stored.chain_number,
+          values.row_sha256 ?? stored.row_sha256,
           values.entry_chain_number ?? stored.entry_chain_number,
           stored.entry_row_sha256,
           values.signal_id,
@@ -761,6 +763,20 @@ describe('las tablas de buoh_senales (ADR-0026 §6 y §12)', () => {
     // Otra señal que la de su entrar: la clave foránea lo rechaza.
     await expect(
       insert({ position_jcs: jcs({ ...forged, signal_id: other }), signal_id: other }),
+    ).rejects.toMatchObject({ code: '23503' });
+    // Un liquidar que no es una fila de su cadena: también.
+    const missing = String(Number(stored.chain_number) + 10_000);
+    await expect(
+      insert({
+        chain_number: missing,
+        position_jcs: jcs({
+          ...forged,
+          close_decision_number: Number(missing),
+          close_row_sha256: 'a'.repeat(64),
+        }),
+        row_sha256: 'a'.repeat(64),
+        signal_id: stored.signal_id,
+      }),
     ).rejects.toMatchObject({ code: '23503' });
     // Un JCS con otra señal que la de su columna, o un entrar que no va antes: CHECK.
     await expect(

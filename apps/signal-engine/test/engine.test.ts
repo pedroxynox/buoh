@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { liveProfile } from '../../backtest/test/support/datasets.js';
 import { halfEvenMean } from '../src/engine.js';
-import { isSignalCurrent, ShadowEngine } from '../src/index.js';
+import { isSignalCurrent, ShadowEngine, type ShadowBatchRecord } from '../src/index.js';
 import {
   A,
   activationOf,
@@ -16,6 +16,7 @@ import {
   Log,
   must,
   PROFILE,
+  PROVENANCE,
   quoteRecord,
   readOf,
   sessionRecord,
@@ -533,6 +534,34 @@ describe('la vuelta a mano de cada causa (ADR-0026 §4)', () => {
     });
   });
 
+  it('con dos comprobaciones que no vuelven a pasar, la reanudación guarda las dos, en orden de su nombre', () => {
+    const { engine: core, feeder, id, written } = engineWith();
+    const log = newLog();
+    zigzag(log, 1, 30);
+    feeder.feed(log.events.slice(0, 10));
+    feeder.close(Date.parse(at(10, 600)), { logical_content_sha256: sha256Hex('otro') });
+    const short = (event: SourceEvent, place: Parameters<typeof readOf>[1]) => {
+      const read = readOf(event, place);
+      return { ...read, bytes: read.bytes.subarray(1) };
+    };
+    expect(feeder.one(must(log.events[10]), Date.parse(at(11, 200)), short)).toBe('halted');
+    resume(core, id, 12);
+    written.take(core);
+    const resumed = must(written.inputs(id).find((item) => item.input === 'resume'));
+    expect(
+      written
+        .inputs(id)
+        .filter((row) => row.chain_number > resumed.chain_number)
+        .map((row) => (row.input === 'integrity' ? row.failed_check : row.input)),
+    ).toEqual(['event_object_size', 'segment_logical_sha256']);
+    expect(
+      core.status(Date.parse(at(60)), Date.parse(at(120))).versions[0]?.integrity_checks,
+    ).toEqual([
+      { check: 'event_object_size', passes_again: false },
+      { check: 'segment_logical_sha256', passes_again: false },
+    ]);
+  });
+
   it('tras un log que no se deriva, vuelve con la reanudación y decide en el log siguiente', () => {
     const { engine: core, feeder, id, written } = engineWith();
     const log = newLog();
@@ -953,6 +982,28 @@ describe('el reinicio (ADR-0026 §5)', () => {
     expect(written.of(run.id).map((row) => ('input' in row ? row.input : row.decision))).toEqual([
       'engine_unavailable',
     ]);
+  });
+
+  it('tras una fila registrada distinta, la versión no guarda más posiciones', () => {
+    // La cadena registrada se separa de la que sale desde su tercera fila: el estado de la versión
+    // sale de lo que volvió a aplicar, y su posición abierta cita un entrar que la base no tiene.
+    const run = before(50, 102);
+    const rows = run.written.of(run.id).slice(run.saved);
+    const altered = rows.map((row, index) =>
+      index === 2 ? { ...row, row_sha256: 'f'.repeat(64) } : row,
+    );
+    const { core, feeder, written } = restart(run, altered, 102);
+    feeder.feed(run.log.events.slice(50, 102));
+    core.endRestart(Date.parse(at(103)), Date.parse(at(160)));
+    feeder.feed(run.log.events.slice(102));
+    written.take(core);
+    const fresh = written.of(run.id);
+    expect(fresh[0]).toMatchObject({ failed_check: 'replayed_row', input: 'integrity' });
+    expect(core.snapshot().versions[0]?.replay_diverged).toBe(true);
+    expect(
+      fresh.filter((row) => 'decision' in row && row.decision === 'liquidar').length,
+    ).toBeGreaterThan(0);
+    expect(written.positions).toEqual([]);
   });
 
   it('una reanudación con una comprobación que no vuelve a pasar sale igual tras un reinicio', () => {
@@ -1380,6 +1431,111 @@ describe('las posiciones (ADR-0026 §7; precisión del PR 7a)', () => {
     expect(
       b.written.positions.find((item) => item.position_number === open.position_number),
     ).toMatchObject({ entry_decision_number: open.chain_number, signal_id: open.signal_id });
+  });
+
+  it('una posición que se abre y se liquida en el mismo tick sale con su entrar', () => {
+    // Una cotización con más comisión entre la decisión y la compra: el stop loss salta en el tick
+    // de la compra, en el mismo paso del anfitrión en que se abre la posición.
+    const base = definition();
+    if (!('multiplier' in base.contract)) {
+      throw new TypeError('La definición de las pruebas es un multiplicador.');
+    }
+    const {
+      engine: core,
+      feeder,
+      id,
+      written,
+    } = engineWith(definition({ contract: { ...base.contract, stop_loss: '1' } }));
+    const log = newLog();
+    zigzag(log, 1, 10);
+    feeder.feed(log.events.slice(0, 3));
+    const entry = must(written.decisions(id).find((row) => row.decision === 'entrar'));
+    core.applyBatch(
+      quoteRecord('R_100', at(3, 200), '2', '019b76da-a800-7000-8000-0000000b0021'),
+      Date.parse(at(3, 300)),
+    );
+    feeder.feed(log.events.slice(3, 4));
+    written.take(core);
+    const close = must(written.decisions(id).find((row) => row.decision === 'liquidar'));
+    expect(close).toMatchObject({ cause: 'stop_loss' });
+    expect(written.positions).toHaveLength(1);
+    const position = must(written.positions[0]);
+    expect(position).toMatchObject({
+      close_decision_number: close.chain_number,
+      entry_decision_number: entry.chain_number,
+      entry_row_sha256: entry.row_sha256,
+      exit: { cause: 'stop_loss' },
+    });
+    expect(position.entry.place).toEqual(position.exit.place);
+    expect(position.entry.place.source_time_utc).toBe(entry.purchase_utc);
+  });
+
+  it('una posición de sube/baja sale con el pago de su cotización, su vencimiento y si ganó', () => {
+    const strategy = definition({
+      contract: { contract_type: 'CALL', duration: { duration: 15, duration_unit: 's' } },
+      exit: null,
+    });
+    const received = at(-3600);
+    const records = [
+      sessionRecord('R_100', received),
+      {
+        log_number: 1,
+        record: {
+          ...PROVENANCE,
+          observation_id: '019b76da-a800-7000-8000-0000000b0002',
+          offers: [
+            {
+              contract_category: 'callput',
+              contract_type: 'CALL',
+              expiry_type: 'intraday',
+              max_contract_duration: { duration: 1, duration_unit: 'd' },
+              min_contract_duration: { duration: 15, duration_unit: 's' },
+            },
+          ],
+          received_at_utc: received,
+          symbol: 'R_100',
+        },
+        record_class: 'contract_offer',
+        sequence: 'lotes_horarios',
+      },
+      {
+        log_number: 1,
+        record: {
+          ...PROVENANCE,
+          ask_price_decimal: '10',
+          contract_category: 'callput',
+          contract_type: 'CALL',
+          currency: 'USD',
+          duration: { duration: 15, duration_unit: 's' },
+          observation_id: '019b76da-a800-7000-8000-0000000b0003',
+          payout_decimal: '19.5',
+          quoted_at_utc: received,
+          received_at_utc: received,
+          stake_decimal: '10',
+          symbol: 'R_100',
+        },
+        record_class: 'contract_quote',
+        sequence: 'lotes_cotizaciones',
+      },
+    ] as const satisfies readonly ShadowBatchRecord[];
+    const { engine: core, feeder, id, written } = engineWith(strategy, { records });
+    const log = newLog();
+    zigzag(log, 1, 120);
+    feeder.feed(log.events);
+    written.take(core);
+    const settled = written.decisions(id).filter((row) => row.decision === 'liquidar');
+    expect(settled.length).toBeGreaterThan(0);
+    expect(written.positions.map((item) => item.close_decision_number)).toEqual(
+      settled.map((row) => row.chain_number),
+    );
+    for (const position of written.positions) {
+      expect(position).toMatchObject({
+        costs: { applied: '19.5', basis: 'quote', kind: 'payout', quoted: '19.5' },
+        exit: { cause: 'expiry' },
+      });
+      expect(position.won).not.toBeNull();
+      expect(position.result_cents).toBe(position.won === true ? 950 : -1000);
+    }
   });
 
   it('un estado de antes del PR 7a, sin la señal de su entrar o sin su posición abierta, no se abre', () => {

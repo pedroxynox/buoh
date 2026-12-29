@@ -50,7 +50,8 @@ export const EVIDENCE = {
   report_id: `sha256:${'e'.repeat(64)}`,
 };
 
-const PROVENANCE = {
+/** La procedencia de los registros de los lotes sintéticos. */
+export const PROVENANCE = {
   connector_version: 'fixture-v1',
   raw_payload_sha256: 'a'.repeat(64),
   schema_version: '1.0.0',

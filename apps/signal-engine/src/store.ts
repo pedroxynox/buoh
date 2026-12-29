@@ -86,7 +86,10 @@ export interface SignalStore {
    */
   registeredSince(versionId: string, fromNumber: number): Promise<StoredRows>;
   latestStatus(): Promise<ShadowEngineStatus | null>;
-  /** La hora de la última escritura del motor, de cualquier tabla, o `null` sin ninguna (§5). */
+  /**
+   * La hora de la última escritura del motor, de cualquier tabla, o `null` sin ninguna (§5). Las
+   * posiciones no hace falta leerlas: cada una se escribe con su `liquidar`, a la misma hora.
+   */
   lastWrittenAt(): Promise<number | null>;
 }
 

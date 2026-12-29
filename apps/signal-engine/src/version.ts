@@ -152,6 +152,12 @@ export interface VersionState {
   readonly pending_entry: PendingEntry | null;
   /** La posición abierta, con su `entrar`; sin ella, `null`, o `undefined` en un estado anterior. */
   readonly open_position?: OpenPosition | null;
+  /**
+   * Si un reinicio dio una fila distinta de la registrada (`replayed_row`): desde entonces el estado
+   * sale de lo que volvió a aplicar y no de lo registrado, así que la versión no guarda más posiciones
+   * (precisión del PR 7a). Sin él, `false`.
+   */
+  readonly replay_diverged?: boolean;
   readonly failed_checks: readonly FailedCheck[];
   /** La última salud de la vista, con lo que la impone, o `null`. */
   readonly view_health: EvaluatorHealth | null;
@@ -759,6 +765,7 @@ export class ShadowVersion {
       ...this.state,
       chain: this.registeredHead,
       group: null,
+      replay_diverged: true,
       ...(action === null ? {} : { last_lifecycle_event_id: action.lifecycle_event_id }),
     };
     this.registeredHead = null;
@@ -1076,7 +1083,9 @@ export class ShadowVersion {
           throw new TypeError('Una liquidación sin la posición abierta de su entrar.');
         }
         this.state = { ...this.state, open_position: null };
-        if (row !== null) {
+        // Tras un `replayed_row`, la posición podría citar un `entrar` o un número que la base no
+        // tiene: el `liquidar` sigue en la cadena, sin su posición (precisión del PR 7a).
+        if (row !== null && this.state.replay_diverged !== true) {
           out.positions.push(this.position(decision.position, open, this.lastRef()));
         }
         break;
