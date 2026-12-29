@@ -503,6 +503,55 @@ describe('runDerivAdapter: keepalive y tiempos de espera (ADR-0012 §5)', () => 
     });
   });
 
+  it('si Deriv no cierra y repite el aviso en el ping siguiente, la captura cierra como antes, sin incidencia', async () => {
+    // ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida: la espera del
+    // cierre de Deriv dura como mucho hasta la respuesta al ping siguiente.
+    const run = await harness({ durationMs: 600_000 });
+    const socket = run.socket();
+    await run.openAndListCatalog();
+    socket.text(derivMessages.tick(2, START_EPOCH));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    socket.text(derivMessages.serverClosing(3));
+    await settle();
+    expect(socket.ended).toBeNull();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    expect(socket.requests()[3]).toEqual({ ping: 1, req_id: 4 });
+    socket.text(derivMessages.serverClosing(4));
+    const result = await run.run;
+
+    expect(run.requested.incidents).toEqual([]);
+    expect(result.end).toEqual({ detail: null, reason: 'ping_invalid', status: 'disconnected' });
+    expect(await run.lastClosed()).toMatchObject({
+      closure_type: 'timeout',
+      reason: 'ping_invalid',
+    });
+  });
+
+  it('tras un pong válido, un aviso nuevo de que cierra el servidor vuelve a esperar el cierre de Deriv', async () => {
+    const run = await harness({ durationMs: 600_000 });
+    const socket = run.socket();
+    await run.openAndListCatalog();
+    socket.text(derivMessages.tick(2, START_EPOCH));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    socket.text(derivMessages.serverClosing(3));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    socket.text(derivMessages.ping(4));
+    await settle();
+    await run.clock.advance(KEEPALIVE_INTERVAL_MS);
+    expect(socket.requests()[4]).toEqual({ ping: 1, req_id: 5 });
+    socket.text(derivMessages.serverClosing(5));
+    await settle();
+    expect(socket.ended).toBeNull();
+    socket.emit({ code: 3000, kind: 'closed' });
+    const result = await run.run;
+
+    expect(run.requested.incidents).toEqual([]);
+    expect(result.end).toEqual({ detail: '3000', reason: 'remote_closed', status: 'disconnected' });
+  });
+
   it('el aviso de que cierra el servidor en time o en forget_all tampoco deja incidencia', async () => {
     const run = await harness({ serverTime: true });
     const socket = run.socket();

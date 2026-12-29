@@ -356,6 +356,8 @@ export class DerivConnection {
   #forgetAllSent = false;
   /** Se pidió `finish` o `stop`: ya no empieza ninguna recuperación de historia. */
   #closeAsked = false;
+  /** La respuesta al último `ping` fue el aviso de que cierra el servidor (`isServerClosing`). */
+  #serverClosingAnnounced = false;
 
   constructor(input: DerivConnectionInput) {
     this.#input = input;
@@ -1160,12 +1162,15 @@ export class DerivConnection {
       case 'active_symbols':
         await this.#onCatalog(raw);
         return;
-      case 'ping':
+      case 'ping': {
         // Como un keepalive sin respuesta (ADR-0012 §5), salvo el aviso de que cierra el servidor:
-        // entonces espera el cierre de Deriv, que llega unos milisegundos después, y si no llega,
-        // el keepalive sigue como siempre (ADR-0012 §6, precisión del PR del arreglo urgente de la
-        // publicación detenida).
-        if (!(await this.#checkResponse(raw, root, 'ping')) && !isServerClosing(root)) {
+        // entonces espera el cierre de Deriv, que llega unos milisegundos después, y el keepalive
+        // sigue. Si Deriv no cierra y repite el aviso en el `ping` siguiente, cierra como antes
+        // (ADR-0012 §6, precisión del PR del arreglo urgente de la publicación detenida).
+        const valid = await this.#checkResponse(raw, root, 'ping');
+        const waitForServer = !valid && isServerClosing(root) && !this.#serverClosingAnnounced;
+        this.#serverClosingAnnounced = waitForServer;
+        if (!valid && !waitForServer) {
           this.#close({
             closure_type: 'timeout',
             drop_waiting: false,
@@ -1174,6 +1179,7 @@ export class DerivConnection {
           });
         }
         return;
+      }
       case 'time':
         if (await this.#checkResponse(raw, root, 'time')) {
           this.#serverTimeOffsetMs = serverTimeOffset(root, frame.received_at_utc);
