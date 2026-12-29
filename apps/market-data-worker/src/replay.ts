@@ -418,8 +418,9 @@ function validateLogicalArtifacts(
 }
 
 /**
- * El conjunto de reglas que declara el core, si está implementado: uno de los lotes (4.0.0 o, en la
- * historia, 4.1.0) en un core 1.1.0 y uno de `RULE_SETS` en un core 1.0.0; si no, `null`.
+ * El conjunto de reglas que declara el core, si está implementado: uno de los lotes (4.0.0; en la
+ * historia, 4.1.0; en el perfil v2 de los horarios, 4.2.0) en un core 1.1.0 y uno de `RULE_SETS` en
+ * un core 1.0.0; si no, `null`.
  */
 function rulesOf(
   core: DatasetManifestCore,

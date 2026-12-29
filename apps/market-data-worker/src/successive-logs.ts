@@ -66,9 +66,10 @@ export const GOLD_SEQUENCE: LogSequence = Object.freeze({
 /**
  * La secuencia por lotes de los horarios (ADR-0021 §3; precisión del PR 5b de su §9): cada día,
  * `trading_times`, `active_symbols` y `contracts_for`, con el perfil
- * `deriv_options-lotes-v1-horarios`. Su nombre no es el de ningún símbolo de Deriv, y casa con
- * `dataset_log_ranges.sequence`; su esquema es `buoh_lotes_horarios_log_<n>` y su prefijo
- * `logs/lotes_horarios/<n>/`, bajo `logs/`, como el oro.
+ * `deriv_options-lotes-v1-horarios` y, en sus logs nuevos desde el PR del catálogo de los horarios,
+ * `deriv_options-lotes-v2-horarios` (precisión de ADR-0012 §7). Su nombre no es el de ningún símbolo
+ * de Deriv, y casa con `dataset_log_ranges.sequence`; su esquema es `buoh_lotes_horarios_log_<n>` y
+ * su prefijo `logs/lotes_horarios/<n>/`, bajo `logs/`, como el oro.
  */
 export const BATCH_SCHEDULES_SEQUENCE: LogSequence = Object.freeze({
   name: 'lotes_horarios',
