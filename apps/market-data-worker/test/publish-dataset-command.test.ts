@@ -1,4 +1,4 @@
-import { sha256Hex } from '@buoh/contracts';
+import { historyRecoveryResultSchema, sha256Hex, type SourceEvent } from '@buoh/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -25,6 +25,7 @@ import {
 import { derivLogProfileRow, type LogQualityProfileRow } from '../src/deriv/log-profile.js';
 import { createDerivPublicationProfile, DERIV_SOURCE } from '../src/deriv/profile.js';
 import { SOURCE_SCHEMA_ENTRY } from '../src/deriv/schema-release.js';
+import { buildRawSourceFrame } from '../src/ingestion/raw-first-ingestor.js';
 import { GOLD_SEQUENCE, type LogSequence } from '../src/successive-logs.js';
 import { syntheticSchemas } from './support/connection-harness.js';
 import { syntheticSchemaArchive } from './support/deriv-fixtures.js';
@@ -113,6 +114,29 @@ async function fakeLog(
     ...(options.profile === undefined ? {} : { profile: options.profile }),
     readable: true,
     sequence,
+    store,
+  };
+}
+
+/** Un log de R_100 con estos eventos, sin fila de perfil, como `fakeLog`. */
+async function fakeLogOf(
+  number: number,
+  events: readonly SourceEvent[],
+  lastWriteMs: number,
+): Promise<FakeLog> {
+  const objects = new MemoryObjectStore('buoh-captura');
+  const store = new InMemorySourceLogStore();
+  await objects.putIfAbsent(
+    contentKey(fixture.expected.entries_sha256[SOURCE_SCHEMA_ENTRY]),
+    fixture.entries[SOURCE_SCHEMA_ENTRY],
+  );
+  await writeLiveLog({ events, objects, source: DERIV_SOURCE, store });
+  return {
+    lastWriteUtc: new Date(lastWriteMs).toISOString(),
+    number,
+    objects,
+    readable: true,
+    sequence: R_100_SEQUENCE,
     store,
   };
 }
@@ -425,6 +449,93 @@ describe('datasets:publish (ADR-0020 §8, paso 6)', () => {
       status: 'failed',
     });
     expect(datasets.records).toHaveLength(0);
+  });
+
+  it('el segmento que pasa el techo solo con la historia de un hueco anterior se publica y se reproduce', async () => {
+    // ADR-0020 §7, precisión del PR del arreglo urgente de la publicación detenida, como el
+    // segmento 130 del log 10 de R_100 el 2026-12-28: la conexión A cae a los 20 s y la B abre
+    // 10 minutos después; su historia trae los 290 ticks del hueco. Con un techo de 400, el primer
+    // dataset es el segmento de A, con la continuidad pendiente, y el siguiente empieza en el de la
+    // historia, que pasa el techo solo con esos ticks, que no entran en él.
+    const events = liveEvents(profile, [
+      { end: 'dropped', fromMs: T0, toMs: T0 + 20_000 },
+      requested(T0 + 10 * 60_000, T0 + 20 * 60_000),
+    ]);
+    const second = events.filter((event) => event.kind === 'connection_opened')[1];
+    const firstTickOfB = events.findIndex(
+      (event) => event.kind === 'raw_source_frame' && event.connection_id === second?.connection_id,
+    );
+    const gapFrom = Math.floor(T0 / 1000) + 19;
+    const gapTo = Math.floor(T0 / 1000) + 601;
+    const times = Array.from({ length: 292 }, (_, index) => gapFrom + 2 * index);
+    expect(times.at(-1)).toBe(gapTo);
+    const pageAt = gapTo * 1000 + 350;
+    const page = buildRawSourceFrame(
+      {
+        connection_id: second?.connection_id ?? '',
+        observation_id: '019b76da-a800-7000-8000-00000000f001',
+        payload_utf8: `{"echo_req":{"count":1000,"end":${String(gapTo)},"req_id":7,"start":${String(gapFrom)},"style":"ticks","ticks_history":"R_100"},"history":{"prices":[${times.map(() => '1234.56').join(',')}],"times":[${times.map(String).join(',')}]},"msg_type":"history","pip_size":2,"req_id":7}`,
+        received_at_utc: new Date(pageAt).toISOString(),
+      },
+      profile,
+    );
+    const result = historyRecoveryResultSchema.parse({
+      connection_id: second?.connection_id,
+      event_id: '019b76da-a800-7000-8000-00000000f002',
+      from_event_time_utc: new Date(gapFrom * 1000 + 1).toISOString(),
+      kind: 'history_recovery_result',
+      occurred_at_utc: new Date(pageAt + 10).toISOString(),
+      recovered_event_count: 290,
+      schema_version: '1.0.0',
+      source: DERIV_SOURCE,
+      status: 'complete',
+      symbol: 'R_100',
+      to_event_time_utc: new Date(gapTo * 1000 - 1).toISOString(),
+    });
+    events.splice(firstTickOfB + 1, 0, page, result);
+    const one = await fakeLogOf(1, events, T0 + 20 * 60_000);
+    const two = await fakeLog(2, [requested(T0 + DAY, T0 + DAY + 10 * 60_000)]);
+    const { datasetObjects, datasets, dependencies } = harness(
+      [one, two],
+      '2026-11-11T01:00:00.000Z',
+    );
+    const small: PublishCommandDependencies = { ...dependencies, ceiling: 400 };
+    const first = JSON.parse((await publishDatasetCommand([], ENV, small)).line) as Record<
+      string,
+      unknown
+    >;
+    expect(first).toMatchObject({
+      clean: false,
+      first_segment: 0,
+      last_segment: 0,
+      pending_continuity_symbols: ['R_100'],
+      status: 'published',
+    });
+    const next = await publishDatasetCommand([], ENV, small);
+    const report = JSON.parse(next.line) as Record<string, unknown>;
+    expect(next.exitCode).toBe(0);
+    expect(report).toMatchObject({ clean: true, first_segment: 1, status: 'published' });
+    // Cuenta sus source events, sin los 290 ticks de la historia, que tampoco son ticks suyos.
+    expect(report['elements']).toBe(report['source_event_count']);
+    const streamTicks = events.filter(
+      (event) =>
+        event.kind === 'raw_source_frame' &&
+        event.connection_id === second?.connection_id &&
+        event.payload_utf8.includes('"msg_type":"tick"'),
+    ).length;
+    expect(report['normalized_tick_count']).toBe(streamTicks);
+    const root = new InMemoryObjectStore('buoh-captura', datasetObjects.objects);
+    for (const mode of ['verify-only', 'recompute'] as const) {
+      const replay = await replayDataset({
+        datasetId: String(report['dataset_id']),
+        environment: 'production',
+        keyPrefix: DATASETS_PREFIX,
+        metadata: datasets,
+        mode,
+        objects: root,
+      });
+      expect(replay.dataset_id).toBe(report['dataset_id']);
+    }
   });
 
   it('sin el esquema de fuente guardado, el log no se deriva: publication_not_derivable', async () => {

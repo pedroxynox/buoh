@@ -19,15 +19,18 @@
 // - el log 2, de 5 minutos, para que el 1 esté terminado.
 //
 // Con `--historia <ticks>` (§7, precisión del PR del arreglo urgente de la publicación detenida),
-// el log 1 es otro: una conexión de 10 minutos que cae sin historia; un hueco de
-// `<ticks>` ticks, uno cada 2 s; otra conexión, cuyo primer tick es el siguiente al hueco y que trae
-// enseguida la historia de ese hueco, en páginas de 1000 ticks con sus dos extremos y un
-// `HistoryRecoveryResult` `complete`, como la del 2026-12-28 en producción, y que cae a los 60 s
-// sin historia; y otra de 10 horas. El primer dataset termina antes del segmento de la historia,
+// el log 1 es otro: una conexión de 10 minutos que cae sin historia; un hueco de `<ticks>` ticks,
+// uno cada 2 s; otra conexión, cuyo primer tick es el siguiente al hueco, que trae enseguida la
+// historia de ese hueco, como la del 2026-12-28 en producción, y que cae a los 60 s sin historia;
+// y otra de 8 horas y 45 minutos. La historia va en páginas de 1000 ticks, como las pide la sesión:
+// la primera termina en el primer tick posterior al hueco, y cada una siguiente, en el primer tick
+// de la anterior menos 1 s, hasta el último tick anterior al hueco; después va su
+// `HistoryRecoveryResult` `complete`. El primer dataset termina antes del segmento de la historia,
 // con la continuidad pendiente, sin medirlo; el que se mide empieza en ese segmento, que pasa el
 // techo solo con esos ticks, que no entran en él, y llega al techo con la continuidad pendiente de
-// la segunda caída. `<ticks>` va de 1 a 49 998, el hueco más largo que cabe, con sus dos extremos,
-// en las 50 páginas de 1000 de ADR-0015 §4.
+// la segunda caída. `<ticks>` va de 16 000, el techo, para que el segmento de la historia lo pase
+// solo, a 49 998, el hueco más largo que cabe, con sus dos extremos, en las 50 páginas de 1000 de
+// ADR-0015 §4.
 //
 // Después corre, en procesos aparte con los tamaños de V8 de producción (`WORKER_NODE_FLAGS`) y
 // `--repeticiones` veces cada uno, sobre una copia nueva de `buoh_datasets` en cada repetición:
@@ -38,10 +41,10 @@
 // 1 048 576 bytes. Solo escribe conteos, tiempos y memoria, nunca una cotización.
 //
 // `schemas.zip` es la release fijada de Deriv (`DERIV_SCHEMA_RELEASE`): con `--esquemas`, una copia
-// local; si no, la descarga de su URL fijada, la única red que usa. Nunca se conecta a Deriv. Al
-// terminar borra la base y el bucket, y escribe en stdout una línea JSON (con `--salida`, también en
-// ese archivo). Salida 0 si se cumple el criterio, 1 si no y 2 con argumentos o configuración que no
-// valen.
+// local; si no, la descarga de su URL fijada, la única red que usa. Nunca se conecta a Deriv.
+// Escribe una línea JSON con el resultado en el archivo de `--salida`, si lo hay, antes de borrar la
+// base y el bucket, y al terminar la escribe también en stdout. Salida 0 si se cumple el criterio, 1
+// si no y 2 con argumentos o configuración que no valen.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -101,8 +104,12 @@ const HOUR_MS = 3_600_000;
 const CHILD_TIMEOUT_MS = 10 * 60_000;
 /** Los ticks de una página de historia, con sus extremos (ADR-0015 §4). */
 const PAGE_TICKS = 1_000;
+/** Lo que dura la tercera conexión de `--historia`. */
+const HISTORY_TAIL_MS = 8 * HOUR_MS + 45 * 60_000;
 /** El hueco más largo que cabe en las 50 páginas de ADR-0015 §4, sin sus dos extremos. */
 const MAX_HISTORY_TICKS = 50 * PAGE_TICKS - 2;
+/** Con menos ticks, el segmento de la historia podría caber en el dataset de su hueco. */
+const MIN_HISTORY_TICKS = DATASET_ELEMENT_CEILING;
 
 const log = (message) => {
   console.error(`${new Date().toISOString()} ${message}`);
@@ -125,9 +132,15 @@ try {
   }
   if (
     options.historia !== undefined &&
-    !(/^[1-9][0-9]*$/u.test(options.historia) && Number(options.historia) <= MAX_HISTORY_TICKS)
+    !(
+      /^[1-9][0-9]*$/u.test(options.historia) &&
+      Number(options.historia) >= MIN_HISTORY_TICKS &&
+      Number(options.historia) <= MAX_HISTORY_TICKS
+    )
   ) {
-    throw new TypeError(`--historia tiene que ser un entero de 1 a ${String(MAX_HISTORY_TICKS)}.`);
+    throw new TypeError(
+      `--historia tiene que ser un entero de ${String(MIN_HISTORY_TICKS)} a ${String(MAX_HISTORY_TICKS)}.`,
+    );
   }
 } catch (error) {
   console.log(JSON.stringify({ code: error.name, message: error.message, status: 'failed' }));
@@ -213,14 +226,18 @@ function* historyEvents(profile, connectionId, fromEpoch, toEpoch, ticks, atMs) 
     { length: ticks + 2 },
     (_, index) => fromEpoch + index * TICK_INTERVAL_S,
   );
-  for (let start = 0; start < times.length; start += PAGE_TICKS) {
-    const page = times.slice(start, start + PAGE_TICKS);
+  // Como la sesión (`nextHistoryPageEnd`): la primera página termina en el primer tick posterior al
+  // hueco, y cada una siguiente, con su `req_id` siguiente, en el primer tick de la anterior − 1 s.
+  let end = toEpoch;
+  for (let page = 0; end >= fromEpoch; page += 1) {
+    const last = times.findLastIndex((time) => time <= end);
+    const ticksOfPage = times.slice(Math.max(0, last + 1 - PAGE_TICKS), last + 1);
     clock += 10;
     const request = {
       count: PAGE_TICKS,
-      end: page.at(-1),
-      req_id: 1_000 + start / PAGE_TICKS,
-      start: page[0],
+      end,
+      req_id: 1_000 + page,
+      start: fromEpoch,
       style: 'ticks',
       ticks_history: SYMBOL,
     };
@@ -228,11 +245,12 @@ function* historyEvents(profile, connectionId, fromEpoch, toEpoch, ticks, atMs) 
       {
         connection_id: connectionId,
         observation_id: nextId(),
-        payload_utf8: messages.history(request, page),
+        payload_utf8: messages.history(request, ticksOfPage),
         received_at_utc: new Date(clock).toISOString(),
       },
       profile,
     );
+    end = (ticksOfPage[0] ?? fromEpoch) - 1;
   }
   clock += 10;
   yield historyRecoveryResultSchema.parse({
@@ -430,9 +448,14 @@ try {
       schemaBytes,
     );
   } else {
-    // Unas 10 horas después de la historia, para que el dataset que se mide llegue al techo.
+    // Unas 8 horas y 45 minutos después de la historia: el dataset que se mide llega al techo hacia
+    // las 8 horas y media.
     const startOne =
-      endOne - 10 * HOUR_MS - 10 * 60_000 - (historyTicks + 1) * TICK_INTERVAL_S * 1_000 - 80_000;
+      endOne -
+      HISTORY_TAIL_MS -
+      10 * 60_000 -
+      (historyTicks + 1) * TICK_INTERVAL_S * 1_000 -
+      80_000;
     log(`escribiendo el log 1 (un hueco de ${String(historyTicks)} ticks con su historia)`);
     one = await writeLog(
       logLocation(1),
@@ -537,15 +560,15 @@ try {
   output = { message: error?.message ?? String(error), status: 'failed' };
   exitCode = 1;
 } finally {
+  if (options.salida !== undefined) {
+    // Antes de borrar, que con un log de muchas horas tarda: el resultado no depende de ello.
+    writeFileSync(options.salida, `${JSON.stringify(output)}\n`);
+  }
   log('borrando la base y el bucket');
   await server.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`).catch(() => undefined);
   await deleteBucket(s3).catch(() => undefined);
   s3.destroy();
   await server.end();
 }
-const text = JSON.stringify(output);
-console.log(text);
-if (options.salida !== undefined) {
-  writeFileSync(options.salida, `${text}\n`);
-}
+console.log(JSON.stringify(output));
 process.exitCode = exitCode;

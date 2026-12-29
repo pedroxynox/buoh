@@ -517,6 +517,12 @@ describe('el final de un dataset (ADR-0020 §7)', () => {
       status: 'due',
       to: 20,
     });
+    // En la frontera, con su cuenta de siempre igual al techo, también la conserva.
+    expect(summary(await plan(segments, { ceiling: 152, from: 12 }))).toMatchObject({
+      elements: 152,
+      status: 'due',
+      to: 12,
+    });
     // Si ni sus source events caben, no se carga, con lo que deriva.
     expect(await plan(segments, { ceiling: 2, from: 12 })).toEqual({
       elements: 3,
