@@ -286,21 +286,28 @@ describe('la prueba del resultado: permutaciones de dos muestras', () => {
     ...Array<number>(losses).fill(-1000),
   ];
 
+  // La última, con más operaciones en shadow que en la referencia: sortea las de la referencia.
   it.each([
-    [10, 20],
-    [18, 12],
-    [140, 60],
+    [10, 20, 70, 50],
+    [18, 12, 70, 50],
+    [42, 18, 21, 9],
   ] as const)(
-    'con %i ganadas y %i perdidas en shadow, la fracción es la hipergeométrica',
-    (wins, losses) => {
+    'con %i ganadas y %i perdidas en shadow, y %i y %i en la referencia, la fracción es la hipergeométrica',
+    (wins, losses, referenceWins, referenceLosses) => {
       const shadow = twoValued(wins, losses);
+      const own = twoValued(referenceWins, referenceLosses);
       const result = driftResultTest({
-        reference_cents: reference,
+        reference_cents: own,
         shadow_cents: shadow,
         strategy_version: version,
         test_name: 'drift_result_2027-01-20',
       });
-      const q = hypergeometricCdf(wins, reference.length + shadow.length, 70 + wins, shadow.length);
+      const q = hypergeometricCdf(
+        wins,
+        own.length + shadow.length,
+        referenceWins + wins,
+        shadow.length,
+      );
       // Dentro de 5 desviaciones de la binomial de 10 000 permutaciones.
       const sd = Math.sqrt(DRIFT_PERMUTATIONS * q * (1 - q));
       expect(result.permutations).toBe(DRIFT_PERMUTATIONS);

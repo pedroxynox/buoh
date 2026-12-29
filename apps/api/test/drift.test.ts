@@ -156,14 +156,15 @@ describe('la prueba diaria', () => {
   });
 
   it('con la frecuencia y el resultado en deriva, el motivo es la frecuencia', () => {
-    // 1000 operaciones de referencia que ganan, en 1000 horas; en shadow, 300 que pierden en unas
-    // 96 horas: el triple de su ritmo y todas peor.
+    // 20 operaciones de referencia que ganan, en 1000 horas; en shadow, 300 que pierden en unas
+    // 96 horas: mucho más que su ritmo y todas peor. Con solo 20 de referencia, cada permutación
+    // sortea esas 20, y la prueba es corta.
     const job = jobFor({
       days: 5,
       reference: {
-        trades: 1000,
+        trades: 20,
         decidable_ms: 1000 * HOUR,
-        trade_cents: Array<number>(1000).fill(100),
+        trade_cents: Array<number>(20).fill(100),
       },
       trades: Array.from({ length: 300 }, (_, index) => ({
         settled_ms: DAY_0 + DAY + HOUR + index * 60_000,
