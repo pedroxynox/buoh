@@ -6,6 +6,7 @@ import {
   type ShadowChainRow,
   type ShadowDecision,
   type ShadowInput,
+  type ShadowPosition,
   type SignalEvent,
   type SourceEvent,
   type StrategyDefinition,
@@ -49,7 +50,8 @@ export const EVIDENCE = {
   report_id: `sha256:${'e'.repeat(64)}`,
 };
 
-const PROVENANCE = {
+/** La procedencia de los registros de los lotes sintéticos. */
+export const PROVENANCE = {
   connector_version: 'fixture-v1',
   raw_payload_sha256: 'a'.repeat(64),
   schema_version: '1.0.0',
@@ -148,11 +150,13 @@ export function readOf(
 export class Written {
   readonly rows: ShadowChainRow[] = [];
   readonly signals: SignalEvent[] = [];
+  readonly positions: ShadowPosition[] = [];
 
   take(engine: ShadowEngine): void {
     const out = engine.takeOutput();
     this.rows.push(...out.rows);
     this.signals.push(...out.signals);
+    this.positions.push(...out.positions);
   }
 
   of(id: string): ShadowChainRow[] {

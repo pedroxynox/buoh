@@ -8,11 +8,13 @@ import {
   shadowDecisionSchema,
   shadowEngineStatusSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   signalEventSchema,
   tradingSessionSchema,
   type JsonValue,
   type ShadowChainRow,
   type ShadowEngineStatus,
+  type ShadowPosition,
   type SignalEvent,
 } from '@buoh/contracts';
 import pg from 'pg';
@@ -23,9 +25,9 @@ import type { ShadowBatchRecord } from './records.js';
 import type { LogPosition } from './sequence.js';
 
 /**
- * Lo que el motor guarda en su esquema, `buoh_senales` (ADR-0026 §5 y §6; precisión del PR 3b1 de
- * su §13): las filas de la cadena de cada versión, sus señales, el estado del servicio de cada minuto
- * y su propio estado. Las tablas son append-only, y cada escritura del motor va en una transacción:
+ * Lo que el motor guarda en su esquema, `buoh_senales` (ADR-0026 §5 a §7; precisiones de los PR 3b1
+ * y 7a de su §13): las filas de la cadena de cada versión, sus señales, sus posiciones, el estado del
+ * servicio de cada minuto y su propio estado. Las tablas son append-only, y cada escritura del motor va en una transacción:
  * lo que salió de un evento y, si toca, el estado de después. Sus migraciones, en `migrations/`, las
  * aplica `buoh-operaciones` desde el PR 4, con el código del worker (`migrateSignals`).
  */
@@ -60,6 +62,8 @@ export interface StoredRows extends RegisteredRows {
 export interface SignalWrite {
   readonly rows: readonly WrittenRow[];
   readonly signals: readonly SignalEvent[];
+  /** Cada una con su `liquidar`, en la misma transacción, y después de la señal de su `entrar`. */
+  readonly positions: readonly ShadowPosition[];
   /** El registro de cada entrada `batch_record`, por el SHA-256 de su JCS, para volver a aplicarla. */
   readonly records: ReadonlyMap<string, ShadowBatchRecord>;
   /** El estado de cada minuto que terminó, en orden. */
@@ -82,7 +86,10 @@ export interface SignalStore {
    */
   registeredSince(versionId: string, fromNumber: number): Promise<StoredRows>;
   latestStatus(): Promise<ShadowEngineStatus | null>;
-  /** La hora de la última escritura del motor, de cualquier tabla, o `null` sin ninguna (§5). */
+  /**
+   * La hora de la última escritura del motor, de cualquier tabla, o `null` sin ninguna (§5). Las
+   * posiciones no hace falta leerlas: cada una se escribe con su `liquidar`, a la misma hora.
+   */
   lastWrittenAt(): Promise<number | null>;
 }
 
@@ -157,6 +164,7 @@ export class PostgresSignalStore implements SignalStore {
     if (
       batch.rows.length === 0 &&
       batch.signals.length === 0 &&
+      batch.positions.length === 0 &&
       batch.statuses.length === 0 &&
       batch.state === null
     ) {
@@ -181,6 +189,26 @@ export class PostgresSignalStore implements SignalStore {
             parsed.decision.chain_number,
             parsed.decision.row_sha256,
             canonicalJson(parsed as unknown as JsonValue),
+            written,
+          ],
+        );
+      }
+      for (const item of batch.positions) {
+        const position = shadowPositionSchema.parse(item);
+        await client.query(
+          `INSERT INTO ${this.#schema}.positions
+             (strategy_version_id, position_number, chain_number, row_sha256, entry_chain_number,
+              entry_row_sha256, signal_id, position_jcs, written_at_utc)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            position.strategy_version_id,
+            position.position_number,
+            position.close_decision_number,
+            position.close_row_sha256,
+            position.entry_decision_number,
+            position.entry_row_sha256,
+            position.signal_id,
+            canonicalJson(position as unknown as JsonValue),
             written,
           ],
         );

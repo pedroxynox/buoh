@@ -25,11 +25,12 @@ import type { SignalsReader } from '../signals/reader.js';
  * tabla nueva: cada acción es un evento del ciclo de vida de la versión, de la cuenta, en
  * `strategy_lifecycle_events` (migración `0007_estrategias.sql`, que ya admite esos cambios), con su
  * entrada de auditoría, y el motor de señales la aplica como una entrada cuando lee el registro, cada
- * 10 s. La reanudación levanta todas las causas que vuelven solo a mano (el evaluador vacía
- * `manualCauses`), así que la API solo la admite con el último estado del motor a la vista (ADR-0026
- * §4): reciente, con la versión, sin un incidente de integridad cuya comprobación no vuelve a pasar
- * ni uno que el motor registró desde el principio de ese minuto, que el estado puede no haber visto,
- * y, si la versión sigue `active`, con alguna de esas causas abiertas.
+ * 10 s. Al reanudar, el evaluador vacía todas las causas que vuelven solo a mano (`manualCauses`), y
+ * desde el PR 7a de ADR-0026 §13 el motor vuelve a abrir `integrity_incident` por cada comprobación
+ * que no vuelve a pasar. La API solo admite la reanudación con el último estado del motor a la vista
+ * (ADR-0026 §4): reciente, con la versión, sin un incidente de integridad cuya comprobación no
+ * vuelve a pasar ni uno que el motor registró desde el principio de ese minuto, que el estado puede
+ * no haber visto, y, si la versión sigue `active`, con alguna de esas causas abiertas.
  */
 
 /** La acción no se aplica, con su motivo (`STRATEGY_ACTION_REJECTIONS`). */
@@ -192,10 +193,10 @@ export class EngineStatusUnreadableError extends Error {
  * con el estado y el motivo de `STRATEGY_ACTION_EVENTS`, y su entrada de auditoría (`AuditEvent`
  * 1.4.0), con el texto del propietario y como objetos la cuenta y la versión. Al reanudar, lee antes
  * el último estado del motor y la hora de su último incidente de integridad, fuera de la
- * transacción, porque están en otro pool. El motor aplica la reanudación sin mirar sus
- * comprobaciones: un incidente que registra después de esas lecturas y antes de aplicarla, como el
- * de un reinicio que empieza en los 3 minutos de su último estado, se levanta con ella (ADR-0026 §13,
- * precisión del PR 5; su cierre es del motor).
+ * transacción, porque están en otro pool. Un incidente que el motor registra después de esas
+ * lecturas y antes de aplicar la reanudación, como el de un reinicio que empieza en los 3 minutos de
+ * su último estado, no lo ve la API: desde el PR 7a, el motor lo conserva al aplicarla, mientras su
+ * comprobación no vuelva a pasar (ADR-0026 §13, precisiones de los PR 5 y 7a).
  */
 export async function actOnStrategy(
   deps: ActionDeps,

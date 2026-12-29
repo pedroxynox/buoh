@@ -4,6 +4,7 @@ import {
   deriveShadowRowSha256,
   shadowDecisionSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   type ShadowChainRow,
   type SourceEvent,
 } from '@buoh/contracts';
@@ -352,6 +353,7 @@ beforeAll(async () => {
   expect((await migrateSignals(admin)).applied).toEqual([
     '0001_senales.sql',
     '0002_indices_de_la_api.sql',
+    '0003_posiciones.sql',
   ]);
   expect((await migrateSignals(admin)).applied).toEqual([]);
   await admin.query(senalesGrantsSql(SCHEMA, ENGINE_USER));
@@ -503,6 +505,31 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     expect(signals.map((item) => Number(item.chain_number)).sort((a, b) => a - b)).toEqual(
       entries.map((row) => row.chain_number),
     );
+    // Una posición por cada liquidar, con su fila, su entrar y la señal de ese entrar (§7;
+    // precisión del PR 7a).
+    const { rows: positions } = await ready(admin).query<{
+      chain_number: string;
+      entry_chain_number: string;
+      signal_id: string;
+      position_jcs: string;
+    }>(
+      `SELECT chain_number, entry_chain_number, signal_id, position_jcs FROM ${SCHEMA}.positions
+        WHERE strategy_version_id = $1 ORDER BY position_number`,
+      [versionId],
+    );
+    const settled = rows.filter((row) => 'decision' in row && row.decision === 'liquidar');
+    expect(settled.length).toBeGreaterThan(0);
+    expect(positions.map((item) => Number(item.chain_number))).toEqual(
+      settled.map((row) => row.chain_number),
+    );
+    for (const item of positions) {
+      const position = shadowPositionSchema.parse(JSON.parse(item.position_jcs));
+      expect(position).toMatchObject({
+        entry_decision_number: Number(item.entry_chain_number),
+        signal_id: item.signal_id,
+        strategy_version_id: versionId,
+      });
+    }
     expect(await count('engine_status')).toBeGreaterThan(0);
     expect(alerts).toEqual([]);
   });
@@ -659,7 +686,13 @@ describe('los logs de los horarios con el perfil v2 (precisión del PR del catá
 describe('las tablas de buoh_senales (ADR-0026 §6 y §12)', () => {
   it('el rol del motor solo inserta y lee: UPDATE, DELETE y TRUNCATE fallan con 42501', async () => {
     const pool = ready(engine);
-    for (const table of ['chain_rows', 'signal_events', 'engine_status', 'engine_states']) {
+    for (const table of [
+      'chain_rows',
+      'signal_events',
+      'engine_status',
+      'engine_states',
+      'positions',
+    ]) {
       for (const sql of [
         `UPDATE ${SCHEMA}.${table} SET written_at_utc = written_at_utc`,
         `DELETE FROM ${SCHEMA}.${table}`,
@@ -670,6 +703,92 @@ describe('las tablas de buoh_senales (ADR-0026 §6 y §12)', () => {
         await expect(pool.query(statement), statement).rejects.toMatchObject({ code: '42501' });
       }
     }
+  });
+
+  it('una posición cita la señal emitida de su entrar y un liquidar de su cadena, con su JCS', async () => {
+    const { rows } = await ready(admin).query<{
+      position_number: string;
+      chain_number: string;
+      row_sha256: string;
+      entry_chain_number: string;
+      entry_row_sha256: string;
+      signal_id: string;
+      position_jcs: string;
+    }>(
+      `SELECT position_number, chain_number, row_sha256, entry_chain_number, entry_row_sha256,
+              signal_id, position_jcs
+         FROM ${SCHEMA}.positions WHERE strategy_version_id = $1 ORDER BY position_number LIMIT 1`,
+      [versionId],
+    );
+    const [stored] = rows;
+    if (stored === undefined) {
+      throw new TypeError('sin posiciones');
+    }
+    const { rows: others } = await ready(admin).query<{ signal_id: string }>(
+      `SELECT signal_id FROM ${SCHEMA}.signal_events
+        WHERE strategy_version_id = $1 AND signal_id <> $2 LIMIT 1`,
+      [versionId, stored.signal_id],
+    );
+    const other = others[0]?.signal_id;
+    if (other === undefined) {
+      throw new TypeError('sin otra señal');
+    }
+    const insert = (values: {
+      signal_id: string;
+      position_jcs: string;
+      entry_chain_number?: string;
+      chain_number?: string;
+      row_sha256?: string;
+    }) =>
+      ready(engine).query(
+        `INSERT INTO ${SCHEMA}.positions
+           (strategy_version_id, position_number, chain_number, row_sha256, entry_chain_number,
+            entry_row_sha256, signal_id, position_jcs, written_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          versionId,
+          Number(stored.position_number) + 1000,
+          values.chain_number ?? stored.chain_number,
+          values.row_sha256 ?? stored.row_sha256,
+          values.entry_chain_number ?? stored.entry_chain_number,
+          stored.entry_row_sha256,
+          values.signal_id,
+          values.position_jcs,
+          iso(clock.ms),
+        ],
+      );
+    const jcs = (changes: Record<string, unknown>) =>
+      JSON.stringify({ ...(JSON.parse(stored.position_jcs) as object), ...changes });
+    const forged = { position_number: Number(stored.position_number) + 1000 };
+    // Otra señal que la de su entrar: la clave foránea lo rechaza.
+    await expect(
+      insert({ position_jcs: jcs({ ...forged, signal_id: other }), signal_id: other }),
+    ).rejects.toMatchObject({ code: '23503' });
+    // Un liquidar que no es una fila de su cadena: también.
+    const missing = String(Number(stored.chain_number) + 10_000);
+    await expect(
+      insert({
+        chain_number: missing,
+        position_jcs: jcs({
+          ...forged,
+          close_decision_number: Number(missing),
+          close_row_sha256: 'a'.repeat(64),
+        }),
+        row_sha256: 'a'.repeat(64),
+        signal_id: stored.signal_id,
+      }),
+    ).rejects.toMatchObject({ code: '23503' });
+    // Un JCS con otra señal que la de su columna, o un entrar que no va antes: CHECK.
+    await expect(
+      insert({ position_jcs: jcs({ ...forged, signal_id: other }), signal_id: stored.signal_id }),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      insert({
+        entry_chain_number: stored.chain_number,
+        position_jcs: jcs({ ...forged, entry_decision_number: Number(stored.chain_number) }),
+        signal_id: stored.signal_id,
+      }),
+    ).rejects.toMatchObject({ code: '23514' });
   });
 
   it('ni el dueño cambia una fila, y la cadena rechaza una fila que no cita la anterior', async () => {

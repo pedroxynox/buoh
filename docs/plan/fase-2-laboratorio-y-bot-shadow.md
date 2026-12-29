@@ -346,7 +346,7 @@ La evaluación sigue el protocolo de validación, con las reglas medibles que fi
 - lee las estrategias aprobadas de PostgreSQL, de un registro append-only que escribe la API con la aprobación del propietario, y no depende del VPS: si el VPS se apaga, sigue;
 - no abre ninguna conexión con Deriv ni con un bróker, y una prueba lo comprueba. Su `execution_mode` es `shadow`;
 - tras un reinicio, sigue desde su último estado durable, y las decisiones que no tomó a tiempo quedan registradas como omitidas, con su causa;
-- tiene pruebas sin red, con log, reloj y temporizador falsos, y corre desplegado en producción, con una memoria máxima medida en Render que no pasa de 256 MB, la mitad del Starter;
+- tiene pruebas sin red, con log, reloj y temporizador falsos, y corre desplegado en producción, con una memoria máxima medida en Render que no pasa de 256 MB, la mitad del Starter (precisión del PR 7a de [ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md): desde la decisión del propietario del 2026-12-29, ese techo, que venía de Render, puede subir con un PR que mida lo que hace falta; ADR-0026 §10);
 - su conexión a PostgreSQL va cifrada como fije la ADR de despliegue, y sus lecturas de R2 y su tráfico de salida se miden en producción y caben en el presupuesto de §11;
 - la web muestra el estado del motor por estrategia: en marcha o detenida, y por qué.
 

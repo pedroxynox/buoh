@@ -2,6 +2,7 @@ import {
   sha256Hex,
   type ShadowChainRow,
   type ShadowEngineStatus,
+  type ShadowPosition,
   type SignalEvent,
 } from '@buoh/contracts';
 import type { PipelineProfile } from '@buoh/domain';
@@ -97,6 +98,7 @@ interface Reading {
 interface Pending {
   readonly rows: WrittenRow[];
   readonly signals: SignalEvent[];
+  readonly positions: ShadowPosition[];
   readonly records: Map<string, ShadowBatchRecord>;
   readonly statuses: ShadowEngineStatus[];
   state: EngineSnapshot | null;
@@ -733,12 +735,19 @@ export class ShadowService {
 
   /** Guarda lo que salió del núcleo, con lo pendiente y el estado si toca, en una transacción. */
   private async flush(statuses: readonly ShadowEngineStatus[] = []): Promise<void> {
-    const { rows, signals } = this.#engine.takeOutput();
+    const { positions, rows, signals } = this.#engine.takeOutput();
     const state = this.#engine.takeSaveDue() ? this.#engine.snapshot() : null;
-    if (rows.length === 0 && signals.length === 0 && statuses.length === 0 && state === null) {
+    if (
+      rows.length === 0 &&
+      signals.length === 0 &&
+      positions.length === 0 &&
+      statuses.length === 0 &&
+      state === null
+    ) {
       return;
     }
     const pending: Pending = this.#pending ?? {
+      positions: [],
       records: new Map(),
       rows: [],
       signals: [],
@@ -747,6 +756,7 @@ export class ShadowService {
     };
     pending.rows.push(...rows.map((row) => this.written(row)));
     pending.signals.push(...signals);
+    pending.positions.push(...positions);
     pending.statuses.push(...statuses);
     for (const [key, record] of this.#records) {
       pending.records.set(key, record);
@@ -781,6 +791,7 @@ export class ShadowService {
       throw new WriteFailedError('lock_lost');
     }
     const batch: SignalWrite = {
+      positions: pending.positions,
       records: pending.records,
       rows: pending.rows,
       signals: pending.signals,

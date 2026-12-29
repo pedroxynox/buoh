@@ -17,10 +17,13 @@ import {
   shadowDecisionSchema,
   shadowEngineStatusSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   signalEventSchema,
   type ShadowChainRow,
   type SignalEvent,
 } from '../src/index.js';
+import { backtestPositionStructuralSchema } from '../src/backtest.js';
+import { shadowPositionStructuralSchema } from '../src/shadow.js';
 
 // Los contratos del motor `shadow` (ADR-0026 §3 y §6; contratos de dominio, «Motor `shadow`»). La
 // cadena de la fixture la armó un script de Python fuera de packages/contracts, con los hashes de
@@ -97,6 +100,53 @@ function resign(value: Json): Json {
 
 const paths = (result: { success: boolean; error?: { issues: { path: PropertyKey[] }[] } }) =>
   result.success ? [] : (result.error?.issues ?? []).map((issue) => issue.path.join('.'));
+
+/**
+ * La posición del `entrar` de la fila 2 de la fixture, con su señal emitida, liquidada por su take
+ * profit en la fila 7. Ningún precio es de Deriv.
+ */
+function position(): Json {
+  const entry = row(ENTRY);
+  const place = (observation: string, time: string) => ({
+    log_number: 7,
+    observation_id: `01947a00-0000-7000-8000-0000000000${observation}`,
+    sequence: 'R_100',
+    source_time_utc: time,
+  });
+  return {
+    close_decision_number: 7,
+    close_row_sha256: 'd'.repeat(64),
+    contract: entry['contract'],
+    costs: {
+      applied: '0.36',
+      basis: 'quote',
+      kind: 'commission',
+      quote: {
+        log_number: 3,
+        observation_id: '01947a00-0000-7000-8000-000000000020',
+        received_at_utc: '2027-01-19T23:30:00.000Z',
+        sequence: 'lotes_cotizaciones',
+      },
+      quoted: '0.36',
+    },
+    entry: { place: place('11', '2027-01-20T00:00:01.400Z'), price: '1234.56' },
+    entry_decision_number: entry['chain_number'],
+    entry_row_sha256: entry['row_sha256'],
+    estimated: false,
+    exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
+    liquidated_at_window_close: false,
+    offer_basis: 'offer',
+    position_number: 0,
+    purchase_utc: entry['purchase_utc'],
+    result_cents: 714,
+    schema_version: '1.0.0',
+    signal_id: signal(0)['signal_id'],
+    stake: '10',
+    stale_quote: false,
+    strategy_version_id: entry['strategy_version_id'],
+    won: null,
+  };
+}
 
 describe('la cadena de una versión', () => {
   it('acepta las filas de la fixture, con los hashes que calculó Python, enlazadas', () => {
@@ -659,6 +709,67 @@ describe('ShadowEngineStatus', () => {
   });
 });
 
+describe('ShadowPosition', () => {
+  const check = (changes: Json) => shadowPositionSchema.safeParse({ ...position(), ...changes });
+
+  it('acepta una posición con su entrar, su liquidar y la señal de su entrar', () => {
+    expect(shadowPositionSchema.safeParse(position()).success).toBe(true);
+  });
+
+  it('tiene los campos de BacktestPosition y, además, su versión, las filas de sus decisiones y su señal', () => {
+    const backtest = Object.keys(backtestPositionStructuralSchema.shape).sort();
+    const shadow = Object.keys(shadowPositionStructuralSchema.shape).sort();
+    expect(shadow.filter((key) => !backtest.includes(key))).toEqual([
+      'close_row_sha256',
+      'entry_row_sha256',
+      'signal_id',
+      'strategy_version_id',
+    ]);
+    expect(backtest.filter((key) => !shadow.includes(key))).toEqual([]);
+  });
+
+  it('no cierra la ventana, que shadow no tiene', () => {
+    expect(SHADOW_CLOSE_CAUSES).not.toContain('window_close');
+    expect(
+      paths(check({ exit: { ...(position()['exit'] as Json), cause: 'window_close' } })),
+    ).toEqual(['exit.cause']);
+    expect(paths(check({ liquidated_at_window_close: true }))).toEqual([
+      'liquidated_at_window_close',
+    ]);
+  });
+
+  it('su entrar no es la activación y va antes de su liquidar', () => {
+    expect(paths(check({ entry_decision_number: 0 }))).toContain('entry_decision_number');
+    expect(paths(check({ close_decision_number: 2 }))).toEqual(['close_decision_number']);
+  });
+
+  it('sigue las reglas de BacktestPosition para su contrato de Deriv y sus costos', () => {
+    expect(paths(check({ won: true }))).toEqual(['won']);
+    expect(
+      paths(
+        check({ exit: { ...(position()['exit'] as Json), cause: 'stop_out' }, result_cents: -900 }),
+      ),
+    ).toEqual(['result_cents']);
+    expect(paths(check({ stale_quote: true }))).toEqual(['stale_quote']);
+    expect(paths(check({ costs: { ...(position()['costs'] as Json), kind: 'payout' } }))).toContain(
+      'costs.kind',
+    );
+    expect(
+      paths(
+        check({
+          exit: {
+            ...(position()['exit'] as Json),
+            place: {
+              ...((position()['exit'] as Json)['place'] as Json),
+              source_time_utc: '2027-01-20T00:00:01.300Z',
+            },
+          },
+        }),
+      ),
+    ).toEqual(['exit.place']);
+  });
+});
+
 // Compila los JSON Schema con Ajv: en el runner de CI tardó 3,1 s el 2026-12-24 en `main` y 4,2 s
 // en el PR 3a de ADR-0026, con más paquetes probándose a la vez, y en local llegó a pasar de los 5 s
 // por defecto con todo el repositorio probándose.
@@ -672,6 +783,7 @@ describe('el JSON Schema de los contratos del motor shadow', { timeout: 30_000 }
       ['signal-event', signal(0)],
       ['signal-event', signal(1)],
       ['shadow-engine-status', clone(fixture.status)],
+      ['shadow-position', position()],
     ];
     for (const [name, value] of cases) {
       const url = import.meta.resolve(`@buoh/contracts/json-schema/${name}`);

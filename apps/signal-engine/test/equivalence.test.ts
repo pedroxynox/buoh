@@ -31,9 +31,9 @@ import { batchHostInput, ShadowEngine, type ShadowBatchRecord } from '../src/ind
 import { EVIDENCE, Feeder, warmupOf, Written } from './support/engine.js';
 
 // La equivalencia (ADR-0026 §3 y §12): sin entradas distintas, `shadow` da la secuencia del backtest,
-// decisión a decisión. El backtest corre de verdad, con `runBacktests` sobre datasets sintéticos
-// publicados como en producción; el motor lee el mismo log evento a evento y los mismos registros
-// de los lotes, leídos de esos datasets.
+// decisión a decisión, y, desde el PR 7a de su §13, sus mismas posiciones (§7). El backtest corre de
+// verdad, con `runBacktests` sobre datasets sintéticos publicados como en producción; el motor lee el
+// mismo log evento a evento y los mismos registros de los lotes, leídos de esos datasets.
 
 const ENVIRONMENT: BacktestEnvironment = {
   cpu_model: 'synthetic',
@@ -202,16 +202,19 @@ describe('shadow y el backtest (ADR-0026 §3 y §12)', { timeout: 60_000 }, () =
     });
     const result = must(output?.result);
     expect(result.error_code).toBeNull();
-    const backtest = result.parts
-      .filter((part) => part.part_class === 'decisions')
-      .flatMap((part) =>
-        gunzipSync(must(store.objects.get(part.object_sha256)))
-          .toString('utf8')
-          .split('\n')
-          .slice(0, -1)
-          .map((line) => JSON.parse(line) as Record<string, unknown>),
-      )
-      .filter((row) => Date.parse(String(row['instant_utc'])) < Date.parse(at(500)));
+    const rowsOf = (partClass: 'decisions' | 'positions') =>
+      result.parts
+        .filter((part) => part.part_class === partClass)
+        .flatMap((part) =>
+          gunzipSync(must(store.objects.get(part.object_sha256)))
+            .toString('utf8')
+            .split('\n')
+            .slice(0, -1)
+            .map((line) => JSON.parse(line) as Record<string, unknown>),
+        );
+    const backtest = rowsOf('decisions').filter(
+      (row) => Date.parse(String(row['instant_utc'])) < Date.parse(at(500)),
+    );
 
     // El motor: lo aplicado antes de la activación, el arranque, y el resto evento a evento.
     const batch = [...(await records(reader, schedules)), ...(await records(reader, quotes))];
@@ -260,5 +263,40 @@ describe('shadow y el backtest (ADR-0026 §3 y §12)', { timeout: 60_000 }, () =
     expect(shadow.map((row) => comparable(row as unknown as Record<string, unknown>))).toEqual(
       grouped(backtest.map(comparable)),
     );
+
+    // Las posiciones (§7): las del backtest que no liquidó el cierre de la ventana, con los mismos
+    // campos, salvo los números de sus decisiones, que en shadow son los de la cadena, y lo que solo
+    // tiene shadow: la versión, las filas de sus decisiones y la señal de su entrar.
+    const closed = new Set(
+      shadow.filter((row) => row.decision === 'liquidar').map((row) => row.chain_number),
+    );
+    const positions = written.positions.filter((item) => closed.has(item.close_decision_number));
+    const common = (row: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(row).filter(
+          ([key]) =>
+            ![
+              'close_decision_number',
+              'close_row_sha256',
+              'entry_decision_number',
+              'entry_row_sha256',
+              'signal_id',
+              'strategy_version_id',
+            ].includes(key),
+        ),
+      );
+    expect(positions.length).toBeGreaterThan(0);
+    expect(positions.map((item) => common(item as unknown as Record<string, unknown>))).toEqual(
+      rowsOf('positions')
+        .filter((row) => row['liquidated_at_window_close'] === false)
+        .map(common),
+    );
+    for (const position of positions) {
+      const entry = must(shadow.find((row) => row.chain_number === position.entry_decision_number));
+      expect(entry).toMatchObject({ decision: 'entrar', row_sha256: position.entry_row_sha256 });
+      expect(
+        written.signals.find((item) => item.signal_id === position.signal_id)?.decision,
+      ).toEqual({ chain_number: entry.chain_number, row_sha256: entry.row_sha256 });
+    }
   });
 });

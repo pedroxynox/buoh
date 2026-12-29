@@ -505,6 +505,7 @@ export {
   shadowDecisionSchema,
   shadowEngineStatusSchema,
   shadowInputSchema,
+  shadowPositionSchema,
   shortestDecimal,
   signalEventSchema,
   type ShadowChainRow,
@@ -513,6 +514,7 @@ export {
   type ShadowInput,
   type ShadowIntegrityCheck,
   type ShadowOmitCause,
+  type ShadowPosition,
   type ShadowStopCause,
   type SignalEvent,
 } from './shadow.js';
