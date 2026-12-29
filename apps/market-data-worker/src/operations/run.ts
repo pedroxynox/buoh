@@ -173,7 +173,7 @@ export function nextLogToPrepare(
  * La fila del perfil que reciben los logs nuevos de la secuencia (ADR-0020 §4; ADR-0021 §2 y §3): en
  * una secuencia por lotes, la de su perfil de los lotes (precisión del PR 5b de ADR-0021 §9), en su
  * versión más nueva: desde el PR del catálogo de los horarios (precisión de ADR-0012 §7), la v2 en
- * los horarios, con las reglas 4.2.0, y la v1 en las demás; los logs ya preparados se quedan con la
+ * los horarios, con las reglas 6.0.0, y la v1 en las demás; los logs ya preparados se quedan con la
  * suya. En una en vivo, la del perfil de publicación de su símbolo, si tiene umbrales medidos
  * (ADR-0020 §1), como R_100 y, desde el PR 7 de ADR-0021 §9, el oro; si no, ninguna, y sus logs se
  * derivan con el perfil de medición, como los del oro preparados antes de ese PR. Desde el PR 2b2 de

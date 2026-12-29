@@ -112,9 +112,9 @@ describe('runBacktests (ADR-0024 §1 y §10)', { timeout: 60_000 }, () => {
     ]);
   });
 
-  it('lee los horarios del perfil v2, con las reglas 4.2.0, como los del v1, sin la incidencia del catálogo con exponente', async () => {
+  it('lee los horarios del perfil v2, con las reglas 6.0.0, como los del v1, sin la incidencia del catálogo con exponente', async () => {
     // Precisión del PR del catálogo de los horarios en ADR-0012 §7: un dataset de los horarios de un
-    // log nuevo lleva el perfil v2 y las reglas 4.2.0. Da los mismos horarios y las mismas
+    // log nuevo lleva el perfil v2 y las reglas 6.0.0. Da los mismos horarios y las mismas
     // decisiones; solo pierde la incidencia del catálogo con exponente que marcan las 4.0.0.
     const run = async (profile_version: 'v1' | 'v2') => {
       const { datasets, reader, series } = scenario({

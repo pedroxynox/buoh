@@ -390,7 +390,7 @@ function liveProfileVersion(
  * de fuente, con los que se arma el perfil de publicación del símbolo con su versión; en los lotes,
  * la fila de su perfil, que tiene que ser una versión del de su secuencia, y su esquema de fuente
  * (precisión del PR 5d2 de ADR-0021 §9). Con la versión de la fila se arman sus reglas y los bytes de
- * su perfil: en los horarios, el v1, con las reglas 4.0.0, o el v2, con las 4.2.0 (precisión del PR
+ * su perfil: en los horarios, el v1, con las reglas 4.0.0, o el v2, con las 6.0.0 (precisión del PR
  * del catálogo de los horarios en ADR-0012 §7). Sin ellos, el log no se puede derivar
  * (`NotDerivableError`).
  */

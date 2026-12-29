@@ -40,7 +40,7 @@ import { MemoryMetadataStore, MemoryObjectStore } from './support/memory-stores.
 
 // `data:replay` de un dataset de cada clase de los lotes en los dos modos (ADR-0021 §8; precisión
 // del PR 5d1 de su §9), y las versiones que ata a sus reglas, las 4.0.0 (relevo del PR #139) y, desde
-// el PR del catálogo de los horarios, las 4.2.0 del perfil v2 de los horarios (precisión de ADR-0012
+// el PR del catálogo de los horarios, las 6.0.0 del perfil v2 de los horarios (precisión de ADR-0012
 // §7). Las respuestas tienen las formas medidas en Deriv; los precios y los esquemas son sintéticos.
 
 const CONNECTION = '019b76da-a800-7000-8000-00000000c000';
@@ -128,7 +128,7 @@ async function publish(
   schema = SOURCE_SCHEMA,
 ): Promise<BatchDatasetPublication> {
   const history = kind === 'history';
-  // El perfil v2 de los horarios, con las reglas 4.2.0, y un catálogo con exponente, que no marcan.
+  // El perfil v2 de los horarios, con las reglas 6.0.0, y un catálogo con exponente, que no marcan.
   const v2 = kind === 'schedules_v2';
   const publication = prepareBatchPublication({
     connector_version: CONNECTOR,
@@ -233,7 +233,7 @@ describe('data:replay de los datasets de los lotes', () => {
     ['candles', { incident_count: 1, market_candle_count: 2, trading_session_count: 1 }],
     // Con las reglas 4.1.0 de la historia (precisión del PR 6b de ADR-0021 §9).
     ['history', { incident_count: 1, normalized_tick_count: 120, trading_session_count: 1 }],
-    // Con las 4.2.0 del perfil v2 de los horarios: el catálogo con exponente, sin incidencia.
+    // Con las 6.0.0 del perfil v2 de los horarios: el catálogo con exponente, sin incidencia.
     ['schedules_v2', { contract_offer_count: 1, trading_session_count: 1 }],
   ] as const)(
     'reproduce y verifica uno de %s sin reloj, aleatoriedad ni red',
@@ -317,7 +317,7 @@ describe('data:replay de los datasets de los lotes', () => {
     }
   });
 
-  it('ata las reglas 4.2.0 al esquema de incidencias 3.0.0 y a su normalizador, el 4.2.0', async () => {
+  it('ata las reglas 6.0.0 al esquema de incidencias 3.0.0 y a su normalizador, el 6.0.0', async () => {
     const target = stores();
     const schedules = await publish(target, 'schedules_v2');
     expect([
@@ -326,7 +326,7 @@ describe('data:replay de los datasets de los lotes', () => {
       schedules.core.normalizer_version,
       schedules.core.incident_schema_version,
       schedules.core.incident_count,
-    ]).toEqual(['deriv_options-lotes-v2-horarios', '4.2.0', '4.2.0', '3.0.0', 0]);
+    ]).toEqual(['deriv_options-lotes-v2-horarios', '6.0.0', '6.0.0', '3.0.0', 0]);
     const newIncidents = resign(target, schedules, (core) => ({
       ...core,
       incident_schema_version: '3.1.0',

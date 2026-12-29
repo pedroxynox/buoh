@@ -278,7 +278,7 @@ describe('datasets:publish --sequence (precisión del PR 5d2 de ADR-0021 §9)', 
   it('cada semana de los horarios se publica con la versión del perfil de su log, y data:replay la reproduce en los dos modos', async () => {
     // Precisión del PR del catálogo de los horarios en ADR-0012 §7: el log 1, preparado antes, con el
     // v1 y las reglas 4.0.0, que marcan el catálogo con exponente; los logs 2 y 3, nuevos, con el v2
-    // y las 4.2.0, que no lo marcan. El log 2 termina cuando el 3 tiene escrituras.
+    // y las 6.0.0, que no lo marcan. El log 2 termina cuando el 3 tiene escrituras.
     const week = (...days: string[]): BatchRun[] =>
       days.map((date) => ({
         atUtc: `${date}T00:01:00.000Z`,
@@ -330,10 +330,10 @@ describe('datasets:publish --sequence (precisión del PR 5d2 de ADR-0021 §9)', 
     expect(coreOf(datasets, after)).toMatchObject({
       incident_count: 0,
       incident_schema_version: '3.0.0',
-      normalizer_version: '4.2.0',
+      normalizer_version: '6.0.0',
       quality_profile_id: 'deriv_options-lotes-v2-horarios',
       quality_profile_sha256: derivBatchLogProfileRow('schedules', 'v2').quality_profile_sha256,
-      quality_rule_version: '4.2.0',
+      quality_rule_version: '6.0.0',
       trading_session_count: 2,
     });
     expect(

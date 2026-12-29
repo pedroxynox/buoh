@@ -233,16 +233,16 @@ describe('perfiles de los lotes (ADR-0021 §3)', () => {
   });
 
   // Precisión del PR del catálogo de los horarios en ADR-0012 §7: el v2 de los horarios, con las
-  // reglas 4.2.0, para los logs nuevos de `lotes_horarios`; el v1 no cambia, y cada lector arma el
+  // reglas 6.0.0, para los logs nuevos de `lotes_horarios`; el v1 no cambia, y cada lector arma el
   // de la fila de su log.
-  it('los horarios tienen el v2, con las reglas 4.2.0, que piden lo mismo que el v1 y reciben sus logs nuevos', () => {
+  it('los horarios tienen el v2, con las reglas 6.0.0, que piden lo mismo que el v1 y reciben sus logs nuevos', () => {
     const v1 = derivSchedulesProfile('v1');
     const v2 = derivSchedulesProfile('v2');
     expect(derivSchedulesProfile()).toEqual(v1);
     expect(v2).toEqual({
       ...v1,
       profile_id: 'deriv_options-lotes-v2-horarios',
-      quality_rule_version: '4.2.0',
+      quality_rule_version: '6.0.0',
     });
     for (const day of ['2026-11-25', '2027-01-11']) {
       expect(scheduleRequests(v2, day)).toEqual(scheduleRequests(v1, day));
@@ -254,10 +254,10 @@ describe('perfiles de los lotes (ADR-0021 §3)', () => {
     expect(text).toBe(canonicalJson(v2 as unknown as JsonValue));
     // Fijado, como los v1: cambiar el v2 sin cambiar su `profile_id` haría fallar esta prueba.
     expect(row.quality_profile_sha256).toMatchInlineSnapshot(
-      `"79f431b1d8322eca67086a6146242fd4b76698571f0458814d0334b729dda5d7"`,
+      `"6b5dbe54cfe62c04c74955f4ee6a7bf597cce6008fdd75fef42e44586a2b2a68"`,
     );
     expect(batchLogConfigOptions('schedules', 'v2')).toEqual({
-      quality_rule_version: '4.2.0',
+      quality_rule_version: '6.0.0',
       trading_times_symbols: v1.symbols,
     });
     expect(batchLogConfigOptions('schedules')).toEqual({

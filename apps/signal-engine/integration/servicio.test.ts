@@ -649,7 +649,7 @@ describe('los logs de los horarios con el perfil v2 (precisión del PR del catá
       trading_times_symbols: symbols,
     });
     expect(await reader.batchConfig('lotes_horarios', 8)).toMatchObject({
-      quality_rule_version: '4.2.0',
+      quality_rule_version: '6.0.0',
       trading_times_symbols: symbols,
     });
     await expect(reader.batchConfig('lotes_horarios', 9)).rejects.toThrow(TypeError);

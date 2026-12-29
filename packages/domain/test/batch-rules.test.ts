@@ -125,8 +125,8 @@ describe('conjunto de reglas de los lotes', () => {
     });
   });
 
-  it('las 4.1.0 siguen con el catálogo 2.0.0, y las 4.2.0, las del perfil v2 de los horarios, usan el 2.1.0', () => {
-    // Precisión del PR del catálogo de los horarios en ADR-0012 §7: las 4.2.0 son las 4.0.0 con el
+  it('las 4.1.0 siguen con el catálogo 2.0.0, y las 6.0.0, las del perfil v2 de los horarios, usan el 2.1.0', () => {
+    // Precisión del PR del catálogo de los horarios en ADR-0012 §7: las 6.0.0 son las 4.0.0 con el
     // normalizador de catálogo 2.1.0, con el mismo esquema de incidencias y las mismas partes.
     expect(BATCH_HISTORY_RULE_SET).toEqual({
       catalog_normalizer_version: '2.0.0',
@@ -139,11 +139,11 @@ describe('conjunto de reglas de los lotes', () => {
       catalog_normalizer_version: '2.1.0',
       derived_part_records: 5000,
       incident_schema_version: '3.0.0',
-      normalizer_version: '4.2.0',
-      quality_rule_version: '4.2.0',
+      normalizer_version: '6.0.0',
+      quality_rule_version: '6.0.0',
     });
-    expect(Object.keys(BATCH_RULE_SETS).sort()).toEqual(['4.0.0', '4.1.0', '4.2.0']);
-    expect(batchRuleSetFor('4.2.0')).toBe(BATCH_SCHEDULES_RULE_SET);
+    expect(Object.keys(BATCH_RULE_SETS).sort()).toEqual(['4.0.0', '4.1.0', '6.0.0']);
+    expect(batchRuleSetFor('6.0.0')).toBe(BATCH_SCHEDULES_RULE_SET);
     expect(batchRuleSetFor('4.3.0')).toBeNull();
     expect(batchRuleSetFor('toString')).toBeNull();
   });

@@ -34,7 +34,7 @@ import { canonicalJsonBytes } from './serialization.js';
 
 /**
  * La publicación de un dataset de los lotes (ADR-0021 §3; precisión del PR 5d1 de su §9): sus
- * segmentos, derivados con las reglas de los lotes de su perfil, 4.0.0, 4.1.0 o 4.2.0
+ * segmentos, derivados con las reglas de los lotes de su perfil, 4.0.0, 4.1.0 o 6.0.0
  * (`deriveBatchLog`), en un `DatasetManifestCore` 1.1.0, con el perfil de su secuencia y los
  * esquemas de respuesta de la release fijada como esquema de fuente. Pura.
  */
@@ -137,7 +137,7 @@ export function createBatchLogConfig(input: {
  * reglas y, si pide `trading_times`, los símbolos que se buscan en él (`symbols`). El perfil de las
  * cotizaciones no tiene `symbols`: no pide horarios. El de una historia de ticks (PR 6b de ADR-0021
  * §9) tiene un solo símbolo (`symbol`), que es el que se busca, y su umbral del tramo sin ticks
- * (`maximum_tick_gap_ms`), con las reglas 4.1.0. El v2 de los horarios lleva las reglas 4.2.0
+ * (`maximum_tick_gap_ms`), con las reglas 4.1.0. El v2 de los horarios lleva las reglas 6.0.0
  * (precisión del PR del catálogo de los horarios en ADR-0012 §7).
  */
 const batchProfileSchema = z

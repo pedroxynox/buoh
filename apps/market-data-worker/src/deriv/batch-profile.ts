@@ -19,7 +19,7 @@ import { DERIV_SOURCE } from './profile.js';
  * 4.1.0 desde el 6b, y sus secuencias desde el 6c. La historia de las velas, la tercera, tiene su
  * perfil y su secuencia desde el 6d (`derivCandleHistoryProfile`), con las reglas 4.0.0, como las
  * velas de cada día. Desde el PR del catálogo de los horarios (precisión de ADR-0012 §7), los
- * horarios tienen además el perfil v2, con las reglas 4.2.0, que `buoh-operaciones` da a sus logs
+ * horarios tienen además el perfil v2, con las reglas 6.0.0, que `buoh-operaciones` da a sus logs
  * nuevos (`newBatchProfileVersion`); los ya preparados siguen con el v1, y cada lector arma el de la
  * fila de su log (`batchLogProfileVersion`).
  */
@@ -42,7 +42,7 @@ export type RoundProfileKind = 'candles' | 'quotes' | 'schedules';
 
 /**
  * La versión del perfil de una clase (precisión del PR del catálogo de los horarios en ADR-0012 §7):
- * la v1 de todas y, en los horarios, también la v2, con las reglas 4.2.0. Un log se deriva entero con
+ * la v1 de todas y, en los horarios, también la v2, con las reglas 6.0.0. Un log se deriva entero con
  * la de su fila (ADR-0020 §4).
  */
 export type BatchProfileVersion = 'v1' | 'v2';
@@ -349,7 +349,7 @@ const header = (
  * `active_symbols`, el catálogo de los lotes, y `contracts_for` de cada símbolo. Sus símbolos son
  * los de las cotizaciones, y son también los que buscan en `trading_times` las reglas de los lotes.
  * El v1 lleva las reglas 4.0.0, que comprueban `active_symbols` con el normalizador de catálogo
- * 2.0.0, y el v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7), las 4.2.0, con el
+ * 2.0.0, y el v2 (precisión del PR del catálogo de los horarios en ADR-0012 §7), las 6.0.0, con el
  * 2.1.0, que acepta un `pip_size` con exponente. Los dos piden lo mismo, así que un log v1 sigue
  * recibiendo sus mismas peticiones.
  */
@@ -609,7 +609,7 @@ export function batchTradingTimesSymbols(
 /**
  * Lo que la configuración de las reglas de los lotes (`createBatchLogConfig`) lee del perfil de una
  * clase, el v1 si no se da otra versión, además de su esquema de fuente, como en su publicación
- * (`buildBatchDatasetPublication`): sus símbolos de `trading_times`, sus reglas (las 4.2.0 en el v2
+ * (`buildBatchDatasetPublication`): sus símbolos de `trading_times`, sus reglas (las 6.0.0 en el v2
  * de los horarios) y, en una historia de ticks, el umbral del tramo sin ticks de su símbolo
  * (precisión del PR 6b de ADR-0021 §9).
  */

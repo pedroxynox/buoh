@@ -610,7 +610,7 @@ describe('un log de los lotes', () => {
     // Las reglas 4.0.0 y 4.1.0 siguen con el normalizador de catálogo 2.0.0, aunque la captura en
     // vivo use el 2.1.0: así sus datasets publicados desde el 2026-12-22, cuando Deriv empezó a
     // mandar `1e-05`, se vuelven a derivar igual (precisión del 2026-12-28 de ADR-0012 §7). Las
-    // 4.2.0, las del perfil v2 de los horarios, usan el 2.1.0 (abajo).
+    // 6.0.0, las del perfil v2 de los horarios, usan el 2.1.0 (abajo).
     const catalog = frame(
       `{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"SYNTH_GOLD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`,
     );
@@ -628,24 +628,24 @@ describe('un log de los lotes', () => {
   });
 });
 
-// --- las reglas 4.2.0, las del perfil v2 de los horarios -----------------------------------------
+// --- las reglas 6.0.0, las del perfil v2 de los horarios -----------------------------------------
 
 // Precisión del PR del catálogo de los horarios en ADR-0012 §7 (contratos de dominio, «Semántica
-// ejecutable de las reglas de los lotes 4.2.0»): las 4.0.0 con el normalizador de catálogo 2.1.0 en
+// ejecutable de las reglas de los lotes 6.0.0»): las 4.0.0 con el normalizador de catálogo 2.1.0 en
 // `active_symbols`. Un `pip_size` con exponente ya no invalida el catálogo; uno con un exponente de
 // más de 20 en valor absoluto, sí. Lo demás da lo mismo que con las 4.0.0, con su versión y el
 // esquema 3.0.0.
-describe('las reglas 4.2.0 del perfil v2 de los horarios', () => {
-  const schedules: BatchLogConfig = { ...config, quality_rule_version: '4.2.0' };
+describe('las reglas 6.0.0 del perfil v2 de los horarios', () => {
+  const schedules: BatchLogConfig = { ...config, quality_rule_version: '6.0.0' };
   const entry = (symbol: string, pip: string) =>
     `{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":${pip},"subgroup":"x","submarket":"x","underlying_symbol":"${symbol}","underlying_symbol_name":"x"}`;
   const catalogText = (...entries: string[]) =>
     `{"active_symbols":[${entries.join(',')}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}`;
   const nothing = { candles: [], incidents: [], offers: [], quotes: [], sessions: [], ticks: [] };
 
-  /** La incidencia de las 4.0.0 con la versión de las 4.2.0: el mismo esquema 3.0.0, otro ID. */
+  /** La incidencia de las 4.0.0 con la versión de las 6.0.0: el mismo esquema 3.0.0, otro ID. */
   function as420(incident: ReturnType<typeof invalidOf>) {
-    const body: Record<string, unknown> = { ...incident, quality_rule_version: '4.2.0' };
+    const body: Record<string, unknown> = { ...incident, quality_rule_version: '6.0.0' };
     delete body['incident_id'];
     return dataQualityIncidentSchema.parse({
       ...body,
@@ -701,7 +701,7 @@ describe('las reglas 4.2.0 del perfil v2 de los horarios', () => {
     ).toEqual([as420(invalidOf(huge, 'schema_validation_failed', null))]);
   });
 
-  it('con lo demás de una vuelta de los horarios da los mismos registros que las 4.0.0, y sus incidencias con la versión 4.2.0', () => {
+  it('con lo demás de una vuelta de los horarios da los mismos registros que las 4.0.0, y sus incidencias con la versión 6.0.0', () => {
     const sessions = frame(
       `{"echo_req":{"req_id":1,"trading_times":"2026-11-25"},"msg_type":"trading_times","req_id":1,"trading_times":{"markets":[{"name":"x","submarkets":[{"name":"x","symbols":[{"name":"x","times":{"close":["23:59:59"],"open":["00:00:00"]},"underlying_symbol":"SYNTH_GOLD"}]}]}]}}`,
     );

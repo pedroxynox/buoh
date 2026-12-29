@@ -97,7 +97,7 @@ export type CatalogConversionResult =
  * (`catalog_exponent_not_supported`); el 2.1.0, desde la precisión del 2026-12-28, lo guarda como su
  * decimal exacto, sin exponente, porque Deriv manda `1e-05` en lugar de `0.00001` desde el
  * 2026-12-22. Las reglas de los lotes 4.0.0 y 4.1.0 siguen con el 2.0.0, así que sus datasets
- * publicados se vuelven a derivar igual, y las 4.2.0, las del perfil v2 de los horarios, usan el
+ * publicados se vuelven a derivar igual, y las 6.0.0, las del perfil v2 de los horarios, usan el
  * 2.1.0 (`BATCH_SCHEDULES_RULE_SET`); la captura en vivo usa el 2.1.0
  * (`LIVE_CATALOG_NORMALIZER_VERSION`).
  */

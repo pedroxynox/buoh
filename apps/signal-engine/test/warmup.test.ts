@@ -568,9 +568,9 @@ describe('el arranque de una versión (PR 3b2 de ADR-0026 §13)', { timeout: 60_
     };
     const v1 = await prepared('v1');
     const v2 = await prepared('v2');
-    // El catálogo con exponente es una incidencia con las reglas 4.0.0 del v1, y no con las 4.2.0.
+    // El catálogo con exponente es una incidencia con las reglas 4.0.0 del v1, y no con las 6.0.0.
     expect(v1.core).toEqual(['4.0.0', 1]);
-    expect(v2.core).toEqual(['4.2.0', 0]);
+    expect(v2.core).toEqual(['6.0.0', 0]);
     expect(v1.inputs).toEqual([
       'session:-3600000',
       'offer:-3600000',

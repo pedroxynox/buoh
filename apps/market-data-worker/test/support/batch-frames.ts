@@ -60,7 +60,7 @@ export const catalogText =
 /**
  * El catálogo de los lotes con el `pip_size` de un par de divisas con exponente, como lo manda Deriv
  * desde el 2026-12-22 (ADR-0012, «Hechos verificados el 2026-12-28»): con las reglas 4.0.0 es
- * inválido (`catalog_exponent_not_supported`), y con las 4.2.0 del perfil v2 de los horarios, no.
+ * inválido (`catalog_exponent_not_supported`), y con las 6.0.0 del perfil v2 de los horarios, no.
  */
 export const catalogExponentText =
   '{"active_symbols":[{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":1e-05,"subgroup":"x","submarket":"x","underlying_symbol":"frxEURUSD","underlying_symbol_name":"x"},{"exchange_is_open":1,"is_trading_suspended":0,"market":"x","pip_size":0.01,"subgroup":"x","submarket":"x","underlying_symbol":"frxXAUUSD","underlying_symbol_name":"x"}],"echo_req":{"active_symbols":"brief"},"msg_type":"active_symbols"}';

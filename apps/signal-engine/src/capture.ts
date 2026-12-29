@@ -102,7 +102,7 @@ export interface LogSource extends CaptureSource {
   /**
    * Las reglas de los lotes de un log de los horarios o de las cotizaciones (ADR-0021 §4), con el
    * esquema de fuente que guardó en él el paso de los lotes, o `null` si todavía no lo guardó. Son
-   * las de la versión del perfil de su fila: en los horarios, las 4.0.0 del v1 o las 4.2.0 del v2
+   * las de la versión del perfil de su fila: en los horarios, las 4.0.0 del v1 o las 6.0.0 del v2
    * (precisión del PR del catálogo de los horarios en ADR-0012 §7). Rechaza si el log tiene un perfil
    * que este código no arma para su secuencia u otro esquema que el de su release.
    */

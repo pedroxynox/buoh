@@ -223,7 +223,7 @@ describe('el manifiesto', () => {
     expect(code).toBe('version_unsupported');
   });
 
-  it('lee un dataset de los horarios con las reglas 4.2.0 del perfil v2, atadas a las incidencias 3.0.0 y a su normalizador', async () => {
+  it('lee un dataset de los horarios con las reglas 6.0.0 del perfil v2, atadas a las incidencias 3.0.0 y a su normalizador', async () => {
     // Precisión del PR del catálogo de los horarios en ADR-0012 §7.
     const reader = new MemoryReader();
     const dataset = publishRecords(reader, {

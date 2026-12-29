@@ -685,11 +685,11 @@ def test_una_serie_de_ticks_solo_con_la_historia_no_pide_la_vista(harness: Harne
     assert harness.backtest.jobs == 0
 
 
-def test_los_horarios_con_el_perfil_v2_y_las_reglas_4_2_0_se_leen_como_los_del_v1(
+def test_los_horarios_con_el_perfil_v2_y_las_reglas_6_0_0_se_leen_como_los_del_v1(
     harness: Harness,
 ) -> None:
     """Precisión del PR del catálogo de los horarios en ADR-0012 §7: los datasets de los horarios de
-    un log nuevo llevan el perfil v2 y las reglas 4.2.0, con sus incidencias en el esquema 3.0.0. El
+    un log nuevo llevan el perfil v2 y las reglas 6.0.0, con sus incidencias en el esquema 3.0.0. El
     motor no mira la versión de las reglas de los lotes: da sus horarios como los del log anterior,
     con el v1, en la misma serie, y cada manifiesto y cada incidencia pasan su JSON Schema."""
     symbols = ["R_100", "frxXAUUSD"]
@@ -700,7 +700,7 @@ def test_los_horarios_con_el_perfil_v2_y_las_reglas_4_2_0_se_leen_como_los_del_v
         "source": "deriv_options",
         "symbols": symbols,
     }
-    v2 = v1 | {"profile_id": "deriv_options-lotes-v2-horarios", "quality_rule_version": "4.2.0"}
+    v2 = v1 | {"profile_id": "deriv_options-lotes-v2-horarios", "quality_rule_version": "6.0.0"}
 
     def rules(version: str) -> Callable[[dict[str, Any]], None]:
         def edit(manifest: dict[str, Any]) -> None:
@@ -744,10 +744,10 @@ def test_los_horarios_con_el_perfil_v2_y_las_reglas_4_2_0_se_leen_como_los_del_v
         0,
         roles={
             "trading_sessions": [[session(1.5, day=1)]],
-            "quality_incidents": [[unknown_day(1.6, "4.2.0")]],
+            "quality_incidents": [[unknown_day(1.6, "6.0.0")]],
         },
         profile=v2,
-        edit=rules("4.2.0"),
+        edit=rules("6.0.0"),
     )
     quotes = harness.publisher.dataset(QUOTES, 1, 0, roles={"contract_quotes": [[quote(2, "0.3")]]})
     history = _history(harness)

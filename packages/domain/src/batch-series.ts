@@ -45,8 +45,8 @@ import {
 
 /**
  * Las velas y los ticks de la historia de las reglas de los lotes 4.0.0, los tramos sin ticks de las
- * 4.1.0, el catálogo de las 4.2.0 y la clasificación de los frames de un log de los lotes (contratos
- * de dominio, «Semántica ejecutable de las reglas de los lotes 4.0.0», «… 4.1.0» y «… 4.2.0»;
+ * 4.1.0, el catálogo de las 6.0.0 y la clasificación de los frames de un log de los lotes (contratos
+ * de dominio, «Semántica ejecutable de las reglas de los lotes 4.0.0», «… 4.1.0» y «… 6.0.0»;
  * ADR-0021 §3 y §4, PR 4d y PR 6b de su §9; ADR-0012 §7). Todo es puro.
  */
 
@@ -260,7 +260,7 @@ export function deriveHistoryDownloadTicks(
 
 /**
  * Los esquemas de respuesta de la release fijada que compila quien llama, y lo que dice el perfil:
- * los símbolos que se buscan en `trading_times`, sus reglas (las 4.0.0 si no lo dice; las 4.2.0 en
+ * los símbolos que se buscan en `trading_times`, sus reglas (las 4.0.0 si no lo dice; las 6.0.0 en
  * el perfil v2 de los horarios) y, con las 4.1.0, el umbral del tramo sin ticks de cada símbolo de
  * la historia (`maximum_tick_gap_ms`, en segundos enteros). Un símbolo sin umbral no se comprueba.
  */
@@ -365,7 +365,7 @@ function tickPageOf(root: JsonNode, frame: RawSourceFrame): TickPage | null {
  * `payload_not_json`, y uno que no responde a una operación de los lotes, `unexpected_msg_type`. Un
  * error a `ticks_history`, que Deriv manda con `msg_type` `ticks_history`, da `source_error_response`.
  * La respuesta `active_symbols` válida no da registro: el raw la conserva; se comprueba con el
- * normalizador de catálogo de las reglas, el 2.0.0 o, con las 4.2.0, el 2.1.0. Con una respuesta a
+ * normalizador de catálogo de las reglas, el 2.0.0 o, con las 6.0.0, el 2.1.0. Con una respuesta a
  * una página de velas o de ticks de la historia, válida o no, da también la página pedida (`page` o
  * `tickPage`).
  */
@@ -684,9 +684,9 @@ function restamped(incident: DataQualityIncident, rules: BatchRuleSet): DataQual
 }
 
 /**
- * Las reglas de los lotes, 4.0.0, 4.1.0 o 4.2.0, sobre los source events de un log, en su orden: cada
+ * Las reglas de los lotes, 4.0.0, 4.1.0 o 6.0.0, sobre los source events de un log, en su orden: cada
  * respuesta da sus registros y sus incidencias, y los eventos de conexión no dan nada. Una respuesta
- * a `active_symbols` se comprueba con el normalizador de catálogo de las reglas: con las 4.2.0, el
+ * a `active_symbols` se comprueba con el normalizador de catálogo de las reglas: con las 6.0.0, el
  * 2.1.0, que acepta un `pip_size` con exponente; con las demás, el 2.0.0. Una página de velas
  * respondida deja además un `candle_missing` por cada tramo sin velas dentro del horario
  * (`candleGaps`) y, con las reglas 4.1.0, una página de ticks de la historia, un `tick_gap` por
