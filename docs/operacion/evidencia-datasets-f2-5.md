@@ -155,7 +155,7 @@ Las escrituras que encuentran la clave ya escrita no dejan un objeto nuevo, así
 
 ## Una historia más grande que el techo (2026-12-28)
 
-Evidencia de la precisión de ADR-0020 §7 del PR del arreglo urgente de la publicación detenida, reunida el 2026-12-28 con su código, en el mismo entorno que la medición local del PR 3c («Entorno», arriba): el sandbox, PostgreSQL 18.4 y SeaweedFS 4.48 portátiles, Node.js 24.22.0, `WORKER_NODE_FLAGS` y la release `production_v20260901_0`.
+Evidencia de la precisión de ADR-0020 §7 del PR del arreglo urgente de la publicación detenida, reunida el 2026-12-28 y, la del peor caso con historia, el 2026-12-29 (UTC), con su código, en el mismo entorno que la medición local del PR 3c («Entorno», arriba): el sandbox, PostgreSQL 18.4 y SeaweedFS 4.48 portátiles, Node.js 24.22.0, `WORKER_NODE_FLAGS` y la release `production_v20260901_0`.
 
 **Lo que pasó en producción.** La captura volvió el 2026-12-28 a las 10:30 UTC, tras unas 10 horas y media sin ticks, y su historia trajo 18 904 ticks de R_100 y 37 630 del oro, en el segmento 130 del log 10 de R_100 y del 6 del oro. El hueco había empezado en el segmento 0, así que el dataset de los segmentos 0 a 129, publicado esa mañana, terminó sin un final limpio, con la continuidad pendiente, y el segmento 130 empezaba el dataset siguiente, al que esos ticks no llegan (ADR-0020 §7, «Lo que quedó abierto»). Aun así, el plan los contaba, y los dos logs se detuvieron con `publication_segment_too_large`: el segmento 130 contaba 19 083 elementos en R_100 (179 source events más los 18 904) y 37 976 en el oro (346 más los 37 630).
 
