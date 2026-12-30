@@ -375,9 +375,9 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
       if (lastInstant === undefined || lastInstant < cutoffUtc) {
         return null;
       }
-      // La fila 0 de la cadena es su activación (ADR-0026 §6). Si el motor la activó en el corte o
-      // después, como tras una aprobación en los últimos segundos del día, no decidió nada antes: la
-      // muestra está vacía.
+      // La fila 0 de la cadena es su activación (`packages/contracts/src/shadow.ts`). Si el motor la
+      // activó en el corte o después, como tras una aprobación en los últimos segundos del día, no
+      // decidió nada antes: la muestra está vacía.
       const { rows: first } = await deps.reader.query<{ input: string | null; instant: string }>(
         `SELECT row_jcs::jsonb ->> 'input' AS input, row_jcs::jsonb ->> 'instant_utc' AS instant
            FROM ${SIGNALS_SCHEMA}.chain_rows WHERE strategy_version_id = $1 AND chain_number = 0`,

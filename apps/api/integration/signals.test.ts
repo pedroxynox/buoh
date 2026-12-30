@@ -740,6 +740,43 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       rows: [],
       trades: [],
     });
+    // Y con la activación después, como tras una aprobación en los últimos segundos del día: con el
+    // mismo corte en que las otras tienen su muestra entera, la de esta versión está vacía.
+    const late = `sha256:${'f'.repeat(64)}`;
+    let before: string | null = null;
+    for (const [index, instant] of [
+      '2027-01-20T00:40:00.000Z',
+      '2027-01-20T00:41:00.000Z',
+    ].entries()) {
+      const value = {
+        ...at(fixture.chain as unknown as Record<string, unknown>[], index === 0 ? 0 : 3),
+        strategy_version_id: late,
+        chain_number: index,
+        previous_row_sha256: before,
+        instant_utc: instant,
+      } as unknown as ShadowChainRow;
+      const row = { ...value, row_sha256: deriveShadowRowSha256(value) } as ShadowChainRow;
+      before = row.row_sha256;
+      await ready(admin).query(
+        `INSERT INTO buoh_senales.chain_rows
+           (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs, written_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          late,
+          index,
+          row.row_sha256,
+          row.previous_row_sha256,
+          canonicalJson(row),
+          '2027-01-20T00:41:30.000Z',
+        ],
+      );
+    }
+    expect(await reader.driftSample(late, '2027-01-20T00:30:00.000Z')).toEqual({
+      activationMs: Date.parse('2027-01-20T00:30:00.000Z'),
+      rows: [],
+      trades: [],
+    });
+    expect((await reader.driftSample(version, '2027-01-20T00:30:00.000Z'))?.rows).toHaveLength(4);
   });
 
   it('PostgreSQL usa los índices de la migración 0002', async () => {
