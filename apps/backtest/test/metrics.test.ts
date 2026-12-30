@@ -197,4 +197,20 @@ describe('las cuentas de las métricas', () => {
       { cause: 'health_not_healthy', ms: 25 },
     ]);
   });
+
+  it('una fila agrupada cuenta sus decisiones omitidas, y sin número cuenta una (PR 7c de ADR-0026 §13)', () => {
+    const metrics = new MetricsAccumulator(0, 100);
+    metrics.omit('data_stale', 3);
+    metrics.omit('data_stale');
+    metrics.omit('market_closed', 2);
+    expect(metrics.finish(new Map()).omitted_by_cause).toEqual([
+      { cause: 'data_stale', count: 4 },
+      { cause: 'market_closed', count: 2 },
+    ]);
+    for (const count of [0, -1, 1.5, Number.NaN]) {
+      expect(() => {
+        metrics.omit('data_stale', count);
+      }).toThrow(RangeError);
+    }
+  });
 });

@@ -813,7 +813,11 @@ export const EVIDENCE_LIMITATIONS = [
   'vps_asserted',
 ] as const;
 
-const sharpeSchema = z.strictObject({
+/**
+ * El Sharpe diario de una ventana, con sus momentos (ADR-0025 §2 y §8). Desde el PR 7c de ADR-0026
+ * §13 lo lleva también lo que liquidó una versión en `shadow` (`StrategyShadowReport`).
+ */
+export const dailySharpeSchema = z.strictObject({
   /** `T`, los `r_d`. */
   days: countSchema,
   /** `null` si no está definido. */
@@ -836,7 +840,7 @@ const windowEvidenceSchema = z.strictObject({
   backtest_id: prefixedSha256Schema,
   result_logical_sha256: sha256HexSchema,
   metrics: backtestMetricsSchema,
-  daily_sharpe: sharpeSchema,
+  daily_sharpe: dailySharpeSchema,
 });
 
 const frozenVersionSchema = z.strictObject({

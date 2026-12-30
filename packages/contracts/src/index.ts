@@ -519,6 +519,7 @@ export {
   type SignalEvent,
 } from './shadow.js';
 export {
+  SHADOW_DRIFT_BASIS_FAILURES,
   SHADOW_MANUAL_STOP_CAUSES,
   SIGNALS_ENGINE_EVENT_KINDS,
   SIGNALS_ENGINE_EVENTS_MAX,
@@ -527,16 +528,21 @@ export {
   STRATEGY_ACTION_EVENTS,
   STRATEGY_ACTIONS,
   STRATEGY_ENGINE_LOG_MAX,
+  shadowDriftSchema,
   shadowRegistryEntrySchema,
+  shadowResultsSchema,
   signalsEngineEventsSchema,
   signalsEngineSchema,
   signalsSchema,
   strategyActionRequestSchema,
   strategyActionSchema,
   strategyEngineLogSchema,
+  strategyShadowReportSchema,
+  type ShadowDrift,
   type ShadowManualStopCause,
   type ShadowRegistryEntry,
   type ShadowRegistryKind,
+  type ShadowResults,
   type Signals,
   type SignalsEngine,
   type SignalsEngineEvents,
@@ -544,6 +550,7 @@ export {
   type StrategyActionName,
   type StrategyActionRequest,
   type StrategyEngineLog,
+  type StrategyShadowReport,
 } from './signals.js';
 export {
   tradingDateSchema,

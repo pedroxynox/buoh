@@ -123,6 +123,7 @@ describe('la tabla de rutas', () => {
       'GET /api/v1/estrategias/:id/informe',
       'POST /api/v1/estrategias/:id/decision',
       'GET /api/v1/estrategias/:id/registro',
+      'GET /api/v1/estrategias/:id/shadow',
       'POST /api/v1/estrategias/:id/accion',
       'GET /api/v1/senales/motor',
       'GET /api/v1/senales',

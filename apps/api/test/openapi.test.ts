@@ -325,6 +325,7 @@ describe('buildOpenApiDocument', () => {
       'StrategyEvidence',
       'StrategyLifecycleEvent',
       'StrategyPreRegistration',
+      'StrategyShadowReport',
       'StrategyVersion',
       'StrategyVersions',
     ]);

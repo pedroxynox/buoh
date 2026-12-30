@@ -1,4 +1,5 @@
 import {
+  SHADOW_ENGINE_VERSION,
   SIGNALS_ENGINE_EVENTS_MAX,
   SIGNALS_MAX,
   STRATEGY_ENGINE_LOG_MAX,
@@ -11,16 +12,27 @@ import {
   type ShadowChainRow,
   type ShadowEngineStatus,
   type ShadowRegistryEntry,
+  type ShadowResults,
   type SignalEvent,
   type Signals,
   type SignalsEngine,
   type SignalsEngineEvents,
   type StrategyEngineLog,
+  type StrategyShadowReport,
 } from '@buoh/contracts';
 import type { Pool } from 'pg';
 
 import type { Queryable } from '../accounts/store.js';
 import type { DriftRow } from '../research/drift.js';
+import {
+  SHADOW_REPORT_ROWS_PREDICATE,
+  shadowCutoffMs,
+  shadowDriftOf,
+  shadowReportRowOf,
+  shadowResultsOf,
+  type ShadowReportRow,
+  type StoredDrift,
+} from './shadow-report.js';
 
 /**
  * Las lecturas del motor de señales (ADR-0026 §4 y §6; PR 5 de su §13): su último estado, las
@@ -229,6 +241,11 @@ export interface SignalsReader {
    * todas las de antes, y sin ella el motor todavía no pasó el corte, o está parado.
    */
   driftSample(versionId: string, cutoffUtc: string): Promise<DriftSample | null>;
+  /**
+   * Lo que liquidó en `shadow` una versión de la cuenta y su deriva, o `null` si la cuenta no la
+   * tiene en `shadow` (`GET /api/v1/estrategias/{id}/shadow`; PR 7c de ADR-0026 §13).
+   */
+  shadowReport(accountId: string, versionId: string): Promise<StrategyShadowReport | null>;
 }
 
 /** Lo que el motor registró de una versión antes de un corte, para su prueba diaria de la deriva. */
@@ -438,9 +455,145 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
       };
     });
 
+  /**
+   * La cadena de una versión para su informe (PR 7c de ADR-0026 §13): el instante de su última fila
+   * y lo que liquidó desde su activación hasta las 00:00 UTC del día de esa fila, el corte de la
+   * deriva. Los instantes de la cadena no bajan y cada fila se escribe después de las anteriores, así
+   * que hasta el corte ya están todas, también las de las posiciones, que van con su `liquidar`; la
+   * lectura no pasa de esa fila, aunque el motor escriba otras mientras tanto.
+   */
+  const shadowChain = async (
+    versionId: string,
+  ): Promise<{ readonly lastRowUtc: string | null; readonly results: ShadowResults | null }> => {
+    const read = await unlessNotCreated(async () => {
+      const { rows: last } = await deps.reader.query<{ chain_number: string; instant: string }>(
+        `SELECT chain_number, row_jcs::jsonb ->> 'instant_utc' AS instant
+           FROM ${SIGNALS_SCHEMA}.chain_rows
+          WHERE strategy_version_id = $1 ORDER BY chain_number DESC LIMIT 1`,
+        [versionId],
+      );
+      const lastRow = last[0];
+      if (lastRow === undefined) {
+        return { lastRowUtc: null, results: null };
+      }
+      // La fila 0 de la cadena es su activación (`packages/contracts/src/shadow.ts`), con la
+      // ejecución de su arranque.
+      const { rows: first } = await deps.reader.query<{ row_jcs: string }>(
+        `SELECT row_jcs FROM ${SIGNALS_SCHEMA}.chain_rows
+          WHERE strategy_version_id = $1 AND chain_number = 0`,
+        [versionId],
+      );
+      const start = first[0] === undefined ? null : parseChainRow(first[0].row_jcs);
+      if (start === null || !('input' in start) || start.input !== 'activation') {
+        throw new TypeError('La cadena de la versión no empieza en su activación.');
+      }
+      const fromMs = Date.parse(start.instant_utc);
+      const toMs = shadowCutoffMs(Date.parse(lastRow.instant));
+      if (!(toMs > fromMs)) {
+        return { lastRowUtc: lastRow.instant, results: null };
+      }
+      const cutoff = new Date(toMs).toISOString();
+      const { rows: chain } = await deps.reader.query<{
+        row_jcs: string;
+        record_jcs: string | null;
+      }>(
+        `SELECT row_jcs, record_jcs FROM ${SIGNALS_SCHEMA}.chain_rows
+          WHERE strategy_version_id = $1 AND chain_number <= $2
+            AND (row_jcs::jsonb ->> 'instant_utc') < $3
+            AND ${SHADOW_REPORT_ROWS_PREDICATE}
+          ORDER BY chain_number`,
+        [versionId, lastRow.chain_number, cutoff],
+      );
+      const rows: ShadowReportRow[] = [];
+      for (const item of chain) {
+        const row = shadowReportRowOf(parseChainRow(item.row_jcs), item.record_jcs);
+        if (row !== null) {
+          rows.push(row);
+        }
+      }
+      const { rows: positions } = await deps.reader.query<{
+        position_jcs: string;
+        settled_at: string;
+      }>(
+        `SELECT p.position_jcs, c.row_jcs::jsonb ->> 'instant_utc' AS settled_at
+           FROM ${SIGNALS_SCHEMA}.positions p
+           JOIN ${SIGNALS_SCHEMA}.chain_rows c
+             ON c.strategy_version_id = p.strategy_version_id AND c.chain_number = p.chain_number
+          WHERE p.strategy_version_id = $1 AND p.chain_number <= $2
+            AND (c.row_jcs::jsonb ->> 'instant_utc') < $3
+          ORDER BY p.chain_number`,
+        [versionId, lastRow.chain_number, cutoff],
+      );
+      return {
+        lastRowUtc: lastRow.instant,
+        results: shadowResultsOf({
+          fromMs,
+          toMs,
+          execution: start.start.execution,
+          rows,
+          positions: positions.map((item) => ({
+            position: shadowPositionSchema.parse(JSON.parse(item.position_jcs) as unknown),
+            settledMs: Date.parse(item.settled_at),
+          })),
+        }),
+      };
+    });
+    return read ?? { lastRowUtc: null, results: null };
+  };
+
+  /** Lo que guardó la cola de la deriva de una versión (`0013_deriva.sql`), con el pool de la API. */
+  const storedDrift = async (accountId: string, versionId: string): Promise<StoredDrift> => {
+    const { rows: bases } = await deps.pool.query<NonNullable<StoredDrift['basis']>>(
+      `SELECT outcome, code, basis_jcs, computed_at_utc FROM buoh_api.strategy_drift_bases
+        WHERE account_id = $1 AND version_id = $2`,
+      [accountId, versionId],
+    );
+    const { rows: tests } = await deps.pool.query<NonNullable<StoredDrift['latest']>>(
+      `SELECT test_date, outcome, reason, code, statistics_jcs, completed_at_utc
+         FROM buoh_api.strategy_drift_tests
+        WHERE account_id = $1 AND version_id = $2
+        ORDER BY test_date DESC LIMIT 1`,
+      [accountId, versionId],
+    );
+    const { rows: counts } = await deps.pool.query<{ tests: number; pauses: number }>(
+      `SELECT (SELECT count(*)::int FROM buoh_api.strategy_drift_tests
+                WHERE account_id = $1 AND version_id = $2) AS tests,
+              (SELECT count(*)::int FROM buoh_api.strategy_lifecycle_events
+                WHERE account_id = $1 AND version_id = $2
+                  AND state = 'paused' AND actor = 'system' AND reason = 'drift') AS pauses`,
+      [accountId, versionId],
+    );
+    return {
+      basis: bases[0] ?? null,
+      latest: tests[0] ?? null,
+      tests: counts[0]?.tests ?? 0,
+      driftPauses: counts[0]?.pauses ?? 0,
+    };
+  };
+
   return {
     latestStatus,
     driftSample,
+    shadowReport: async (accountId, versionId) => {
+      const { rows: owned } = await deps.pool.query<{ execution_mode: string }>(
+        `SELECT execution_mode FROM buoh_api.strategy_versions
+          WHERE account_id = $1 AND version_id = $2`,
+        [accountId, versionId],
+      );
+      if (owned[0]?.execution_mode !== 'shadow') {
+        return null;
+      }
+      const drift = shadowDriftOf(await storedDrift(accountId, versionId));
+      const chain = await shadowChain(versionId);
+      return {
+        version_id: versionId,
+        read_at_utc: readAt(),
+        engine_version: SHADOW_ENGINE_VERSION,
+        last_row_utc: chain.lastRowUtc,
+        results: chain.results,
+        drift,
+      };
+    },
     latestIntegrityIncidentAt: async (versionId) => {
       const rows = await unlessNotCreated(async () => {
         const result = await deps.reader.query<{ written_at_utc: string }>(

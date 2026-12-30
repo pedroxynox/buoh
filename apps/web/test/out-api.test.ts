@@ -223,6 +223,8 @@ describe('variante servida por la API (out-api)', () => {
       '/repeticiones?page=',
       // Las finalistas de una búsqueda: `/busquedas/{id}/finalistas` (ADR-0027 §6).
       '/finalistas',
+      // Lo que liquidó una versión de shadow: `/estrategias/{id}/shadow` (PR 7c de ADR-0026 §13).
+      '/shadow',
     ]) {
       const asking = files(OUT_API, '.js').filter((script) =>
         readFileSync(script, 'utf8').includes(route),

@@ -2,9 +2,16 @@ import type {
   EvidenceReport,
   StrategyDecisionRequest,
   StrategyEvidence,
+  StrategyShadowReport,
   StrategyVersion,
 } from '@buoh/contracts';
-import { Badge, Callout, Card, MetricWithContext } from '@buoh/design-system/react';
+import {
+  Badge,
+  Callout,
+  Card,
+  EvidenceSourceBadge,
+  MetricWithContext,
+} from '@buoh/design-system/react';
 import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
@@ -37,6 +44,15 @@ import {
   windowPeriods,
 } from './textos-evidencia';
 import { intervalText, percentText, shortId } from './textos-motor';
+import {
+  basisText,
+  driftPausesText,
+  latestTestText,
+  proposesRetirement,
+  shadowContext,
+  shadowRows,
+  shadowSharpeText,
+} from './textos-shadow';
 
 /** Lo que se sabe del informe de la versión elegida: ninguno, leyendo, un fallo o la respuesta. */
 export type EvidenceState =
@@ -49,6 +65,21 @@ export type EvidenceState =
       readonly unauthenticated: boolean;
     }
   | { readonly kind: 'ready'; readonly data: StrategyEvidence; readonly readAtUtc: string };
+
+/**
+ * Lo que se sabe de lo que liquidó en `shadow` la versión elegida (PR 7c de ADR-0026 §13): nada, en
+ * una versión que no es de `shadow`, leyendo, un fallo o la respuesta.
+ */
+export type ShadowState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'loading'; readonly versionId: string }
+  | {
+      readonly kind: 'error';
+      readonly versionId: string;
+      readonly message: string;
+      readonly unauthenticated: boolean;
+    }
+  | { readonly kind: 'ready'; readonly data: StrategyShadowReport; readonly readAtUtc: string };
 
 /**
  * La decisión que el propietario está confirmando en la ventana flotante: cuál, su texto y si se
@@ -84,19 +115,46 @@ export function canConfirm(draft: DecisionDraft): boolean {
   );
 }
 
-/** Las métricas de las tres ventanas, una fila por ventana. */
-function WindowsTable({ report }: { readonly report: EvidenceReport }) {
+/** La fila de `shadow` mientras no tiene cifras: leyendo, un fallo o antes del primer corte. */
+function shadowPendingText(shadow: ShadowState): string {
+  switch (shadow.kind) {
+    case 'none':
+      return '';
+    case 'loading':
+      return 'Cargando sus cifras en shadow…';
+    case 'error':
+      return `No se pudieron cargar sus cifras en shadow: ${shadow.message}`;
+    case 'ready':
+      return shadow.data.last_row_utc === null
+        ? 'Sin cifras: el motor de señales todavía no la sigue.'
+        : 'Sin cifras todavía: llegan cuando el motor pasa las 00:00 UTC del día siguiente a su activación.';
+  }
+}
+
+/**
+ * Las métricas de las tres ventanas, una fila por ventana, con su origen, y, en una versión de
+ * `shadow`, la suya, con lo que liquidó (PR 7c de ADR-0026 §13): cada cifra con su modo.
+ */
+function WindowsTable({
+  report,
+  shadow,
+}: {
+  readonly report: EvidenceReport;
+  readonly shadow: ShadowState;
+}) {
   const rows: readonly (readonly [string, EvidenceReport['train'] | null])[] = [
     ['Entrenamiento', report.train],
     ['Validación', report.validation],
     ['Fuera de muestra', report.out_of_sample],
   ];
+  const results = shadow.kind === 'ready' ? shadow.data.results : null;
   return (
     <div className="w-table-wrap">
       <table className="b-table">
         <thead>
           <tr>
             <th scope="col">Ventana</th>
+            <th scope="col">Origen</th>
             <th scope="col">Operaciones</th>
             <th scope="col">Resultado neto</th>
             <th scope="col">Caída máxima</th>
@@ -107,6 +165,9 @@ function WindowsTable({ report }: { readonly report: EvidenceReport }) {
           {rows.map(([name, window]) => (
             <tr key={name}>
               <th scope="row">{name}</th>
+              <td>
+                <EvidenceSourceBadge source="backtest" />
+              </td>
               {window === null ? (
                 <td colSpan={4} className="w-small">
                   Sin resultado
@@ -121,9 +182,112 @@ function WindowsTable({ report }: { readonly report: EvidenceReport }) {
               )}
             </tr>
           ))}
+          {shadow.kind === 'none' ? null : (
+            <tr>
+              <th scope="row">En shadow</th>
+              <td>
+                <EvidenceSourceBadge source="shadow" />
+              </td>
+              {results === null ? (
+                <td colSpan={4} className="w-small">
+                  {shadowPendingText(shadow)}
+                </td>
+              ) : (
+                <>
+                  <td className="b-num">{String(results.trade_count)}</td>
+                  <td className="b-num w-small">{netResultText(results)}</td>
+                  <td className="w-small">{`${drawdownText(results.max_drawdown)} (de lo liquidado)`}</td>
+                  <td className="b-num w-small">{shadowSharpeText(results)}</td>
+                </>
+              )}
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * Lo que liquidó la versión en `shadow`, con su bloque de contexto y lo demás que mide, y su deriva:
+ * lo que espera, su última prueba diaria, sus pausas y, con dos o más, la propuesta de retirarla
+ * (ADR-0025 §9; PR 7c de ADR-0026 §13). Sin la respuesta, solo dice por qué.
+ */
+function ShadowSection({
+  shadow,
+  version,
+}: {
+  readonly shadow: ShadowState;
+  readonly version: StrategyVersion | null;
+}) {
+  if (shadow.kind === 'none') {
+    return null;
+  }
+  if (shadow.kind !== 'ready') {
+    return (
+      <>
+        <h3>En shadow</h3>
+        {shadow.kind === 'loading' ? (
+          <p className="b-secondary">{shadowPendingText(shadow)}</p>
+        ) : (
+          <Callout
+            tone="rojo"
+            icon="alertTriangle"
+            title="No se pudieron cargar sus cifras en shadow"
+          >
+            {shadow.message}
+            {shadow.unauthenticated ? (
+              <p>
+                <Link className="w-link" href="/acceso">
+                  Iniciar sesión
+                </Link>
+              </p>
+            ) : null}
+          </Callout>
+        )}
+      </>
+    );
+  }
+  const report = shadow.data;
+  const results = report.results;
+  const { drift } = report;
+  return (
+    <>
+      <h3>En shadow</h3>
+      {results === null ? (
+        <p className="b-secondary">{shadowPendingText(shadow)}</p>
+      ) : (
+        <>
+          <MetricWithContext
+            label="Resultado neto en shadow, después de costos"
+            value={netResultText(results)}
+            context={shadowContext(report, results, version)}
+          />
+          <DataMeta items={shadowRows(results)} />
+        </>
+      )}
+      <h3>Comparación con lo esperado: la deriva</h3>
+      <p className="b-secondary w-small">
+        Cada día, después de las 00:00 UTC, buoh compara su ritmo y su resultado en shadow con los
+        de su validación y su prueba fuera de muestra; con una deriva, la pausa, y solo tú la
+        reanudas.
+      </p>
+      <DataMeta
+        items={[
+          ['Lo esperado', basisText(drift.basis)],
+          ['Última prueba diaria', latestTestText(drift.latest_test)],
+          ['Pausas por deriva', driftPausesText(drift)],
+        ]}
+      />
+      {proposesRetirement(drift, version) ? (
+        <Callout tone="naranja" icon="alertTriangle" title="El informe propone retirarla">
+          {`Se pausó por deriva ${String(drift.drift_pauses)} veces: buoh te propone retirarla. La decisión es tuya, con «Retirar…» en «En el motor de señales».`}
+        </Callout>
+      ) : null}
+      <p className="b-secondary w-small">
+        {`Cifras de shadow leídas el ${formatUtc(shadow.readAtUtc)}; no se actualizan solas.`}
+      </p>
+    </>
   );
 }
 
@@ -194,10 +358,14 @@ function Report({
   report,
   reportId,
   completedAtUtc,
+  shadow,
+  version,
 }: {
   readonly report: EvidenceReport;
   readonly reportId: string;
   readonly completedAtUtc: string;
+  readonly shadow: ShadowState;
+  readonly version: StrategyVersion | null;
 }) {
   const top = headline(report);
   const periods = windowPeriods(report);
@@ -262,8 +430,9 @@ function Report({
           />
         </>
       )}
-      <h3>Las tres ventanas</h3>
-      <WindowsTable report={report} />
+      <h3>{shadow.kind === 'none' ? 'Las tres ventanas' : 'Las tres ventanas y shadow'}</h3>
+      <WindowsTable report={report} shadow={shadow} />
+      <ShadowSection shadow={shadow} version={version} />
       <MetricWithContext
         label="Resultado neto en validación, después de costos"
         value={netResultText(report.validation.metrics)}
@@ -353,13 +522,18 @@ function Decision({
     return null;
   }
   if (decision !== null) {
+    // Las cifras en shadow van con su versión de shadow (PR 7c de ADR-0026 §13).
+    const pointer =
+      decision.decision === 'approve' && version?.definition.execution_mode !== 'shadow'
+        ? ' Elige esa versión en la lista para ver sus cifras en shadow junto a este informe.'
+        : '';
     return (
       <Callout
         tone={decision.decision === 'approve' ? 'aurora' : 'niebla'}
         icon={decision.decision === 'approve' ? 'check' : 'circleSlash'}
         title={decision.decision === 'approve' ? 'Aprobada para shadow' : 'Rechazada'}
       >
-        {decisionText(decision)}
+        {`${decisionText(decision)}${pointer}`}
       </Callout>
     );
   }
@@ -420,11 +594,17 @@ function Decision({
 export function EvidenciaView({
   state,
   version = null,
+  shadow = { kind: 'none' },
   onDecide,
 }: {
   readonly state: EvidenceState;
   /** La versión elegida, ya leída, para saber su estado; `null` mientras no llega. */
   readonly version?: StrategyVersion | null;
+  /**
+   * Lo que liquidó en `shadow` la versión elegida, si es de `shadow` (PR 7c de ADR-0026 §13): va
+   * junto al informe de la congelada de la que viene.
+   */
+  readonly shadow?: ShadowState;
   readonly onDecide?: (decision: StrategyDecisionRequest['decision']) => void;
 }) {
   return (
@@ -463,13 +643,15 @@ export function EvidenciaView({
           <div className="w-stack">
             {version !== null && version.definition.execution_mode === 'shadow' ? (
               <p className="b-secondary">
-                {`Esta versión de shadow viene de la versión congelada ${shortId(state.data.version_id)}, con sus mismas reglas: su evidencia es el informe de esa versión.`}
+                {`Esta versión de shadow viene de la versión congelada ${shortId(state.data.version_id)}, con sus mismas reglas: su evidencia es el informe de esa versión, y junto a sus ventanas van sus cifras en shadow.`}
               </p>
             ) : null}
             <Report
               report={state.data.evidence.report}
               reportId={state.data.evidence.report_id}
               completedAtUtc={state.data.evidence.completed_at_utc}
+              shadow={version?.definition.execution_mode === 'shadow' ? shadow : { kind: 'none' }}
+              version={version}
             />
             <Decision data={state.data} version={version} {...(onDecide ? { onDecide } : {})} />
           </div>

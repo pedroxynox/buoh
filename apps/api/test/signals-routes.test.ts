@@ -7,6 +7,7 @@ import {
   signalsSchema,
   strategyActionSchema,
   strategyEngineLogSchema,
+  strategyShadowReportSchema,
   STRATEGY_ACTION_REJECTIONS,
   type ShadowEngineStatus,
   type SignalEvent,
@@ -15,6 +16,7 @@ import {
   type SignalsEngineEvents,
   type StrategyAction,
   type StrategyEngineLog,
+  type StrategyShadowReport,
 } from '@buoh/contracts';
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it } from 'vitest';
@@ -32,8 +34,9 @@ import { EXPECTED_JSON_HEADERS, routeDeps, testApp, useDeterminismGuards } from 
 
 // Las rutas de las señales (ADR-0026 §4 y §6; PR 5 de su §13), con un lector, un registro y unas
 // sesiones falsos: `GET /api/v1/senales/motor`, `GET /api/v1/senales`, `GET /api/v1/senales/eventos`
-// y `GET /api/v1/estrategias/{id}/registro`, que necesitan una sesión, solo leen la cuenta de la
-// sesión y no renuevan la inactividad sin el token CSRF; y `POST /api/v1/estrategias/{id}/accion`,
+// y `GET /api/v1/estrategias/{id}/registro` y, desde el PR 7c de su §13,
+// `GET /api/v1/estrategias/{id}/shadow`, que necesitan una sesión, solo leen la cuenta de la sesión y
+// no renuevan la inactividad sin el token CSRF; y `POST /api/v1/estrategias/{id}/accion`,
 // que pide además el token CSRF, renueva la inactividad y responde action_rejected con su motivo. El
 // estado y las señales son los del fixture de los contratos del motor. Lo que leen y escriben contra
 // PostgreSQL está en integration/signals.test.ts.
@@ -90,6 +93,14 @@ const LOG: StrategyEngineLog = {
   rows: [STOP_ENTRY],
   truncated: false,
 };
+const SHADOW_REPORT: StrategyShadowReport = {
+  version_id: VERSION,
+  read_at_utc: READ_AT,
+  engine_version: 'shadow-engine-1.0.0',
+  last_row_utc: STOP['instant_utc'] as string,
+  results: null,
+  drift: { basis: null, latest_test: null, tests: 0, drift_pauses: 0 },
+};
 const PAUSED: StrategyAction = {
   version_id: VERSION,
   action: 'pause',
@@ -123,9 +134,17 @@ function fakeSessions(calls: string[]): SessionService {
   };
 }
 
-function fakeReader(calls: string[], log: StrategyEngineLog | null = LOG): SignalsReader {
+function fakeReader(
+  calls: string[],
+  log: StrategyEngineLog | null = LOG,
+  shadow: StrategyShadowReport | null = SHADOW_REPORT,
+): SignalsReader {
   return {
     driftSample: () => Promise.resolve(null),
+    shadowReport: (accountId, versionId) => {
+      calls.push(`shadow:${accountId}:${versionId}`);
+      return Promise.resolve(shadow);
+    },
     engine: (accountId) => {
       calls.push(`engine:${accountId}`);
       return Promise.resolve(ENGINE);
@@ -170,11 +189,15 @@ function appWith(
   options: {
     readonly signals?: SignalsReader | null;
     readonly log?: StrategyEngineLog | null;
+    readonly shadow?: StrategyShadowReport | null;
     readonly act?: () => Promise<StrategyAction | null>;
   } = {},
 ) {
   const calls: string[] = [];
-  const signals = options.signals === undefined ? fakeReader(calls, options.log) : options.signals;
+  const signals =
+    options.signals === undefined
+      ? fakeReader(calls, options.log, options.shadow)
+      : options.signals;
   const built = testApp(
     apiRoutes(
       routeDeps({
@@ -214,6 +237,12 @@ const READS = [
     call: `log:${ACCOUNT}:${VERSION}`,
     schema: strategyEngineLogSchema,
     body: LOG,
+  },
+  {
+    url: `/api/v1/estrategias/${VERSION}/shadow`,
+    call: `shadow:${ACCOUNT}:${VERSION}`,
+    schema: strategyShadowReportSchema,
+    body: SHADOW_REPORT,
   },
 ] as const;
 
@@ -276,6 +305,46 @@ describe('las lecturas del motor de señales (ADR-0026 §6)', () => {
       }),
       400,
       'invalid_request',
+    );
+  });
+});
+
+describe('GET /api/v1/estrategias/{id}/shadow (PR 7c de ADR-0026 §13)', () => {
+  it('una versión que la cuenta no tiene en shadow es not_found, y un identificador mal, invalid_request', async () => {
+    const { app, calls } = appWith({ shadow: null });
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/estrategias/${VERSION}/shadow`,
+        headers: COOKIE,
+      }),
+      404,
+      'not_found',
+    );
+    expect(calls).toEqual(['authenticate', `shadow:${ACCOUNT}:${VERSION}`]);
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/estrategias/sha256:abc/shadow',
+        headers: COOKIE,
+      }),
+      400,
+      'invalid_request',
+    );
+  });
+
+  it('una respuesta que no cumple su contrato es internal, nunca una respuesta a medias', async () => {
+    const { app } = appWith({
+      shadow: { ...SHADOW_REPORT, drift: { ...SHADOW_REPORT.drift, tests: 1 } },
+    });
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/estrategias/${VERSION}/shadow`,
+        headers: COOKIE,
+      }),
+      500,
+      'internal',
     );
   });
 });
