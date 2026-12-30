@@ -112,6 +112,36 @@ describe('runBacktests (ADR-0024 §1 y §10)', { timeout: 60_000 }, () => {
     ]);
   });
 
+  it('las horas en que podía decidir son las de su ventana, aunque sus indicadores empiecen antes (ADR-0025 §9)', async () => {
+    // La base de tiempo de la deriva cuenta solo la ventana del backtest (ADR-0025 §9; PR 7b de
+    // ADR-0026 §13), no el arranque de sus indicadores. Con un tick cada segundo, R_100 abierto todo
+    // el día y una entrada sin horas ni días, es la ventana entera, sin nada detenido.
+    const { datasets, reader, series } = scenario();
+    const definition = definitionWith();
+    expect(definition.entry).toMatchObject({ hours_utc: null, weekdays_utc: null });
+    const starts = [at(0), at(60)];
+    const outputs = await runBacktests({
+      backtests: starts.map((start) => ({
+        definition,
+        spec: specOf(definition, series, {
+          indicators_from_utc: start,
+          window_from_utc: at(250),
+          window_to_utc: at(500),
+        }),
+      })),
+      datasets,
+      environment: ENVIRONMENT,
+      reader,
+      store: new MemoryResultStore(),
+    });
+    expect(outputs).toHaveLength(starts.length);
+    for (const [index, output] of outputs.entries()) {
+      expect(output.result.status, starts[index]).toBe('completed');
+      expect(output.result.metrics?.stopped_ms_by_cause, starts[index]).toEqual([]);
+      expect(output.decidable_ms, starts[index]).toBe(250_000);
+    }
+  });
+
   it('lee los horarios del perfil v2, con las reglas 6.0.0, como los del v1, sin la incidencia del catálogo con exponente', async () => {
     // Precisión del PR del catálogo de los horarios en ADR-0012 §7: un dataset de los horarios de un
     // log nuevo lleva el perfil v2 y las reglas 6.0.0. Da los mismos horarios y las mismas

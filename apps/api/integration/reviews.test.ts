@@ -2482,6 +2482,32 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
        VALUES ($1, $2, $3, 'active', 'account', 'resumed', $4, $5)`,
       [newId(), valeria.accountId, shadowId, resumedAt, decided.audit_event_id],
     );
+    // Y después la pausa y la reanuda otra vez: la muestra sigue empezando en la primera
+    // reanudación tras la pausa por la deriva.
+    for (const [state, reason, offset] of [
+      ['paused', 'paused', 3_600_000],
+      ['active', 'resumed', 7_200_000],
+    ] as const) {
+      await ready(admin).query(
+        `INSERT INTO buoh_api.strategy_lifecycle_events
+           (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+         VALUES ($1, $2, $3, $4, 'account', $5, $6, $7)`,
+        [
+          newId(),
+          valeria.accountId,
+          shadowId,
+          state,
+          reason,
+          new Date(now + offset).toISOString(),
+          decided.audit_event_id,
+        ],
+      );
+    }
+    expect((await lifecycle(valeria, shadowId)).slice(-3)).toEqual([
+      ['active', 'account', 'resumed'],
+      ['paused', 'account', 'paused'],
+      ['active', 'account', 'resumed'],
+    ]);
     now += DAY_MS;
     sample = r100Sample(activation, 12, 20, -500);
     await queue.queue.drain();
