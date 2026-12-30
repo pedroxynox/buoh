@@ -451,9 +451,9 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
         'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.',
       );
     }
-    // Con la versión retirada, la cola ya no la mira.
+    // Con la versión retirada, la cola ya no la pide, aunque guarda la que ya estaba calculando.
     expect(basisText(null, shadowVersion('retired'))).toBe(
-      'Sin calcular: se retiró antes de que buoh calculara su base, y ya no la calculará.',
+      'Sin calcular: se retiró antes de que buoh calculara su base. La cola ya no la pide: solo llegará si ya la estaba calculando.',
     );
     expect(basisText(BASIS_FAILED.drift.basis, shadowVersion())).toContain(
       'su prueba fuera de muestra no tiene resultado o no guardó sus horas',
@@ -471,7 +471,9 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
       ),
     ).toBe('Sin pruebas de deriva: su base falló porque se cortó seis veces.');
     const test = latestTestText(DRIFT.latest_test, DRIFT.basis, shadowVersion());
-    expect(test).toContain('La del 2027-02-20, con deriva en su resultado');
+    expect(test).toContain(
+      'La del 2027-02-20, con deriva en su resultado, y la pausó si no estaba ya pausada.',
+    );
     expect(test).toContain('El ritmo: p = 0,4; hay deriva por debajo de 0,00001.');
     expect(test).toContain('en 3 de 10000 permutaciones');
     expect(
@@ -492,18 +494,23 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
         shadowVersion(),
       ),
     ).toBe('La del 2027-02-20 falló: se cortó tres veces.');
-    // La prueba diaria solo corre con la versión activa y su base calculada, sin retirar.
+    // La prueba diaria corre con su base calculada, salvo con la versión pausada por el
+    // propietario o por la deriva, también si el motor la tiene detenida; a una retirada, la cola
+    // ya no le pide ninguna.
     for (const basis of [null, DRIFT.basis]) {
-      expect(latestTestText(null, basis, shadowVersion('paused'))).toBe(
-        'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa y su base calculada, y con ella en pausa no corre ninguna.',
+      for (const version of [shadowVersion('active'), shadowVersion('paused')]) {
+        expect(latestTestText(null, basis, version)).toBe(
+          'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con su base calculada. Con la versión pausada por ti o por la deriva no corre ninguna, y una detención del motor no la para.',
+        );
+      }
+      expect(latestTestText(null, basis, shadowVersion('retired'))).toBe(
+        'Ninguna: se retiró antes de su primera prueba diaria. La cola ya no pide ninguna: solo llegará la que ya estuviera corriendo.',
       );
     }
-    expect(latestTestText(null, BASIS_FAILED.drift.basis, shadowVersion())).toBe(
-      'Ninguna: sin su base, no corre ninguna.',
-    );
-    for (const basis of [null, DRIFT.basis, BASIS_FAILED.drift.basis]) {
-      expect(latestTestText(null, basis, shadowVersion('retired'))).toBe(
-        'Ninguna: se retiró antes de su primera prueba diaria, y ya no correrá ninguna.',
+    // Con la base fallida no corre ninguna, esté o no retirada.
+    for (const version of [shadowVersion('active'), shadowVersion('retired')]) {
+      expect(latestTestText(null, BASIS_FAILED.drift.basis, version)).toBe(
+        'Ninguna: sin su base, no corre ninguna.',
       );
     }
   });
@@ -563,7 +570,10 @@ describe('la tarjeta del informe con shadow', () => {
     expect(text).toContain('Resultado neto en shadow, después de costos');
     expect(text).toContain('Comparación con lo esperado: la deriva');
     expect(text).toContain(
-      'Cada día, después de las 00:00 UTC y mientras la versión está activa y con su base calculada',
+      'Cada día, después de las 00:00 UTC y con su base calculada, buoh compara su ritmo y su resultado en shadow',
+    );
+    expect(text).toContain(
+      'también si el motor la tiene detenida, salvo con la versión pausada por ti o por la deriva',
     );
     expect(text).not.toContain('La caída, contada otra vez');
     expect(text).toContain('El informe propone retirarla');

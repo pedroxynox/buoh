@@ -48,7 +48,10 @@ const TEST_CODE_NAMES: Readonly<Record<NonNullable<Test['code']>, string>> = {
   timeout: 'pasó de su plazo',
 };
 
-/** Si la versión está retirada: el motor deja de seguirla y la cola de la deriva no la mira más. */
+/**
+ * Si la versión está retirada: el motor deja de seguirla y la cola de la deriva ya no le pide nada,
+ * aunque guarda lo que ya estaba en curso (ADR-0019 §12).
+ */
 function isRetired(version: StrategyVersion | null): boolean {
   return version?.lifecycle[0]?.state === 'retired';
 }
@@ -178,13 +181,13 @@ export function shadowSharpeText(results: Results): string {
 
 /**
  * Lo que espera la base de la deriva, de la validación y la prueba fuera de muestra de su congelada.
- * Sin base, la cola la pide en cuanto la versión existe, también en pausa, y no mira una retirada
- * (ADR-0019 §12).
+ * Sin base, la cola la pide en cuanto la versión existe, también en pausa, y a una retirada ya no
+ * se la pide (ADR-0019 §12).
  */
 export function basisText(basis: Basis | null, version: StrategyVersion | null): string {
   if (basis === null) {
     return isRetired(version)
-      ? 'Sin calcular: se retiró antes de que buoh calculara su base, y ya no la calculará.'
+      ? 'Sin calcular: se retiró antes de que buoh calculara su base. La cola ya no la pide: solo llegará si ya la estaba calculando.'
       : 'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.';
   }
   if (basis.reference === null) {
@@ -196,8 +199,9 @@ export function basisText(basis: Basis | null, version: StrategyVersion | null):
 
 /**
  * La última prueba diaria de la deriva: cómo salió y lo que comparó, cada prueba con su nivel. Sin
- * ninguna, por qué: la cola prueba cada día una versión activa y con su base calculada, y no mira una
- * retirada (ADR-0019 §12).
+ * ninguna, por qué: la cola prueba cada día una versión con su base calculada y `active` en su ciclo
+ * de vida, también si el motor la tiene detenida, y no una pausada por el propietario o por la
+ * deriva; a una retirada ya no le pide ninguna (ADR-0019 §12).
  */
 export function latestTestText(
   test: Test | null,
@@ -205,13 +209,14 @@ export function latestTestText(
   version: StrategyVersion | null,
 ): string {
   if (test === null) {
-    if (isRetired(version)) {
-      return 'Ninguna: se retiró antes de su primera prueba diaria, y ya no correrá ninguna.';
-    }
+    // Con la base fallida no corre ninguna, esté o no retirada.
     if (basis !== null && basis.reference === null) {
       return 'Ninguna: sin su base, no corre ninguna.';
     }
-    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa y su base calculada, y con ella en pausa no corre ninguna.';
+    if (isRetired(version)) {
+      return 'Ninguna: se retiró antes de su primera prueba diaria. La cola ya no pide ninguna: solo llegará la que ya estuviera corriendo.';
+    }
+    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con su base calculada. Con la versión pausada por ti o por la deriva no corre ninguna, y una detención del motor no la para.';
   }
   const day = `La del ${test.test_date}`;
   if (test.statistics === null) {
@@ -222,8 +227,8 @@ export function latestTestText(
     test.reason === null
       ? 'sin deriva'
       : test.reason === 'frequency'
-        ? 'con deriva en su ritmo, y la pausó si seguía activa'
-        : 'con deriva en su resultado, y la pausó si seguía activa';
+        ? 'con deriva en su ritmo, y la pausó si no estaba ya pausada'
+        : 'con deriva en su resultado, y la pausó si no estaba ya pausada';
   const sample = `Miró de shadow desde el ${formatUtc(statistics.sample_from_utc)} hasta el ${formatUtc(statistics.cutoff_utc)}: ${String(statistics.shadow.trades)} ${statistics.shadow.trades === 1 ? 'operación' : 'operaciones'} en ${hoursText(statistics.shadow.decidable_ms)} en que podía decidir, que suman ${centsText(statistics.shadow.net_result_cents)}, frente a ${String(statistics.reference.trades)} en ${hoursText(statistics.reference.decidable_ms)} de lo esperado.`;
   const frequency =
     statistics.frequency === null
