@@ -375,6 +375,21 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
       if (lastInstant === undefined || lastInstant < cutoffUtc) {
         return null;
       }
+      // La fila 0 de la cadena es su activación (ADR-0026 §6). Si el motor la activó en el corte o
+      // después, como tras una aprobación en los últimos segundos del día, no decidió nada antes: la
+      // muestra está vacía.
+      const { rows: first } = await deps.reader.query<{ input: string | null; instant: string }>(
+        `SELECT row_jcs::jsonb ->> 'input' AS input, row_jcs::jsonb ->> 'instant_utc' AS instant
+           FROM ${SIGNALS_SCHEMA}.chain_rows WHERE strategy_version_id = $1 AND chain_number = 0`,
+        [versionId],
+      );
+      const start = first[0];
+      if (start?.input !== 'activation') {
+        throw new TypeError('La cadena de la versión no empieza en su activación.');
+      }
+      if (start.instant >= cutoffUtc) {
+        return { activationMs: Date.parse(cutoffUtc), rows: [], trades: [] };
+      }
       const { rows: chain } = await deps.reader.query<{
         row_jcs: string;
         record_jcs: string | null;
@@ -399,12 +414,7 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
         }
       }
       if (activationMs === null) {
-        if (rows.length > 0) {
-          throw new TypeError('La cadena de la versión no empieza en su activación.');
-        }
-        // El motor la activó en el corte o después, como tras una aprobación en los últimos
-        // segundos del día: no decidió nada antes, y la muestra está vacía.
-        return { activationMs: Date.parse(cutoffUtc), rows: [], trades: [] };
+        throw new TypeError('La cadena de la versión no tiene su activación antes del corte.');
       }
       const { rows: positions } = await deps.reader.query<{
         position_jcs: string;

@@ -691,8 +691,10 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       ['2027-01-20T00:24:00.000Z', 111],
       ['2027-01-20T00:29:00.000Z', 222],
     ]);
-    // Sin una fila desde el corte, el motor todavía no lo pasó: espera.
+    // Sin una fila desde el corte, el motor todavía no lo pasó: espera. Con su última fila en el
+    // corte, ya lo pasó.
     expect(await reader.driftSample(version, '2027-01-20T01:00:00.001Z')).toBeNull();
+    expect((await reader.driftSample(version, '2027-01-20T01:00:00.000Z'))?.trades).toHaveLength(2);
     expect(await reader.driftSample(version, '2027-01-20T00:30:00.000Z')).toEqual({
       activationMs: Date.parse('2027-01-20T00:00:00.000Z'),
       rows: [

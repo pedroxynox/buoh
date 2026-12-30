@@ -405,6 +405,9 @@ describe('lo que mira la deriva de la cadena (PR 7b de ADR-0026 §13)', () => {
       if (sql.includes('ORDER BY chain_number DESC LIMIT 1')) {
         return [{ instant: '2027-01-22T00:00:00.000Z' }];
       }
+      if (sql.includes('chain_number = 0')) {
+        return [{ input: 'activation', instant: at(fixture.chain, 0)['instant_utc'] }];
+      }
       if (sql.includes('positions')) {
         return [];
       }
@@ -428,34 +431,37 @@ describe('lo que mira la deriva de la cadena (PR 7b de ADR-0026 §13)', () => {
     }
   });
 
-  it('con la activación en el corte o después, la muestra está vacía; sin activación, con otras filas, es un error', async () => {
-    const chainWith = (rows: readonly Json[]) =>
+  it('con la activación en el corte o después, la muestra está vacía; una cadena que no empieza en su activación es un error', async () => {
+    const chainWith = (first: Json) =>
       fakePool((sql) => {
         if (sql.includes('ORDER BY chain_number DESC LIMIT 1')) {
           return [{ instant: '2027-01-22T00:00:05.000Z' }];
         }
-        if (sql.includes('positions')) {
-          return new TypeError('No lee las posiciones.');
+        if (sql.includes('chain_number = 0')) {
+          return [{ input: first['input'] ?? null, instant: first['instant_utc'] }];
         }
-        return rows.map((row) => ({ row_jcs: JSON.stringify(row), record_jcs: null }));
+        return new TypeError('No lee más filas.');
       });
     const api = fakePool(() => []);
-    const empty = chainWith([]);
+    const atCutoff = chainWith({
+      ...at(fixture.chain, 0),
+      instant_utc: '2027-01-22T00:00:00.000Z',
+    });
     expect(
       await createSignalsReader({
         pool: api.pool,
-        reader: empty.pool,
+        reader: atCutoff.pool,
         clock: () => NOW,
       }).driftSample(VERSION, '2027-01-22T00:00:00.000Z'),
     ).toEqual({ activationMs: Date.parse('2027-01-22T00:00:00.000Z'), rows: [], trades: [] });
-    expect(empty.calls).toHaveLength(2);
+    expect(atCutoff.calls).toHaveLength(2);
     await expect(
       createSignalsReader({
         pool: api.pool,
-        reader: chainWith([STOP]).pool,
+        reader: chainWith(STOP).pool,
         clock: () => NOW,
       }).driftSample(VERSION, '2027-01-22T00:00:00.000Z'),
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(/no empieza en su activación/u);
   });
 });
 
