@@ -188,9 +188,9 @@ def test_cada_serie_lleva_los_horarios_que_faltan_y_espera_a_que_esten_publicado
 
 
 def test_todas_las_entradas_terminan_el_lunes_2026_12_28() -> None:
-    """Todas terminan el lunes 2026-12-28, el último con `lotes_horarios` publicado al abrir el PR
-    de la búsqueda y la agenda, para que la API las acepte sin esperar a otra publicación (ADR-0023
-    §14, precisión de ese PR)."""
+    """Todas terminan el lunes 2026-12-28, el último con `lotes_horarios` publicado y verificado al
+    abrir el PR de la búsqueda y la agenda, para que la API las acepte sin esperar a otra
+    publicación (ADR-0023 §14, precisión de ese PR)."""
     fixed = {entry.name: entry.document.get("end_utc") for entry in ag.load_agenda().entries}
     assert fixed == dict.fromkeys((*GOLD_CANDLES, *GOLD_TICKS), "2026-12-28T00:00:00.000Z")
 
@@ -649,6 +649,21 @@ def test_la_historia_y_la_captura_se_siguen_si_la_captura_empieza_en_su_log_1() 
         (
             _agenda(_entry(market={**_entry()["market"], "data": "deriv_candles"})),
             "market/data",
+        ),
+        (
+            _agenda(
+                _entry(
+                    grammar={
+                        **_entry()["grammar"],
+                        "multiplier": {
+                            **_entry()["grammar"]["multiplier"],
+                            "stop_loss": {"max": "9", "min": "5"},
+                            "take_profit": {"max": "2", "min": "1"},
+                        },
+                    }
+                )
+            ),
+            "prueba: su gramática no vale: Ningún take profit",
         ),
     ],
 )

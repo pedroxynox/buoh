@@ -480,32 +480,35 @@ _DECISION_CODES: Final = {decision: code for code, decision in enumerate(loop.DE
 _CAUSE_CODES: Final = {cause: code for code, cause in enumerate(loop.CAUSES)}
 
 
-def _fingerprint(definition: Mapping[str, Any], table: NDArray[np.int64]) -> str:
-    """El SHA-256 de las filas de la huella y, si alguna entra o liquida, del contrato y la apuesta
-    de la definición, que esas filas llevan."""
-    kinds = table[:, 0]
+# Las filas de `run_candidate` cuya huella se arma a la vez: así la memoria que pide la huella no
+# crece con las filas de la candidata, y entran en el SHA-256 los mismos bytes que de una vez.
+_FINGERPRINT_ROWS: Final = 65_536
+
+
+def _fingerprint(
+    definition: Mapping[str, Any], trades: bool, tables: Iterable[NDArray[np.int64]]
+) -> str:
+    """El SHA-256 de las filas de la huella, de las tablas de `tables` en su orden, y antes, si
+    alguna entra o liquida (`trades`), del contrato y la apuesta de la definición, que esas filas
+    llevan."""
     digest = hashlib.sha256()
-    if bool(np.isin(kinds, (loop.D_ENTER, loop.D_SETTLE)).any()):
+    if trades:
         digest.update(
             canonical_json(
                 {"contract": ev._contract(definition), "stake": definition["position"]["stake"]}
             )
         )
     digest.update(b"\n")
-    digest.update(np.ascontiguousarray(table, dtype="<i8").tobytes())
+    for table in tables:
+        digest.update(np.ascontiguousarray(table, dtype="<i8").tobytes())
     return digest.hexdigest()
 
 
-def rows_fingerprint(rows: NDArray[np.int64], definition: Mapping[str, Any]) -> str:
-    """La huella de las decisiones de las filas de `run_candidate`: lo que llevan sus filas de
-    `DecisionRows`, con las omisiones agrupadas igual, sin su lugar ni su perfil, que piden una
-    pasada por los eventos (`event_refs`). Dos candidatas con el mismo hash lógico de sus
-    decisiones (`decisions_logical_sha256`) tienen la misma huella, y con la de las decisiones de
-    la referencia (`decisions_fingerprint`) es la misma."""
-    merged = _merged(rows)
-    kept = np.flatnonzero(~merged)
-    # La última fila de cada grupo de omisiones, que una fila que no es omisión no tiene.
-    ends = np.append(kept[1:] - 1, rows.shape[0] - 1) if kept.size else kept
+def _fingerprint_table(
+    rows: NDArray[np.int64], kept: NDArray[np.intp], ends: NDArray[np.intp]
+) -> NDArray[np.int64]:
+    """Las filas de la huella de las filas `kept` de `run_candidate`, cada una con `ends`, la
+    última fila de su grupo de omisiones."""
     data = rows[kept]
     kinds = data[:, loop.O_KIND]
     enter, leave = kinds == loop.D_ENTER, kinds == loop.D_EXIT
@@ -522,7 +525,27 @@ def rows_fingerprint(rows: NDArray[np.int64], definition: Mapping[str, Any]) -> 
     table[:, 7] = np.where(omit, (data[:, loop.O_OMITTED] != 0).astype(np.int64), -1)
     table[:, 8] = np.where(omit, ends - kept + 1, -1)
     table[:, 9] = np.where(omit, rows[ends, loop.O_INSTANT], -1)
-    return _fingerprint(definition, table)
+    return table
+
+
+def rows_fingerprint(rows: NDArray[np.int64], definition: Mapping[str, Any]) -> str:
+    """La huella de las decisiones de las filas de `run_candidate`: lo que llevan sus filas de
+    `DecisionRows`, con las omisiones agrupadas igual, sin su lugar ni su perfil, que piden una
+    pasada por los eventos (`event_refs`). Dos candidatas con el mismo hash lógico de sus
+    decisiones (`decisions_logical_sha256`) tienen la misma huella, y con la de las decisiones de
+    la referencia (`decisions_fingerprint`) es la misma. Sus filas se arman de
+    `_FINGERPRINT_ROWS` en `_FINGERPRINT_ROWS`."""
+    kept = np.flatnonzero(~_merged(rows))
+    # La última fila de cada grupo de omisiones, que una fila que no es omisión no tiene.
+    ends = np.append(kept[1:] - 1, rows.shape[0] - 1) if kept.size else kept
+    # Las filas que se agrupan son omisiones: las de `entrar` y `liquidar` quedan todas.
+    trades = bool(np.isin(rows[:, loop.O_KIND], (loop.D_ENTER, loop.D_SETTLE)).any())
+    size = _FINGERPRINT_ROWS
+    tables = (
+        _fingerprint_table(rows, kept[start : start + size], ends[start : start + size])
+        for start in range(0, kept.size, size)
+    )
+    return _fingerprint(definition, trades, tables)
 
 
 def decisions_fingerprint(
@@ -567,7 +590,8 @@ def decisions_fingerprint(
     if pending is not None:
         out.append(pending)
     table = np.array(out, dtype=np.int64).reshape(-1, _FINGERPRINT_COLUMNS)
-    return _fingerprint(definition, table)
+    trades = bool(np.isin(table[:, 0], (loop.D_ENTER, loop.D_SETTLE)).any())
+    return _fingerprint(definition, trades, (table,))
 
 
 def _required_int(value: int | None) -> int:

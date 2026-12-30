@@ -737,3 +737,22 @@ def test_la_huella_de_las_omisiones_del_bucle_es_la_de_sus_decisiones() -> None:
     assert dec.rows_fingerprint(rows[:2], definition) != dec.rows_fingerprint(rows, definition)
     empty = np.empty((0, loop.O_COLUMNS), dtype=np.int64)
     assert dec.rows_fingerprint(empty, definition) == dec.decisions_fingerprint([], definition)
+
+
+def test_la_huella_del_bucle_por_partes_es_la_de_todas_sus_filas_de_una_vez(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Las filas de la huella se arman de `_FINGERPRINT_ROWS` en `_FINGERPRINT_ROWS`, para que su
+    memoria no crezca con las de la candidata, y dan la misma huella que de una vez: también con
+    un grupo de omisiones que pasa de una parte a la siguiente."""
+    case = max(CASES, key=lambda item: len(_compiled_rows(item)[0]))
+    rows, _events_of_case = _compiled_rows(case)
+    kinds = set(rows[:, loop.O_KIND].tolist())
+    assert {loop.D_ENTER, loop.D_SETTLE, loop.D_OMIT} <= kinds
+    merged = dec._merged(rows)
+    assert merged.any()
+    definition = case["definition"]
+    whole = dec.rows_fingerprint(rows, definition)
+    for size in (1, 2, 3):
+        monkeypatch.setattr(dec, "_FINGERPRINT_ROWS", size)
+        assert dec.rows_fingerprint(rows, definition) == whole

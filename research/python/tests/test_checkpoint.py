@@ -212,6 +212,10 @@ def test_en_un_vps_reconstruido_lo_busca_en_estado(tmp_path: Path) -> None:
         lambda _i, start, stop: rows[start:stop],
     )
     bucket.put_if_absent("estado/" + "0" * 64, b"no es un punto de control")
+    # Uno del formato 1, el de la versión 1.0.0 del motor, con su hash, no se usa ni cuenta como
+    # fallo, aunque sea de la misma búsqueda y más nuevo.
+    first_format = _document(format_version=1, written_at_utc="2026-12-02T03:30:00.000Z")
+    bucket.put_if_absent("estado/" + hashlib.sha256(first_format).hexdigest(), first_format)
     # Las notas de cada minuto, más nuevas y más que los objetos que mira, van en su carpeta y no
     # entran en la búsqueda (ADR-0027 §2).
     for index in range(ck.SEARCH_MAX_OBJECTS + 1):
