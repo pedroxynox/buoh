@@ -2510,7 +2510,14 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     ]);
     now += DAY_MS;
     sample = r100Sample(activation, 12, 20, -500);
+    // Activa y con la prueba del día guardada, la misma vuelta no la repite, ni la siguiente. Si la
+    // repitiera, la vuelta no terminaría: la parada a los 5 s la corta, para que la prueba falle en
+    // lugar de colgarse.
+    const guard = setTimeout(() => void queue.queue.stop(), 5_000);
     await queue.queue.drain();
+    expect(jobs).toHaveLength(2);
+    await queue.queue.drain();
+    clearTimeout(guard);
     expect(jobs).toHaveLength(2);
     expect(jobs[1]?.resumed_ms).toBe(Date.parse(resumedAt));
     const second = must((await driftRows(valeria, shadowId)).at(-1));
@@ -3234,6 +3241,101 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     );
     await other.queue.drain();
     expect(await driftRows(zenon, z.shadowId)).toHaveLength(1);
+  });
+
+  it('tras una segunda pausa por la deriva, la muestra empieza en la reanudación que la sigue', async () => {
+    const ulises = await account('ulises');
+    const { shadowId, decided } = await promoted(ulises, 167);
+    const activation = Date.parse(decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    const jobs: DriftJob[] = [];
+    let sample: DriftSample = r100Sample(activation, 10, 200, -500);
+    const queue = driftQueueWith(
+      (versionId) => Promise.resolve(versionId === shadowId ? sample : null),
+      driftChild(jobs),
+    );
+    const paused = ['paused', 'system', 'drift'];
+    // La base el día de la aprobación, y la primera pausa por la deriva el día 10.
+    await queue.queue.drain();
+    now = firstDay + 10 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect((await lifecycle(ulises, shadowId)).at(-1)).toEqual(paused);
+    // El propietario la reanuda el día 11, y el 12 la segunda deriva, con 20 operaciones al día.
+    now = firstDay + 11 * DAY_MS + 60_000;
+    const first = await ownerEvent(ulises, shadowId, 'active', 'resumed', decided.audit_event_id);
+    const busy = r100Sample(activation, 40, 800, -500);
+    sample = busy;
+    now = firstDay + 12 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect(jobs.at(-1)?.resumed_ms).toBe(first);
+    expect((await lifecycle(ulises, shadowId)).at(-1)).toEqual(paused);
+    // En pausa no opera. La reanuda el día 13, y el 14 la muestra empieza en esa reanudación, sin
+    // las operaciones de antes de la segunda pausa.
+    sample = { ...busy, trades: busy.trades.filter((trade) => trade.settled_ms < now - 60_000) };
+    now = firstDay + 13 * DAY_MS + 60_000;
+    const second = await ownerEvent(ulises, shadowId, 'active', 'resumed', decided.audit_event_id);
+    now = firstDay + 14 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect(jobs).toHaveLength(3);
+    expect(jobs.at(-1)?.resumed_ms).toBe(second);
+    const last = must((await driftRows(ulises, shadowId)).at(-1));
+    expect(last).toMatchObject({ outcome: 'no_drift', lifecycle_event_id: null });
+    expect(driftStatisticsSchema.parse(JSON.parse(must(last.statistics_jcs))).sample_from_utc).toBe(
+      new Date(second).toISOString(),
+    );
+    expect((await lifecycle(ulises, shadowId)).at(-1)).toEqual(['active', 'account', 'resumed']);
+  });
+
+  it('una versión de shadow retirada antes de su base no la calcula ni se prueba', async () => {
+    const wanda = await account('wanda');
+    const { shadowId, decided } = await promoted(wanda, 179);
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'retired', 'account', 'retired', $4, $5)`,
+      [newId(), wanda.accountId, shadowId, new Date(now).toISOString(), decided.audit_event_id],
+    );
+    const activation = Date.parse(decided.decided_at_utc);
+    const jobs: DriftJob[] = [];
+    const { queue } = driftQueueWith(
+      (versionId) =>
+        Promise.resolve(versionId === shadowId ? r100Sample(activation, 10, 200, -500) : null),
+      driftChild(jobs),
+    );
+    await queue.drain();
+    now = (Math.floor(activation / DAY_MS) + 11) * DAY_MS + 60_000;
+    await queue.drain();
+    expect(await driftAttempts(wanda, shadowId, 'basis')).toEqual([]);
+    expect(await driftBasis(wanda, shadowId)).toBeNull();
+    expect(jobs.filter((job) => job.version_id === shadowId)).toEqual([]);
+    expect(await driftRows(wanda, shadowId)).toEqual([]);
+  });
+
+  it('la deriva va antes que las réplicas (precisión de ADR-0026 §7 en ADR-0025 §10)', async () => {
+    const vera = await account('vera');
+    const { item, shadowId } = await promoted(vera, 173);
+    // Una versión congelada después, que espera su réplica mientras la de shadow espera su base.
+    const pending = await frozen(vera, nextSeed(), { entries: 59 });
+    const started: string[] = [];
+    const { queue } = driftQueueWith(
+      () => Promise.resolve(null),
+      driftChild([]),
+      (job) => {
+        const versionId = replicaVersionOf(job);
+        started.push(versionId);
+        return child(
+          matching(versionId === pending.versionId ? pending.validationFromUtc : VALIDATION_FROM),
+        )(job);
+      },
+    );
+    await queue.drain();
+    expect(
+      started.filter(
+        (versionId) => versionId === item.versionId || versionId === pending.versionId,
+      ),
+    ).toEqual([item.versionId, pending.versionId]);
+    expect(await driftBasis(vera, shadowId)).toMatchObject({ outcome: 'computed' });
+    expect(await lastState(vera, pending.versionId)).toBe('reviewed');
   });
 
   it('pararla mientras prepara la base no arranca el hijo de la réplica, y la vuelta siguiente la calcula', async () => {
