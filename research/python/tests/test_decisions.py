@@ -679,6 +679,16 @@ def test_la_huella_es_la_de_sus_filas_sin_su_lugar_ni_su_perfil() -> None:
     changed[settled] = dataclasses.replace(changed[settled], result_cents=result + 1)
     assert dec.decisions_fingerprint(changed, definition) != found
     assert dec.decision_parts(stake, changed) != dec.decision_parts(stake, decisions)
+    # El contrato y la apuesta van en las filas de `entrar` y de `liquidar`: con otros, otra huella.
+    other_stake = {**definition, "position": {**definition["position"], "stake": "11"}}
+    assert dec.decisions_fingerprint(decisions, other_stake) != found
+    other_contract = {**definition, "contract": {**definition["contract"], "contract_type": "otro"}}
+    assert dec.decisions_fingerprint(decisions, other_contract) != found
+    # Sin entradas ni liquidadas, el contrato no va en ninguna fila, y no cambia la huella.
+    omissions = [_omit(T0), _omit(T0 + 5)]
+    assert dec.decisions_fingerprint(omissions, other_contract) == dec.decisions_fingerprint(
+        omissions, definition
+    )
 
 
 def test_las_omisiones_agrupadas_dan_la_misma_huella_si_dan_las_mismas_filas() -> None:
