@@ -48,6 +48,11 @@ const TEST_CODE_NAMES: Readonly<Record<NonNullable<Test['code']>, string>> = {
   timeout: 'pasó de su plazo',
 };
 
+/** Si la versión está retirada: el motor deja de seguirla y la cola de la deriva no la mira más. */
+function isRetired(version: StrategyVersion | null): boolean {
+  return version?.lifecycle[0]?.state === 'retired';
+}
+
 /** Unas horas, desde milisegundos, con un decimal como mucho: «72 h» o «72,5 h». */
 export function hoursText(ms: number): string {
   const hours = Math.round(ms / 360_000) / 10;
@@ -81,9 +86,11 @@ export const SHADOW_LIMITATIONS =
   'Posiciones hipotéticas en vivo, sin órdenes ni dinero, con un capital imaginario de 1000 USD y apuestas de 10 USD. Cuentan solo las liquidadas antes del corte: una abierta en él, o que la retirada deja abierta, no; y tras un reinicio con una fila que no sale igual, el motor deja de guardar sus posiciones, así que tampoco cuentan las que liquide después. El día de la activación entra en el Sharpe diario solo si su horario llegó a la cadena del motor después de la activación o si liquidó alguna, porque el horario del arranque no está en ella. Una fila de omisiones cuenta entera, con la primera de las que agrupa. La caída que el motor vuelve a contar al reanudar tras la caída máxima no está en este informe. Un resultado del pasado no promete nada.';
 
 /**
- * Si el motor la detuvo por su caída máxima: al reanudarla, el evaluador vuelve a contar su caída
- * desde ese instante, con la posición abierta a su último precio (ADR-0026 §4; ADR-0022 §5), y el
- * informe no tiene esa cifra, así que lo dice; `null` sin esa detención.
+ * Si el motor la detuvo por su caída máxima antes del corte, con un `detener` por esa causa: al
+ * reanudarla, el evaluador vuelve a contar su caída desde ese instante, con la posición abierta a su
+ * último precio (ADR-0026 §4; ADR-0022 §5), y el informe no tiene esa cifra, así que lo dice; `null`
+ * sin esa detención. Una caída máxima que salta con la versión ya detenida por otra causa a mano no
+ * deja ese `detener`, y entonces solo lo dicen las limitaciones (`SHADOW_LIMITATIONS`).
  */
 export function drawdownRecountText(results: Results): string | null {
   return results.stopped_ms_by_cause.some((item) => item.cause === 'max_drawdown')
@@ -169,10 +176,16 @@ export function shadowSharpeText(results: Results): string {
   return `${sharpe === null ? 'sin definir' : fixed6Text(sharpe)}, con ${String(days)} ${days === 1 ? 'día' : 'días'}`;
 }
 
-/** Lo que espera la base de la deriva, de la validación y la prueba fuera de muestra de su congelada. */
-export function basisText(basis: Basis | null): string {
+/**
+ * Lo que espera la base de la deriva, de la validación y la prueba fuera de muestra de su congelada.
+ * Sin base, la cola la pide en cuanto la versión existe, también en pausa, y no mira una retirada
+ * (ADR-0019 §12).
+ */
+export function basisText(basis: Basis | null, version: StrategyVersion | null): string {
   if (basis === null) {
-    return 'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.';
+    return isRetired(version)
+      ? 'Sin calcular: se retiró antes de que buoh calculara su base, y ya no la calculará.'
+      : 'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.';
   }
   if (basis.reference === null) {
     return `Sin pruebas de deriva: su base falló porque ${basis.code === null ? 'no se pudo calcular' : BASIS_CODE_NAMES[basis.code]}.`;
@@ -181,10 +194,24 @@ export function basisText(basis: Basis | null): string {
   return `En la validación y la prueba fuera de muestra de su versión congelada, ${String(reference.trades)} ${reference.trades === 1 ? 'operación' : 'operaciones'} en ${hoursText(reference.decidable_ms)} en que podía decidir, que suman ${centsText(reference.net_result_cents)}.`;
 }
 
-/** La última prueba diaria de la deriva: cómo salió y lo que comparó, cada prueba con su nivel. */
-export function latestTestText(test: Test | null): string {
+/**
+ * La última prueba diaria de la deriva: cómo salió y lo que comparó, cada prueba con su nivel. Sin
+ * ninguna, por qué: la cola prueba cada día una versión activa y con su base calculada, y no mira una
+ * retirada (ADR-0019 §12).
+ */
+export function latestTestText(
+  test: Test | null,
+  basis: Basis | null,
+  version: StrategyVersion | null,
+): string {
   if (test === null) {
-    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa, y con ella en pausa no corre ninguna.';
+    if (isRetired(version)) {
+      return 'Ninguna: se retiró antes de su primera prueba diaria, y ya no correrá ninguna.';
+    }
+    if (basis !== null && basis.reference === null) {
+      return 'Ninguna: sin su base, no corre ninguna.';
+    }
+    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa y su base calculada, y con ella en pausa no corre ninguna.';
   }
   const day = `La del ${test.test_date}`;
   if (test.statistics === null) {
@@ -217,7 +244,7 @@ export function shadowPendingReadyText(
   report: StrategyShadowReport,
   version: StrategyVersion | null,
 ): string {
-  const retired = version?.lifecycle[0]?.state === 'retired';
+  const retired = isRetired(version);
   if (report.last_row_utc === null) {
     return retired
       ? 'Sin cifras: se retiró antes de que el motor de señales la siguiera.'

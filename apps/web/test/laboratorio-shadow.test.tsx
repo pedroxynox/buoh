@@ -191,7 +191,8 @@ const EARLY: StrategyShadowReport = {
   drift: { basis: null, latest_test: null, tests: 0, drift_pauses: 0 },
 };
 const UNFOLLOWED: StrategyShadowReport = { ...EARLY, last_row_utc: null };
-const FAILED_TEST: StrategyShadowReport = {
+/** Una base fallida: sin ella, la cola no corre ninguna prueba diaria (ADR-0019 §12). */
+const BASIS_FAILED: StrategyShadowReport = {
   ...REPORT,
   drift: {
     basis: {
@@ -200,6 +201,16 @@ const FAILED_TEST: StrategyShadowReport = {
       computed_at_utc: '2027-02-18T00:10:00.000Z',
       reference: null,
     },
+    latest_test: null,
+    tests: 0,
+    drift_pauses: 0,
+  },
+};
+/** Una prueba diaria fallida, con su base calculada. */
+const FAILED_TEST: StrategyShadowReport = {
+  ...REPORT,
+  drift: {
+    basis: DRIFT.basis,
     latest_test: {
       test_date: '2027-02-20',
       outcome: 'failed',
@@ -225,8 +236,8 @@ const render = (shadow: ShadowState, version: StrategyVersion | null = shadowVer
 const textOf = (html: string) => html.replace(/<[^>]+>/gu, ' ').replace(/\s+/gu, ' ');
 
 describe('la respuesta de lo que liquidó en shadow, como el contrato', () => {
-  it('acepta, como el esquema, cada estado: con cifras, antes del primer corte, sin seguirla y con una prueba fallida', () => {
-    for (const report of [REPORT, EARLY, UNFOLLOWED, FAILED_TEST]) {
+  it('acepta, como el esquema, cada estado: con cifras, antes del primer corte, sin seguirla, con la base fallida y con una prueba fallida', () => {
+    for (const report of [REPORT, EARLY, UNFOLLOWED, BASIS_FAILED, FAILED_TEST]) {
       expect(strategyShadowReportSchema.safeParse(report).success).toBe(true);
       expect(readStrategyShadowReport(report, SHADOW.version_id)).toEqual(report);
     }
@@ -358,7 +369,7 @@ describe('la respuesta de lo que liquidó en shadow, como el contrato', () => {
 
   it('da lo mismo que el esquema en miles de respuestas cambiadas al azar, salvo reglas entre campos que no mira', () => {
     const random = seeded(2026_12_30);
-    const bases = [REPORT, EARLY, UNFOLLOWED, FAILED_TEST];
+    const bases = [REPORT, EARLY, UNFOLLOWED, BASIS_FAILED, FAILED_TEST];
     let accepted = 0;
     let onlyByTheWeb = 0;
     for (let round = 0; round < 4000; round += 1) {
@@ -431,47 +442,70 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
   it('lo esperado, la última prueba y sus horas', () => {
     expect(hoursText(5_400_000)).toBe('1,5 h');
     expect(hoursText(259_200_000)).toBe('72 h');
-    expect(basisText(DRIFT.basis)).toBe(
+    expect(basisText(DRIFT.basis, shadowVersion())).toBe(
       'En la validación y la prueba fuera de muestra de su versión congelada, 5 operaciones en 1,5 h en que podía decidir, que suman −6,25 USD.',
     );
     // La cola pide la base en cuanto la versión existe, también en pausa (ADR-0019 §12).
-    expect(basisText(null)).toBe(
-      'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.',
+    for (const version of [shadowVersion('active'), shadowVersion('paused'), null]) {
+      expect(basisText(null, version)).toBe(
+        'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.',
+      );
+    }
+    // Con la versión retirada, la cola ya no la mira.
+    expect(basisText(null, shadowVersion('retired'))).toBe(
+      'Sin calcular: se retiró antes de que buoh calculara su base, y ya no la calculará.',
     );
-    expect(basisText(FAILED_TEST.drift.basis)).toContain(
+    expect(basisText(BASIS_FAILED.drift.basis, shadowVersion())).toContain(
       'su prueba fuera de muestra no tiene resultado o no guardó sus horas',
     );
     // La base, en cambio, queda `interrupted` tras su sexto intento.
     expect(
-      basisText({
-        outcome: 'failed',
-        code: 'interrupted',
-        computed_at_utc: '2027-02-18T00:10:00.000Z',
-        reference: null,
-      }),
+      basisText(
+        {
+          outcome: 'failed',
+          code: 'interrupted',
+          computed_at_utc: '2027-02-18T00:10:00.000Z',
+          reference: null,
+        },
+        shadowVersion(),
+      ),
     ).toBe('Sin pruebas de deriva: su base falló porque se cortó seis veces.');
-    const test = latestTestText(DRIFT.latest_test);
+    const test = latestTestText(DRIFT.latest_test, DRIFT.basis, shadowVersion());
     expect(test).toContain('La del 2027-02-20, con deriva en su resultado');
     expect(test).toContain('El ritmo: p = 0,4; hay deriva por debajo de 0,00001.');
     expect(test).toContain('en 3 de 10000 permutaciones');
-    expect(latestTestText(FAILED_TEST.drift.latest_test)).toBe(
-      'La del 2027-02-20 falló: pasó de su plazo.',
-    );
+    expect(
+      latestTestText(FAILED_TEST.drift.latest_test, FAILED_TEST.drift.basis, shadowVersion()),
+    ).toBe('La del 2027-02-20 falló: pasó de su plazo.');
     // Una prueba diaria queda `interrupted` tras su tercer intento (ADR-0019 §12).
     expect(
-      latestTestText({
-        test_date: '2027-02-20',
-        outcome: 'failed',
-        reason: null,
-        code: 'interrupted',
-        completed_at_utc: '2027-02-20T00:20:00.000Z',
-        statistics: null,
-      }),
+      latestTestText(
+        {
+          test_date: '2027-02-20',
+          outcome: 'failed',
+          reason: null,
+          code: 'interrupted',
+          completed_at_utc: '2027-02-20T00:20:00.000Z',
+          statistics: null,
+        },
+        DRIFT.basis,
+        shadowVersion(),
+      ),
     ).toBe('La del 2027-02-20 falló: se cortó tres veces.');
-    // La prueba diaria solo corre con la versión activa.
-    expect(latestTestText(null)).toBe(
-      'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa, y con ella en pausa no corre ninguna.',
+    // La prueba diaria solo corre con la versión activa y su base calculada, sin retirar.
+    for (const basis of [null, DRIFT.basis]) {
+      expect(latestTestText(null, basis, shadowVersion('paused'))).toBe(
+        'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa y su base calculada, y con ella en pausa no corre ninguna.',
+      );
+    }
+    expect(latestTestText(null, BASIS_FAILED.drift.basis, shadowVersion())).toBe(
+      'Ninguna: sin su base, no corre ninguna.',
     );
+    for (const basis of [null, DRIFT.basis, BASIS_FAILED.drift.basis]) {
+      expect(latestTestText(null, basis, shadowVersion('retired'))).toBe(
+        'Ninguna: se retiró antes de su primera prueba diaria, y ya no correrá ninguna.',
+      );
+    }
   });
 
   it('avisa de la caída que se vuelve a contar solo tras una detención por la caída máxima', () => {
@@ -528,7 +562,9 @@ describe('la tarjeta del informe con shadow', () => {
     expect(text).toContain('(de lo liquidado)');
     expect(text).toContain('Resultado neto en shadow, después de costos');
     expect(text).toContain('Comparación con lo esperado: la deriva');
-    expect(text).toContain('Cada día, después de las 00:00 UTC y mientras la versión está activa');
+    expect(text).toContain(
+      'Cada día, después de las 00:00 UTC y mientras la versión está activa y con su base calculada',
+    );
     expect(text).not.toContain('La caída, contada otra vez');
     expect(text).toContain('El informe propone retirarla');
     expect(text).toContain('Se pausó por deriva 2 veces: buoh te propone retirarla.');
@@ -563,6 +599,16 @@ describe('la tarjeta del informe con shadow', () => {
     const retiredEarly = textOf(render(shadowReady(EARLY), shadowVersion('retired')));
     expect(retiredEarly).toContain('y ya no llegarán');
     expect(retiredEarly).not.toContain('llegan cuando el motor pasa');
+    // Y su deriva, que ya no tendrá base ni pruebas.
+    expect(retiredEarly).toContain('se retiró antes de que buoh calculara su base');
+    expect(retiredEarly).toContain('se retiró antes de su primera prueba diaria');
+    expect(retiredEarly).not.toContain('Todavía sin calcular');
+    expect(retiredEarly).not.toContain('la primera corre');
+    // Con la base fallida, ninguna prueba diaria va a correr.
+    const failedBasis = textOf(render(shadowReady(BASIS_FAILED)));
+    expect(failedBasis).toContain('Sin pruebas de deriva: su base falló');
+    expect(failedBasis).toContain('Ninguna: sin su base, no corre ninguna.');
+    expect(failedBasis).not.toContain('la primera corre');
     const retiredUnfollowed = textOf(render(shadowReady(UNFOLLOWED), shadowVersion('retired')));
     expect(retiredUnfollowed).toContain('se retiró antes de que el motor de señales la siguiera');
     expect(retiredUnfollowed).not.toContain('todavía no la sigue');

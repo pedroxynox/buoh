@@ -276,14 +276,14 @@ function ShadowSection({
       )}
       <h3>Comparación con lo esperado: la deriva</h3>
       <p className="b-secondary w-small">
-        Cada día, después de las 00:00 UTC y mientras la versión está activa, buoh compara su ritmo
-        y su resultado en shadow con los de su validación y su prueba fuera de muestra; con una
-        deriva, la pausa, y solo tú la reanudas.
+        Cada día, después de las 00:00 UTC y mientras la versión está activa y con su base
+        calculada, buoh compara su ritmo y su resultado en shadow con los de su validación y su
+        prueba fuera de muestra; con una deriva, la pausa, y solo tú la reanudas.
       </p>
       <DataMeta
         items={[
-          ['Lo esperado', basisText(drift.basis)],
-          ['Última prueba diaria', latestTestText(drift.latest_test)],
+          ['Lo esperado', basisText(drift.basis, version)],
+          ['Última prueba diaria', latestTestText(drift.latest_test, drift.basis, version)],
           ['Pausas por deriva', driftPausesText(drift)],
         ]}
       />
