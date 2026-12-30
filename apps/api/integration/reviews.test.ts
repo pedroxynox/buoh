@@ -1237,6 +1237,12 @@ describe('el hijo de verdad (dist/cli/replica.js)', { timeout: 120_000 }, () => 
     expect(parsed.backtests.map((item) => deriveBacktestResultLogicalSha256(item.result))).toEqual(
       vps.map((item) => deriveBacktestResultLogicalSha256(item.result)),
     );
+    // Y las horas en que podía decidir de cada uno, que usa la base de la deriva (PR 7b de
+    // ADR-0026 §13), como en el VPS.
+    expect(vps.every((item) => (item.decidable_ms ?? 0) > 0)).toBe(true);
+    expect(parsed.backtests.map((item) => item.decidable_ms)).toEqual(
+      vps.map((item) => item.decidable_ms),
+    );
     // Sin el token, no arranca.
     const without = await startChild({
       script: CHILD,
@@ -2381,9 +2387,25 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     // Las operaciones de la validación de la réplica, y después las de la prueba fuera de muestra.
     expect(parsed.trade_cents.slice(0, 2)).toEqual([5300, -500]);
     expect(parsed.trade_cents).toHaveLength(2 + parsed.out_of_sample.trades);
-    // Las de la prueba fuera de muestra son las de sus partes, una por operación de su resultado.
+    // Las de la prueba fuera de muestra son las de sus partes, una por operación de su resultado,
+    // que suman su resultado neto; y la base cita los dos backtests.
     expect(parsed.out_of_sample.trades).toBeGreaterThan(0);
     expect(parsed.out_of_sample.trades).toBe(must(base.result.metrics).trade_count);
+    const net = must(base.result.metrics).net_result_cents;
+    expect(net).not.toBe(0);
+    expect(parsed.trade_cents.slice(2).reduce((sum, cents) => sum + cents, 0)).toBe(net);
+    const { rows: oos } = await ready(admin).query<{ result_jcs: string }>(
+      `SELECT result_jcs FROM buoh_api.strategy_oos_tests WHERE account_id = $1 AND version_id = $2`,
+      [valeria.accountId, item.versionId],
+    );
+    const oosResult = backtestResultSchema.parse(JSON.parse(must(oos[0]).result_jcs));
+    expect(parsed.out_of_sample).toMatchObject({
+      backtest_id: oosResult.backtest_id,
+      logical_sha256: deriveBacktestResultLogicalSha256(oosResult),
+    });
+    expect(parsed.validation.backtest_id).toBe(
+      (await readReviewValidation(valeria, item.versionId)).validation,
+    );
     expect(jobs).toEqual([]);
 
     // Al día siguiente de diez, con 200 operaciones donde la referencia espera muchas menos.
@@ -2833,7 +2855,7 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     expect(await driftRows(owner, c)).toEqual([]);
   });
 
-  it('la base: R2 sin responder y un hijo sin un mensaje válido no la dejan y se repiten; los datos que faltan, la memoria del hijo y una validación sin sus horas la dejan fallida con su código', async () => {
+  it('la base: R2 sin responder y un hijo sin un mensaje válido no la dejan y se repiten; los datos que faltan, la memoria y el plazo del hijo y una validación sin sus horas la dejan fallida con su código', async () => {
     const yolanda = await account('yolanda');
     const retried = await promoted(yolanda, 109);
     const yasmin = await account('yasmin');
@@ -2842,6 +2864,8 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     const heavy = await promoted(yeray, 127);
     const yael = await account('yael');
     const hourless = await promoted(yael, 139);
+    const ygor = await account('ygor');
+    const slow = await promoted(ygor, 157);
     let unavailable = 0;
     let invalid = 0;
     const jobs: DriftJob[] = [];
@@ -2855,6 +2879,9 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
             result: Promise.resolve({ kind: 'out_of_memory' as const }),
             stop: () => undefined,
           };
+        }
+        if (frozenId === slow.item.versionId) {
+          return { result: Promise.resolve({ kind: 'timeout' as const }), stop: () => undefined };
         }
         if (frozenId === retried.item.versionId && invalid < 2) {
           invalid += 1;
@@ -2917,6 +2944,11 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       outcome: 'failed',
       code: 'basis_mismatch',
     });
+    expect(await driftAttempts(ygor, slow.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(ygor, slow.shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'timeout',
+    });
     now += QUEUE_ROUND_WAIT_MS;
     await queue.drain();
     expect(await driftAttempts(yolanda, retried.shadowId, 'basis')).toHaveLength(4);
@@ -2932,6 +2964,7 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       ['failed', 'data_unavailable'],
       ['failed', 'out_of_memory'],
       ['failed', 'basis_mismatch'],
+      ['failed', 'timeout'],
       ['computed', null],
     ]);
     expect(jobs).toEqual([]);

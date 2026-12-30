@@ -255,6 +255,40 @@ describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
     },
   );
 
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s cuenta solo los días de su entrada: de lunes a viernes, entre lo de esos días menos lo detenido y lo de esos días',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva también resta lo que queda fuera de la entrada (ADR-0025 §9;
+      // PR 7b de ADR-0026 §13): con la entrada de lunes a viernes, el lunes en 0.
+      const all = await outputOf(vector);
+      const weekdays = await outputOf({
+        ...vector,
+        definition: {
+          ...vector.definition,
+          entry: { ...vector.definition.entry, weekdays_utc: [0, 1, 2, 3, 4] },
+        },
+      });
+      const DAY_MS = 86_400_000;
+      let weekdayMs = 0;
+      for (let at = vector.config.window_from_ms; at < vector.config.window_to_ms;) {
+        const end = Math.min((Math.floor(at / DAY_MS) + 1) * DAY_MS, vector.config.window_to_ms);
+        // 1970-01-01 fue jueves, el día 3.
+        if ((Math.floor(at / DAY_MS) + 3) % 7 < 5) {
+          weekdayMs += end - at;
+        }
+        at = end;
+      }
+      const stopped = (weekdays.result.metrics?.stopped_ms_by_cause ?? []).reduce(
+        (total, item) => total + item.ms,
+        0,
+      );
+      const decidable = weekdays.decidable_ms ?? Number.NaN;
+      expect(decidable).toBeLessThan(all.decidable_ms ?? Number.NaN);
+      expect(decidable).toBeLessThanOrEqual(weekdayMs);
+      expect(decidable).toBeGreaterThanOrEqual(weekdayMs - stopped);
+    },
+  );
+
   it('la regla de los controles coincide con lo que admite la congelación', () => {
     const freezes = JSON.parse(
       readFileSync(new URL('../../evaluation-freeze/v1/freeze.json', root), 'utf8'),
