@@ -3328,6 +3328,77 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     expect(await driftRows(wanda, shadowId)).toEqual([]);
   });
 
+  it('la deriva va detrás de los estadísticos (precisión de ADR-0026 §7 en ADR-0025 §10)', async () => {
+    const wilma = await account('wilma');
+    const { item, shadowId } = await promoted(wilma, 199);
+    // Una búsqueda de la cuenta con su resumen y sin sus estadísticos, como la de las réplicas
+    // detrás de los estadísticos, mientras la versión de shadow espera su base.
+    const spec = searchSpec(nextSeed());
+    const searchId = deriveResearchSearchId(spec);
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_searches
+         (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+          registered_at_utc)
+       SELECT account_id, $2, credential_id, $3, dataset_set_id, manifests_jcs, registered_at_utc
+         FROM buoh_api.research_searches WHERE account_id = $1 LIMIT 1`,
+      [wilma.accountId, searchId, canonicalJson(spec)],
+    );
+    const summaryJcs = canonicalJson(
+      researchSearchSummarySchema.parse({
+        ...structuredClone(RESEARCH.summary),
+        search_id: searchId,
+        series: spec.series.map((serie, index) => ({
+          ...structuredClone(RESEARCH.summary.series[index] ?? RESEARCH.summary.series[0]),
+          role: serie.role,
+          symbol: serie.symbol,
+          control: serie.role === 'market' ? null : ('not_approved' as const),
+        })),
+      }),
+    );
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_search_summaries
+         (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        wilma.accountId,
+        searchId,
+        wilma.credentialId,
+        `sha256:${sha256Hex(summaryJcs)}`,
+        summaryJcs,
+        new Date(now).toISOString(),
+      ],
+    );
+    const started: string[] = [];
+    const queue = createEvaluationQueue({
+      pool: ready(api),
+      clock,
+      newId,
+      log: () => undefined,
+      isReady: () => true,
+      startStatistics: (job) => {
+        started.push(job.search_id);
+        return { result: Promise.resolve({ kind: 'out_of_memory' }), stop: () => undefined };
+      },
+      reviews: {
+        prepare: (ready) =>
+          prepareReplica(ready, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
+        start: (job) => {
+          started.push(replicaVersionOf(job));
+          return child(matching(VALIDATION_FROM))(job);
+        },
+      },
+      outOfSample: null,
+      drift: { sample: () => Promise.resolve(null), start: driftChild([]) },
+      schedule: () => () => undefined,
+    });
+    await queue.drain();
+    expect(started.filter((id) => id === searchId || id === item.versionId)).toEqual([
+      searchId,
+      item.versionId,
+    ]);
+    expect(await driftBasis(wilma, shadowId)).toMatchObject({ outcome: 'computed' });
+  });
+
   it('la deriva va antes que las réplicas (precisión de ADR-0026 §7 en ADR-0025 §10)', async () => {
     const vera = await account('vera');
     const { item, shadowId } = await promoted(vera, 173);
