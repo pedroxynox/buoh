@@ -727,3 +727,25 @@ describe('las frases de las entradas de la evaluación (ADR-0025 §12)', () => {
     ]);
   });
 });
+
+describe('las frases de la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13)', () => {
+  it('dicen que el sistema pausó la versión de shadow, y por cuál de las dos pruebas', () => {
+    const drift = {
+      account_id: '01900000-0000-7000-8000-000000000001',
+      action: 'strategy_drift_detected' as const,
+      actor: 'system' as const,
+      audit_event_id: '01900000-0000-7000-8000-0000000000ab',
+      objects: [],
+      occurred_at_utc: '2027-01-20T00:01:00.000Z',
+      request_id: null,
+      schema_version: '1.5.0' as const,
+    };
+    expect([
+      eventLabel({ ...drift, reason: 'frequency' }),
+      eventLabel({ ...drift, reason: 'result' }),
+    ]).toEqual([
+      'Versión de shadow pausada por deriva: opera con otra frecuencia que en sus pruebas',
+      'Versión de shadow pausada por deriva: gana menos que en sus pruebas',
+    ]);
+  });
+});

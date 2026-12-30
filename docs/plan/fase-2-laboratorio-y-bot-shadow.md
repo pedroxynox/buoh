@@ -369,7 +369,7 @@ El motor lleva un libro de posiciones hipotéticas por estrategia, con el modelo
 
 - cada posición enlaza su señal y su decisión, y nunca existe una orden;
 - una posición sigue la semántica de su contrato de Deriv: un multiplicador, con su comisión, su stop loss, su take profit y su cierre al perder lo apostado; un sube/baja, con el pago que Deriv ofrecía en su instante (`F2-MARKET-001`);
-- la comparación usa la prueba de deriva que fije la ADR del protocolo estadístico, con la cadencia que fije la ADR del motor `shadow`. Una deriva material es causa de pausa (protocolo §5). Es [ADR-0025](../arquitectura/adr/0025-protocolo-estadistico.md) §9: una prueba de Poisson de la frecuencia y un remuestreo del resultado, las dos al 1 %, una vez al día ([ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md) §7);
+- la comparación usa la prueba de deriva que fije la ADR del protocolo estadístico, con la cadencia que fije la ADR del motor `shadow`. Una deriva material es causa de pausa (protocolo §5). Es [ADR-0025](../arquitectura/adr/0025-protocolo-estadistico.md) §9: desde la precisión del PR 7b de [ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md) §13, una prueba de Poisson de dos muestras de la frecuencia, con p < 10⁻⁵, y una de permutaciones de dos muestras del resultado, con menos de 1 de cada 1000, una vez al día (ADR-0026 §7);
 - el informe de la estrategia, en la sección Laboratorio de la web, muestra juntos el backtest, la validación, la prueba fuera de muestra y el `shadow`, cada cifra con su modo y su contexto.
 
 ### `F2-STOP-001` — Detención ante datos degradados

@@ -54,6 +54,26 @@ export type ApiLogLine =
       readonly code: string | null;
       readonly duration_ms: number;
     }
+  /**
+   * Desde el PR 7b de ADR-0026 §13, la base de la deriva de una versión en `shadow`, `computed` o
+   * `failed` con su código, y su prueba de cada día, `no_drift`, `drift`, con su motivo en `code`
+   * (`frequency` o `result`) y si la pausó, o `failed` con su código; o `retry` con el suyo.
+   */
+  | {
+      readonly event: 'api_queue_job';
+      readonly job: 'drift_basis';
+      readonly outcome: 'computed' | 'failed' | 'retry';
+      readonly code: string | null;
+      readonly duration_ms: number;
+    }
+  | {
+      readonly event: 'api_queue_job';
+      readonly job: 'drift';
+      readonly outcome: 'no_drift' | 'drift' | 'failed' | 'retry';
+      readonly code: string | null;
+      readonly paused?: boolean;
+      readonly duration_ms: number;
+    }
   /** La cola no pudo leer o guardar en PostgreSQL; lo vuelve a mirar en su vuelta siguiente. */
   | { readonly event: 'api_queue_failed'; readonly error: string }
   /** No se pudo escribir el `oom_score_adj` del hijo de la cola, que sigue sin él. */

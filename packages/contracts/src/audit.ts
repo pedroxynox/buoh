@@ -20,11 +20,19 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
  * Versiones de `AuditEvent` con lector. Cada incremento que suma acciones sube el minor (plan de
  * Fase 2, §9); la 1.0.0 trae las de F2.3; la 1.1.0, las del motor de investigación (ADR-0023 §5); y
  * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10); la
- * 1.3.0, las siete de F2.8 (ADR-0025 §12); y la 1.4.0, las tres de F2.9, la pausa, la reanudación y
- * la retirada de una versión en `shadow` por el propietario (ADR-0026 §4). Lo de cada versión vale
- * en las siguientes. Otra versión se rechaza.
+ * 1.3.0, las siete de F2.8 (ADR-0025 §12); la 1.4.0, las tres de F2.9, la pausa, la reanudación y
+ * la retirada de una versión en `shadow` por el propietario (ADR-0026 §4); y la 1.5.0, la de F2.10,
+ * la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13). Lo de cada versión vale en las
+ * siguientes. Otra versión se rechaza.
  */
-export const AUDIT_EVENT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0'] as const;
+export const AUDIT_EVENT_SCHEMA_VERSIONS = [
+  '1.0.0',
+  '1.1.0',
+  '1.2.0',
+  '1.3.0',
+  '1.4.0',
+  '1.5.0',
+] as const;
 
 /**
  * El autor de una entrada: la cuenta de la sesión (`account`), la orden `cuenta` desde la consola
@@ -105,8 +113,8 @@ export const auditObjectSchema = z.union([
 ]);
 
 /**
- * Las acciones de la versión 1.4.0: las de F2.3 (ADR-0019 §5), las del motor, las de la evaluación
- * de F2.8 (ADR-0025 §12) y las de F2.9 (ADR-0026 §4), en orden.
+ * Las acciones de la versión 1.5.0: las de F2.3 (ADR-0019 §5), las del motor, las de la evaluación
+ * de F2.8 (ADR-0025 §12), las de F2.9 (ADR-0026 §4) y la de F2.10 (ADR-0025 §12), en orden.
  */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
@@ -129,6 +137,7 @@ export const AUDIT_ACTIONS = [
   'session_closed',
   'session_started',
   'sessions_closed',
+  'strategy_drift_detected',
   'strategy_paused',
   'strategy_promoted',
   'strategy_rejected',
@@ -162,11 +171,19 @@ const V1_3_ACTIONS: readonly string[] = [
  */
 const V1_4_ACTIONS: readonly string[] = ['strategy_paused', 'strategy_resumed', 'strategy_retired'];
 
+/** La de F2.10, la pausa por deriva (ADR-0025 §9 y §12), que solo existe desde la 1.5.0. */
+const V1_5_ACTIONS: readonly string[] = ['strategy_drift_detected'];
+
 /**
  * Las acciones cuyos objetos se comprueban uno por uno: las del motor, las de la evaluación y las de
- * F2.9.
+ * F2.9 y F2.10.
  */
-const CHECKED_ACTIONS: readonly string[] = [...RESEARCH_ACTIONS, ...V1_3_ACTIONS, ...V1_4_ACTIONS];
+const CHECKED_ACTIONS: readonly string[] = [
+  ...RESEARCH_ACTIONS,
+  ...V1_3_ACTIONS,
+  ...V1_4_ACTIONS,
+  ...V1_5_ACTIONS,
+];
 
 /**
  * Las clases que solo nombran esas acciones: las de la investigación y las de la evaluación, también
@@ -554,6 +571,22 @@ const strategyResumedSchema = z.strictObject({
   request_id: requestId,
 });
 
+/**
+ * La prueba diaria de la deriva pausó una versión en `shadow` (ADR-0025 §9 y §12; ADR-0026 §7): por
+ * su frecuencia, o por su resultado si la frecuencia no la detectó.
+ */
+const strategyDriftDetectedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('system'),
+  action: z.literal('strategy_drift_detected'),
+  reason: z.enum(['frequency', 'result']),
+  objects,
+  request_id: z.null(),
+});
+
 /** El propietario retiró una versión en `shadow` (ADR-0022 §10), con su motivo. */
 const strategyRetiredSchema = z.strictObject({
   schema_version: schemaVersion,
@@ -590,6 +623,7 @@ export const auditEventStructuralSchema = z
     sessionClosedSchema,
     sessionStartedSchema,
     sessionsClosedSchema,
+    strategyDriftDetectedSchema,
     strategyPausedSchema,
     strategyPromotedSchema,
     strategyRejectedSchema,
@@ -626,6 +660,7 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
   research_family_computed: { research_search: 1, research_search_statistics: 1 },
   research_family_computed_failed: { research_search: 1 },
   research_freeze_rejected: { research_search: 1, strategy_rules: 1 },
+  strategy_drift_detected: { strategy_version: 1 },
   strategy_paused: { strategy_version: 1 },
   strategy_promoted: { evidence_report: 1, strategy_version: 2 },
   strategy_rejected: { evidence_report: 1, strategy_version: 1 },
@@ -657,9 +692,9 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
  * - las acciones, los autores y las clases de objeto del motor, desde la versión 1.1.0, las de
- *   F2.7, desde la 1.2.0, las de F2.8, desde la 1.3.0, y las de F2.9, solo en la 1.4.0, y esas
- *   clases, solo en sus acciones; cada acción del motor, de la evaluación y de F2.9, con la cuenta y
- *   exactamente sus objetos
+ *   F2.7, desde la 1.2.0, las de F2.8, desde la 1.3.0, las de F2.9, desde la 1.4.0, y la de F2.10,
+ *   solo en la 1.5.0, y esas clases, solo en sus acciones; cada acción del motor, de la evaluación,
+ *   de F2.9 y de F2.10, con la cuenta y exactamente sus objetos
  *   (`RESEARCH_OBJECTS`), y en `research_requests_rejected`, sin cuenta ni objetos solo con
  *   `unknown_credential`, y la ventana como la de `login_failures`;
  * - en `research_family_computed` y `strategy_reviewed`, el código solo con `failed`, y en
@@ -724,11 +759,23 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   const fromV1_3 =
     V1_3_ACTIONS.includes(event.action) ||
     event.objects.some((object) => V1_3_OBJECT_KINDS.includes(object.kind));
-  if (fromV1_3 && event.schema_version !== '1.3.0' && event.schema_version !== '1.4.0') {
+  if (
+    fromV1_3 &&
+    event.schema_version !== '1.3.0' &&
+    event.schema_version !== '1.4.0' &&
+    event.schema_version !== '1.5.0'
+  ) {
     issue('schema_version', 'Lo de F2.8 solo existe desde la versión 1.3.0.');
   }
-  if (V1_4_ACTIONS.includes(event.action) && event.schema_version !== '1.4.0') {
+  if (
+    V1_4_ACTIONS.includes(event.action) &&
+    event.schema_version !== '1.4.0' &&
+    event.schema_version !== '1.5.0'
+  ) {
     issue('schema_version', 'Lo de F2.9 solo existe desde la versión 1.4.0.');
+  }
+  if (V1_5_ACTIONS.includes(event.action) && event.schema_version !== '1.5.0') {
+    issue('schema_version', 'Lo de F2.10 solo existe desde la versión 1.5.0.');
   }
   if (
     (event.action === 'research_family_computed' || event.action === 'strategy_reviewed') &&

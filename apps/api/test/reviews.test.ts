@@ -427,6 +427,7 @@ function handOutputs(
     // la réplica para la prueba fuera de muestra (PR 5b).
     outputs.set(id, {
       result,
+      decidable_ms: 86_400_000,
       daily: key === 'validation' || key === 'train' ? daily : null,
       trade_cents:
         key === 'validation'
@@ -564,6 +565,7 @@ describe('cómo sale la revisión con lo que da la réplica (ADR-0025 §4 y §6)
     const base = must(failed.get(latency));
     failed.set(latency, {
       daily: null,
+      decidable_ms: null,
       trade_cents: null,
       result: backtestResultSchema.parse({
         ...base.result,

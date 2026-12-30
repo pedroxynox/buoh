@@ -1,7 +1,7 @@
 import { backtestResultSchema, backtestSpecSchema, sha256HexSchema } from '@buoh/contracts';
 import { z } from 'zod';
 
-import { safeCents, seriesDatasetSchema, TRADES_MAX } from './replica.js';
+import { safeCents, safeMs, seriesDatasetSchema, TRADES_MAX } from './replica.js';
 
 /**
  * La prueba fuera de muestra de una versión en el proceso hijo de la API (ADR-0025 §7 y §10;
@@ -53,8 +53,10 @@ export const outOfSampleStatisticsSchema = z.strictObject({
 
 /**
  * Lo que devuelve el hijo: su `BacktestResult` y, si terminó, sus partes en gzip, en base64, por su
- * SHA-256, y lo que calcula con sus operaciones; si terminó con partes de más de 8 MiB, sin ellas y
- * con `parts_too_large`; o `storage_unavailable` si R2 no respondió, que se repite.
+ * SHA-256, lo que calcula con sus operaciones y las horas de su ventana en que la estrategia podía
+ * decidir, en milisegundos (`decidable_ms`, PR 7b de ADR-0026 §13); si terminó con partes de más de
+ * 8 MiB, sin ellas y con `parts_too_large`; o `storage_unavailable` si R2 no respondió, que se
+ * repite.
  */
 export const outOfSampleOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -63,6 +65,7 @@ export const outOfSampleOutcomeSchema = z.discriminatedUnion('kind', [
     parts: z.array(z.strictObject({ object_sha256: sha256HexSchema, base64: z.string() })).max(40),
     parts_too_large: z.boolean(),
     statistics: outOfSampleStatisticsSchema.nullable(),
+    decidable_ms: safeMs.nullable(),
   }),
   z.strictObject({ kind: z.literal('storage_unavailable') }),
 ]);

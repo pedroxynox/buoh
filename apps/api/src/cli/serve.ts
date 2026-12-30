@@ -19,7 +19,12 @@ import { createUuidV7Generator } from '../ids.js';
 import { errorName, jsonLines } from '../log.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../postgres/pool.js';
 import { migrationState } from '../postgres/readiness.js';
-import { REPLICA_CHILD_LIMITS, startChild, STATISTICS_CHILD_LIMITS } from '../queue/child.js';
+import {
+  DRIFT_CHILD_LIMITS,
+  REPLICA_CHILD_LIMITS,
+  startChild,
+  STATISTICS_CHILD_LIMITS,
+} from '../queue/child.js';
 import { createEvaluationQueue } from '../queue/queue.js';
 import { createReadiness } from '../readiness.js';
 import { readResearchDatasets } from '../research/datasets-reader.js';
@@ -153,6 +158,11 @@ if (config !== undefined) {
       clearTimeout(timer);
     };
   };
+  // Las lecturas del motor de señales en buoh_senales, con buoh_api_lectura (ADR-0026 §6; PR 5 de su
+  // §13). Sin esa credencial, sus rutas responden not_ready, reanudar una versión también y la cola
+  // no corre la deriva.
+  const signals =
+    readerPool === null ? null : createSignalsReader({ pool, reader: readerPool, clock });
   // La cola del proceso hijo (ADR-0019 §12; ADR-0025 §10). El hijo de los estadísticos recibe
   // solo el token api-investigacion, de solo lectura, y dónde está buoh-investigacion: sin él, los
   // estadísticos esperan en la cola.
@@ -237,6 +247,26 @@ if (config !== undefined) {
                 },
               }),
           },
+    // La deriva de cada versión en shadow (ADR-0025 §9; ADR-0026 §7; PR 7b de su §13): el padre lee
+    // la cadena y las posiciones del motor con buoh_api_lectura, y el hijo de la prueba diaria no
+    // recibe ninguna credencial. La base de cada versión repite su validación en el hijo de la
+    // réplica. Sin buoh_api_lectura, la cola no corre la deriva.
+    drift:
+      signals === null
+        ? null
+        : {
+            sample: (versionId, cutoffUtc) => signals.driftSample(versionId, cutoffUtc),
+            start: (job) =>
+              startChild({
+                script: fileURLToPath(new URL('./deriva.js', import.meta.url)),
+                env: {},
+                limits: DRIFT_CHILD_LIMITS,
+                message: job,
+                onOomScoreAdjFailed: () => {
+                  log({ event: 'api_queue_oom_score_adj_failed' });
+                },
+              }),
+          },
     schedule,
   });
   const research = createResearchService({
@@ -255,10 +285,6 @@ if (config !== undefined) {
       queue.notify();
     },
   });
-  // Las lecturas del motor de señales en buoh_senales, con buoh_api_lectura (ADR-0026 §6; PR 5 de su
-  // §13). Sin esa credencial, sus rutas responden not_ready, y reanudar una versión también.
-  const signals =
-    readerPool === null ? null : createSignalsReader({ pool, reader: readerPool, clock });
   // La exportación `out-api` de la web, junto a la API en el repositorio; `apps/web/out-api` desde
   // `apps/api/dist/cli/`. Sin ella, la API sirve solo JSON (el despliegue la compila, ADR-0019 §10).
   const web = loadWebAssets(fileURLToPath(new URL('../../../web/out-api/', import.meta.url)));

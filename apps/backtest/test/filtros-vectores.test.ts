@@ -24,7 +24,7 @@ import {
   normalQuantile,
 } from '../src/estadistica/index.js';
 import { MemoryResultStore } from '../src/index.js';
-import { SpecRun, type BacktestEnvironment } from '../src/run.js';
+import { SpecRun, type BacktestEnvironment, type BacktestOutput } from '../src/run.js';
 import { toInput } from './support/vector-inputs.js';
 
 // Los vectores de los filtros de ADR-0025 §4 que comparte `buoh-backtest` con el motor de
@@ -163,6 +163,15 @@ const ENVIRONMENT: BacktestEnvironment = {
 
 /** Los resultados diarios del backtest de un caso, en su recorrido (`run.ts`). */
 async function dailyOf(vector: RunCase): Promise<DailyResults> {
+  const output = await outputOf(vector);
+  if (output.daily === null) {
+    throw new TypeError('El backtest no dio sus resultados diarios.');
+  }
+  return output.daily;
+}
+
+/** Lo que da el backtest de un caso, en su recorrido (`run.ts`). */
+async function outputOf(vector: RunCase): Promise<BacktestOutput> {
   const { config, definition } = vector;
   const inputs = vector.sources.map((source) => source.map((raw) => toInput(definition, raw)));
   const spec: BacktestSpec = {
@@ -191,10 +200,7 @@ async function dailyOf(vector: RunCase): Promise<DailyResults> {
   run.end();
   const output = await run.finish(new Map());
   expect(output.result.status).toBe('completed');
-  if (output.daily === null) {
-    throw new TypeError('El backtest no dio sus resultados diarios.');
-  }
-  return output.daily;
+  return output;
 }
 
 describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
@@ -227,6 +233,96 @@ describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
       const { daily_cents: dailyCents, ...expected } = vector.expected;
       expect(daily.daily_cents).toEqual(dailyCents);
       expect(documentOf(daily, vector.input)).toEqual(expected);
+    },
+  );
+
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s da las horas en que podía decidir: con R_100 abierto todo el día, la ventana menos lo detenido',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva (ADR-0025 §9; PR 7b de ADR-0026 §13), contra las métricas,
+      // que cuentan lo detenido por su lado: cada día de la ventana tiene su horario de 24 horas,
+      // recibido antes de empezar, y la estrategia entra a cualquier hora.
+      expect(vector.definition.entry).toMatchObject({ hours_utc: null, weekdays_utc: null });
+      const output = await outputOf(vector);
+      const stopped = (output.result.metrics?.stopped_ms_by_cause ?? []).reduce(
+        (total, item) => total + item.ms,
+        0,
+      );
+      expect(stopped).toBeGreaterThan(0);
+      expect(output.decidable_ms).toBe(
+        vector.config.window_to_ms - vector.config.window_from_ms - stopped,
+      );
+    },
+  );
+
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s cuenta solo los días de su entrada: de lunes a viernes, entre lo de esos días menos lo detenido y lo de esos días',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva también resta lo que queda fuera de la entrada (ADR-0025 §9;
+      // PR 7b de ADR-0026 §13): con la entrada de lunes a viernes, el lunes en 0.
+      const all = await outputOf(vector);
+      const weekdays = await outputOf({
+        ...vector,
+        definition: {
+          ...vector.definition,
+          entry: { ...vector.definition.entry, weekdays_utc: [0, 1, 2, 3, 4] },
+        },
+      });
+      const DAY_MS = 86_400_000;
+      let weekdayMs = 0;
+      for (let at = vector.config.window_from_ms; at < vector.config.window_to_ms;) {
+        const end = Math.min((Math.floor(at / DAY_MS) + 1) * DAY_MS, vector.config.window_to_ms);
+        // 1970-01-01 fue jueves, el día 3.
+        if ((Math.floor(at / DAY_MS) + 3) % 7 < 5) {
+          weekdayMs += end - at;
+        }
+        at = end;
+      }
+      const stopped = (weekdays.result.metrics?.stopped_ms_by_cause ?? []).reduce(
+        (total, item) => total + item.ms,
+        0,
+      );
+      const decidable = weekdays.decidable_ms ?? Number.NaN;
+      expect(decidable).toBeLessThan(all.decidable_ms ?? Number.NaN);
+      expect(decidable).toBeLessThanOrEqual(weekdayMs);
+      expect(decidable).toBeGreaterThanOrEqual(weekdayMs - stopped);
+    },
+  );
+
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s cuenta solo las horas de su entrada: lo que podía decidir es de la hora 0, así que con ella sola da lo mismo y sin ella, 0',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva también resta las horas fuera de la entrada (ADR-0025 §9; PR
+      // 7b de ADR-0026 §13). Los datos del caso llegan en la hora 0 UTC de cada día y, sin un dato
+      // más nuevo que max_data_age_ms, se detiene antes de la hora 1: solo podía decidir en la 0.
+      const DAY_MS = 86_400_000;
+      const HOUR_MS = 3_600_000;
+      const instants = (vector.sources[0] ?? []).flatMap((item) =>
+        typeof item['instant_ms'] === 'number' ? [item['instant_ms']] : [],
+      );
+      expect(instants.length).toBeGreaterThan(0);
+      for (const instant of instants) {
+        expect((instant % DAY_MS) + vector.definition.data_policy.max_data_age_ms).toBeLessThan(
+          HOUR_MS,
+        );
+      }
+      const withEntry = async (entry: Partial<StrategyDefinition['entry']>) =>
+        (
+          await outputOf({
+            ...vector,
+            definition: { ...vector.definition, entry: { ...vector.definition.entry, ...entry } },
+          })
+        ).decidable_ms;
+      const all = (await outputOf(vector)).decidable_ms;
+      expect(all).toBeGreaterThan(0);
+      const others = Array.from({ length: 23 }, (_, index) => index + 1);
+      const weekdays = [0, 1, 2, 3, 4];
+      expect(await withEntry({ hours_utc: [0] })).toBe(all);
+      expect(await withEntry({ hours_utc: others })).toBe(0);
+      const weekdaysOnly = await withEntry({ weekdays_utc: weekdays });
+      expect(weekdaysOnly).toBeGreaterThan(0);
+      expect(await withEntry({ hours_utc: [0], weekdays_utc: weekdays })).toBe(weekdaysOnly);
+      expect(await withEntry({ hours_utc: others, weekdays_utc: weekdays })).toBe(0);
     },
   );
 

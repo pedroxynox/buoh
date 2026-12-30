@@ -34,7 +34,11 @@ import {
   type OutOfSampleInput,
 } from '../src/research/oos-plan.js';
 import { runOutOfSample } from '../src/research/oos-run.js';
-import { outOfSampleTrades, type OutOfSampleTrade } from '../src/research/result-parts.js';
+import {
+  outOfSampleTrades,
+  positionCentsOf,
+  type OutOfSampleTrade,
+} from '../src/research/result-parts.js';
 import { listSymbolFreezes } from '../src/queue/oos-store.js';
 import { useDeterminismGuards } from './support.js';
 
@@ -641,6 +645,30 @@ describe('las operaciones de las partes de la prueba', () => {
       outOfSampleTrades(
         { parts: lost } as unknown as BacktestResult,
         new Map(lost.map((item) => [must(item).object_sha256, must(item).bytes])),
+      ),
+    ).toThrow(TypeError);
+
+    // Lo que remuestrea la deriva (PR 7b de ADR-0026 §13): el resultado de cada posición, en su
+    // orden, sin leer las partes de decisiones; un backtest sin terminar, una parte de posiciones
+    // que falta o una con otro número de filas no valen.
+    const [decisionsPart, positionsPart] = parts.map((item) => must(item));
+    const onlyPositions = new Map([[must(positionsPart).object_sha256, must(positionsPart).bytes]]);
+    const completed = { status: 'completed', parts } as unknown as BacktestResult;
+    expect(positionCentsOf(completed, onlyPositions)).toEqual([-500, 950, -1000]);
+    expect(() => positionCentsOf({ ...completed, status: 'failed' }, onlyPositions)).toThrow(
+      TypeError,
+    );
+    expect(() =>
+      positionCentsOf(
+        completed,
+        new Map([[must(decisionsPart).object_sha256, must(decisionsPart).bytes]]),
+      ),
+    ).toThrow(TypeError);
+    const short = { ...must(positionsPart), row_count: must(positionsPart).row_count + 1 };
+    expect(() =>
+      positionCentsOf(
+        { status: 'completed', parts: [short] } as unknown as BacktestResult,
+        onlyPositions,
       ),
     ).toThrow(TypeError);
   });

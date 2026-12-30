@@ -53,6 +53,20 @@ export const REPLICA_CHILD_LIMITS: ChildLimits = {
 };
 
 /**
+ * Los límites del hijo de la prueba diaria de la deriva (ADR-0025 §9 y §10; PR 7b de ADR-0026 §13):
+ * los de los estadísticos en su memoria, con un plazo de 30 minutos. Su trabajo son las filas que
+ * mira de la cadena de una versión, sus operaciones y las de su base, y sus 10 000 permutaciones;
+ * su memoria y su duración medidas están en ADR-0019 §12 (precisión del PR 7b).
+ */
+export const DRIFT_CHILD_LIMITS: ChildLimits = {
+  maxResidentBytes: 180 * MIB,
+  sampleIntervalMs: 100,
+  oomScoreAdj: 1000,
+  nodeFlags: ['--max-semi-space-size=1', '--max-old-space-size=96'],
+  timeoutMs: 30 * 60 * 1000,
+};
+
+/**
  * Cómo terminó un hijo: `message`, con lo que envió por IPC y saliendo con 0; `out_of_memory`, el
  * vigilante lo terminó, agotó su heap de V8 (`SIGABRT`) o el núcleo lo mató (`SIGKILL` que no envió
  * el padre); `timeout`, el plazo venció; `interrupted`, el padre lo paró, o recibió `SIGTERM`,

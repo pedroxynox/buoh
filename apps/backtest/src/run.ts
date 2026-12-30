@@ -28,6 +28,7 @@ import {
 } from '@buoh/strategy-sdk';
 
 import type { BacktestErrorCode } from './errors.js';
+import { DecidableClock } from './estadistica/deriva.js';
 import { DailyAccumulator, type DailyResults } from './estadistica/filtros.js';
 import { MetricsAccumulator } from './metrics.js';
 import { PartLimitError, PartSequence, resultManifestBytes, type ResultStore } from './result.js';
@@ -43,12 +44,16 @@ export type BacktestEnvironment = BacktestResult['environment'];
 
 /**
  * Un backtest y lo que da: su manifiesto, en JCS, y sus partes, ya en el almacén; y, si terminó, sus
- * resultados diarios y por tramo para los filtros de ADR-0025 §4, que no van en el manifiesto.
+ * resultados diarios y por tramo para los filtros de ADR-0025 §4 y el tiempo de su ventana en que la
+ * estrategia podía decidir, la base de tiempo de la deriva de su §9 (`DecidableClock`; precisión
+ * del PR 7b de ADR-0026 §13), que no van en el manifiesto.
  */
 export interface BacktestOutput {
   readonly result: BacktestResult;
   readonly manifest_bytes: Uint8Array;
   readonly daily: DailyResults | null;
+  /** En milisegundos; `null` si no terminó. */
+  readonly decidable_ms: number | null;
 }
 
 type Assumption = (typeof BACKTEST_ASSUMPTIONS)[number];
@@ -88,7 +93,7 @@ export function failedResult(
     schema_version: BACKTEST_SCHEMA_VERSION,
     status: 'failed',
   };
-  return { daily: null, manifest_bytes: resultManifestBytes(result), result };
+  return { daily: null, decidable_ms: null, manifest_bytes: resultManifestBytes(result), result };
 }
 
 /** Las decisiones de un paso, como filas, con las omisiones seguidas agrupadas (§10). */
@@ -281,6 +286,7 @@ export class SpecRun {
   private readonly rows: DecisionRows;
   private readonly metrics: MetricsAccumulator;
   private readonly daily: DailyAccumulator;
+  private readonly decidable: DecidableClock;
   private readonly stake: string;
   private readonly windowToMs: number;
   private readonly openedAt = new Map<number, number>();
@@ -323,6 +329,11 @@ export class SpecRun {
     this.rows = new DecisionRows(this.decisions);
     this.metrics = new MetricsAccumulator(from, this.windowToMs);
     this.daily = new DailyAccumulator(from, this.windowToMs);
+    this.decidable = new DecidableClock({
+      entry: definition.entry,
+      fromMs: from,
+      toMs: this.windowToMs,
+    });
     this.stake = definition.position.stake;
     this.profile = {
       id: definition.market.quality_profile_id,
@@ -414,6 +425,7 @@ export class SpecRun {
         this.profile = { id: event.profile.id, sha256: event.profile.sha256 };
       } else if (event.kind === 'schedule') {
         this.daily.schedule(event.date, event.intervals.length > 0);
+        this.decidable.schedule(event.instantMs, event.date, event.intervals);
       }
       if (event.kind === 'window_open') {
         this.windowOpen = true;
@@ -485,9 +497,11 @@ export class SpecRun {
         break;
       case 'detener':
         this.metrics.stop(decision.cause as StopCause, decision.instantMs);
+        this.decidable.stop(decision.instantMs);
         break;
       case 'reanudar':
         this.metrics.resume(decision.instantMs);
+        this.decidable.resume(decision.instantMs);
         break;
       case 'salir':
         break;
@@ -542,6 +556,7 @@ export class SpecRun {
         };
         this.output = {
           daily: this.daily.finish(),
+          decidable_ms: this.decidable.finish(),
           manifest_bytes: resultManifestBytes(result),
           result,
         };

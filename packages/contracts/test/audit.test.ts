@@ -17,8 +17,9 @@ import {
 // `AuditEvent` (ADR-0019 §5 y §6; contratos de dominio, «AuditEvent»): la entrada de la auditoría
 // de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición. La 1.1.0
 // suma las del motor de investigación (ADR-0023 §5), y la 1.2.0, el registro de las repeticiones de
-// sus finalistas (ADR-0024 §10), la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12), y
-// la 1.4.0, la pausa, la reanudación y la retirada de una versión en shadow (ADR-0026 §4).
+// sus finalistas (ADR-0024 §10), la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12), la
+// 1.4.0, la pausa, la reanudación y la retirada de una versión en shadow (ADR-0026 §4), y la 1.5.0,
+// la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13).
 
 const require = createRequire(import.meta.url);
 const addFormats = require('ajv-formats') as FormatsPlugin;
@@ -219,6 +220,20 @@ const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
     request_id: REQUEST,
     schema_version: '1.3.0',
     text: null,
+  },
+  strategy_drift_detected: {
+    account_id: ACCOUNT,
+    action: 'strategy_drift_detected',
+    actor: 'system',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: SHADOW_VERSION, kind: 'strategy_version' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'frequency',
+    request_id: null,
+    schema_version: '1.5.0',
   },
   strategy_paused: {
     account_id: ACCOUNT,
@@ -476,6 +491,7 @@ describe('AuditEvent', () => {
       'session_closed',
       'session_started',
       'sessions_closed',
+      'strategy_drift_detected',
       'strategy_paused',
       'strategy_promoted',
       'strategy_rejected',
@@ -510,7 +526,14 @@ describe('AuditEvent', () => {
       'strategy_rules',
       'strategy_version',
     ]);
-    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual(['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0']);
+    expect(AUDIT_EVENT_SCHEMA_VERSIONS).toEqual([
+      '1.0.0',
+      '1.1.0',
+      '1.2.0',
+      '1.3.0',
+      '1.4.0',
+      '1.5.0',
+    ]);
     expect(Object.keys(ENTRIES).sort()).toEqual([...AUDIT_ACTIONS]);
   });
 
@@ -562,7 +585,8 @@ describe('AuditEvent', () => {
     expect(accepts(entry('session_started', { schema_version: '1.2.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.3.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.4.0' }))).toBe(true);
-    expect(accepts(entry('session_started', { schema_version: '1.5.0' }))).toBe(false);
+    expect(accepts(entry('session_started', { schema_version: '1.5.0' }))).toBe(true);
+    expect(accepts(entry('session_started', { schema_version: '1.6.0' }))).toBe(false);
     expect(accepts(entry('session_started', { audit_event_id: REQUEST }))).toBe(false);
     expect(accepts(entry('session_started', { occurred_at_utc: '2026-11-03T10:00:00Z' }))).toBe(
       false,
@@ -1071,6 +1095,45 @@ describe('AuditEvent', () => {
     expect(accepts(entry('strategy_resumed', { text: null }))).toBe(false);
     expect(accepts(entry('strategy_retired', { text: null }))).toBe(false);
     expect(accepts(entry('strategy_resumed', { text: 'con \u202E dirección' }))).toBe(false);
+  });
+
+  it('la pausa por deriva solo existe en la 1.5.0, y lo de F2.8 y de F2.9 vale también en ella', () => {
+    for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0']) {
+      expect(
+        [...new Set(rejectedPaths(entry('strategy_drift_detected', { schema_version: version })))],
+        version,
+      ).toEqual(['schema_version']);
+    }
+    for (const action of [...F2_8_ACTIONS, ...F2_9_ACTIONS] as (typeof AUDIT_ACTIONS)[number][]) {
+      expect(accepts(entry(action, { schema_version: '1.5.0' })), action).toBe(true);
+    }
+    expect(accepts(entry('session_started', { schema_version: '1.5.0' }))).toBe(true);
+  });
+
+  it('la pausa por deriva es del sistema, sin petición, por la frecuencia o el resultado, con la versión', () => {
+    expect(accepts(entry('strategy_drift_detected', { reason: 'result' }))).toBe(true);
+    expect(accepts(entry('strategy_drift_detected', { reason: 'drift' }))).toBe(false);
+    expect(accepts(entry('strategy_drift_detected', { actor: 'account' }))).toBe(false);
+    expect(accepts(entry('strategy_drift_detected', { request_id: REQUEST }))).toBe(false);
+    expect(accepts(entry('strategy_drift_detected', { text: 'deriva' }))).toBe(false);
+    expect(
+      rejectedPaths(
+        entry('strategy_drift_detected', { objects: [{ id: ACCOUNT, kind: 'account' }] }),
+      ),
+    ).toEqual(['objects']);
+    expect([
+      ...new Set(
+        rejectedPaths(
+          entry('strategy_drift_detected', {
+            objects: [
+              { id: ACCOUNT, kind: 'account' },
+              { id: REPORT, kind: 'evidence_report' },
+              { id: SHADOW_VERSION, kind: 'strategy_version' },
+            ],
+          }),
+        ),
+      ),
+    ]).toEqual(['objects']);
   });
 
   it('su JSON Schema exportado acepta lo que acepta el runtime, y el esquema estructural no es público', () => {
