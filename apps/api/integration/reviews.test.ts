@@ -23,6 +23,7 @@ import {
   type AuditEvent,
   type BacktestResult,
   type BacktestSpec,
+  type JsonValue,
   type LinkSecret,
   type ResearchCandidateFreeze,
   type ResearchSearchSpec,
@@ -2104,10 +2105,11 @@ function driftQueueWith(
   review: (job: ReplicaJob) => RunningChild = (job) => child(matching(VALIDATION_FROM))(job),
   prepare: (item: Parameters<typeof prepareReplica>[0]) => Promise<ReplicaPreparation> = (item) =>
     prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
+  pool: Pool = ready(api),
 ) {
   const lines: ApiLogLine[] = [];
   const queue = createEvaluationQueue({
-    pool: ready(api),
+    pool,
     clock,
     newId,
     log: (line) => lines.push(line),
@@ -3009,6 +3011,160 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       expect.objectContaining({ test_date: testDate, outcome: 'failed', code: 'interrupted' }),
     ]);
     expect(await driftRows(yves, v.shadowId)).toHaveLength(1);
+  });
+
+  it('pararla mientras guarda el intento de la base o de la prueba no arranca el hijo; y si otra API ya guardó la base o la prueba del día, no guarda otra ni la pausa', async () => {
+    const zenon = await account('zenon');
+    const z = await promoted(zenon, 149);
+    const zoila = await account('zoila');
+    const o = await promoted(zoila, 151);
+    const activation = Date.parse(z.decided.decided_at_utc);
+    // La parada llega con el INSERT del intento ya pedido y antes de su respuesta.
+    const stopOn = (kind: 'basis' | 'test') => {
+      const pool = ready(api);
+      const holder: {
+        queue: { stop: () => Promise<void> } | null;
+        stopping: Promise<void> | null;
+      } = { queue: null, stopping: null };
+      const wrapped = {
+        query: (text: string, values?: unknown[]) => {
+          const result = pool.query(text, values);
+          if (
+            text.includes('INSERT INTO buoh_api.strategy_drift_attempts') &&
+            values?.[1] === zenon.accountId &&
+            values[3] === kind
+          ) {
+            holder.stopping = must(holder.queue).stop();
+          }
+          return result;
+        },
+        connect: () => pool.connect(),
+      } as unknown as Pool;
+      return { holder, wrapped };
+    };
+    let replicas = 0;
+    const jobs: DriftJob[] = [];
+    // Sin muestras mientras se calculan las bases; después, la de z, con deriva.
+    let open = false;
+    const sample = (versionId: string, cutoffUtc: string) => {
+      const days = Math.floor(Date.parse(cutoffUtc) / DAY_MS) - Math.floor(activation / DAY_MS) - 1;
+      return Promise.resolve(
+        open && versionId === z.shadowId ? r100Sample(activation, days, 200, -500) : null,
+      );
+    };
+    const basis = stopOn('basis');
+    const first = driftQueueWith(
+      sample,
+      driftChild(jobs),
+      (job) => {
+        replicas += replicaVersionOf(job) === z.item.versionId ? 1 : 0;
+        return child(matching(VALIDATION_FROM))(job);
+      },
+      undefined,
+      basis.wrapped,
+    );
+    basis.holder.queue = first.queue;
+    await first.queue.drain();
+    await basis.holder.stopping;
+    expect(basis.holder.stopping).not.toBeNull();
+    expect(replicas).toBe(0);
+    expect(await driftAttempts(zenon, z.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(zenon, z.shadowId)).toBeNull();
+
+    // Otra API guarda la base de o mientras corre su hijo: la cola no guarda otra.
+    const { queue, lines } = driftQueueWith(sample, driftChild(jobs), (job) => {
+      if (replicaVersionOf(job) === o.item.versionId) {
+        return {
+          result: ready(admin)
+            .query(
+              `INSERT INTO buoh_api.strategy_drift_bases
+                 (account_id, version_id, outcome, code, computed_at_utc)
+               VALUES ($1, $2, 'failed', 'timeout', $3)`,
+              [zoila.accountId, o.shadowId, new Date(now).toISOString()],
+            )
+            .then(() => matching(VALIDATION_FROM)(job)),
+          stop: () => undefined,
+        };
+      }
+      return child(matching(VALIDATION_FROM))(job);
+    });
+    await queue.drain();
+    expect(await driftBasis(zenon, z.shadowId)).toMatchObject({ outcome: 'computed' });
+    expect(await driftBasis(zoila, o.shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'timeout',
+    });
+    expect(lines).not.toContainEqual(expect.objectContaining({ event: 'api_queue_failed' }));
+
+    // Al día siguiente, la parada con el intento de la prueba no arranca su hijo.
+    const day = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+    now = day + 60_000;
+    open = true;
+    const test = stopOn('test');
+    const second = driftQueueWith(sample, driftChild(jobs), undefined, undefined, test.wrapped);
+    test.holder.queue = second.queue;
+    await second.queue.drain();
+    await test.holder.stopping;
+    expect(test.holder.stopping).not.toBeNull();
+    expect(jobs).toEqual([]);
+    expect(await driftAttempts(zenon, z.shadowId, 'test')).toHaveLength(1);
+    expect(await driftRows(zenon, z.shadowId)).toEqual([]);
+
+    // Otra API guarda la prueba del día mientras corre el hijo: la cola no guarda otra ni pausa la
+    // versión, aunque su prueba dé deriva.
+    const testDate = new Date(day).toISOString().slice(0, 10);
+    const other = driftQueueWith(
+      sample,
+      driftChild(jobs, (job): ChildOutcome => {
+        const statistics = driftTestOf(job);
+        return {
+          kind: 'message',
+          message: JSON.parse(JSON.stringify({ kind: 'tested', statistics })) as unknown,
+        };
+      }),
+    );
+    const racing = driftQueueWith(sample, (job) => ({
+      result: ready(admin)
+        .query(
+          `INSERT INTO buoh_api.strategy_drift_tests
+             (account_id, version_id, test_date, outcome, statistics_jcs, completed_at_utc)
+           VALUES ($1, $2, $3, 'no_drift', $4, $5)`,
+          [
+            zenon.accountId,
+            z.shadowId,
+            testDate,
+            canonicalJson(driftTestOf(job) as unknown as JsonValue),
+            new Date(now).toISOString(),
+          ],
+        )
+        .then((): ChildOutcome => ({
+          kind: 'message',
+          message: JSON.parse(
+            JSON.stringify({ kind: 'tested', statistics: driftTestOf(job) }),
+          ) as unknown,
+        })),
+      stop: () => undefined,
+    }));
+    await racing.queue.drain();
+    expect(await driftRows(zenon, z.shadowId)).toEqual([
+      expect.objectContaining({
+        test_date: testDate,
+        outcome: 'no_drift',
+        lifecycle_event_id: null,
+      }),
+    ]);
+    expect(await lastState(zenon, z.shadowId)).toBe('active');
+    const { rows: entries } = await ready(admin).query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM buoh_api.audit_events
+        WHERE account_id = $1 AND action = 'strategy_drift_detected'`,
+      [zenon.accountId],
+    );
+    expect(must(entries[0]).n).toBe(0);
+    expect(racing.lines).toContainEqual(
+      expect.objectContaining({ job: 'drift', outcome: 'drift', paused: false }),
+    );
+    await other.queue.drain();
+    expect(await driftRows(zenon, z.shadowId)).toHaveLength(1);
   });
 
   it('las tablas de la deriva son append-only y comprueban sus filas', async () => {
