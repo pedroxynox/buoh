@@ -109,7 +109,7 @@ export const INTEGRITY_CHECKS = {
   segment_logical_sha256: true,
 } as const satisfies Record<IntegrityCheck, true>;
 
-const CLOSE_CAUSES = {
+export const CLOSE_CAUSES = {
   exit_rule: true,
   expiry: true,
   max_duration: true,

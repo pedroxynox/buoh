@@ -616,8 +616,11 @@ export const backtestResultStructuralSchema = z
   })
   .meta({ id: 'BacktestResult', title: 'BacktestResult' });
 
-/** `cents / 1000` con 6 decimales: el % de un capital de 1000 USD, exacto. */
-function percentOfCapital(cents: number): string {
+/**
+ * `cents / 1000` con 6 decimales: el % de un capital de 1000 USD, exacto. Lo usa también lo que
+ * liquidó una versión en `shadow` (`StrategyShadowReport`).
+ */
+export function percentOfCapital(cents: number): string {
   const sign = cents < 0 ? '-' : '';
   const micro = Math.abs(cents) * 1000;
   const integer = Math.floor(micro / 1_000_000);

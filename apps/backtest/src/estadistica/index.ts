@@ -1,9 +1,12 @@
 /**
  * `@buoh/backtest/estadistica`: la biblioteca pura de la estadística de la evidencia (ADR-0025 §8),
  * que usan la API y `buoh-backtest` en el VPS, con los filtros de su §4 y, desde el PR 7b de
- * ADR-0026 §13, la deriva de su §9. Sin red, sin reloj y sin azar sin semilla.
+ * ADR-0026 §13, la deriva de su §9. Desde el PR 7c, también el acumulador de las métricas del
+ * backtest (ADR-0024 §10), con el que la API calcula las de una versión en `shadow`. Sin red, sin
+ * reloj y sin azar sin semilla.
  */
 
+export { type BacktestMetrics, MetricsAccumulator } from '../metrics.js';
 export {
   type BettingTestResult,
   type BettingTrade,

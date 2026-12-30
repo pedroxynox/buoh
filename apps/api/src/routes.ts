@@ -57,6 +57,7 @@ import {
   strategyDecisionSchema,
   strategyEngineLogSchema,
   strategyEvidenceSchema,
+  strategyShadowReportSchema,
   strategyVersionParamsSchema,
   strategyVersionSchema,
   strategyVersionsSchema,
@@ -463,6 +464,23 @@ const ESTRATEGIA_REGISTRO = {
     400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
     401: UNAUTHENTICATED,
     404: 'La cuenta de la sesión no tiene esa versión (not_found).',
+    503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const ESTRATEGIA_SHADOW = {
+  method: 'GET',
+  url: '/api/v1/estrategias/:id/shadow',
+  operationId: 'getEstrategiaShadow',
+  summary:
+    'Lo que liquidó en shadow una versión de la cuenta de la sesión, de su activación a las 00:00 UTC del día de la última fila de su cadena, con las métricas del backtest que se pueden medir en shadow, leído de buoh_senales con buoh_api_lectura (null hasta que el motor pasa las primeras 00:00 UTC desde su activación), y su deriva: su base, su última prueba diaria y cuántas veces la pausó (F2-POSITION-001; ADR-0026 §7).',
+  querystring: NO_QUERY,
+  params: strategyVersionParamsSchema,
+  responses: { 200: strategyShadowReportSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa versión en shadow (not_found).',
     503: 'Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).',
   },
 } as const satisfies ApiRouteSpec;
@@ -895,6 +913,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   ESTRATEGIA_INFORME,
   ESTRATEGIA_DECISION,
   ESTRATEGIA_REGISTRO,
+  ESTRATEGIA_SHADOW,
   ESTRATEGIA_ACCION,
   SENALES_MOTOR,
   SENALES,
@@ -1424,6 +1443,20 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: log };
+      },
+    },
+    {
+      ...ESTRATEGIA_SHADOW,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as StrategyVersionParams;
+        const report = await signals().shadowReport(session.accountId, id);
+        if (report === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: report };
       },
     },
     {

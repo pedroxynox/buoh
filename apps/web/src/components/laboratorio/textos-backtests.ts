@@ -185,7 +185,9 @@ export function outcomeText(outcome: Metrics['wins']): string {
 }
 
 /** El resultado neto: «4,50 USD, 0,45 % del capital inicial». */
-export function netResultText(metrics: Metrics): string {
+export function netResultText(
+  metrics: Pick<Metrics, 'net_result_cents' | 'net_result_percent'>,
+): string {
   return `${centsText(metrics.net_result_cents)}, ${fixed6PercentText(metrics.net_result_percent)} del capital inicial`;
 }
 

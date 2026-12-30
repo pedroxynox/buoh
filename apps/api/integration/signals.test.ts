@@ -13,6 +13,7 @@ import {
   signalsSchema,
   strategyActionSchema,
   strategyEngineLogSchema,
+  strategyShadowReportSchema,
   type JsonValue,
   type ShadowChainRow,
   type ShadowEngineStatus,
@@ -210,6 +211,7 @@ async function insertEvent(
   state: string,
   actor: string,
   at: string,
+  reason = 'synthetic_reason',
 ): Promise<void> {
   const auditEventId = newId();
   await client.query(
@@ -231,8 +233,8 @@ async function insertEvent(
   await client.query(
     `INSERT INTO buoh_api.strategy_lifecycle_events
        (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
-     VALUES ($1, $2, $3, $4, $5, 'synthetic_reason', $6, $7)`,
-    [newId(), ACCOUNT_A, versionId, state, actor, at, auditEventId],
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [newId(), ACCOUNT_A, versionId, state, actor, reason, at, auditEventId],
   );
 }
 
@@ -440,12 +442,13 @@ afterAll(async () => {
 /**
  * Una cadena que mira la deriva (PR 7b de ADR-0026 §13), en `buoh_senales`: la del fixture para
  * `version` y, después, el horario del día, una falta del motor, un reanudar, un `liquidar` en cada
- * instante de `liquidations`, con su posición y sus centavos, y una fila pasado el corte; con la
- * señal emitida de su `entrar`.
+ * instante de `liquidations`, con su posición, sus centavos y su causa, `take_profit` si no la
+ * lleva, y una fila pasado el corte, en `last`; con la señal emitida de su `entrar`.
  */
 async function insertDriftChain(
   version: string,
-  liquidations: readonly (readonly [string, number])[],
+  liquidations: readonly (readonly [string, number, ('stop_out' | 'take_profit')?])[],
+  last = '2027-01-20T01:00:00.000Z',
 ): Promise<void> {
   const session = {
     schema_version: '1.0.0',
@@ -470,10 +473,11 @@ async function insertDriftChain(
     instant: string,
     position: number,
     cents: number,
+    cause: string,
   ): Record<string, unknown> => ({
     ...stopRow,
     decision: 'liquidar',
-    cause: 'take_profit',
+    cause,
     position_number: position,
     contract: entryRow['contract'],
     result_cents: cents,
@@ -513,11 +517,13 @@ async function insertDriftChain(
       },
       null,
     ],
-    ...liquidations.map(([instant, cents], position): [Record<string, unknown>, string | null] => [
-      liquidate(instant, position, cents),
-      null,
-    ]),
-    [{ ...at(source, 5), instant_utc: '2027-01-20T01:00:00.000Z' }, null],
+    ...liquidations.map(
+      ([instant, cents, cause], position): [Record<string, unknown>, string | null] => [
+        liquidate(instant, position, cents, cause ?? 'take_profit'),
+        null,
+      ],
+    ),
+    [{ ...at(source, 5), instant_utc: last }, null],
   ];
   let previous: string | null = null;
   const rows = [
@@ -585,7 +591,7 @@ async function insertDriftChain(
     sequence: 'R_100',
     source_time_utc: time,
   });
-  for (const [offset, [, cents]] of liquidations.entries()) {
+  for (const [offset, [, cents, cause]] of liquidations.entries()) {
     const close = at(rows, 8 + offset)[0];
     const position = {
       close_decision_number: close.chain_number,
@@ -607,7 +613,11 @@ async function insertDriftChain(
       entry_decision_number: entry.chain_number,
       entry_row_sha256: entry.row_sha256,
       estimated: false,
-      exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
+      exit: {
+        cause: cause ?? 'take_profit',
+        place: place('12', '2027-01-20T00:05:00.000Z'),
+        price: null,
+      },
       liquidated_at_window_close: false,
       offer_basis: 'offer',
       position_number: offset,
@@ -777,6 +787,191 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       trades: [],
     });
     expect((await reader.driftSample(version, '2027-01-20T00:30:00.000Z'))?.rows).toHaveLength(4);
+  });
+
+  it('el informe de shadow: lo liquidado hasta las 00:00 UTC del día de la última fila y la deriva guardada, solo de una versión en shadow de la cuenta (PR 7c de ADR-0026 §13)', async () => {
+    // Otra versión en shadow de la misma congelada, con otra evaluación en su promoción.
+    const definition: StrategyDefinition = {
+      ...SHADOW.definition,
+      promoted_from: {
+        version_id: FROZEN.version_id,
+        evaluation_id: '01947a00-0000-7000-8000-00000000c7c0',
+      },
+    };
+    const version = deriveStrategyVersionId(definition);
+    await registerVersion(definition, '2027-01-19T12:00:00.000Z', {
+      state: 'active',
+      actor: 'account',
+    });
+    const empty = { basis: null, latest_test: null, tests: 0, drift_pauses: 0 };
+    // Mientras el motor no la sigue, no tiene filas ni cifras.
+    expect(strategyShadowReportSchema.parse(await reader.shadowReport(ACCOUNT_A, version))).toEqual(
+      {
+        version_id: version,
+        read_at_utc: new Date(now).toISOString(),
+        engine_version: 'shadow-engine-1.0.0',
+        last_row_utc: null,
+        results: null,
+        drift: empty,
+      },
+    );
+    // La cadena: la activación el 2027-01-20 a las 00:00, dos posiciones liquidadas ese día, una
+    // ganada y otra perdida, otra pasadas las 00:00 del día siguiente, y su última fila, a las
+    // 00:00:05 de ese día. La peor caída depende del orden de las dos primeras.
+    await insertDriftChain(
+      version,
+      [
+        ['2027-01-20T00:25:00.000Z', 714],
+        ['2027-01-20T00:40:00.000Z', -1000, 'stop_out'],
+        ['2027-01-21T00:00:01.000Z', 300],
+      ],
+      '2027-01-21T00:00:05.000Z',
+    );
+    // Lo que guardó la cola: su base, una prueba sin deriva, una fallida y dos pausas por deriva,
+    // con una pausa del propietario en medio, que no cuenta. La cola guarda cada pausa por deriva
+    // con su prueba `drift`; aquí van sin ella, porque el informe cuenta las pausas por su evento.
+    const basis = {
+      schema_version: '1.0.0',
+      version_id: version,
+      frozen_version_id: FROZEN.version_id,
+      validation: {
+        backtest_id: `sha256:${'1'.repeat(64)}`,
+        logical_sha256: '2'.repeat(64),
+        trades: 3,
+        decidable_ms: 3_600_000,
+      },
+      out_of_sample: {
+        backtest_id: `sha256:${'3'.repeat(64)}`,
+        logical_sha256: '4'.repeat(64),
+        trades: 2,
+        decidable_ms: 1_800_000,
+      },
+      trade_cents: [100, -50, 25, 300, -1000],
+    };
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_drift_bases
+         (account_id, version_id, outcome, code, basis_jcs, computed_at_utc)
+       VALUES ($1, $2, 'computed', NULL, $3, '2027-01-20T00:30:00.000Z')`,
+      [ACCOUNT_A, version, canonicalJson(basis)],
+    );
+    const statistics = {
+      schema_version: '1.0.0',
+      version_id: version,
+      test_date: '2027-01-21',
+      cutoff_utc: '2027-01-21T00:00:00.000Z',
+      sample_from_utc: '2027-01-20T00:10:00.000Z',
+      reference: { trades: 5, decidable_ms: 5_400_000 },
+      shadow: { trades: 1, decidable_ms: 78_000_000, net_result_cents: 714 },
+      frequency: { lower_tail: '0.9', upper_tail: '0.2', p_value: '0.4', drift: false },
+      result: null,
+      levels: { frequency: '0.00001', result: '0.001' },
+      drift: null,
+    };
+    // La del día siguiente se guarda antes que la de su día, que falló: cuenta la del día más nuevo.
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_drift_tests
+         (account_id, version_id, test_date, outcome, reason, code, statistics_jcs,
+          lifecycle_event_id, audit_event_id, completed_at_utc)
+       VALUES ($1, $2, '2027-01-21', 'no_drift', NULL, NULL, $3, NULL, NULL,
+               '2027-01-21T00:20:00.000Z')`,
+      [ACCOUNT_A, version, canonicalJson(statistics as unknown as JsonValue)],
+    );
+    await ready(admin).query(
+      `INSERT INTO buoh_api.strategy_drift_tests
+         (account_id, version_id, test_date, outcome, reason, code, statistics_jcs,
+          lifecycle_event_id, audit_event_id, completed_at_utc)
+       VALUES ($1, $2, '2027-01-20', 'failed', NULL, 'timeout', NULL, NULL, NULL,
+               '2027-01-21T00:25:00.000Z')`,
+      [ACCOUNT_A, version],
+    );
+    // Sus horas van antes del reloj de las acciones de abajo, que leen la última auditoría.
+    for (const [state, actor, reason, at] of [
+      ['paused', 'system', 'drift', '2027-01-19T13:00:00.000Z'],
+      ['active', 'account', 'resumed', '2027-01-19T14:00:00.000Z'],
+      ['paused', 'account', 'paused', '2027-01-19T15:00:00.000Z'],
+      ['active', 'account', 'resumed', '2027-01-19T16:00:00.000Z'],
+      ['paused', 'system', 'drift', '2027-01-19T17:00:00.000Z'],
+    ] as const) {
+      await insertEvent(ready(admin), version, state, actor, at, reason);
+    }
+    const report = strategyShadowReportSchema.parse(await reader.shadowReport(ACCOUNT_A, version));
+    expect(report.last_row_utc).toBe('2027-01-21T00:00:05.000Z');
+    // Del corte en adelante no cuenta nada: ni la posición liquidada a las 00:00:01 ni la última
+    // fila, otra omisión. Lo liquidado va 0, 714 y −286, en el orden de la cadena: la peor caída va
+    // del máximo de la primera al valle de la segunda, 1000 centavos, el 1 % del capital.
+    expect(report.results).toEqual({
+      from_utc: '2027-01-20T00:00:00.000Z',
+      to_utc: '2027-01-21T00:00:00.000Z',
+      execution: { latency_ms: 300, cost_scale: '1' },
+      trade_count: 2,
+      trades_by_close_cause: [
+        { cause: 'stop_out', count: 1 },
+        { cause: 'take_profit', count: 1 },
+      ],
+      net_result_cents: -286,
+      net_result_percent: '-0.286000',
+      commissions_paid_cents: 72,
+      mean_quoted_payout_cents: null,
+      max_drawdown: {
+        percent: '1.000000',
+        peak_utc: '2027-01-20T00:25:00.000Z',
+        trough_utc: '2027-01-20T00:40:00.000Z',
+        recovery_ms: null,
+      },
+      wins: { count: 1, sum_cents: 714, mean_cents: 714, median_cents: 714, largest_cents: 714 },
+      losses: {
+        count: 1,
+        sum_cents: -1000,
+        mean_cents: -1000,
+        median_cents: -1000,
+        largest_cents: -1000,
+      },
+      hit_rate_percent: '50.000000',
+      daily_sharpe: { days: 1, sharpe: null, skewness: null, kurtosis: null },
+      omitted_by_cause: [{ cause: 'data_stale', count: 3 }],
+      stopped_ms_by_cause: [{ cause: 'data_stale', ms: 1_193_999 }],
+      engine_unavailable_ms: 60_000,
+      estimated_positions: 0,
+      stale_quote_positions: 0,
+      cost_assumption_positions: 0,
+      offer_assumption_positions: 0,
+    });
+    expect(report.drift).toEqual({
+      basis: {
+        outcome: 'computed',
+        code: null,
+        computed_at_utc: '2027-01-20T00:30:00.000Z',
+        reference: { trades: 5, decidable_ms: 5_400_000, net_result_cents: -625 },
+      },
+      latest_test: {
+        test_date: '2027-01-21',
+        outcome: 'no_drift',
+        reason: null,
+        code: null,
+        completed_at_utc: '2027-01-21T00:20:00.000Z',
+        statistics: {
+          sample_from_utc: '2027-01-20T00:10:00.000Z',
+          cutoff_utc: '2027-01-21T00:00:00.000Z',
+          reference: { trades: 5, decidable_ms: 5_400_000 },
+          shadow: { trades: 1, decidable_ms: 78_000_000, net_result_cents: 714 },
+          frequency: { p_value: '0.4', drift: false },
+          result: null,
+          levels: { frequency: '0.00001', result: '0.001' },
+        },
+      },
+      tests: 2,
+      drift_pauses: 2,
+    });
+    // Solo de una versión en shadow de la cuenta: ni de otra cuenta ni la congelada.
+    expect(await reader.shadowReport(ACCOUNT_B, version)).toBeNull();
+    expect(await reader.shadowReport(ACCOUNT_A, FROZEN.version_id)).toBeNull();
+    // La de la cadena del fixture termina el día de su activación: todavía sin cifras.
+    const fixtureReport = strategyShadowReportSchema.parse(
+      await reader.shadowReport(ACCOUNT_A, SHADOW.version_id),
+    );
+    expect(fixtureReport.last_row_utc).toBe(at(CHAIN, CHAIN.length - 1).instant_utc);
+    expect(fixtureReport.results).toBeNull();
+    expect(fixtureReport.drift).toEqual(empty);
   });
 
   it('PostgreSQL usa los índices de la migración 0002', async () => {

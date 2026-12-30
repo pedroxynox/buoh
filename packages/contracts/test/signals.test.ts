@@ -18,11 +18,14 @@ import {
   strategyActionRequestSchema,
   strategyActionSchema,
   strategyEngineLogSchema,
+  strategyShadowReportSchema,
+  type StrategyShadowReport,
 } from '../src/index.js';
 
 // Los mensajes de las rutas de las señales (ADR-0026 §4 y §6; PR 5 de su §13): el estado del motor,
 // las señales, el registro de una versión, los eventos de la Auditoría y las acciones del
-// propietario. Las señales y el estado son los del fixture de los contratos del motor.
+// propietario, y desde el PR 7c, lo que liquidó una versión en shadow y su deriva. Las señales y el
+// estado son los del fixture de los contratos del motor.
 
 type Json = Record<string, unknown>;
 
@@ -375,3 +378,243 @@ describe('las acciones del propietario', () => {
     ]);
   });
 });
+
+describe('StrategyShadowReport (PR 7c de ADR-0026 §13)', () => {
+  const report: StrategyShadowReport = {
+    version_id: `sha256:${'5'.repeat(64)}`,
+    read_at_utc: '2027-01-24T00:01:00.000Z',
+    engine_version: 'shadow-engine-1.0.0',
+    last_row_utc: '2027-01-24T00:00:05.000Z',
+    results: {
+      from_utc: '2027-01-20T10:00:00.000Z',
+      to_utc: '2027-01-24T00:00:00.000Z',
+      execution: { latency_ms: 300, cost_scale: '1' },
+      trade_count: 2,
+      trades_by_close_cause: [
+        { cause: 'stop_out', count: 1 },
+        { cause: 'take_profit', count: 1 },
+      ],
+      net_result_cents: -286,
+      net_result_percent: '-0.286000',
+      commissions_paid_cents: 72,
+      mean_quoted_payout_cents: null,
+      max_drawdown: {
+        percent: '1.000000',
+        peak_utc: '2027-01-20T12:00:00.000Z',
+        trough_utc: '2027-01-21T15:00:00.000Z',
+        recovery_ms: null,
+      },
+      wins: { count: 1, sum_cents: 714, mean_cents: 714, median_cents: 714, largest_cents: 714 },
+      losses: {
+        count: 1,
+        sum_cents: -1000,
+        mean_cents: -1000,
+        median_cents: -1000,
+        largest_cents: -1000,
+      },
+      hit_rate_percent: '50.000000',
+      daily_sharpe: { days: 2, sharpe: '-1.000000', skewness: '0.000000', kurtosis: '1.000000' },
+      omitted_by_cause: [{ cause: 'engine_unavailable', count: 4 }],
+      stopped_ms_by_cause: [{ cause: 'drift', ms: 3_600_000 }],
+      engine_unavailable_ms: 600_000,
+      estimated_positions: 0,
+      stale_quote_positions: 0,
+      cost_assumption_positions: 0,
+      offer_assumption_positions: 0,
+    },
+    drift: {
+      basis: {
+        outcome: 'computed',
+        code: null,
+        computed_at_utc: '2027-01-21T00:10:00.000Z',
+        reference: { trades: 5, decidable_ms: 5_400_000, net_result_cents: -625 },
+      },
+      latest_test: {
+        test_date: '2027-01-24',
+        outcome: 'drift',
+        reason: 'frequency',
+        code: null,
+        completed_at_utc: '2027-01-24T00:20:00.000Z',
+        statistics: {
+          sample_from_utc: '2027-01-21T00:05:00.000Z',
+          cutoff_utc: '2027-01-24T00:00:00.000Z',
+          reference: { trades: 5, decidable_ms: 5_400_000 },
+          shadow: { trades: 2, decidable_ms: 259_200_000, net_result_cents: -286 },
+          frequency: { p_value: '0.000001', drift: true },
+          result: null,
+          levels: { frequency: '0.00001', result: '0.001' },
+        },
+      },
+      tests: 3,
+      drift_pauses: 2,
+    },
+  };
+  const results = report.results ?? never();
+  const drift = report.drift;
+  const test = drift.latest_test ?? never();
+  const accepts = (value: unknown) => strategyShadowReportSchema.safeParse(value).success;
+
+  it('acepta lo liquidado con las causas de shadow y su deriva, y sin cifras ni deriva', () => {
+    expect(strategyShadowReportSchema.parse(report)).toEqual(report);
+    expect(
+      accepts({
+        ...report,
+        last_row_utc: null,
+        results: null,
+        drift: { basis: null, latest_test: null, tests: 0, drift_pauses: 0 },
+      }),
+    ).toBe(true);
+  });
+
+  it('el período corta a las 00:00 UTC del día de la última fila, después de la activación', () => {
+    expect(accepts({ ...report, last_row_utc: '2027-01-23T23:59:59.999Z' })).toBe(false);
+    expect(accepts({ ...report, last_row_utc: null })).toBe(false);
+    expect(
+      accepts({
+        ...report,
+        last_row_utc: '2027-01-20T11:00:00.000Z',
+        results: { ...results, to_utc: '2027-01-20T00:00:00.000Z' },
+      }),
+    ).toBe(false);
+    // Un período vacío, sin tiempo detenida ni faltas del motor que lo delaten.
+    expect(
+      accepts({
+        ...report,
+        results: {
+          ...results,
+          from_utc: '2027-01-24T00:00:00.000Z',
+          stopped_ms_by_cause: [],
+          engine_unavailable_ms: 0,
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it('las cifras cuadran como las de BacktestResult, sin el cierre de la ventana', () => {
+    const changed = (changes: Record<string, unknown>) =>
+      accepts({ ...report, results: { ...results, ...changes } });
+    expect(changed({ net_result_cents: -285, net_result_percent: '-0.285000' })).toBe(false);
+    expect(changed({ net_result_percent: '-0.285000' })).toBe(false);
+    expect(changed({ trade_count: 3 })).toBe(false);
+    expect(changed({ hit_rate_percent: null })).toBe(false);
+    expect(changed({ hit_rate_percent: '100.000001' })).toBe(false);
+    expect(changed({ stale_quote_positions: 3 })).toBe(false);
+    expect(changed({ trades_by_close_cause: [{ cause: 'window_close', count: 2 }] })).toBe(false);
+    expect(changed({ stopped_ms_by_cause: [{ cause: 'drift', ms: 400_000_000 }] })).toBe(false);
+    expect(changed({ execution: { latency_ms: 300, cost_scale: '1.5' } })).toBe(false);
+    expect(
+      changed({ daily_sharpe: { days: 1, sharpe: null, skewness: null, kurtosis: '3.000000' } }),
+    ).toBe(false);
+    expect(changed({ max_drawdown: { ...results.max_drawdown, peak_utc: null } })).toBe(false);
+    expect(
+      changed({
+        max_drawdown: { ...results.max_drawdown, trough_utc: '2027-01-20T11:00:00.000Z' },
+      }),
+    ).toBe(false);
+    // Sin caída, ni máximo, ni valle, ni recuperación.
+    expect(changed({ max_drawdown: { ...results.max_drawdown, percent: '0.000000' } })).toBe(false);
+    expect(
+      changed({
+        max_drawdown: {
+          percent: '0.000000',
+          peak_utc: null,
+          trough_utc: null,
+          recovery_ms: 60_000,
+        },
+      }),
+    ).toBe(false);
+    // Las ganancias y las pérdidas no pasan de trade_count, y cada una va con su signo: sin
+    // operaciones, sin cifras.
+    expect(
+      changed({
+        wins: { count: 2, sum_cents: 714, mean_cents: 357, median_cents: 357, largest_cents: 400 },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        wins: {
+          count: 0,
+          sum_cents: 714,
+          mean_cents: null,
+          median_cents: null,
+          largest_cents: null,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        wins: { count: 1, sum_cents: 714, mean_cents: 714, median_cents: 714, largest_cents: -1 },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        net_result_cents: 1714,
+        net_result_percent: '1.714000',
+        losses: {
+          count: 1,
+          sum_cents: 1000,
+          mean_cents: 1000,
+          median_cents: 1000,
+          largest_cents: 1000,
+        },
+      }),
+    ).toBe(false);
+    // Sin operaciones no hay comisiones ni pago medio.
+    const none = {
+      trade_count: 0,
+      trades_by_close_cause: [],
+      net_result_cents: 0,
+      net_result_percent: '0.000000',
+      commissions_paid_cents: 0,
+      max_drawdown: { percent: '0.000000', peak_utc: null, trough_utc: null, recovery_ms: null },
+      wins: { count: 0, sum_cents: 0, mean_cents: null, median_cents: null, largest_cents: null },
+      losses: { count: 0, sum_cents: 0, mean_cents: null, median_cents: null, largest_cents: null },
+      hit_rate_percent: null,
+      daily_sharpe: { days: 0, sharpe: null, skewness: null, kurtosis: null },
+    };
+    expect(changed(none)).toBe(true);
+    expect(changed({ ...none, commissions_paid_cents: 36 })).toBe(false);
+    expect(changed({ ...none, mean_quoted_payout_cents: 850 })).toBe(false);
+  });
+
+  it('la deriva: cada código, motivo y estadístico con el resultado que le toca', () => {
+    const withDrift = (changes: Record<string, unknown>) =>
+      accepts({ ...report, drift: { ...drift, ...changes } });
+    const withTest = (changes: Record<string, unknown>) =>
+      withDrift({ latest_test: { ...test, ...changes } });
+    expect(withDrift({ tests: 0 })).toBe(false);
+    // Cada pausa por deriva viene de una prueba diaria: nunca hay más pausas que pruebas.
+    expect(withDrift({ drift_pauses: 4 })).toBe(false);
+    expect(withDrift({ drift_pauses: 3 })).toBe(true);
+    expect(withDrift({ basis: { ...drift.basis, code: 'timeout' } })).toBe(false);
+    expect(withDrift({ basis: { ...drift.basis, outcome: 'failed', code: 'timeout' } })).toBe(
+      false,
+    );
+    expect(
+      withDrift({
+        basis: { ...drift.basis, outcome: 'failed', code: 'timeout', reference: null },
+      }),
+    ).toBe(true);
+    expect(withTest({ reason: 'result' })).toBe(false);
+    expect(withTest({ outcome: 'no_drift', reason: null })).toBe(false);
+    expect(withTest({ outcome: 'failed', reason: null, code: 'timeout' })).toBe(false);
+    expect(withTest({ outcome: 'failed', reason: null, code: 'timeout', statistics: null })).toBe(
+      true,
+    );
+    expect(
+      withTest({ statistics: { ...test.statistics, cutoff_utc: '2027-01-23T00:00:00.000Z' } }),
+    ).toBe(false);
+    // La muestra no empieza después del corte, que sí es el del día de la prueba.
+    expect(
+      withTest({ statistics: { ...test.statistics, sample_from_utc: '2027-01-24T00:05:00.000Z' } }),
+    ).toBe(false);
+    // Una prueba fallida no tiene motivo.
+    expect(
+      withTest({ outcome: 'failed', reason: 'frequency', code: 'timeout', statistics: null }),
+    ).toBe(false);
+  });
+});
+
+function never(): never {
+  throw new TypeError('Falta lo que la prueba sabe que existe.');
+}

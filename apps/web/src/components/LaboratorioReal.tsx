@@ -28,6 +28,7 @@ import {
   EvidenciaView,
   type DecisionDraft,
   type EvidenceState,
+  type ShadowState,
 } from './laboratorio/Evidencia';
 import {
   BusquedasView,
@@ -175,6 +176,7 @@ const loadVersion = (id: string) => api.strategyVersion(id);
 const loadEvidence = (id: string) => api.strategyEvidence(id);
 const loadSignalsEngine = () => api.signalsEngine();
 const loadEngineLog = (id: string) => api.strategyEngineLog(id);
+const loadShadowReport = (id: string) => api.strategyShadowReport(id);
 
 /**
  * Laboratorio de la web servida por la API (ADR-0022 §10 y §13, PR 5; ADR-0023 §10, PR 6b de su
@@ -197,8 +199,10 @@ const loadEngineLog = (id: string) => api.strategyEngineLog(id);
  * acción, el último estado del motor de señales, que marca en pausa una versión que el motor tiene
  * detenida, y, al elegir una versión de shadow, su registro del motor; los botones de su tarjeta
  * abren la confirmación de la pausa, la reanudación o la retirada, y solo al confirmarla manda la
- * acción, con el token CSRF, y vuelve a pedir lo mismo que tras una decisión, también el registro. No
- * arranca ni para nada. Sin sesión, invita a iniciarla.
+ * acción, con el token CSRF, y vuelve a pedir lo mismo que tras una decisión, también el registro.
+ * Desde el PR 7c, al elegir una versión de shadow pide también lo que liquidó y su deriva, que van
+ * en su informe de evidencia, y lo vuelve a pedir con el registro. No arranca ni para nada. Sin
+ * sesión, invita a iniciarla.
  */
 export function LaboratorioReal() {
   const engine = useLaboratoryEngine();
@@ -274,6 +278,10 @@ export function LaboratorioReal() {
     loadEngineLog,
     'No se pudo cargar el registro del motor.',
   );
+  const [shadowReport, selectShadowReport, , clearShadowReport] = useSelected(
+    loadShadowReport,
+    'No se pudieron cargar sus cifras en shadow.',
+  );
   // La evidencia de una versión de shadow es el informe de la congelada de la que viene, que dice
   // también si era una candidata de demostración (ADR-0025 §11).
   const listedVersions = versions.kind === 'ready' ? versions.data.versions : null;
@@ -284,11 +292,21 @@ export function LaboratorioReal() {
       selectEvidence(listed?.definition.promoted_from?.version_id ?? id);
       if (listed?.definition.execution_mode === 'shadow') {
         selectEngineLog(id);
+        selectShadowReport(id);
       } else {
         clearEngineLog();
+        clearShadowReport();
       }
     },
-    [listedVersions, selectVersion, selectEvidence, selectEngineLog, clearEngineLog],
+    [
+      listedVersions,
+      selectVersion,
+      selectEvidence,
+      selectEngineLog,
+      clearEngineLog,
+      selectShadowReport,
+      clearShadowReport,
+    ],
   );
   // La decisión que se está confirmando, en la ventana flotante.
   const [draft, setDraft] = useState<DecisionDraft | null>(null);
@@ -422,6 +440,13 @@ export function LaboratorioReal() {
     engineLog.kind === 'loading' || engineLog.kind === 'error'
       ? { ...engineLog, versionId: engineLog.id }
       : engineLog;
+  // Lo de shadow va con el informe solo si es de la versión a la vista.
+  const shadowState: ShadowState =
+    shadowReport.kind === 'none' || version.kind !== 'ready' || shadowReport.id !== version.id
+      ? { kind: 'none' }
+      : shadowReport.kind === 'loading' || shadowReport.kind === 'error'
+        ? { ...shadowReport, versionId: shadowReport.id }
+        : shadowReport;
   const engineState: SignalsEngineState = signalsEngine;
   const actionVersion =
     action !== null && version.kind === 'ready' && version.id === action.versionId
@@ -513,7 +538,12 @@ export function LaboratorioReal() {
         ) : null}
       </Ventana>
       {hasVersions ? (
-        <EvidenciaView state={evidenceState} version={shownVersion} onDecide={openDecision} />
+        <EvidenciaView
+          state={evidenceState}
+          version={shownVersion}
+          shadow={shadowState}
+          onDecide={openDecision}
+        />
       ) : null}
       <Ventana
         open={draft !== null && draftReport !== null}

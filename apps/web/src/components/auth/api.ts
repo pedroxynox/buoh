@@ -45,6 +45,7 @@ import type {
   StrategyDecisionRequest,
   StrategyEngineLog,
   StrategyEvidence,
+  StrategyShadowReport,
   StrategyVersion,
   StrategyVersions,
   Theme,
@@ -53,6 +54,7 @@ import { readDataEvents } from '../auditoria/respuesta';
 import { readDatasetSummaries, readDatasetsPage } from '../datos/respuesta';
 import { readStrategyVersion, readStrategyVersions } from '../laboratorio/respuesta';
 import { readStrategyDecision, readStrategyEvidence } from '../laboratorio/respuesta-evidencia';
+import { readStrategyShadowReport } from '../laboratorio/respuesta-shadow';
 import {
   readLaboratoryBacktest,
   readLaboratorySearchBacktests,
@@ -384,6 +386,21 @@ export const api = {
       throw new ApiCallError({ code: 'unexpected' });
     }
     return log;
+  },
+  /**
+   * Lo que liquidó en shadow una versión y su deriva (PR 7c de ADR-0026 §13), sin el token CSRF, como
+   * la versión. Una respuesta sin la forma de `StrategyShadowReport`, o de otra versión, es
+   * `unexpected`.
+   */
+  strategyShadowReport: async (versionId: string): Promise<StrategyShadowReport> => {
+    const report = readStrategyShadowReport(
+      await request<unknown>('GET', `/api/v1/estrategias/${encodeURIComponent(versionId)}/shadow`),
+      versionId,
+    );
+    if (report === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return report;
   },
   /**
    * Pausa, reanuda o retira una versión de shadow (ADR-0026 §4), después de la confirmación del

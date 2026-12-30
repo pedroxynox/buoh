@@ -175,8 +175,15 @@ export class MetricsAccumulator {
     }
   }
 
-  omit(cause: OmitCause): void {
-    this.omitted.set(cause, (this.omitted.get(cause) ?? 0) + 1);
+  /**
+   * `count` decisiones omitidas con esa causa: una en el backtest, que las cuenta de una en una, y
+   * las de una fila agrupada en `shadow` (precisión del PR 7c de ADR-0026 §13).
+   */
+  omit(cause: OmitCause, count = 1): void {
+    if (!Number.isSafeInteger(count) || count < 1) {
+      throw new RangeError(`${String(count)} no son decisiones omitidas.`);
+    }
+    this.omitted.set(cause, (this.omitted.get(cause) ?? 0) + count);
   }
 
   stop(cause: StopCause, instantMs: number): void {

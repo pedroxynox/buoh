@@ -7,7 +7,7 @@ import {
   frequencyDrifts,
   resultDrifts,
 } from '@buoh/backtest/estadistica';
-import { deriveBacktestId, shortestDecimal } from '@buoh/contracts';
+import { deriveBacktestId, SHADOW_DRIFT_BASIS_FAILURES, shortestDecimal } from '@buoh/contracts';
 import { z } from 'zod';
 
 import { safeCents, safeMs, TRADES_MAX, type ReplicaJob } from './replica.js';
@@ -65,17 +65,10 @@ export type DriftBasis = z.infer<typeof driftBasisSchema>;
  * (`data_unavailable`) o su `BacktestSpec` no está en `permanente/` como dice su nombre
  * (`part_integrity_failed`), como en la réplica; la prueba fuera de muestra no tiene resultado o no
  * guardó sus horas, porque terminó antes del PR 7b (`out_of_sample_unavailable`); la memoria o el
- * plazo del hijo; o seis intentos cortados (`interrupted`).
+ * plazo del hijo; o seis intentos cortados (`interrupted`). Desde el PR 7c de ADR-0026 §13 la lista
+ * está en `packages/contracts`, porque la da el informe de la versión (`StrategyShadowReport`).
  */
-export const DRIFT_BASIS_FAILURES = [
-  'basis_mismatch',
-  'data_unavailable',
-  'interrupted',
-  'out_of_memory',
-  'out_of_sample_unavailable',
-  'part_integrity_failed',
-  'timeout',
-] as const;
+export const DRIFT_BASIS_FAILURES = SHADOW_DRIFT_BASIS_FAILURES;
 
 export type DriftBasisFailure = (typeof DRIFT_BASIS_FAILURES)[number];
 
