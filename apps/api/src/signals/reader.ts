@@ -233,7 +233,10 @@ export interface SignalsReader {
 
 /** Lo que el motor registró de una versión antes de un corte, para su prueba diaria de la deriva. */
 export interface DriftSample {
-  /** El instante de su activación, la primera fila de su cadena. */
+  /**
+   * El instante de su activación, la primera fila de su cadena; el corte si el motor la activó en él
+   * o después, y entonces la muestra está vacía.
+   */
   readonly activationMs: number;
   /** Sus horarios, sus `detener` y `reanudar` y las faltas del motor, en el orden de su cadena. */
   readonly rows: readonly DriftRow[];
@@ -396,7 +399,12 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
         }
       }
       if (activationMs === null) {
-        throw new TypeError('La cadena de la versión no empieza en su activación.');
+        if (rows.length > 0) {
+          throw new TypeError('La cadena de la versión no empieza en su activación.');
+        }
+        // El motor la activó en el corte o después, como tras una aprobación en los últimos
+        // segundos del día: no decidió nada antes, y la muestra está vacía.
+        return { activationMs: Date.parse(cutoffUtc), rows: [], trades: [] };
       }
       const { rows: positions } = await deps.reader.query<{
         position_jcs: string;

@@ -2234,6 +2234,89 @@ async function neverTested(
   expect(await driftRows(owner, versionId)).toEqual([]);
 }
 
+/**
+ * Aprueba en la base, como `decideStrategy` pero sin la API, una versión revisada que la API no deja
+ * aprobar porque quedó «no validada» y no es de demostración. Así una cuenta tiene a la vez varias
+ * versiones de `shadow`, como en producción con versiones que pasan su prueba; las de demostración
+ * van de una en una (`demonstration_pending`).
+ */
+async function approvedInTheBase(
+  owner: Account,
+  item: Revised,
+  auditEventId: string,
+): Promise<string> {
+  const { rows } = await ready(admin).query<{ definition_jcs: string; report_jcs: string }>(
+    `SELECT v.definition_jcs, t.report_jcs
+       FROM buoh_api.strategy_versions v
+       JOIN buoh_api.strategy_oos_tests t
+         ON t.account_id = v.account_id AND t.version_id = v.version_id
+      WHERE v.account_id = $1 AND v.version_id = $2`,
+    [owner.accountId, item.versionId],
+  );
+  const row = must(rows[0]);
+  const shadow = shadowDefinitionOf(
+    JSON.parse(row.definition_jcs) as StrategyDefinition,
+    item.versionId,
+    evidenceReportSchema.parse(JSON.parse(row.report_jcs)).evaluation_id,
+  );
+  const shadowId = deriveStrategyVersionId(shadow);
+  const at = new Date(now).toISOString();
+  // La versión y su primer estado, en la misma transacción, como en la aprobación.
+  const client = await ready(admin).connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO buoh_api.strategy_versions
+         (account_id, version_id, strategy_id, semantic_version, execution_mode,
+          promoted_from_version_id, definition_jcs, registered_at_utc)
+       VALUES ($1, $2, $3, $4, 'shadow', $5, $6, $7)`,
+      [
+        owner.accountId,
+        shadowId,
+        shadow.strategy_id,
+        shadow.semantic_version,
+        item.versionId,
+        canonicalJson(shadow),
+        at,
+      ],
+    );
+    await client.query(
+      `INSERT INTO buoh_api.strategy_lifecycle_events
+         (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+       VALUES ($1, $2, $3, 'active', 'account', 'approved', $4, $5)`,
+      [newId(), owner.accountId, shadowId, at, auditEventId],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  return shadowId;
+}
+
+/** Un evento del propietario en el ciclo de vida de una versión, con la hora de la cola. */
+async function ownerEvent(
+  owner: Account,
+  versionId: string,
+  state: 'active' | 'paused',
+  reason: 'approved' | 'paused' | 'resumed',
+  auditEventId: string,
+): Promise<number> {
+  await ready(admin).query(
+    `INSERT INTO buoh_api.strategy_lifecycle_events
+       (event_id, account_id, version_id, state, actor, reason, recorded_at_utc, audit_event_id)
+     VALUES ($1, $2, $3, $4, 'account', $5, $6, $7)`,
+    [newId(), owner.accountId, versionId, state, reason, new Date(now).toISOString(), auditEventId],
+  );
+  return now;
+}
+
+/** La versión congelada de la que sale el trabajo de una réplica. */
+const replicaVersionOf = (job: ReplicaJob): string =>
+  must(must(job.groups[0]).backtests[0]).spec.strategy_version_id;
+
 /** Aprueba una versión de demostración probada y da su versión de shadow y la hora. */
 async function promoted(owner: Account, entries: number) {
   const item = await tested(owner, entries, true);
@@ -2587,6 +2670,158 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     });
     await neverTested(queue, owner, shadowId);
     expect(jobs).toEqual([]);
+  });
+
+  it('con tres versiones de shadow a la vez en una cuenta, cada una tiene su base, sus intentos, su estado, su reanudación y su prueba', async () => {
+    const owner = await account('xenia');
+    // A, de demostración, por la API; C y B, «no validadas», aprobadas en la base, en ese orden.
+    const a = await promoted(owner, 101);
+    const audit = a.decided.audit_event_id;
+    const itemC = await tested(owner, 103);
+    const c = await approvedInTheBase(owner, itemC, audit);
+    // La prueba fuera de muestra de B guarda una hora más, para distinguir la suya de las otras.
+    await ready(admin).query(
+      `CREATE FUNCTION buoh_api.horas_de_b() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW.account_id = ${pg.escapeLiteral(owner.accountId)} THEN
+             NEW.decidable_ms := NEW.decidable_ms + 3600000;
+           END IF;
+           RETURN NEW;
+         END $$`,
+    );
+    await ready(admin).query(
+      `CREATE TRIGGER horas_de_b BEFORE INSERT ON buoh_api.strategy_oos_decidable
+         FOR EACH ROW EXECUTE FUNCTION buoh_api.horas_de_b()`,
+    );
+    let itemB: Revised;
+    try {
+      itemB = await tested(owner, 107);
+    } finally {
+      await ready(admin).query('DROP TRIGGER horas_de_b ON buoh_api.strategy_oos_decidable');
+      await ready(admin).query('DROP FUNCTION buoh_api.horas_de_b()');
+    }
+    const b = await approvedInTheBase(owner, itemB, audit);
+    const activationB = now;
+    const base = await templateOutcome();
+
+    // Las bases: la réplica de C se corta siempre, y la de B, sus tres primeras veces. En la primera
+    // vuelta, cada corte llega un minuto después de empezar, así que cada intento tiene su hora.
+    const samples = new Map<string, DriftSample>();
+    const jobs: DriftJob[] = [];
+    let cutsOfB = 0;
+    let advance = true;
+    let cutA = false;
+    const { queue } = driftQueueWith(
+      (versionId) => Promise.resolve(samples.get(versionId) ?? null),
+      driftChild(jobs, (job): ChildOutcome =>
+        job.version_id === a.shadowId && cutA
+          ? { kind: 'interrupted' }
+          : {
+              kind: 'message',
+              message: JSON.parse(
+                JSON.stringify({ kind: 'tested', statistics: driftTestOf(job) }),
+              ) as unknown,
+            },
+      ),
+      (job) => {
+        const frozenId = replicaVersionOf(job);
+        if (frozenId === itemC.versionId || (frozenId === itemB.versionId && cutsOfB < 3)) {
+          cutsOfB += frozenId === itemB.versionId ? 1 : 0;
+          now += advance ? 60_000 : 0;
+          return {
+            result: Promise.resolve({ kind: 'interrupted' as const }),
+            stop: () => undefined,
+          };
+        }
+        return child(matching(VALIDATION_FROM))(job);
+      },
+    );
+    await queue.drain();
+    advance = false;
+    expect(await driftBasis(owner, a.shadowId)).toMatchObject({ outcome: 'computed' });
+    expect(await driftAttempts(owner, c, 'basis')).toHaveLength(3);
+    const attemptsOfB = await driftAttempts(owner, b, 'basis');
+    expect(attemptsOfB).toHaveLength(3);
+    expect(await driftBasis(owner, c)).toBeNull();
+    expect(await driftBasis(owner, b)).toBeNull();
+    // Un milisegundo antes de las 24 horas desde el tercer intento de B: C ya vuelve a intentarlo, y
+    // queda `interrupted`; B sigue esperando.
+    const thirdOfB = Date.parse(must(attemptsOfB[2]));
+    now = thirdOfB + QUEUE_ROUND_WAIT_MS - 1;
+    await queue.drain();
+    expect(await driftBasis(owner, c)).toMatchObject({ outcome: 'failed', code: 'interrupted' });
+    expect(await driftAttempts(owner, c, 'basis')).toHaveLength(6);
+    expect(await driftAttempts(owner, b, 'basis')).toHaveLength(3);
+    now = thirdOfB + QUEUE_ROUND_WAIT_MS;
+    await queue.drain();
+    expect(await driftAttempts(owner, b, 'basis')).toHaveLength(4);
+    // Cada base es la de su versión congelada, con las horas de su prueba fuera de muestra.
+    for (const [versionId, item, extra] of [
+      [a.shadowId, a.item, 0],
+      [b, itemB, 3_600_000],
+    ] as const) {
+      const basis = driftBasisSchema.parse(
+        JSON.parse(must(must(await driftBasis(owner, versionId)).basis_jcs)),
+      );
+      expect(basis).toMatchObject({
+        version_id: versionId,
+        frozen_version_id: item.versionId,
+        out_of_sample: { decidable_ms: must(base.decidable_ms) + extra },
+      });
+    }
+
+    // El día siguiente, con B en pausa por el propietario, que es el último evento de la cuenta: A
+    // se prueba, da deriva y se pausa.
+    const day = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+    await ownerEvent(owner, b, 'paused', 'paused', audit);
+    const activationA = Date.parse(a.decided.decided_at_utc);
+    // Los días con horario desde el siguiente a la activación hasta el corte.
+    const daysOf = (activation: number, cutoff: number) =>
+      Math.floor(cutoff / DAY_MS) - Math.floor(activation / DAY_MS) - 1;
+    samples.set(a.shadowId, r100Sample(activationA, daysOf(activationA, day), 600, -500));
+    now = day + 60_000;
+    await queue.drain();
+    expect((await driftRows(owner, a.shadowId)).at(-1)).toMatchObject({
+      test_date: new Date(day).toISOString().slice(0, 10),
+      outcome: 'drift',
+    });
+    expect((await lifecycle(owner, a.shadowId)).at(-1)).toEqual(['paused', 'system', 'drift']);
+    expect(await driftRows(owner, b)).toEqual([]);
+    expect(await driftRows(owner, c)).toEqual([]);
+
+    // El propietario reanuda B y después A. Al día siguiente, el hijo de A se corta tres veces, y
+    // B se prueba con su base, sin reanudación tras una pausa por deriva.
+    now += 60_000;
+    await ownerEvent(owner, b, 'active', 'resumed', audit);
+    now += 60_000;
+    const resumedA = await ownerEvent(owner, a.shadowId, 'active', 'resumed', audit);
+    const next = day + DAY_MS;
+    samples.set(a.shadowId, r100Sample(activationA, daysOf(activationA, next), 20, -500));
+    samples.set(b, r100Sample(activationB, daysOf(activationB, next), 20, -500));
+    cutA = true;
+    jobs.length = 0;
+    now = next + 60_000;
+    await queue.drain();
+    const testDate = new Date(next).toISOString().slice(0, 10);
+    expect(jobs.filter((job) => job.version_id === a.shadowId)).toHaveLength(3);
+    expect(jobs.find((job) => job.version_id === a.shadowId)?.resumed_ms).toBe(resumedA);
+    expect((await driftRows(owner, a.shadowId)).at(-1)).toMatchObject({
+      test_date: testDate,
+      outcome: 'failed',
+      code: 'interrupted',
+    });
+    const jobOfB = must(jobs.find((job) => job.version_id === b));
+    expect(jobOfB.resumed_ms).toBeNull();
+    expect(jobOfB.reference.decidable_ms).toBe(
+      VALIDATION_DECIDABLE_MS + must(base.decidable_ms) + 3_600_000,
+    );
+    const [testOfB] = await driftRows(owner, b);
+    expect(testOfB).toMatchObject({ test_date: testDate, code: null });
+    expect(testOfB?.outcome).not.toBe('failed');
+    expect(driftStatisticsSchema.parse(JSON.parse(must(testOfB?.statistics_jcs))).version_id).toBe(
+      b,
+    );
+    expect(await driftRows(owner, c)).toEqual([]);
   });
 
   it('las tablas de la deriva son append-only y comprueban sus filas', async () => {

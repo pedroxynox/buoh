@@ -729,6 +729,15 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       { settled_ms: Date.parse('2027-01-20T00:24:00.000Z'), cents: 111 },
       { settled_ms: Date.parse('2027-01-20T00:29:00.000Z'), cents: 222 },
     ]);
+    // La espera es de la cadena de cada versión: la de la versión del fixture termina a las
+    // 00:00:06.001, aunque las otras dos pasen del corte.
+    expect(await reader.driftSample(SHADOW.version_id, '2027-01-20T00:30:00.000Z')).toBeNull();
+    // Con la activación en el corte, el motor no decidió nada antes: la muestra está vacía.
+    expect(await reader.driftSample(version, '2027-01-20T00:00:00.000Z')).toEqual({
+      activationMs: Date.parse('2027-01-20T00:00:00.000Z'),
+      rows: [],
+      trades: [],
+    });
   });
 
   it('PostgreSQL usa los índices de la migración 0002', async () => {
