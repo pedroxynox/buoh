@@ -289,6 +289,43 @@ describe('vectores evaluation-filters/v1 (ADR-0025 §4 y §14)', () => {
     },
   );
 
+  it.each(runs.map((vector) => [vector.name, vector] as const))(
+    '%s cuenta solo las horas de su entrada: lo que podía decidir es de la hora 0, así que con ella sola da lo mismo y sin ella, 0',
+    async (_name, vector) => {
+      // La base de tiempo de la deriva también resta las horas fuera de la entrada (ADR-0025 §9; PR
+      // 7b de ADR-0026 §13). Los datos del caso llegan en la hora 0 UTC de cada día y, sin un dato
+      // más nuevo que max_data_age_ms, se detiene antes de la hora 1: solo podía decidir en la 0.
+      const DAY_MS = 86_400_000;
+      const HOUR_MS = 3_600_000;
+      const instants = (vector.sources[0] ?? []).flatMap((item) =>
+        typeof item['instant_ms'] === 'number' ? [item['instant_ms']] : [],
+      );
+      expect(instants.length).toBeGreaterThan(0);
+      for (const instant of instants) {
+        expect((instant % DAY_MS) + vector.definition.data_policy.max_data_age_ms).toBeLessThan(
+          HOUR_MS,
+        );
+      }
+      const withEntry = async (entry: Partial<StrategyDefinition['entry']>) =>
+        (
+          await outputOf({
+            ...vector,
+            definition: { ...vector.definition, entry: { ...vector.definition.entry, ...entry } },
+          })
+        ).decidable_ms;
+      const all = (await outputOf(vector)).decidable_ms;
+      expect(all).toBeGreaterThan(0);
+      const others = Array.from({ length: 23 }, (_, index) => index + 1);
+      const weekdays = [0, 1, 2, 3, 4];
+      expect(await withEntry({ hours_utc: [0] })).toBe(all);
+      expect(await withEntry({ hours_utc: others })).toBe(0);
+      const weekdaysOnly = await withEntry({ weekdays_utc: weekdays });
+      expect(weekdaysOnly).toBeGreaterThan(0);
+      expect(await withEntry({ hours_utc: [0], weekdays_utc: weekdays })).toBe(weekdaysOnly);
+      expect(await withEntry({ hours_utc: others, weekdays_utc: weekdays })).toBe(0);
+    },
+  );
+
   it('la regla de los controles coincide con lo que admite la congelación', () => {
     const freezes = JSON.parse(
       readFileSync(new URL('../../evaluation-freeze/v1/freeze.json', root), 'utf8'),

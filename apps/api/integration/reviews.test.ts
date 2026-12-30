@@ -2407,6 +2407,15 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     expect(parsed.validation.backtest_id).toBe(
       (await readReviewValidation(valeria, item.versionId)).validation,
     );
+    // El hash lógico de la validación es el que guardó la réplica, que no es el de la prueba.
+    const replica = JSON.parse(must(must(await review(valeria, item.versionId)).replica_jcs)) as {
+      backtests: { key: string; logical_sha256: string }[];
+    };
+    const validationLogical = replica.backtests.find(
+      (backtest) => backtest.key === 'validation',
+    )?.logical_sha256;
+    expect(parsed.validation.logical_sha256).toBe(must(validationLogical));
+    expect(parsed.validation.logical_sha256).not.toBe(parsed.out_of_sample.logical_sha256);
     expect(jobs).toEqual([]);
 
     // Al día siguiente de diez, con 200 operaciones donde la referencia espera muchas menos.
@@ -3199,6 +3208,53 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     );
     await other.queue.drain();
     expect(await driftRows(zenon, z.shadowId)).toHaveLength(1);
+  });
+
+  it('pararla mientras prepara la base no arranca el hijo de la réplica, y la vuelta siguiente la calcula', async () => {
+    const zulema = await account('zulema');
+    const u = await promoted(zulema, 163);
+    let replicas = 0;
+    const replicaChild = (job: ReplicaJob) => {
+      replicas += replicaVersionOf(job) === u.item.versionId ? 1 : 0;
+      return child(matching(VALIDATION_FROM))(job);
+    };
+    const prepare = (item: Parameters<typeof prepareReplica>[0]) =>
+      prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) });
+    // La parada llega mientras se prepara la base de u, después de guardar su intento.
+    const holder: {
+      queue: { stop: () => Promise<void> } | null;
+      stopping: Promise<void> | null;
+    } = { queue: null, stopping: null };
+    const first = driftQueueWith(
+      () => Promise.resolve(null),
+      driftChild([]),
+      replicaChild,
+      async (item) => {
+        const preparation = await prepare(item);
+        if (item.versionId === u.item.versionId) {
+          holder.stopping = must(holder.queue).stop();
+        }
+        return preparation;
+      },
+    );
+    holder.queue = first.queue;
+    await first.queue.drain();
+    await holder.stopping;
+    expect(holder.stopping).not.toBeNull();
+    expect(replicas).toBe(0);
+    expect(await driftAttempts(zulema, u.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(zulema, u.shadowId)).toBeNull();
+
+    const second = driftQueueWith(
+      () => Promise.resolve(null),
+      driftChild([]),
+      replicaChild,
+      prepare,
+    );
+    await second.queue.drain();
+    expect(replicas).toBe(1);
+    expect(await driftAttempts(zulema, u.shadowId, 'basis')).toHaveLength(2);
+    expect(await driftBasis(zulema, u.shadowId)).toMatchObject({ outcome: 'computed' });
   });
 
   it('las tablas de la deriva son append-only y comprueban sus filas', async () => {
