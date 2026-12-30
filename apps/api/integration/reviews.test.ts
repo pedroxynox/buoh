@@ -62,6 +62,7 @@ import {
 import { createEvaluationQueue, QUEUE_ROUND_WAIT_MS } from '../src/queue/queue.js';
 import type { StatisticsJob } from '../src/research/statistics.js';
 import {
+  DRIFT_BASIS_FAILURES,
   driftBasisSchema,
   driftJobSchema,
   driftOutcomeSchema,
@@ -3215,23 +3216,192 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
         code: '42501',
       });
     }
-    // Una deriva sin motivo, o un fallo con su prueba, no entran.
-    await expect(
-      ready(admin).query(
-        `INSERT INTO buoh_api.strategy_drift_tests
-           (account_id, version_id, test_date, outcome, completed_at_utc, statistics_jcs)
-         VALUES ($1, $2, '2030-01-01', 'drift', '2030-01-01T00:01:00.000Z', '{"test_date":"2030-01-01"}')`,
-        [row.account_id, row.version_id],
-      ),
-    ).rejects.toMatchObject({ code: '23514' });
-    await expect(
-      ready(admin).query(
-        `INSERT INTO buoh_api.strategy_drift_tests
-           (account_id, version_id, test_date, outcome, code, completed_at_utc, statistics_jcs)
-         VALUES ($1, $2, '2030-01-01', 'failed', 'timeout', '2030-01-01T00:01:00.000Z', '{"test_date":"2030-01-01"}')`,
-        [row.account_id, row.version_id],
-      ),
-    ).rejects.toMatchObject({ code: '23514' });
+    // Cada comprobación de la migración 0013, en los dos sentidos de las que son una equivalencia:
+    // las filas en regla entran y, con una o dos columnas cambiadas, no, con 23514. Cada inserción
+    // va en una transacción que se deshace.
+    const { rows: audits } = await ready(admin).query<{ audit_event_id: string }>(
+      `SELECT audit_event_id FROM buoh_api.audit_events WHERE account_id = $1 LIMIT 1`,
+      [row.account_id],
+    );
+    const { rows: events } = await ready(admin).query<{ event_id: string }>(
+      `SELECT event_id FROM buoh_api.strategy_lifecycle_events WHERE account_id = $1 LIMIT 1`,
+      [row.account_id],
+    );
+    const { rows: untimed } = await ready(admin).query<{ account_id: string; version_id: string }>(
+      `SELECT t.account_id, t.version_id FROM buoh_api.strategy_oos_tests t
+        WHERE NOT EXISTS (SELECT 1 FROM buoh_api.strategy_oos_decidable d
+                           WHERE d.account_id = t.account_id AND d.version_id = t.version_id)
+        LIMIT 1`,
+    );
+    const { rows: unbased } = await ready(admin).query<{ account_id: string; version_id: string }>(
+      `SELECT v.account_id, v.version_id FROM buoh_api.strategy_versions v
+        WHERE NOT EXISTS (SELECT 1 FROM buoh_api.strategy_drift_bases b
+                           WHERE b.account_id = v.account_id AND b.version_id = v.version_id)
+        LIMIT 1`,
+    );
+    const at = '2030-01-01T00:01:00.000Z';
+    const day = '2030-01-02';
+    const statistics = canonicalJson({ test_date: day });
+    const pause = {
+      lifecycle_event_id: must(events[0]).event_id,
+      audit_event_id: must(audits[0]).audit_event_id,
+    };
+    const decidable = { ...must(untimed[0]), decidable_ms: 0 };
+    const testAttempt = {
+      attempt_id: newId(),
+      account_id: row.account_id,
+      version_id: row.version_id,
+      kind: 'test',
+      test_date: day,
+      started_at_utc: at,
+    };
+    const basisAttempt = { ...testAttempt, kind: 'basis', test_date: null };
+    const unbasedVersion = must(unbased[0]);
+    const computed = {
+      ...unbasedVersion,
+      outcome: 'computed',
+      code: null,
+      basis_jcs: canonicalJson({ version_id: unbasedVersion.version_id }),
+      computed_at_utc: at,
+    };
+    const failedBasis = { ...computed, outcome: 'failed', code: 'timeout', basis_jcs: null };
+    const noDrift = {
+      account_id: row.account_id,
+      version_id: row.version_id,
+      test_date: day,
+      outcome: 'no_drift',
+      reason: null,
+      code: null,
+      statistics_jcs: statistics,
+      lifecycle_event_id: null,
+      audit_event_id: null,
+      completed_at_utc: at,
+    };
+    const paused = { ...noDrift, outcome: 'drift', reason: 'frequency', ...pause };
+    const failedTest = { ...noDrift, outcome: 'failed', code: 'timeout', statistics_jcs: null };
+    const cases: {
+      readonly table: string;
+      readonly valid: readonly Record<string, unknown>[];
+      readonly rejected: readonly (readonly [Record<string, unknown>, Record<string, unknown>])[];
+    }[] = [
+      {
+        table: 'strategy_oos_decidable',
+        valid: [decidable],
+        // Unas horas negativas.
+        rejected: [[decidable, { decidable_ms: -1 }]],
+      },
+      {
+        table: 'strategy_drift_attempts',
+        valid: [testAttempt, basisAttempt],
+        rejected: [
+          // Otra clase, un día o un instante mal escritos, una prueba sin su día y una base con él.
+          [basisAttempt, { kind: 'replica' }],
+          [testAttempt, { test_date: '2030-1-2' }],
+          [testAttempt, { started_at_utc: '2030-01-01T00:01:00Z' }],
+          [testAttempt, { test_date: null }],
+          [basisAttempt, { test_date: day }],
+        ],
+      },
+      {
+        table: 'strategy_drift_bases',
+        valid: [computed, ...DRIFT_BASIS_FAILURES.map((code) => ({ ...failedBasis, code }))],
+        rejected: [
+          // Otro resultado u otro código, un JCS de más de 16 MiB y un instante mal escrito.
+          [computed, { outcome: 'pending' }],
+          [failedBasis, { code: 'crashed' }],
+          [
+            computed,
+            {
+              basis_jcs: canonicalJson({
+                padding: 'x'.repeat(16 * 1024 * 1024),
+                version_id: unbasedVersion.version_id,
+              }),
+            },
+          ],
+          [computed, { computed_at_utc: '2030-01-01T00:01:00Z' }],
+          // Un fallo sin código o un código sin fallo, una base calculada sin su JCS o una fallida
+          // con él, y el JCS de otra versión.
+          [failedBasis, { code: null }],
+          [computed, { code: 'timeout' }],
+          [computed, { basis_jcs: null }],
+          [failedBasis, { basis_jcs: computed.basis_jcs }],
+          [computed, { basis_jcs: canonicalJson({ version_id: `sha256:${'0'.repeat(64)}` }) }],
+        ],
+      },
+      {
+        table: 'strategy_drift_tests',
+        valid: [
+          noDrift,
+          paused,
+          { ...paused, reason: 'result' },
+          { ...paused, lifecycle_event_id: null, audit_event_id: null },
+          ...['interrupted', 'out_of_memory', 'timeout'].map((code) => ({ ...failedTest, code })),
+        ],
+        rejected: [
+          // Un día mal escrito, con su JCS; otro resultado, otro motivo u otro código; un JCS de
+          // más de 64 KiB y un instante mal escrito.
+          [
+            noDrift,
+            { test_date: '2030-1-2', statistics_jcs: canonicalJson({ test_date: '2030-1-2' }) },
+          ],
+          [noDrift, { outcome: 'paused' }],
+          [paused, { reason: 'volume' }],
+          [failedTest, { code: 'crashed' }],
+          [
+            noDrift,
+            { statistics_jcs: canonicalJson({ padding: 'x'.repeat(65_536), test_date: day }) },
+          ],
+          [noDrift, { completed_at_utc: '2030-01-01T00:01:00Z' }],
+          // Una deriva sin motivo o un motivo sin deriva, un fallo sin código o un código sin
+          // fallo, un fallo con su JCS o una prueba sin él.
+          [paused, { reason: null }],
+          [noDrift, { reason: 'frequency' }],
+          [failedTest, { code: null }],
+          [noDrift, { code: 'timeout' }],
+          [failedTest, { statistics_jcs: statistics }],
+          [noDrift, { statistics_jcs: null }],
+          // Un evento del ciclo de vida sin su entrada de auditoría o al revés, una pausa sin
+          // deriva y el JCS de otro día.
+          [paused, { audit_event_id: null }],
+          [paused, { lifecycle_event_id: null }],
+          [noDrift, pause],
+          [failedTest, pause],
+          [noDrift, { statistics_jcs: canonicalJson({ test_date: '2030-01-03' }) }],
+        ],
+      },
+    ];
+    const client = await ready(admin).connect();
+    try {
+      const insert = async (table: string, values: Record<string, unknown>) => {
+        const columns = Object.keys(values);
+        await client.query('BEGIN');
+        try {
+          await client.query(
+            `INSERT INTO buoh_api.${table} (${columns.join(', ')})
+             VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+            Object.values(values),
+          );
+          return null;
+        } catch (error) {
+          return String((error as { code?: unknown }).code);
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      };
+      for (const { table, valid, rejected } of cases) {
+        for (const [index, values] of valid.entries()) {
+          expect(await insert(table, values), `${table}, en regla ${String(index)}`).toBeNull();
+        }
+        for (const [index, [values, changes]] of rejected.entries()) {
+          expect(
+            await insert(table, { ...values, ...changes }),
+            `${table}, ${String(index)}: ${Object.keys(changes).join(', ')}`,
+          ).toBe('23514');
+        }
+      }
+    } finally {
+      client.release();
+    }
   });
 
   it('el hijo compilado, con un entorno vacío y sus límites, da la prueba de driftTestOf, y sin un trabajo válido sale sin mensaje', async () => {
