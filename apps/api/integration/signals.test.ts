@@ -13,6 +13,7 @@ import {
   signalsSchema,
   strategyActionSchema,
   strategyEngineLogSchema,
+  type JsonValue,
   type ShadowChainRow,
   type ShadowEngineStatus,
   type SignalEvent,
@@ -475,7 +476,7 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     expect((await reader.log(ACCOUNT_A, FROZEN.version_id))?.rows).toEqual([]);
   });
 
-  it('lo que mira la deriva: la activación, los horarios, cada detener y reanudar antes del corte, y solo con la cadena pasada el corte (PR 7b de ADR-0026 §13)', async () => {
+  it('lo que mira la deriva: la activación, los horarios, cada detener y reanudar, las faltas del motor y las posiciones liquidadas antes del corte, y solo con la cadena pasada el corte (PR 7b de ADR-0026 §13)', async () => {
     const version = `sha256:${'d'.repeat(64)}`;
     const session = {
       schema_version: '1.0.0',
@@ -493,8 +494,20 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     const sessionJcs = canonicalJson(session);
     const source = fixture.chain as unknown as Record<string, unknown>[];
     const recordRow = at(source, 1);
+    const entryRow = at(source, 2);
+    const timeRow = at(source, 3);
     const stopRow = at(source, 4);
-    // La cadena del fixture y, después, el horario del día, un reanudar y una fila pasado el corte.
+    const liquidate = (instant: string, position: number): Record<string, unknown> => ({
+      ...stopRow,
+      decision: 'liquidar',
+      cause: 'take_profit',
+      position_number: position,
+      contract: entryRow['contract'],
+      result_cents: 714,
+      instant_utc: instant,
+    });
+    // La cadena del fixture y, después, el horario del día, una falta del motor, un reanudar, una
+    // posición liquidada antes del corte y otra en él, y una fila pasado el corte.
     const extra: [Record<string, unknown>, string | null][] = [
       [
         {
@@ -510,6 +523,16 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
       ],
       [
         {
+          ...Object.fromEntries(Object.entries(timeRow).filter(([key]) => key !== 'deadlines')),
+          input: 'engine_unavailable',
+          unavailable_from_utc: '2027-01-20T00:12:00.000Z',
+          unavailable_until_utc: '2027-01-20T00:13:00.000Z',
+          instant_utc: '2027-01-20T00:12:00.000Z',
+        },
+        null,
+      ],
+      [
+        {
           ...stopRow,
           decision: 'reanudar',
           cause: 'owner_resume',
@@ -517,6 +540,8 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
         },
         null,
       ],
+      [liquidate('2027-01-20T00:25:00.000Z', 0), null],
+      [liquidate('2027-01-20T00:30:00.000Z', 1), null],
       [{ ...at(source, 5), instant_utc: '2027-01-20T01:00:00.000Z' }, null],
     ];
     let previous: string | null = null;
@@ -553,6 +578,94 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
         ],
       );
     }
+    // La señal emitida del entrar y las dos posiciones, como las guarda el motor con su liquidar.
+    const entry = at(rows, 1)[0];
+    const emitted = fixture.signals.find((signal) => signal.emission === 'emitted');
+    if (emitted === undefined) {
+      throw new TypeError('El fixture no tiene una señal emitida.');
+    }
+    const unsigned: SignalEvent = {
+      ...emitted,
+      strategy: { ...emitted.strategy, version_id: version },
+      decision: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
+      entry: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
+    };
+    const signal = { ...unsigned, signal_id: deriveSignalEventId(unsigned) };
+    await ready(admin).query(
+      `INSERT INTO buoh_senales.signal_events
+         (signal_id, strategy_version_id, chain_number, row_sha256, signal_jcs, written_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        signal.signal_id,
+        version,
+        entry.chain_number,
+        entry.row_sha256,
+        canonicalJson(signal),
+        '2027-01-20T01:00:30.000Z',
+      ],
+    );
+    const place = (observation: string, time: string) => ({
+      log_number: 7,
+      observation_id: `01947a00-0000-7000-8000-0000000000${observation}`,
+      sequence: 'R_100',
+      source_time_utc: time,
+    });
+    for (const [index, cents] of [
+      [8, 714],
+      [9, 300],
+    ] as const) {
+      const close = at(rows, index)[0];
+      const position = {
+        close_decision_number: close.chain_number,
+        close_row_sha256: close.row_sha256,
+        contract: entryRow['contract'],
+        costs: {
+          applied: '0.36',
+          basis: 'quote',
+          kind: 'commission',
+          quote: {
+            log_number: 3,
+            observation_id: '01947a00-0000-7000-8000-000000000020',
+            received_at_utc: '2027-01-19T23:30:00.000Z',
+            sequence: 'lotes_cotizaciones',
+          },
+          quoted: '0.36',
+        },
+        entry: { place: place('11', '2027-01-20T00:00:01.400Z'), price: '1234.56' },
+        entry_decision_number: entry.chain_number,
+        entry_row_sha256: entry.row_sha256,
+        estimated: false,
+        exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
+        liquidated_at_window_close: false,
+        offer_basis: 'offer',
+        position_number: index - 8,
+        purchase_utc: entryRow['purchase_utc'],
+        result_cents: cents,
+        schema_version: '1.0.0',
+        signal_id: signal.signal_id,
+        stake: '10',
+        stale_quote: false,
+        strategy_version_id: version,
+        won: null,
+      };
+      await ready(admin).query(
+        `INSERT INTO buoh_senales.positions
+           (strategy_version_id, position_number, chain_number, row_sha256, entry_chain_number,
+            entry_row_sha256, signal_id, position_jcs, written_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          version,
+          position.position_number,
+          close.chain_number,
+          close.row_sha256,
+          entry.chain_number,
+          entry.row_sha256,
+          signal.signal_id,
+          canonicalJson(position as unknown as JsonValue),
+          '2027-01-20T01:00:30.000Z',
+        ],
+      );
+    }
     // Sin una fila desde el corte, el motor todavía no lo pasó: espera.
     expect(await reader.driftSample(version, '2027-01-20T01:00:00.001Z')).toBeNull();
     expect(await reader.driftSample(version, '2027-01-20T00:30:00.000Z')).toEqual({
@@ -567,14 +680,25 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
             [Date.parse('2027-01-20T00:00:00.000Z'), Date.parse('2027-01-20T22:00:00.000Z')],
           ],
         },
+        {
+          kind: 'unavailable',
+          from_ms: Date.parse('2027-01-20T00:12:00.000Z'),
+          to_ms: Date.parse('2027-01-20T00:13:00.000Z'),
+        },
         { kind: 'resume', instant_ms: Date.parse('2027-01-20T00:20:00.000Z') },
       ],
-      trades: [],
+      // La liquidada en el corte no cuenta: es del día siguiente.
+      trades: [{ settled_ms: Date.parse('2027-01-20T00:25:00.000Z'), cents: 714 }],
     });
-    // Con el corte en el horario, lo de ese instante ya no cuenta.
-    expect(
-      (await reader.driftSample(version, '2027-01-20T00:10:00.000Z'))?.rows.map((row) => row.kind),
-    ).toEqual(['stop']);
+    // Con el corte en el horario, lo de ese instante y lo de después ya no cuentan.
+    const early = await reader.driftSample(version, '2027-01-20T00:10:00.000Z');
+    expect(early?.rows.map((row) => row.kind)).toEqual(['stop']);
+    expect(early?.trades).toEqual([]);
+    // Con el corte después, cuentan las dos.
+    expect((await reader.driftSample(version, '2027-01-20T00:30:00.001Z'))?.trades).toEqual([
+      { settled_ms: Date.parse('2027-01-20T00:25:00.000Z'), cents: 714 },
+      { settled_ms: Date.parse('2027-01-20T00:30:00.000Z'), cents: 300 },
+    ]);
   });
 
   it('PostgreSQL usa los índices de la migración 0002', async () => {

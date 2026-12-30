@@ -2463,6 +2463,99 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     expect(await driftRows(owner, shadowId)).toEqual([]);
   });
 
+  it('una prueba fuera de muestra sin sus horas, como las terminadas antes del PR 7b, deja la base fallida con out_of_sample_unavailable, y sin pruebas', async () => {
+    const owner = await account('zacarias');
+    // Como antes del PR 7b: la prueba fuera de muestra de esta cuenta no guarda sus horas.
+    await ready(admin).query(
+      `CREATE FUNCTION buoh_api.prueba_sin_horas() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW.account_id = ${pg.escapeLiteral(owner.accountId)} THEN RETURN NULL; END IF;
+           RETURN NEW;
+         END $$`,
+    );
+    await ready(admin).query(
+      `CREATE TRIGGER prueba_sin_horas BEFORE INSERT ON buoh_api.strategy_oos_decidable
+         FOR EACH ROW EXECUTE FUNCTION buoh_api.prueba_sin_horas()`,
+    );
+    let approved: Awaited<ReturnType<typeof promoted>>;
+    try {
+      approved = await promoted(owner, 89);
+    } finally {
+      await ready(admin).query('DROP TRIGGER prueba_sin_horas ON buoh_api.strategy_oos_decidable');
+      await ready(admin).query('DROP FUNCTION buoh_api.prueba_sin_horas()');
+    }
+    const { item, shadowId, decided } = approved;
+    const { rows: decidable } = await ready(admin).query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM buoh_api.strategy_oos_decidable
+        WHERE account_id = $1 AND version_id = $2`,
+      [owner.accountId, item.versionId],
+    );
+    expect(must(decidable[0]).n).toBe(0);
+    const activation = Date.parse(decided.decided_at_utc);
+    const jobs: DriftJob[] = [];
+    const queue = driftQueueWith(
+      (versionId) =>
+        Promise.resolve(versionId === shadowId ? r100Sample(activation, 4, 200, -500) : null),
+      driftChild(jobs),
+    );
+    now = (Math.floor(activation / DAY_MS) + 5) * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect(await driftBasis(owner, shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'out_of_sample_unavailable',
+      basis_jcs: null,
+    });
+    // Ni ese día ni el siguiente la prueba: la versión queda sin pruebas de deriva.
+    now += DAY_MS;
+    await queue.queue.drain();
+    expect(jobs).toEqual([]);
+    expect(await driftRows(owner, shadowId)).toEqual([]);
+    expect(queue.lines).toContainEqual(
+      expect.objectContaining({
+        job: 'drift_basis',
+        outcome: 'failed',
+        code: 'out_of_sample_unavailable',
+      }),
+    );
+  });
+
+  it('una base cuyo hijo se corta se intenta tres veces, espera 24 horas desde el tercero, otras tres, y queda fallida con interrupted', async () => {
+    const owner = await account('zaida');
+    const { shadowId, decided } = await promoted(owner, 91);
+    const activation = Date.parse(decided.decided_at_utc);
+    const jobs: DriftJob[] = [];
+    const queue = driftQueueWith(
+      (versionId) =>
+        Promise.resolve(versionId === shadowId ? r100Sample(activation, 4, 10, 100) : null),
+      driftChild(jobs),
+      () => ({ result: Promise.resolve({ kind: 'interrupted' as const }), stop: () => undefined }),
+    );
+    const attempts = async (): Promise<number> => {
+      const { rows } = await ready(admin).query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM buoh_api.strategy_drift_attempts
+          WHERE account_id = $1 AND version_id = $2 AND kind = 'basis'`,
+        [owner.accountId, shadowId],
+      );
+      return must(rows[0]).n;
+    };
+    await queue.queue.drain();
+    expect(await attempts()).toBe(3);
+    expect(await driftBasis(owner, shadowId)).toBeNull();
+    // Un minuto antes de las 24 horas desde el tercero, no lo vuelve a intentar.
+    now += QUEUE_ROUND_WAIT_MS - 60_000;
+    await queue.queue.drain();
+    expect(await attempts()).toBe(3);
+    now += 60_000;
+    await queue.queue.drain();
+    expect(await attempts()).toBe(6);
+    expect(await driftBasis(owner, shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'interrupted',
+      basis_jcs: null,
+    });
+    expect(jobs).toEqual([]);
+  });
+
   it('las tablas de la deriva son append-only y comprueban sus filas', async () => {
     const { rows } = await ready(admin).query<{ account_id: string; version_id: string }>(
       `SELECT account_id, version_id FROM buoh_api.strategy_drift_tests LIMIT 1`,

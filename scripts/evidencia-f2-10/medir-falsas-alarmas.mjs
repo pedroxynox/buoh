@@ -32,8 +32,9 @@
 // Poisson de una muestra (`poissonTest`) frente a lo que espera el ritmo de referencia, y el
 // remuestreo con reemplazo de las operaciones de referencia, que con dos valores es la binomial de
 // sus ganadas con la proporción de la referencia. Con `--procedimiento adr-bajado`, las mismas, con
-// los niveles más bajos que admiten: la frecuencia con p < 10⁻⁸ y el resultado con ninguno de los
-// 10 000 remuestreos por debajo, que es lo menos que pueden pedir. `--nivel-frecuencia` y
+// niveles más bajos: la frecuencia con p < 10⁻⁸ y el resultado con ninguno de los 10 000
+// remuestreos por debajo, que es lo menos que puede pedir el resultado; la frecuencia admite
+// cualquier nivel. `--nivel-frecuencia` y
 // `--nivel-resultado` cambian los niveles del procedimiento, para comparar otros: la fracción del
 // resultado es la de las permutaciones o los remuestreos, y tiene que dar un número entero de ellos.
 // Con 0, esa prueba no pausa nunca, para medir la otra sola.
