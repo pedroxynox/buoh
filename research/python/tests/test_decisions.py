@@ -739,6 +739,23 @@ def test_la_huella_de_las_omisiones_del_bucle_es_la_de_sus_decisiones() -> None:
     assert dec.rows_fingerprint(empty, definition) == dec.decisions_fingerprint([], definition)
 
 
+def test_el_contrato_y_la_apuesta_van_en_la_huella_si_una_fila_entra_o_liquida() -> None:
+    definition = CASES[0]["definition"]
+    stake = "12" if definition["position"]["stake"] == "11" else "11"
+    other = {**definition, "position": {**definition["position"], "stake": stake}}
+    for kind in (loop.D_ENTER, loop.D_SETTLE):
+        row = [-1] * loop.O_COLUMNS
+        row[loop.O_EVENT] = 0
+        row[loop.O_KIND] = kind
+        row[loop.O_INSTANT] = T0
+        rows = np.array([row], dtype=np.int64)
+        assert dec.rows_fingerprint(rows, definition) != dec.rows_fingerprint(rows, other)
+        decisions = list(dec.compiled_decisions(rows, definition, lambda: []))
+        assert dec.decisions_fingerprint(decisions, definition) != dec.decisions_fingerprint(
+            decisions, other
+        )
+
+
 def test_la_huella_del_bucle_por_partes_es_la_de_todas_sus_filas_de_una_vez(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
