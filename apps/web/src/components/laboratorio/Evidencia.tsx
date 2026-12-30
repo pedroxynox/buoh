@@ -46,10 +46,12 @@ import {
 import { intervalText, percentText, shortId } from './textos-motor';
 import {
   basisText,
+  drawdownRecountText,
   driftPausesText,
   latestTestText,
   proposesRetirement,
   shadowContext,
+  shadowPendingReadyText,
   shadowRows,
   shadowSharpeText,
 } from './textos-shadow';
@@ -115,8 +117,8 @@ export function canConfirm(draft: DecisionDraft): boolean {
   );
 }
 
-/** La fila de `shadow` mientras no tiene cifras: leyendo, un fallo o antes del primer corte. */
-function shadowPendingText(shadow: ShadowState): string {
+/** La fila de `shadow` mientras no tiene cifras: leyendo, un fallo o sin un primer corte. */
+function shadowPendingText(shadow: ShadowState, version: StrategyVersion | null): string {
   switch (shadow.kind) {
     case 'none':
       return '';
@@ -125,9 +127,7 @@ function shadowPendingText(shadow: ShadowState): string {
     case 'error':
       return `No se pudieron cargar sus cifras en shadow: ${shadow.message}`;
     case 'ready':
-      return shadow.data.last_row_utc === null
-        ? 'Sin cifras: el motor de señales todavía no la sigue.'
-        : 'Sin cifras todavía: llegan cuando el motor pasa las 00:00 UTC del día siguiente a su activación.';
+      return shadowPendingReadyText(shadow.data, version);
   }
 }
 
@@ -138,9 +138,11 @@ function shadowPendingText(shadow: ShadowState): string {
 function WindowsTable({
   report,
   shadow,
+  version,
 }: {
   readonly report: EvidenceReport;
   readonly shadow: ShadowState;
+  readonly version: StrategyVersion | null;
 }) {
   const rows: readonly (readonly [string, EvidenceReport['train'] | null])[] = [
     ['Entrenamiento', report.train],
@@ -190,7 +192,7 @@ function WindowsTable({
               </td>
               {results === null ? (
                 <td colSpan={4} className="w-small">
-                  {shadowPendingText(shadow)}
+                  {shadowPendingText(shadow, version)}
                 </td>
               ) : (
                 <>
@@ -228,7 +230,7 @@ function ShadowSection({
       <>
         <h3>En shadow</h3>
         {shadow.kind === 'loading' ? (
-          <p className="b-secondary">{shadowPendingText(shadow)}</p>
+          <p className="b-secondary">{shadowPendingText(shadow, version)}</p>
         ) : (
           <Callout
             tone="rojo"
@@ -251,11 +253,12 @@ function ShadowSection({
   const report = shadow.data;
   const results = report.results;
   const { drift } = report;
+  const recount = results === null ? null : drawdownRecountText(results);
   return (
     <>
       <h3>En shadow</h3>
       {results === null ? (
-        <p className="b-secondary">{shadowPendingText(shadow)}</p>
+        <p className="b-secondary">{shadowPendingText(shadow, version)}</p>
       ) : (
         <>
           <MetricWithContext
@@ -263,14 +266,19 @@ function ShadowSection({
             value={netResultText(results)}
             context={shadowContext(report, results, version)}
           />
+          {recount === null ? null : (
+            <Callout tone="naranja" icon="alertTriangle" title="La caída, contada otra vez">
+              {recount}
+            </Callout>
+          )}
           <DataMeta items={shadowRows(results)} />
         </>
       )}
       <h3>Comparación con lo esperado: la deriva</h3>
       <p className="b-secondary w-small">
-        Cada día, después de las 00:00 UTC, buoh compara su ritmo y su resultado en shadow con los
-        de su validación y su prueba fuera de muestra; con una deriva, la pausa, y solo tú la
-        reanudas.
+        Cada día, después de las 00:00 UTC y mientras la versión está activa, buoh compara su ritmo
+        y su resultado en shadow con los de su validación y su prueba fuera de muestra; con una
+        deriva, la pausa, y solo tú la reanudas.
       </p>
       <DataMeta
         items={[
@@ -431,7 +439,7 @@ function Report({
         </>
       )}
       <h3>{shadow.kind === 'none' ? 'Las tres ventanas' : 'Las tres ventanas y shadow'}</h3>
-      <WindowsTable report={report} shadow={shadow} />
+      <WindowsTable report={report} shadow={shadow} version={version} />
       <ShadowSection shadow={shadow} version={version} />
       <MetricWithContext
         label="Resultado neto en validación, después de costos"

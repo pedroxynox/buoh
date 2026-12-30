@@ -230,8 +230,9 @@ describe('lo que liquidó una versión en su período (PR 7c de ADR-0026 §13)',
           settledMs: ms(utc),
         })),
       }).daily_sharpe;
-    // Sin liquidadas el día de la activación, ese día no cuenta: su horario no está en la cadena.
-    // Uno abierto sin operaciones cuenta 0, y uno cerrado con una liquidada cuenta también.
+    // Sin liquidadas el día de la activación ni su horario en la cadena, ese día no cuenta: el del
+    // arranque no está en ella. Uno abierto sin operaciones cuenta 0, y uno cerrado con una
+    // liquidada cuenta también.
     expect(
       daysOf(
         [
@@ -245,6 +246,11 @@ describe('lo que liquidó una versión en su período (PR 7c de ADR-0026 §13)',
         ],
       ),
     ).toEqual(dailySharpeOf([0, 300, -1000]));
+    // El horario del día de la activación que llega a la cadena después de ella, como el que se lee
+    // en los primeros minutos tras las 00:00 UTC, lo cuenta también sin liquidadas: abierto, con 0.
+    expect(daysOf([{ kind: 'schedule', date: '2027-01-20', open: true }], [])).toEqual(
+      dailySharpeOf([0]),
+    );
     // Vale el último horario de un día, y uno fuera del período no cuenta.
     expect(
       daysOf(

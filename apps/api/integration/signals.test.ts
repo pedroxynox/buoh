@@ -442,12 +442,12 @@ afterAll(async () => {
 /**
  * Una cadena que mira la deriva (PR 7b de ADR-0026 §13), en `buoh_senales`: la del fixture para
  * `version` y, después, el horario del día, una falta del motor, un reanudar, un `liquidar` en cada
- * instante de `liquidations`, con su posición y sus centavos, y una fila pasado el corte, en `last`;
- * con la señal emitida de su `entrar`.
+ * instante de `liquidations`, con su posición, sus centavos y su causa, `take_profit` si no la
+ * lleva, y una fila pasado el corte, en `last`; con la señal emitida de su `entrar`.
  */
 async function insertDriftChain(
   version: string,
-  liquidations: readonly (readonly [string, number])[],
+  liquidations: readonly (readonly [string, number, ('stop_out' | 'take_profit')?])[],
   last = '2027-01-20T01:00:00.000Z',
 ): Promise<void> {
   const session = {
@@ -473,10 +473,11 @@ async function insertDriftChain(
     instant: string,
     position: number,
     cents: number,
+    cause: string,
   ): Record<string, unknown> => ({
     ...stopRow,
     decision: 'liquidar',
-    cause: 'take_profit',
+    cause,
     position_number: position,
     contract: entryRow['contract'],
     result_cents: cents,
@@ -516,10 +517,12 @@ async function insertDriftChain(
       },
       null,
     ],
-    ...liquidations.map(([instant, cents], position): [Record<string, unknown>, string | null] => [
-      liquidate(instant, position, cents),
-      null,
-    ]),
+    ...liquidations.map(
+      ([instant, cents, cause], position): [Record<string, unknown>, string | null] => [
+        liquidate(instant, position, cents, cause ?? 'take_profit'),
+        null,
+      ],
+    ),
     [{ ...at(source, 5), instant_utc: last }, null],
   ];
   let previous: string | null = null;
@@ -588,7 +591,7 @@ async function insertDriftChain(
     sequence: 'R_100',
     source_time_utc: time,
   });
-  for (const [offset, [, cents]] of liquidations.entries()) {
+  for (const [offset, [, cents, cause]] of liquidations.entries()) {
     const close = at(rows, 8 + offset)[0];
     const position = {
       close_decision_number: close.chain_number,
@@ -610,7 +613,11 @@ async function insertDriftChain(
       entry_decision_number: entry.chain_number,
       entry_row_sha256: entry.row_sha256,
       estimated: false,
-      exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
+      exit: {
+        cause: cause ?? 'take_profit',
+        place: place('12', '2027-01-20T00:05:00.000Z'),
+        price: null,
+      },
       liquidated_at_window_close: false,
       offer_basis: 'offer',
       position_number: offset,
@@ -808,18 +815,21 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
         drift: empty,
       },
     );
-    // La cadena: la activación el 2027-01-20 a las 00:00, una posición liquidada ese día y otra
-    // pasadas las 00:00 del día siguiente, y su última fila, a las 00:00:05 de ese día.
+    // La cadena: la activación el 2027-01-20 a las 00:00, dos posiciones liquidadas ese día, una
+    // ganada y otra perdida, otra pasadas las 00:00 del día siguiente, y su última fila, a las
+    // 00:00:05 de ese día. La peor caída depende del orden de las dos primeras.
     await insertDriftChain(
       version,
       [
         ['2027-01-20T00:25:00.000Z', 714],
+        ['2027-01-20T00:40:00.000Z', -1000, 'stop_out'],
         ['2027-01-21T00:00:01.000Z', 300],
       ],
       '2027-01-21T00:00:05.000Z',
     );
-    // Lo que guardó la cola: su base, una prueba con deriva y dos pausas por deriva, con una pausa
-    // del propietario en medio, que no cuenta.
+    // Lo que guardó la cola: su base, una prueba sin deriva, una fallida y dos pausas por deriva,
+    // con una pausa del propietario en medio, que no cuenta. La cola guarda cada pausa por deriva
+    // con su prueba `drift`; aquí van sin ella, porque el informe cuenta las pausas por su evento.
     const basis = {
       schema_version: '1.0.0',
       version_id: version,
@@ -887,27 +897,36 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     const report = strategyShadowReportSchema.parse(await reader.shadowReport(ACCOUNT_A, version));
     expect(report.last_row_utc).toBe('2027-01-21T00:00:05.000Z');
     // Del corte en adelante no cuenta nada: ni la posición liquidada a las 00:00:01 ni la última
-    // fila, otra omisión.
+    // fila, otra omisión. Lo liquidado va 0, 714 y −286, en el orden de la cadena: la peor caída va
+    // del máximo de la primera al valle de la segunda, 1000 centavos, el 1 % del capital.
     expect(report.results).toEqual({
       from_utc: '2027-01-20T00:00:00.000Z',
       to_utc: '2027-01-21T00:00:00.000Z',
       execution: { latency_ms: 300, cost_scale: '1' },
-      trade_count: 1,
-      trades_by_close_cause: [{ cause: 'take_profit', count: 1 }],
-      net_result_cents: 714,
-      net_result_percent: '0.714000',
-      commissions_paid_cents: 36,
+      trade_count: 2,
+      trades_by_close_cause: [
+        { cause: 'stop_out', count: 1 },
+        { cause: 'take_profit', count: 1 },
+      ],
+      net_result_cents: -286,
+      net_result_percent: '-0.286000',
+      commissions_paid_cents: 72,
       mean_quoted_payout_cents: null,
-      max_drawdown: { percent: '0.000000', peak_utc: null, trough_utc: null, recovery_ms: null },
+      max_drawdown: {
+        percent: '1.000000',
+        peak_utc: '2027-01-20T00:25:00.000Z',
+        trough_utc: '2027-01-20T00:40:00.000Z',
+        recovery_ms: null,
+      },
       wins: { count: 1, sum_cents: 714, mean_cents: 714, median_cents: 714, largest_cents: 714 },
       losses: {
-        count: 0,
-        sum_cents: 0,
-        mean_cents: null,
-        median_cents: null,
-        largest_cents: null,
+        count: 1,
+        sum_cents: -1000,
+        mean_cents: -1000,
+        median_cents: -1000,
+        largest_cents: -1000,
       },
-      hit_rate_percent: '100.000000',
+      hit_rate_percent: '50.000000',
       daily_sharpe: { days: 1, sharpe: null, skewness: null, kurtosis: null },
       omitted_by_cause: [{ cause: 'data_stale', count: 3 }],
       stopped_ms_by_cause: [{ cause: 'data_stale', ms: 1_193_999 }],

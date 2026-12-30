@@ -43,7 +43,7 @@ export const BASIS_CODE_NAMES: Readonly<Record<NonNullable<Basis['code']>, strin
 };
 
 const TEST_CODE_NAMES: Readonly<Record<NonNullable<Test['code']>, string>> = {
-  interrupted: 'se cortó seis veces',
+  interrupted: 'se cortó tres veces',
   out_of_memory: 'pasó de su memoria',
   timeout: 'pasó de su plazo',
 };
@@ -74,6 +74,24 @@ export function shadowApartText(results: Results): string {
 }
 
 /**
+ * Lo que el informe de `shadow` cuenta distinto que el backtest, o no cuenta (ADR-0026 §13, precisión
+ * del PR 7c), en las limitaciones de su bloque de contexto.
+ */
+export const SHADOW_LIMITATIONS =
+  'Posiciones hipotéticas en vivo, sin órdenes ni dinero, con un capital imaginario de 1000 USD y apuestas de 10 USD. Cuentan solo las liquidadas antes del corte: una abierta en él, o que la retirada deja abierta, no; y tras un reinicio con una fila que no sale igual, el motor deja de guardar sus posiciones, así que tampoco cuentan las que liquide después. El día de la activación entra en el Sharpe diario solo si su horario llegó a la cadena del motor después de la activación o si liquidó alguna, porque el horario del arranque no está en ella. Una fila de omisiones cuenta entera, con la primera de las que agrupa. La caída que el motor vuelve a contar al reanudar tras la caída máxima no está en este informe. Un resultado del pasado no promete nada.';
+
+/**
+ * Si el motor la detuvo por su caída máxima: al reanudarla, el evaluador vuelve a contar su caída
+ * desde ese instante, con la posición abierta a su último precio (ADR-0026 §4; ADR-0022 §5), y el
+ * informe no tiene esa cifra, así que lo dice; `null` sin esa detención.
+ */
+export function drawdownRecountText(results: Results): string | null {
+  return results.stopped_ms_by_cause.some((item) => item.cause === 'max_drawdown')
+    ? 'El motor la detuvo por su caída máxima. Al reanudarla, el motor vuelve a contar su caída desde ese instante, con la posición abierta a su último precio: este informe no tiene esa cifra, solo la peor caída de lo liquidado desde la activación.'
+    : null;
+}
+
+/**
  * El bloque de contexto del resultado neto en `shadow` (concepto de interfaz §4, «Métrica con
  * contexto»): el origen `shadow`, el período, la muestra, los costos, las pérdidas, la peor caída de
  * lo liquidado, las versiones y las limitaciones.
@@ -100,8 +118,7 @@ export function shadowContext(
     losses: outcomeText(results.losses),
     drawdown: `${drawdownText(results.max_drawdown)}. Es la de lo liquidado, tomado en cada liquidación: sin la posición abierta a su último precio, que el motor no guarda`,
     version: `${strategy}, ${report.engine_version}`,
-    limitations:
-      'Posiciones hipotéticas en vivo, sin órdenes ni dinero, con un capital imaginario de 1000 USD y apuestas de 10 USD. Cuentan solo las liquidadas antes del corte: una abierta en él, o que la retirada deja abierta, no. El día de la activación entra en el Sharpe diario solo si liquidó alguna, porque su horario no está en la cadena del motor. Un resultado del pasado no promete nada.',
+    limitations: SHADOW_LIMITATIONS,
   };
 }
 
@@ -155,7 +172,7 @@ export function shadowSharpeText(results: Results): string {
 /** Lo que espera la base de la deriva, de la validación y la prueba fuera de muestra de su congelada. */
 export function basisText(basis: Basis | null): string {
   if (basis === null) {
-    return 'Todavía sin calcular: buoh la calcula una vez, en su cola, al día siguiente de la aprobación.';
+    return 'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.';
   }
   if (basis.reference === null) {
     return `Sin pruebas de deriva: su base falló porque ${basis.code === null ? 'no se pudo calcular' : BASIS_CODE_NAMES[basis.code]}.`;
@@ -167,7 +184,7 @@ export function basisText(basis: Basis | null): string {
 /** La última prueba diaria de la deriva: cómo salió y lo que comparó, cada prueba con su nivel. */
 export function latestTestText(test: Test | null): string {
   if (test === null) {
-    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación.';
+    return 'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa, y con ella en pausa no corre ninguna.';
   }
   const day = `La del ${test.test_date}`;
   if (test.statistics === null) {
@@ -190,6 +207,25 @@ export function latestTestText(test: Test | null): string {
       ? 'El resultado, sin probar: le faltan las 10 operaciones mínimas.'
       : `El resultado: en ${String(statistics.result.at_or_below)} de ${String(statistics.result.permutations)} permutaciones la suma da lo mismo o menos que en shadow; hay deriva por debajo de ${decimalText(statistics.levels.result)} de ellas.`;
   return `${day}, ${outcome}. ${sample} ${frequency} ${result}`;
+}
+
+/**
+ * Por qué no hay cifras todavía: el motor no la sigue, o no pasó las 00:00 UTC del día siguiente a su
+ * activación; con la versión retirada, ya no llegan, porque el motor deja de seguirla.
+ */
+export function shadowPendingReadyText(
+  report: StrategyShadowReport,
+  version: StrategyVersion | null,
+): string {
+  const retired = version?.lifecycle[0]?.state === 'retired';
+  if (report.last_row_utc === null) {
+    return retired
+      ? 'Sin cifras: se retiró antes de que el motor de señales la siguiera.'
+      : 'Sin cifras: el motor de señales todavía no la sigue.';
+  }
+  return retired
+    ? 'Sin cifras: se retiró antes de que el motor pasara las 00:00 UTC del día siguiente a su activación, y ya no llegarán.'
+    : 'Sin cifras todavía: llegan cuando el motor pasa las 00:00 UTC del día siguiente a su activación.';
 }
 
 /** Cuántas veces la pausó la deriva. */

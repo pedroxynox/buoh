@@ -648,6 +648,10 @@ function checkDrift(drift: z.infer<typeof shadowDriftSchema>, issue: Issue): voi
   if ((test === null) !== (drift.tests === 0)) {
     issue('Sin pruebas no hay última prueba.', ['drift', 'tests']);
   }
+  if (drift.drift_pauses > drift.tests) {
+    // La cola guarda cada pausa por deriva con su prueba `drift`, en la misma transacción.
+    issue('Cada pausa por deriva viene de una prueba diaria.', ['drift', 'drift_pauses']);
+  }
   if (test === null) {
     return;
   }

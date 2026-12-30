@@ -112,8 +112,11 @@ type BacktestOmitCause = (typeof BACKTEST_OMIT_CAUSES)[number];
  * liquidado acumulado, tomado en cada liquidación desde 0 en la activación, porque el motor no guarda
  * la posición abierta a su último precio, y una fila de omisiones cuenta entera, con su primera. El
  * Sharpe diario cuenta cada día del período con horario en la cadena o con alguna liquidada
- * (`DailyAccumulator`): el horario del día de la activación, el del arranque, no está en la cadena.
- * El acumulador cuenta cada causa por su nombre, así que acepta también las de `shadow`.
+ * (`DailyAccumulator`), y el horario del arranque no está en ella: el día de la activación entra solo
+ * si su horario llegó a la cadena después de la activación o si liquidó alguna. Tras una fila que no
+ * sale igual en un reinicio, el motor deja de guardar las posiciones (`replay_diverged`), y lo que
+ * liquide después no cuenta. El acumulador cuenta cada causa por su nombre, así que acepta también
+ * las de `shadow`.
  */
 export function shadowResultsOf(input: ShadowResultsInput): ShadowResults {
   const { fromMs, toMs } = input;

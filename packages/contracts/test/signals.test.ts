@@ -476,6 +476,18 @@ describe('StrategyShadowReport (PR 7c de ADR-0026 §13)', () => {
         results: { ...results, to_utc: '2027-01-20T00:00:00.000Z' },
       }),
     ).toBe(false);
+    // Un período vacío, sin tiempo detenida ni faltas del motor que lo delaten.
+    expect(
+      accepts({
+        ...report,
+        results: {
+          ...results,
+          from_utc: '2027-01-24T00:00:00.000Z',
+          stopped_ms_by_cause: [],
+          engine_unavailable_ms: 0,
+        },
+      }),
+    ).toBe(false);
   });
 
   it('las cifras cuadran como las de BacktestResult, sin el cierre de la ventana', () => {
@@ -499,6 +511,70 @@ describe('StrategyShadowReport (PR 7c de ADR-0026 §13)', () => {
         max_drawdown: { ...results.max_drawdown, trough_utc: '2027-01-20T11:00:00.000Z' },
       }),
     ).toBe(false);
+    // Sin caída, ni máximo, ni valle, ni recuperación.
+    expect(changed({ max_drawdown: { ...results.max_drawdown, percent: '0.000000' } })).toBe(false);
+    expect(
+      changed({
+        max_drawdown: {
+          percent: '0.000000',
+          peak_utc: null,
+          trough_utc: null,
+          recovery_ms: 60_000,
+        },
+      }),
+    ).toBe(false);
+    // Las ganancias y las pérdidas no pasan de trade_count, y cada una va con su signo: sin
+    // operaciones, sin cifras.
+    expect(
+      changed({
+        wins: { count: 2, sum_cents: 714, mean_cents: 357, median_cents: 357, largest_cents: 400 },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        wins: {
+          count: 0,
+          sum_cents: 714,
+          mean_cents: null,
+          median_cents: null,
+          largest_cents: null,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        wins: { count: 1, sum_cents: 714, mean_cents: 714, median_cents: 714, largest_cents: -1 },
+      }),
+    ).toBe(false);
+    expect(
+      changed({
+        net_result_cents: 1714,
+        net_result_percent: '1.714000',
+        losses: {
+          count: 1,
+          sum_cents: 1000,
+          mean_cents: 1000,
+          median_cents: 1000,
+          largest_cents: 1000,
+        },
+      }),
+    ).toBe(false);
+    // Sin operaciones no hay comisiones ni pago medio.
+    const none = {
+      trade_count: 0,
+      trades_by_close_cause: [],
+      net_result_cents: 0,
+      net_result_percent: '0.000000',
+      commissions_paid_cents: 0,
+      max_drawdown: { percent: '0.000000', peak_utc: null, trough_utc: null, recovery_ms: null },
+      wins: { count: 0, sum_cents: 0, mean_cents: null, median_cents: null, largest_cents: null },
+      losses: { count: 0, sum_cents: 0, mean_cents: null, median_cents: null, largest_cents: null },
+      hit_rate_percent: null,
+      daily_sharpe: { days: 0, sharpe: null, skewness: null, kurtosis: null },
+    };
+    expect(changed(none)).toBe(true);
+    expect(changed({ ...none, commissions_paid_cents: 36 })).toBe(false);
+    expect(changed({ ...none, mean_quoted_payout_cents: 850 })).toBe(false);
   });
 
   it('la deriva: cada código, motivo y estadístico con el resultado que le toca', () => {
@@ -507,6 +583,9 @@ describe('StrategyShadowReport (PR 7c de ADR-0026 §13)', () => {
     const withTest = (changes: Record<string, unknown>) =>
       withDrift({ latest_test: { ...test, ...changes } });
     expect(withDrift({ tests: 0 })).toBe(false);
+    // Cada pausa por deriva viene de una prueba diaria: nunca hay más pausas que pruebas.
+    expect(withDrift({ drift_pauses: 4 })).toBe(false);
+    expect(withDrift({ drift_pauses: 3 })).toBe(true);
     expect(withDrift({ basis: { ...drift.basis, code: 'timeout' } })).toBe(false);
     expect(withDrift({ basis: { ...drift.basis, outcome: 'failed', code: 'timeout' } })).toBe(
       false,
@@ -524,6 +603,14 @@ describe('StrategyShadowReport (PR 7c de ADR-0026 §13)', () => {
     );
     expect(
       withTest({ statistics: { ...test.statistics, cutoff_utc: '2027-01-23T00:00:00.000Z' } }),
+    ).toBe(false);
+    // La muestra no empieza después del corte, que sí es el del día de la prueba.
+    expect(
+      withTest({ statistics: { ...test.statistics, sample_from_utc: '2027-01-24T00:05:00.000Z' } }),
+    ).toBe(false);
+    // Una prueba fallida no tiene motivo.
+    expect(
+      withTest({ outcome: 'failed', reason: 'frequency', code: 'timeout', statistics: null }),
     ).toBe(false);
   });
 });

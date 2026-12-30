@@ -548,26 +548,50 @@ export function createSignalsReader(deps: SignalsReaderDeps): SignalsReader {
         WHERE account_id = $1 AND version_id = $2`,
       [accountId, versionId],
     );
-    const { rows: tests } = await deps.pool.query<NonNullable<StoredDrift['latest']>>(
-      `SELECT test_date, outcome, reason, code, statistics_jcs, completed_at_utc
-         FROM buoh_api.strategy_drift_tests
-        WHERE account_id = $1 AND version_id = $2
-        ORDER BY test_date DESC LIMIT 1`,
+    // La última prueba y los conteos van en una sola consulta, que ve una sola foto de la base: con
+    // dos, la cola podría guardar una prueba entre ellas, y la respuesta no cumpliría su esquema.
+    type Latest = NonNullable<StoredDrift['latest']>;
+    const { rows } = await deps.pool.query<{
+      tests: number;
+      pauses: number;
+      test_date: string | null;
+      outcome: Latest['outcome'] | null;
+      reason: Latest['reason'];
+      code: Latest['code'];
+      statistics_jcs: string | null;
+      completed_at_utc: string | null;
+    }>(
+      `SELECT c.tests, c.pauses, l.test_date, l.outcome, l.reason, l.code, l.statistics_jcs,
+              l.completed_at_utc
+         FROM (SELECT (SELECT count(*)::int FROM buoh_api.strategy_drift_tests
+                        WHERE account_id = $1 AND version_id = $2) AS tests,
+                      (SELECT count(*)::int FROM buoh_api.strategy_lifecycle_events
+                        WHERE account_id = $1 AND version_id = $2
+                          AND state = 'paused' AND actor = 'system' AND reason = 'drift') AS pauses) c
+         LEFT JOIN LATERAL (SELECT test_date, outcome, reason, code, statistics_jcs, completed_at_utc
+                              FROM buoh_api.strategy_drift_tests
+                             WHERE account_id = $1 AND version_id = $2
+                             ORDER BY test_date DESC LIMIT 1) l ON true`,
       [accountId, versionId],
     );
-    const { rows: counts } = await deps.pool.query<{ tests: number; pauses: number }>(
-      `SELECT (SELECT count(*)::int FROM buoh_api.strategy_drift_tests
-                WHERE account_id = $1 AND version_id = $2) AS tests,
-              (SELECT count(*)::int FROM buoh_api.strategy_lifecycle_events
-                WHERE account_id = $1 AND version_id = $2
-                  AND state = 'paused' AND actor = 'system' AND reason = 'drift') AS pauses`,
-      [accountId, versionId],
-    );
+    const row = rows[0];
+    // Sus columnas no son NULL en la tabla: sin ellas, no hay ninguna prueba.
+    const latest: Latest | null =
+      row?.test_date == null || row.outcome === null || row.completed_at_utc === null
+        ? null
+        : {
+            test_date: row.test_date,
+            outcome: row.outcome,
+            reason: row.reason,
+            code: row.code,
+            statistics_jcs: row.statistics_jcs,
+            completed_at_utc: row.completed_at_utc,
+          };
     return {
       basis: bases[0] ?? null,
-      latest: tests[0] ?? null,
-      tests: counts[0]?.tests ?? 0,
-      driftPauses: counts[0]?.pauses ?? 0,
+      latest,
+      tests: row?.tests ?? 0,
+      driftPauses: row?.pauses ?? 0,
     };
   };
 

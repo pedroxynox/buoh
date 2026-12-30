@@ -28,11 +28,14 @@ import {
 } from '../src/components/laboratorio/Evidencia';
 import { readStrategyShadowReport } from '../src/components/laboratorio/respuesta-shadow';
 import {
+  SHADOW_LIMITATIONS,
   basisText,
+  drawdownRecountText,
   hoursText,
   latestTestText,
   proposesRetirement,
   shadowContext,
+  shadowPendingReadyText,
   shadowRows,
 } from '../src/components/laboratorio/textos-shadow';
 
@@ -250,6 +253,14 @@ describe('la respuesta de lo que liquidó en shadow, como el contrato', () => {
         },
       },
       { ...REPORT, drift: { ...DRIFT, basis: { ...DRIFT.basis, reference: null } } },
+      // Una base calculada no lleva código, y una fallida sí.
+      { ...REPORT, drift: { ...DRIFT, basis: { ...DRIFT.basis, code: 'timeout' } } },
+      {
+        ...REPORT,
+        drift: { ...DRIFT, basis: { ...DRIFT.basis, outcome: 'failed', reference: null } },
+      },
+      // Cada pausa por deriva viene de una prueba diaria.
+      { ...REPORT, drift: { ...DRIFT, drift_pauses: 4 } },
       { ...REPORT, engine_version: 'shadow-engine-2.0.0' },
       { ...REPORT, extra: 1 },
     ];
@@ -393,7 +404,21 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
     expect(context.version).toBe(
       `${SHADOW.definition.strategy_id} v${SHADOW.definition.semantic_version} (${SHADOW.version_id.slice(0, 19)}…), shadow-engine-1.0.0`,
     );
-    expect(context.limitations).toContain('sin órdenes ni dinero');
+    expect(context.limitations).toBe(SHADOW_LIMITATIONS);
+    // Lo que cuenta distinto que el backtest, o no cuenta (ADR-0026 §13, precisión del PR 7c).
+    expect(SHADOW_LIMITATIONS).toContain('sin órdenes ni dinero');
+    expect(SHADOW_LIMITATIONS).toContain(
+      'tras un reinicio con una fila que no sale igual, el motor deja de guardar sus posiciones, así que tampoco cuentan las que liquide después',
+    );
+    expect(SHADOW_LIMITATIONS).toContain(
+      'El día de la activación entra en el Sharpe diario solo si su horario llegó a la cadena del motor después de la activación o si liquidó alguna',
+    );
+    expect(SHADOW_LIMITATIONS).toContain(
+      'Una fila de omisiones cuenta entera, con la primera de las que agrupa.',
+    );
+    expect(SHADOW_LIMITATIONS).toContain(
+      'La caída que el motor vuelve a contar al reanudar tras la caída máxima no está en este informe.',
+    );
     expect(new Map(shadowRows(RESULTS)).get('Tiempo detenida')).toBe(
       'datos sin frescura: 30 min; pausa del propietario: 4 h',
     );
@@ -409,10 +434,22 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
     expect(basisText(DRIFT.basis)).toBe(
       'En la validación y la prueba fuera de muestra de su versión congelada, 5 operaciones en 1,5 h en que podía decidir, que suman −6,25 USD.',
     );
-    expect(basisText(null)).toContain('Todavía sin calcular');
+    // La cola pide la base en cuanto la versión existe, también en pausa (ADR-0019 §12).
+    expect(basisText(null)).toBe(
+      'Todavía sin calcular: buoh la calcula una vez, en su cola, después de la aprobación, también con la versión en pausa.',
+    );
     expect(basisText(FAILED_TEST.drift.basis)).toContain(
       'su prueba fuera de muestra no tiene resultado o no guardó sus horas',
     );
+    // La base, en cambio, queda `interrupted` tras su sexto intento.
+    expect(
+      basisText({
+        outcome: 'failed',
+        code: 'interrupted',
+        computed_at_utc: '2027-02-18T00:10:00.000Z',
+        reference: null,
+      }),
+    ).toBe('Sin pruebas de deriva: su base falló porque se cortó seis veces.');
     const test = latestTestText(DRIFT.latest_test);
     expect(test).toContain('La del 2027-02-20, con deriva en su resultado');
     expect(test).toContain('El ritmo: p = 0,4; hay deriva por debajo de 0,00001.');
@@ -420,7 +457,50 @@ describe('los textos de shadow (ADR-0025 §9; PR 7c de ADR-0026 §13)', () => {
     expect(latestTestText(FAILED_TEST.drift.latest_test)).toBe(
       'La del 2027-02-20 falló: pasó de su plazo.',
     );
-    expect(latestTestText(null)).toContain('Todavía ninguna');
+    // Una prueba diaria queda `interrupted` tras su tercer intento (ADR-0019 §12).
+    expect(
+      latestTestText({
+        test_date: '2027-02-20',
+        outcome: 'failed',
+        reason: null,
+        code: 'interrupted',
+        completed_at_utc: '2027-02-20T00:20:00.000Z',
+        statistics: null,
+      }),
+    ).toBe('La del 2027-02-20 falló: se cortó tres veces.');
+    // La prueba diaria solo corre con la versión activa.
+    expect(latestTestText(null)).toBe(
+      'Todavía ninguna: la primera corre después de las 00:00 UTC del día siguiente al de la aprobación, con la versión activa, y con ella en pausa no corre ninguna.',
+    );
+  });
+
+  it('avisa de la caída que se vuelve a contar solo tras una detención por la caída máxima', () => {
+    expect(drawdownRecountText(RESULTS)).toBeNull();
+    expect(
+      drawdownRecountText({
+        ...RESULTS,
+        stopped_ms_by_cause: [{ cause: 'max_drawdown', ms: 3_600_000 }],
+      }),
+    ).toBe(
+      'El motor la detuvo por su caída máxima. Al reanudarla, el motor vuelve a contar su caída desde ese instante, con la posición abierta a su último precio: este informe no tiene esa cifra, solo la peor caída de lo liquidado desde la activación.',
+    );
+  });
+
+  it('sin cifras: por qué, y con la versión retirada, que ya no llegarán', () => {
+    expect(shadowPendingReadyText(UNFOLLOWED, shadowVersion('active'))).toBe(
+      'Sin cifras: el motor de señales todavía no la sigue.',
+    );
+    expect(shadowPendingReadyText(UNFOLLOWED, shadowVersion('retired'))).toBe(
+      'Sin cifras: se retiró antes de que el motor de señales la siguiera.',
+    );
+    for (const version of [shadowVersion('active'), shadowVersion('paused'), null]) {
+      expect(shadowPendingReadyText(EARLY, version)).toBe(
+        'Sin cifras todavía: llegan cuando el motor pasa las 00:00 UTC del día siguiente a su activación.',
+      );
+    }
+    expect(shadowPendingReadyText(EARLY, shadowVersion('retired'))).toBe(
+      'Sin cifras: se retiró antes de que el motor pasara las 00:00 UTC del día siguiente a su activación, y ya no llegarán.',
+    );
   });
 
   it('propone retirarla con dos pausas por deriva, salvo retirada', () => {
@@ -448,6 +528,8 @@ describe('la tarjeta del informe con shadow', () => {
     expect(text).toContain('(de lo liquidado)');
     expect(text).toContain('Resultado neto en shadow, después de costos');
     expect(text).toContain('Comparación con lo esperado: la deriva');
+    expect(text).toContain('Cada día, después de las 00:00 UTC y mientras la versión está activa');
+    expect(text).not.toContain('La caída, contada otra vez');
     expect(text).toContain('El informe propone retirarla');
     expect(text).toContain('Se pausó por deriva 2 veces: buoh te propone retirarla.');
     expect(text).toContain('Cifras de shadow leídas el 20 feb 2027, 09:00:00 UTC');
@@ -477,6 +559,31 @@ describe('la tarjeta del informe con shadow', () => {
     expect(textOf(render(shadowReady(REPORT), shadowVersion('retired')))).not.toContain(
       'El informe propone retirarla',
     );
+    // Retirada antes de su primer corte, la fila y la sección dicen que ya no llegarán.
+    const retiredEarly = textOf(render(shadowReady(EARLY), shadowVersion('retired')));
+    expect(retiredEarly).toContain('y ya no llegarán');
+    expect(retiredEarly).not.toContain('llegan cuando el motor pasa');
+    const retiredUnfollowed = textOf(render(shadowReady(UNFOLLOWED), shadowVersion('retired')));
+    expect(retiredUnfollowed).toContain('se retiró antes de que el motor de señales la siguiera');
+    expect(retiredUnfollowed).not.toContain('todavía no la sigue');
+  });
+
+  it('con una detención por la caída máxima, avisa de que falta la caída que se vuelve a contar', () => {
+    const stopped: StrategyShadowReport = {
+      ...REPORT,
+      results: {
+        ...RESULTS,
+        stopped_ms_by_cause: [
+          { cause: 'data_stale', ms: 1_800_000 },
+          { cause: 'max_drawdown', ms: 3_600_000 },
+          { cause: 'owner_pause', ms: 14_400_000 },
+        ],
+      },
+    };
+    expect(strategyShadowReportSchema.safeParse(stopped).success).toBe(true);
+    const text = textOf(render(shadowReady(stopped)));
+    expect(text).toContain('La caída, contada otra vez');
+    expect(text).toContain('Al reanudarla, el motor vuelve a contar su caída desde ese instante');
   });
 
   it('una versión congelada no lleva fila de shadow, y aprobada, dice dónde ver sus cifras', () => {

@@ -7,8 +7,9 @@
  * comprueba las que la vista necesita para no engañar: que la respuesta es de la versión pedida, que
  * el período corta a las 00:00 UTC del día de la última fila de la cadena, después de la activación,
  * que solo sin operaciones no hay tasa de acierto, que una base calculada trae lo que espera y una
- * fallida su código, que solo hay última prueba con alguna, que solo una prueba fallida lleva código
- * y va sin estadísticos, y que solo una con deriva lleva su motivo.
+ * fallida su código, que solo hay última prueba con alguna, que no hay más pausas por deriva que
+ * pruebas, que solo una prueba fallida lleva código y va sin estadísticos, y que solo una con deriva
+ * lleva su motivo.
  *
  * No comprueba las demás (las sumas de las cifras, su orden, el % del capital, la peor caída, el
  * Sharpe con menos de 2 días, el corte de la muestra de la deriva o qué prueba dio el motivo): la API
@@ -293,7 +294,8 @@ function isDrift(value: unknown): boolean {
     isNullOr(value.latest_test, isTest) &&
     isCount(value.tests) &&
     isCount(value.drift_pauses) &&
-    (value.tests === 0) === (value.latest_test === null)
+    (value.tests === 0) === (value.latest_test === null) &&
+    value.drift_pauses <= value.tests
   );
 }
 
