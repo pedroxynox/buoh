@@ -742,7 +742,7 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     });
     // Y con la activación después, como tras una aprobación en los últimos segundos del día: con el
     // mismo corte en que las otras tienen su muestra entera, la de esta versión está vacía.
-    const late = `sha256:${'f'.repeat(64)}`;
+    const late = `sha256:${'6'.repeat(64)}`;
     let before: string | null = null;
     for (const [index, instant] of [
       '2027-01-20T00:40:00.000Z',

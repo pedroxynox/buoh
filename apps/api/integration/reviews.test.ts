@@ -45,7 +45,7 @@ import { createAccountService } from '../src/accounts/links.js';
 import type { AuthenticatedSession } from '../src/accounts/sessions.js';
 import { createRateLimiter } from '../src/accounts/limits.js';
 import { hotp, totpStep } from '../src/auth/totp.js';
-import { ApiRequestError } from '../src/errors.js';
+import { ApiRequestError, StorageUnavailableError } from '../src/errors.js';
 import { createUuidV7Generator } from '../src/ids.js';
 import type { ApiLogLine } from '../src/log.js';
 import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.js';
@@ -78,7 +78,7 @@ import {
   replicaOutcomeSchema,
   type ReplicaJob,
 } from '../src/research/replica.js';
-import { prepareReplica } from '../src/research/replica-plan.js';
+import { prepareReplica, type ReplicaPreparation } from '../src/research/replica-plan.js';
 import {
   OUT_OF_SAMPLE_PARTS_MAX_BYTES,
   outOfSampleOutcomeSchema,
@@ -2102,6 +2102,8 @@ function driftQueueWith(
   sample: (versionId: string, cutoffUtc: string) => Promise<DriftSample | null>,
   start: (job: DriftJob) => RunningChild,
   review: (job: ReplicaJob) => RunningChild = (job) => child(matching(VALIDATION_FROM))(job),
+  prepare: (item: Parameters<typeof prepareReplica>[0]) => Promise<ReplicaPreparation> = (item) =>
+    prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
 ) {
   const lines: ApiLogLine[] = [];
   const queue = createEvaluationQueue({
@@ -2111,11 +2113,7 @@ function driftQueueWith(
     log: (line) => lines.push(line),
     isReady: () => true,
     startStatistics: null,
-    reviews: {
-      prepare: (item) =>
-        prepareReplica(item, { objects, datasets: () => Promise.resolve(publishedDatasets()) }),
-      start: review,
-    },
+    reviews: { prepare, start: review },
     outOfSample: null,
     drift: { sample, start },
     schedule: () => () => undefined,
@@ -2381,6 +2379,9 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     // Las operaciones de la validación de la réplica, y después las de la prueba fuera de muestra.
     expect(parsed.trade_cents.slice(0, 2)).toEqual([5300, -500]);
     expect(parsed.trade_cents).toHaveLength(2 + parsed.out_of_sample.trades);
+    // Las de la prueba fuera de muestra son las de sus partes, una por operación de su resultado.
+    expect(parsed.out_of_sample.trades).toBeGreaterThan(0);
+    expect(parsed.out_of_sample.trades).toBe(must(base.result.metrics).trade_count);
     expect(jobs).toEqual([]);
 
     // Al día siguiente de diez, con 200 operaciones donde la referencia espera muchas menos.
@@ -2393,6 +2394,12 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       test_date: new Date(firstDay + 10 * DAY_MS).toISOString().slice(0, 10),
       activation_ms: activation,
       resumed_ms: null,
+      // Las horas y los días de la entrada de su definición, de las 08:00 a las 20:59, de lunes a
+      // viernes.
+      entry: {
+        hours_utc: R100_DEFINITION.entry.hours_utc,
+        weekdays_utc: R100_DEFINITION.entry.weekdays_utc,
+      },
       reference: {
         trades: parsed.validation.trades + parsed.out_of_sample.trades,
         decidable_ms: VALIDATION_DECIDABLE_MS + must(base.decidable_ms),
@@ -2822,6 +2829,186 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       b,
     );
     expect(await driftRows(owner, c)).toEqual([]);
+  });
+
+  it('la base: R2 sin responder y un hijo sin un mensaje válido no la dejan y se repiten; los datos que faltan, la memoria del hijo y una validación sin sus horas la dejan fallida con su código', async () => {
+    const yolanda = await account('yolanda');
+    const retried = await promoted(yolanda, 109);
+    const yasmin = await account('yasmin');
+    const missing = await promoted(yasmin, 113);
+    const yeray = await account('yeray');
+    const heavy = await promoted(yeray, 127);
+    const yael = await account('yael');
+    const hourless = await promoted(yael, 139);
+    let unavailable = 0;
+    let invalid = 0;
+    const jobs: DriftJob[] = [];
+    const { queue, lines } = driftQueueWith(
+      () => Promise.resolve(null),
+      driftChild(jobs),
+      (job) => {
+        const frozenId = replicaVersionOf(job);
+        if (frozenId === heavy.item.versionId) {
+          return {
+            result: Promise.resolve({ kind: 'out_of_memory' as const }),
+            stop: () => undefined,
+          };
+        }
+        if (frozenId === retried.item.versionId && invalid < 2) {
+          invalid += 1;
+          // Un mensaje que no vale, y R2 sin responder en el hijo.
+          const message = invalid === 1 ? { kind: 'completed' } : { kind: 'storage_unavailable' };
+          return {
+            result: Promise.resolve({ kind: 'message' as const, message }),
+            stop: () => undefined,
+          };
+        }
+        if (frozenId === hourless.item.versionId) {
+          // Una validación repetida sin sus horas en que podía decidir.
+          const outcome = matching(VALIDATION_FROM)(job);
+          const message =
+            outcome.kind === 'message' ? (outcome.message as { backtests: object[] }) : null;
+          return {
+            result: Promise.resolve({
+              kind: 'message' as const,
+              message: {
+                kind: 'completed',
+                backtests: must(message).backtests.map((item) => ({ ...item, decidable_ms: null })),
+              },
+            }),
+            stop: () => undefined,
+          };
+        }
+        return child(matching(VALIDATION_FROM))(job);
+      },
+      (item) => {
+        if (item.versionId === retried.item.versionId && unavailable === 0) {
+          unavailable += 1;
+          return Promise.reject(new StorageUnavailableError('timeout'));
+        }
+        if (item.versionId === missing.item.versionId) {
+          return Promise.resolve({ kind: 'failed', code: 'data_unavailable' });
+        }
+        return prepareReplica(item, {
+          objects,
+          datasets: () => Promise.resolve(publishedDatasets()),
+        });
+      },
+    );
+    await queue.drain();
+    // R2 sin responder, en el padre y en el hijo, y el mensaje que no vale: tres intentos sin base,
+    // como tres cortes; 24 horas después, el cuarto la calcula.
+    expect(await driftAttempts(yolanda, retried.shadowId, 'basis')).toHaveLength(3);
+    expect(await driftBasis(yolanda, retried.shadowId)).toBeNull();
+    // Lo demás no se repite: un intento, y la base fallida con su código.
+    expect(await driftAttempts(yasmin, missing.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(yasmin, missing.shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'data_unavailable',
+    });
+    expect(await driftAttempts(yeray, heavy.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(yeray, heavy.shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'out_of_memory',
+    });
+    expect(await driftBasis(yael, hourless.shadowId)).toMatchObject({
+      outcome: 'failed',
+      code: 'basis_mismatch',
+    });
+    now += QUEUE_ROUND_WAIT_MS;
+    await queue.drain();
+    expect(await driftAttempts(yolanda, retried.shadowId, 'basis')).toHaveLength(4);
+    expect(await driftBasis(yolanda, retried.shadowId)).toMatchObject({ outcome: 'computed' });
+    expect(
+      lines
+        .filter((line) => line.event === 'api_queue_job' && line.job === 'drift_basis')
+        .map((line) => [line.outcome, line.code]),
+    ).toEqual([
+      ['retry', 'storage_unavailable'],
+      ['retry', 'crashed'],
+      ['retry', 'storage_unavailable'],
+      ['failed', 'data_unavailable'],
+      ['failed', 'out_of_memory'],
+      ['failed', 'basis_mismatch'],
+      ['computed', null],
+    ]);
+    expect(jobs).toEqual([]);
+  });
+
+  it('una prueba con un mensaje de otra versión, de otro día o que no vale no deja fila y se repite; una versión cuya muestra falla se salta hasta la vuelta siguiente', async () => {
+    const yuri = await account('yuri');
+    const u = await promoted(yuri, 131);
+    const yves = await account('yves');
+    const v = await promoted(yves, 137);
+    const activations = new Map([
+      [u.shadowId, Date.parse(u.decided.decided_at_utc)],
+      [v.shadowId, Date.parse(v.decided.decided_at_utc)],
+    ]);
+    let failing = true;
+    let answers = 0;
+    const jobs: DriftJob[] = [];
+    const { queue, lines } = driftQueueWith(
+      (versionId, cutoffUtc) => {
+        const activation = activations.get(versionId);
+        if (activation === undefined) {
+          return Promise.resolve(null);
+        }
+        if (versionId === u.shadowId && failing) {
+          return Promise.reject(new TypeError('Una fila que no cumple su contrato.'));
+        }
+        const cutoff = Date.parse(cutoffUtc);
+        const days = Math.floor(cutoff / DAY_MS) - Math.floor(activation / DAY_MS) - 1;
+        return Promise.resolve(r100Sample(activation, days, 20, -500));
+      },
+      driftChild(jobs, (job): ChildOutcome => {
+        const statistics = driftTestOf(job);
+        if (job.version_id !== u.shadowId) {
+          return {
+            kind: 'message',
+            message: JSON.parse(JSON.stringify({ kind: 'tested', statistics })) as unknown,
+          };
+        }
+        answers += 1;
+        const message =
+          answers === 1
+            ? { kind: 'tested', statistics: { ...statistics, version_id: v.shadowId } }
+            : answers === 2
+              ? { kind: 'tested', statistics: { ...statistics, test_date: '2000-01-01' } }
+              : { kind: 'tested' };
+        return { kind: 'message', message: JSON.parse(JSON.stringify(message)) as unknown };
+      }),
+    );
+    // Las dos bases, el mismo día de la última aprobación.
+    await queue.drain();
+    const day = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+    const testDate = new Date(day).toISOString().slice(0, 10);
+    now = day + 60_000;
+    // La muestra de u falla: la cola la salta en esta vuelta, sigue con v y termina.
+    await queue.drain();
+    expect(lines).toContainEqual({ event: 'api_queue_failed', error: 'TypeError' });
+    expect(await driftAttempts(yuri, u.shadowId, 'test')).toEqual([]);
+    expect(await driftRows(yuri, u.shadowId)).toEqual([]);
+    expect((await driftRows(yves, v.shadowId)).map((row) => row.test_date)).toEqual([testDate]);
+    // En la vuelta siguiente, el hijo de u contesta con la prueba de v, con la de otro día y con
+    // un mensaje que no vale: tres intentos sin fila, y la prueba del día queda `interrupted`.
+    failing = false;
+    const before = lines.length;
+    await queue.drain();
+    expect(
+      lines
+        .slice(before)
+        .filter((line) => line.event === 'api_queue_job' && line.job === 'drift')
+        .map((line) => [line.outcome, line.code]),
+    ).toEqual([
+      ['retry', 'crashed'],
+      ['retry', 'crashed'],
+      ['retry', 'crashed'],
+      ['failed', 'interrupted'],
+    ]);
+    expect(await driftRows(yuri, u.shadowId)).toEqual([
+      expect.objectContaining({ test_date: testDate, outcome: 'failed', code: 'interrupted' }),
+    ]);
+    expect(await driftRows(yves, v.shadowId)).toHaveLength(1);
   });
 
   it('las tablas de la deriva son append-only y comprueban sus filas', async () => {
