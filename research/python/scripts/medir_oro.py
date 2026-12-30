@@ -77,8 +77,8 @@ START_PRICE: Final = {GOLD: 400_000, "R_100": 1_000_000}
 #: Los ticks de producción por día de calendario (ADR-0023 §14, precisión de la búsqueda del oro).
 PRODUCTION_TICKS_PER_DAY: Final = {GOLD: 56_500, "R_100": 43_200}
 #: La parte del periodo de las búsquedas del oro en ticks que cubre la historia descargada: del
-#: 2026-09-20 a su final, el 2026-11-25 hacia las 05:10 UTC, unos 66 de sus 92 días.
-HISTORY_DAYS_OF: Final = (66, 92)
+#: 2026-06-24 a su final, el 2026-11-25 hacia las 05:10 UTC, unos 154 de sus 187 días.
+HISTORY_DAYS_OF: Final = (154, 187)
 #: Las filas de cada parte de la historia y de la vista, como las de `apps/backtest`.
 PART_ROWS: Final = 50_000
 HISTORY_PROFILE_SHA: Final = "fedcba9876543210" * 4

@@ -58,7 +58,15 @@ def _rows(count: int) -> tuple[se.CandidateRow, ...]:
                 stage="random" if number < 10 else "optuna",
                 genome=(number, 2, 3),
                 duplicate_of=number - 1 if duplicate else None,
-                train=None if duplicate else se.Measurement(number - 7, number % 3, number * 10),
+                train=None
+                if duplicate
+                else se.Measurement(
+                    number - 7,
+                    number % 3,
+                    number * 10,
+                    number % 4,
+                    None if number % 2 else hashlib.sha256(bytes([number])).hexdigest(),
+                ),
                 validation=None,
             )
         )
@@ -103,21 +111,32 @@ def test_las_filas_van_y_vuelven_sin_cambiar() -> None:
     assert ck.decode_rows(data, 10, 10) == rows[10:20]
 
 
+#: Una medición válida de una fila, en JCS.
+_MEASURED: Final = (
+    b'{"drawdown_cents":0,"fingerprint":null,"market_days":1,"metric_micros":1,"trade_count":0}'
+)
+
+
 @pytest.mark.parametrize(
     "line",
     [
         b'{"duplicate_of":null,"genome":[1],"stage":"random","train":null}',
-        b'{"duplicate_of":0,"genome":[1],"stage":"random","train":'
-        b'{"drawdown_cents":0,"metric_micros":1,"trade_count":0}}',
+        b'{"duplicate_of":0,"genome":[1],"stage":"random","train":' + _MEASURED + b"}",
         b'{"duplicate_of":5,"genome":[1],"stage":"random","train":null}',
-        b'{"duplicate_of":null,"genome":[],"stage":"random","train":'
-        b'{"drawdown_cents":0,"metric_micros":1,"trade_count":0}}',
-        b'{"duplicate_of":null,"genome":[1],"stage":"otra","train":'
-        b'{"drawdown_cents":0,"metric_micros":1,"trade_count":0}}',
-        b'{"genome":[1],"duplicate_of":null,"stage":"random","train":'
+        b'{"duplicate_of":null,"genome":[],"stage":"random","train":' + _MEASURED + b"}",
+        b'{"duplicate_of":null,"genome":[1],"stage":"otra","train":' + _MEASURED + b"}",
+        b'{"genome":[1],"duplicate_of":null,"stage":"random","train":' + _MEASURED + b"}",
+        b'{"duplicate_of":null,"genome":[1],"stage":"random","train":'
+        + _MEASURED.replace(b'"drawdown_cents":0', b'"drawdown_cents":-1')
+        + b"}",
+        b'{"duplicate_of":null,"genome":[1],"stage":"random","train":'
         b'{"drawdown_cents":0,"metric_micros":1,"trade_count":0}}',
         b'{"duplicate_of":null,"genome":[1],"stage":"random","train":'
-        b'{"drawdown_cents":-1,"metric_micros":1,"trade_count":0}}',
+        + _MEASURED.replace(b'"fingerprint":null', b'"fingerprint":"no"')
+        + b"}",
+        b'{"duplicate_of":null,"genome":[1],"stage":"random","train":'
+        + _MEASURED.replace(b'"market_days":1', b'"market_days":-1')
+        + b"}",
     ],
     ids=[
         "sin-medicion",
@@ -127,6 +146,9 @@ def test_las_filas_van_y_vuelven_sin_cambiar() -> None:
         "etapa",
         "no-jcs",
         "caida-negativa",
+        "formato-1",
+        "huella",
+        "dias-negativos",
     ],
 )
 def test_una_fila_que_no_es_valida_no_se_usa(line: bytes) -> None:
@@ -271,7 +293,7 @@ def _document(**override: Any) -> bytes:
 @pytest.mark.parametrize(
     "document",
     [
-        _document(format_version=2),
+        _document(format_version=1),
         _document(written_at_utc="2026-12-01T00:00:00.000Z"),
         _document(series={"row_count": 3}),
         _document(series={"pbo_done": True, "role": "shuffled"}),

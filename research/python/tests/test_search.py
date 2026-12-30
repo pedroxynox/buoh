@@ -32,7 +32,7 @@ from scripts import datos_sinteticos as ds
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
     "cpu_model": "sintetica",
-    "engine_version": "1.0.0",
+    "engine_version": gr.ENGINE_VERSION,
     "packages": [{"name": "numba", "version": "0.68.1"}, {"name": "optuna", "version": "5.1.0"}],
     "python_version": "3.14.10",
 }
@@ -98,73 +98,162 @@ def test_una_repetida_no_se_vuelve_a_evaluar(result: se.SearchResult) -> None:
         assert series.duplicates() > 0
 
 
-def test_las_finalistas_son_las_mejores_en_entrenamiento_con_tres_por_estructura(
+def test_las_finalistas_son_las_mejores_en_entrenamiento_que_pueden_serlo(
     spec: dict[str, Any], result: se.SearchResult
 ) -> None:
-    """Como decidió el propietario el 2026-12-22 (decisiones vigentes, «Finalistas por idea»):
-    las mejores en entrenamiento, con como mucho 3 de cada estructura, en cada serie."""
+    """Las mejores en entrenamiento con al menos 2 operaciones por día con horario de su ventana,
+    como mucho 3 de cada estructura y sin dos con las mismas decisiones, en cada serie, como
+    decidió el propietario el 2026-12-22 y el 2026-12-30 (decisiones vigentes, «Finalistas por
+    idea» y «La búsqueda y la agenda del motor»; ADR-0023 §6)."""
     grammar = gr.Grammar(spec)
     assert se.FINALISTS_PER_STRUCTURE == 3
-    capped = False
+    assert se.MIN_TRADES_PER_MARKET_DAY == 2
+    changed: set[tuple[str, str]] = set()
     for item, series in zip(spec["series"], result.series, strict=True):
         evaluated = [row for row in series.rows if row.duplicate_of is None]
         count = item["validation_finalists"]
-        expected = row_numbers(evaluated, count, grammar, per_structure=3)
+        expected = row_numbers(evaluated, count, grammar)
         assert expected == list(series.finalists)
         assert len(series.finalists) == count
+        finalists = [_train(series.rows[number]) for number in series.finalists]
+        # El entrenamiento va del martes al viernes, y R_100 tiene horario cada día.
+        assert {value.market_days for value in finalists} == {4}
+        assert all(value.trade_count >= 8 for value in finalists)
+        assert len({value.fingerprint for value in finalists}) == count
         structures = Counter(
             grammar.structure(gr.from_genome(series.rows[number].genome))
             for number in series.finalists
         )
         assert max(structures.values()) <= 3
-        capped = capped or row_numbers(evaluated, count, grammar, per_structure=None) != expected
+        for rule in ("active", "unique"):
+            if row_numbers(evaluated, count, grammar, **{rule: False}) != expected:
+                changed.add((series.role, rule))
         for row in series.rows:
             assert (row.validation is not None) == (row.candidate_number in series.finalists)
-    # En la serie del mercado, 4 de las 5 mejores son de una misma estructura: el tope cambia
-    # las finalistas, así que la prueba lo comprueba de verdad.
-    assert capped
+    # Las dos reglas nuevas cambian las finalistas de esta búsqueda, así que la prueba las
+    # comprueba de verdad: la de las operaciones, en las dos series, y la de las copias, en la
+    # barajada.
+    assert changed == {("market", "active"), ("shuffled", "active"), ("shuffled", "unique")}
+
+
+def _train(row: se.CandidateRow) -> se.Measurement:
+    assert row.train is not None
+    return row.train
 
 
 def row_numbers(
-    rows: list[se.CandidateRow], count: int, grammar: gr.Grammar, *, per_structure: int | None
+    rows: list[se.CandidateRow],
+    count: int,
+    grammar: gr.Grammar,
+    *,
+    active: bool = True,
+    per_structure: int | None = 3,
+    unique: bool = True,
 ) -> list[int]:
     """Los números de las `count` mejores de `rows` en entrenamiento, por su métrica y, con un
-    empate, por su número, con como mucho `per_structure` de cada estructura."""
+    empate, por su número: con `active`, solo las que tienen 2 operaciones por cada día con horario
+    de su ventana, que van delante en el orden; como mucho `per_structure` de cada estructura; y,
+    con `unique`, sin dos con la misma huella de sus decisiones."""
+
+    def enough(row: se.CandidateRow) -> bool:
+        value = _train(row)
+        return value.trade_count >= 2 * value.market_days
+
     ranked = sorted(
         rows,
-        key=lambda row: (-(row.train.metric_micros if row.train else 0), row.candidate_number),
+        key=lambda row: (
+            active and not enough(row),
+            -_train(row).metric_micros,
+            row.candidate_number,
+        ),
     )
     chosen: list[int] = []
     taken: Counter[str] = Counter()
+    seen: set[str | None] = set()
     for row in ranked:
+        if len(chosen) >= count:
+            break
         key = grammar.structure(gr.from_genome(row.genome))
-        if len(chosen) < count and (per_structure is None or taken[key] < per_structure):
-            taken[key] += 1
-            chosen.append(row.candidate_number)
+        if active and not enough(row):
+            continue
+        if per_structure is not None and taken[key] >= per_structure:
+            continue
+        if unique and _train(row).fingerprint in seen:
+            continue
+        seen.add(_train(row).fingerprint)
+        taken[key] += 1
+        chosen.append(row.candidate_number)
     return sorted(chosen)
 
 
-def test_el_tope_por_estructura_salta_y_rellena_en_orden() -> None:
-    """`_capped` recorre en el orden de la selección: la cuarta de una estructura se salta y la
-    siguiente de otra ocupa su lugar; con pocas estructuras salen menos, y no pide la estructura de
-    las que no recorre."""
-    structure = {1: "a", 2: "a", 3: "a", 4: "a", 5: "b", 6: "a", 7: "c", 8: "b"}
+def _measured(trades: int, fingerprint: str | None, metric: int = 0) -> se.Measurement:
+    return se.Measurement(metric, trades, 0, 2, fingerprint)
+
+
+def test_la_seleccion_salta_las_que_no_operan_el_tope_y_las_copias_y_rellena_en_orden() -> None:
+    """`_select` recorre en el orden de la selección: una sin 2 operaciones por día con horario se
+    salta; la cuarta de una estructura, también, sin apartar a sus copias; y una con la huella de
+    una finalista anterior, sin ocupar el sitio de su estructura. La siguiente ocupa su lugar, con
+    pocas salen menos, y no pide la estructura de las que no pueden ser finalistas ni de las que
+    no recorre."""
+    measured = {
+        1: _measured(4, "a1"),
+        2: _measured(4, "a2"),
+        3: _measured(3, "x"),
+        4: _measured(4, "a3"),
+        5: _measured(4, "a4"),
+        6: _measured(4, "a2"),
+        7: _measured(5, "c1"),
+        8: _measured(4, "b1"),
+        9: _measured(4, "a4"),
+        10: _measured(4, "b2"),
+    }
+    structure = {1: "a", 2: "a", 3: "b", 4: "a", 5: "a", 6: "b", 7: "c", 8: "b", 9: "d", 10: "b"}
     asked: list[int] = []
 
     def of(number: int) -> str:
         asked.append(number)
         return structure[number]
 
-    assert se._capped([1, 2, 3, 4, 5, 6, 7, 8], of, 5) == [1, 2, 3, 5, 7]
-    assert asked == [1, 2, 3, 4, 5, 6, 7]
-    assert se._capped([1, 2, 3, 4, 6], structure.__getitem__, 5) == [1, 2, 3]
-    assert se._capped([5, 1, 8, 2], structure.__getitem__, 2) == [5, 1]
-    assert se._capped([], structure.__getitem__, 5) == []
+    ranked = list(range(1, 11))
+    assert se._select(ranked, measured.__getitem__, of, 6) == [1, 2, 4, 7, 8, 9]
+    assert asked == [1, 2, 4, 5, 6, 7, 8, 9]
+    assert se._select(ranked, measured.__getitem__, structure.__getitem__, 20) == [
+        1,
+        2,
+        4,
+        7,
+        8,
+        9,
+        10,
+    ]
+    assert se._select([3, 6, 2], measured.__getitem__, structure.__getitem__, 2) == [6]
+    assert se._select([], measured.__getitem__, structure.__getitem__, 5) == []
+    # Sin huella, como una medición de validación, no es copia de ninguna.
+    plain = {1: _measured(4, None), 2: _measured(4, None)}
+    assert se._select([1, 2], plain.__getitem__, lambda _number: "a", 5) == [1, 2]
+
+
+def test_el_orden_de_la_seleccion_pone_delante_las_que_pueden_ser_finalistas() -> None:
+    """Es el de la evolución, el de las bases de Optuna y el de las estructuras de la PBO, además
+    del de las finalistas: primero las que tienen sus operaciones, cada parte por su métrica y, con
+    un empate, por su número (ADR-0023 §6, precisión del PR de la búsqueda y la agenda)."""
+    measured = {
+        1: _measured(3, "a", 900),
+        2: _measured(4, "b", 100),
+        3: _measured(8, "c", 100),
+        4: _measured(0, "d", 2000),
+        5: _measured(4, "e", 300),
+    }
+    ranked = sorted(measured, key=lambda number: se._rank(measured[number], number))
+    assert ranked == [5, 2, 3, 4, 1]
+    # Sin días con horario, cualquiera tiene sus operaciones.
+    assert se._eligible(se.Measurement(0, 0, 0, 0, None))
 
 
 def test_con_pocas_estructuras_mide_menos_finalistas_de_las_registradas() -> None:
-    """Con menos estructuras que las finalistas registradas entre 3, cada serie mide 3 de cada
-    una, o las que tenga, y el resumen registra lo medido: la familia cuenta el mayor de lo
+    """Con pocas estructuras, cada serie mide como mucho 3 de cada una de las que pueden ser
+    finalistas, sin copias, y el resumen registra lo medido: la familia cuenta el mayor de lo
     registrado y de lo medido (ADR-0025 §3). El afinado de una estructura le da más de 3."""
     spec = ds.spec(
         days=DAYS,
@@ -183,8 +272,9 @@ def test_con_pocas_estructuras_mide_menos_finalistas_de_las_registradas() -> Non
         evaluated = [row for row in series.rows if row.duplicate_of is None]
         per = Counter(grammar.structure(gr.from_genome(row.genome)) for row in evaluated)
         assert max(per.values()) > 3
-        assert len(series.finalists) == sum(min(3, count) for count in per.values()) < 50
-        assert list(series.finalists) == row_numbers(evaluated, 50, grammar, per_structure=3)
+        expected = row_numbers(evaluated, 50, grammar)
+        assert list(series.finalists) == expected
+        assert 0 < len(series.finalists) <= sum(min(3, count) for count in per.values()) < 50
     lists = [se.candidate_list(result.search_id, series) for series in result.series]
     summary = se.summary_document(
         result,
@@ -263,7 +353,7 @@ def test_las_listas_son_partes_de_ndjson_en_gzip_con_su_manifiesto(
 
 
 def test_una_lista_larga_va_en_partes_de_50_000_filas() -> None:
-    row = se.CandidateRow(0, "random", (0, 1), None, se.Measurement(5, 1, 0), None)
+    row = se.CandidateRow(0, "random", (0, 1), None, se.Measurement(5, 1, 0, 1, None), None)
     rows = tuple(
         dataclasses.replace(row, candidate_number=number) for number in range(se.PART_ROWS + 3)
     )
@@ -530,7 +620,7 @@ def test_en_el_control_de_r_100_dos_multiplicadores_con_el_mismo_son_una_candida
 
 def test_la_pbo_toma_la_mejor_de_cada_estructura(monkeypatch: pytest.MonkeyPatch) -> None:
     """Con 16 días de entrenamiento, la PBO de la serie del mercado sale de la mejor candidata de
-    cada estructura, con sus centavos de cada día (ADR-0025 §4)."""
+    cada estructura en el orden de la selección, con sus centavos de cada día (ADR-0025 §4)."""
     seen: list[list[list[int]]] = []
     original = st.pbo_micros
 
@@ -554,8 +644,8 @@ def test_la_pbo_toma_la_mejor_de_cada_estructura(monkeypatch: pytest.MonkeyPatch
             current = best.get(key)
             if current is None or (
                 current.train is not None
-                and (-row.train.metric_micros, row.candidate_number)
-                < (-current.train.metric_micros, current.candidate_number)
+                and se._rank(row.train, row.candidate_number)
+                < se._rank(current.train, current.candidate_number)
             ):
                 best[key] = row
     assert 2 <= len(daily) == min(len(best), se.PBO_STRUCTURES)

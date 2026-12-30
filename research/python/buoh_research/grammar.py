@@ -9,7 +9,7 @@ usar, con los indicadores, las condiciones y los grupos en el orden de su JCS, y
 indicadores de la misma unidad, el de la izquierda antes en la lista. Así unas mismas reglas dan
 siempre el mismo genoma, y una candidata repetida se reconoce por él.
 
-La codificación es la de la versión 1.0.0 del motor (`ENGINE_VERSION`):
+La codificación es la de la versión 1.0.0 del motor, y la 1.1.0 (`ENGINE_VERSION`) no la cambia:
 
 - cada número es su distancia al mínimo de su rango en la búsqueda: `n`, los centavos del stop
   loss y del take profit, la duración máxima y las señales;
@@ -19,6 +19,11 @@ La codificación es la de la versión 1.0.0 del motor (`ENGINE_VERSION`):
 - la antigüedad máxima de los datos, por su nivel: `AGE_LEVELS` niveles del mínimo al máximo,
   porque cambia los eventos y cada valor sería otro grupo del bucle compilado;
 - las horas y los días de la entrada, como máscaras de bits, 0 sin ventana.
+
+Desde la versión 1.1.0, un multiplicador con stop loss y take profit solo es una candidata si su
+take profit es al menos la mitad de su stop loss (`canonical`; ADR-0023 §6, precisión del PR de la
+búsqueda y la agenda): las demás no se sacan al azar, no salen de una mutación ni de un cruce, y
+Optuna las da por fallidas.
 """
 
 import itertools
@@ -32,7 +37,9 @@ import numpy as np
 
 from buoh_research.contracts import canonical_json
 
-ENGINE_VERSION: Final = "1.0.0"
+#: La versión del motor, que va en la especificación de cada búsqueda (`versions.engine`). La 1.1.0
+#: cambia cómo elige la búsqueda (ADR-0023 §6, precisión del PR de la búsqueda y la agenda).
+ENGINE_VERSION: Final = "1.1.0"
 
 # ---------------------------------------------------------------------------------------------
 # La gramática de `StrategyDefinition` 1.0.0 (`packages/contracts/src/strategy-definition.ts`)
@@ -472,6 +479,14 @@ class Grammar:
             self.multipliers: tuple[int, ...] = tuple(self.multiplier["multipliers"])
             self.stop_loss = _amount_range(self.multiplier["stop_loss"])
             self.take_profit = _amount_range(self.multiplier["take_profit"])
+            if (
+                self.stop_loss is not None
+                and self.take_profit is not None
+                and not _take_profit_fits(self.stop_loss[0], self.take_profit[1])
+            ):
+                raise ValueError(
+                    "Ningún take profit de la gramática llega a la mitad de su stop loss más bajo."
+                )
             self.max_duration = _range(self.multiplier["max_duration_ms"])
             self.exit_rules: bool = self.multiplier["exit_rules"]
         if self.callput is not None:
@@ -561,6 +576,14 @@ class Grammar:
                     zero[name] = 0
                 elif not 0 <= value <= bounds[1] - bounds[0]:
                     return None
+            if (
+                self.stop_loss is not None
+                and self.take_profit is not None
+                and not _take_profit_fits(
+                    self.stop_loss[0] + choices.stop_loss, self.take_profit[0] + choices.take_profit
+                )
+            ):
+                return None
             if not 0 <= choices.max_duration <= self.max_duration[1] - self.max_duration[0]:
                 return None
             if not self.exit_rules:
@@ -1040,6 +1063,12 @@ def _amount_range(value: Mapping[str, str] | None) -> tuple[int, int] | None:
     if low > high:
         raise ValueError("min no puede pasar de max.")
     return low, high
+
+
+def _take_profit_fits(stop_loss_cents: int, take_profit_cents: int) -> bool:
+    """Si un take profit llega a la mitad del stop loss, en centavos y sin redondeo (ADR-0023 §6,
+    precisión del PR de la búsqueda y la agenda)."""
+    return 2 * take_profit_cents >= stop_loss_cents
 
 
 def _amount_text(bounds: tuple[int, int] | None, offset: int) -> str | None:

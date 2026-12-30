@@ -21,6 +21,7 @@ from typing import Any, Final
 import numpy as np
 
 from buoh_research import evaluator as ev
+from buoh_research import grammar as gr
 from buoh_research import host as hs
 from buoh_research.cache import CachedSeries, DatasetView, SeriesCache, ViewPartRef
 from buoh_research.contracts import canonical_json
@@ -388,7 +389,7 @@ def spec(
             }
             for role in roles
         ],
-        "versions": {"engine": "1.0.0", "evaluator": "1.0.0"},
+        "versions": {"engine": gr.ENGINE_VERSION, "evaluator": "1.0.0"},
         "windows": {
             "train": {"from_utc": iso(START + DAY), "to_utc": iso(middle)},
             "validation": {"from_utc": iso(middle), "to_utc": iso(end)},

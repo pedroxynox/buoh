@@ -189,3 +189,62 @@ def test_la_identidad_de_la_candidata_sale_de_su_busqueda_y_su_numero() -> None:
     assert definition["responsible"] == RESPONSIBLE
     assert definition["execution_mode"] == "disabled"
     assert definition["promoted_from"] is None
+
+
+# -- El take profit, al menos la mitad del stop loss (ADR-0023 §6, precisión del PR de la búsqueda y
+# la agenda)
+
+
+def _with_take_profit(
+    low: str = "1", high: str = "20", *, stop_low: str = "1", stop_high: str = "9"
+) -> dict[str, Any]:
+    spec = ds.spec(days=8, train_days=5)
+    spec["grammar"]["multiplier"] = {
+        **spec["grammar"]["multiplier"],
+        "stop_loss": {"min": stop_low, "max": stop_high},
+        "take_profit": {"min": low, "max": high},
+    }
+    return spec
+
+
+def test_un_take_profit_por_debajo_de_la_mitad_del_stop_loss_no_es_una_candidata() -> None:
+    """Desde la versión 1.1.0 del motor, con un stop loss de 9 USD el take profit más bajo es de
+    4,50 USD, y con uno de 2 USD, de 1 USD; sin take profit en la gramática, cualquier stop loss
+    vale."""
+    assert gr.ENGINE_VERSION == "1.1.0"
+    grammar = gr.Grammar(_with_take_profit())
+    role = grammar.role("market", "R_100", "perfil", "1" * 64)
+    # Los importes van en centavos desde el mínimo de su rango: 9 USD son 800, y 4,50 USD, 350.
+    nine = grammar.canonical(replace(BASE, stop_loss=800, take_profit=350))
+    assert nine is not None
+    contract = _definition(grammar, nine, role)["contract"]
+    assert (contract["stop_loss"], contract["take_profit"]) == ("9", "4.5")
+    assert grammar.canonical(replace(BASE, stop_loss=800, take_profit=349)) is None
+    assert grammar.canonical(replace(BASE, stop_loss=100, take_profit=0)) is not None
+    assert grammar.canonical(replace(BASE, stop_loss=101, take_profit=0)) is None
+    assert GRAMMAR.canonical(replace(BASE, stop_loss=800)) is not None
+
+
+def test_al_azar_al_mutar_y_al_cruzar_el_take_profit_llega_a_la_mitad_del_stop_loss() -> None:
+    grammar = gr.Grammar(_with_take_profit())
+    sampler = gr.Sampler(grammar)
+    rng = np.random.default_rng(20261230)
+    ratios = []
+    for _ in range(1500):
+        for choices in (
+            candidate := sampler.random(rng),
+            sampler.mutate(candidate, rng),
+            sampler.crossover(candidate, sampler.random(rng), rng),
+        ):
+            stop_loss, take_profit = 100 + choices.stop_loss, 100 + choices.take_profit
+            assert 2 * take_profit >= stop_loss
+            ratios.append(take_profit / stop_loss)
+    # Se acercan a la frontera, y el resto del rango sigue: un take profit de 20 USD con uno de 1.
+    assert min(ratios) < 0.55
+    assert max(ratios) > 15
+
+
+def test_una_gramatica_sin_take_profit_que_llegue_a_la_mitad_del_stop_loss_no_vale() -> None:
+    with pytest.raises(ValueError, match="mitad"):
+        gr.Grammar(_with_take_profit("1", "4.49", stop_low="9", stop_high="9"))
+    assert gr.Grammar(_with_take_profit("1", "4.5", stop_low="9", stop_high="9")).take_profit

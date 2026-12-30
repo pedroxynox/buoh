@@ -22,7 +22,7 @@ from scripts import datos_sinteticos as ds
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
     "cpu_model": "sintetica",
-    "engine_version": "1.0.0",
+    "engine_version": gr.ENGINE_VERSION,
     "packages": [{"name": "numba", "version": "0.68.1"}, {"name": "optuna", "version": "5.1.0"}],
     "python_version": "3.14.10",
 }
