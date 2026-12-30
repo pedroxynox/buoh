@@ -437,6 +437,209 @@ afterAll(async () => {
   }
 });
 
+/**
+ * Una cadena que mira la deriva (PR 7b de ADR-0026 §13), en `buoh_senales`: la del fixture para
+ * `version` y, después, el horario del día, una falta del motor, un reanudar, un `liquidar` en cada
+ * instante de `liquidations`, con su posición y sus centavos, y una fila pasado el corte; con la
+ * señal emitida de su `entrar`.
+ */
+async function insertDriftChain(
+  version: string,
+  liquidations: readonly (readonly [string, number])[],
+): Promise<void> {
+  const session = {
+    schema_version: '1.0.0',
+    observation_id: '01947a00-0000-7000-8000-0000000000d1',
+    source: 'deriv',
+    connector_version: 'deriv-batch-1.0.0',
+    symbol: 'R_100',
+    trading_date: '2027-01-20',
+    intervals: [
+      { opens_at_utc: '2027-01-20T00:00:00.000Z', closes_at_utc: '2027-01-20T22:00:00.000Z' },
+    ],
+    received_at_utc: '2027-01-20T00:04:00.000Z',
+    raw_payload_sha256: 'c'.repeat(64),
+  };
+  const sessionJcs = canonicalJson(session);
+  const source = fixture.chain as unknown as Record<string, unknown>[];
+  const recordRow = at(source, 1);
+  const entryRow = at(source, 2);
+  const timeRow = at(source, 3);
+  const stopRow = at(source, 4);
+  const liquidate = (
+    instant: string,
+    position: number,
+    cents: number,
+  ): Record<string, unknown> => ({
+    ...stopRow,
+    decision: 'liquidar',
+    cause: 'take_profit',
+    position_number: position,
+    contract: entryRow['contract'],
+    result_cents: cents,
+    instant_utc: instant,
+  });
+  // La cadena del fixture y, después, el horario del día, una falta del motor, un reanudar, una
+  // posición liquidada antes del corte y otra en él, y una fila pasado el corte.
+  const extra: [Record<string, unknown>, string | null][] = [
+    [
+      {
+        ...recordRow,
+        instant_utc: '2027-01-20T00:10:00.000Z',
+        record: {
+          ...(recordRow['record'] as Record<string, unknown>),
+          record_class: 'trading_session',
+          record_sha256: sha256Hex(sessionJcs),
+        },
+      },
+      sessionJcs,
+    ],
+    [
+      {
+        ...Object.fromEntries(Object.entries(timeRow).filter(([key]) => key !== 'deadlines')),
+        input: 'engine_unavailable',
+        unavailable_from_utc: '2027-01-20T00:12:00.000Z',
+        unavailable_until_utc: '2027-01-20T00:13:00.000Z',
+        instant_utc: '2027-01-20T00:12:00.000Z',
+      },
+      null,
+    ],
+    [
+      {
+        ...stopRow,
+        decision: 'reanudar',
+        cause: 'owner_resume',
+        instant_utc: '2027-01-20T00:20:00.000Z',
+      },
+      null,
+    ],
+    ...liquidations.map(([instant, cents], position): [Record<string, unknown>, string | null] => [
+      liquidate(instant, position, cents),
+      null,
+    ]),
+    [{ ...at(source, 5), instant_utc: '2027-01-20T01:00:00.000Z' }, null],
+  ];
+  let previous: string | null = null;
+  const rows = [
+    ...fixture.chain
+      .filter((row) => row['input'] !== 'batch_record')
+      .map((row) => [row as unknown as Record<string, unknown>, null] as const),
+    ...extra,
+  ].map(([row, record], index) => {
+    const value = {
+      ...row,
+      strategy_version_id: version,
+      chain_number: index,
+      previous_row_sha256: previous,
+    } as unknown as ShadowChainRow;
+    const hashed = { ...value, row_sha256: deriveShadowRowSha256(value) } as ShadowChainRow;
+    previous = hashed.row_sha256;
+    return [hashed, record] as const;
+  });
+  for (const [row, record] of rows) {
+    await ready(admin).query(
+      `INSERT INTO buoh_senales.chain_rows
+         (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs,
+          record_jcs, written_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        row.strategy_version_id,
+        row.chain_number,
+        row.row_sha256,
+        row.previous_row_sha256,
+        canonicalJson(row),
+        record,
+        '2027-01-20T01:00:30.000Z',
+      ],
+    );
+  }
+  // La señal emitida del entrar y las dos posiciones, como las guarda el motor con su liquidar.
+  const entry = at(rows, 1)[0];
+  const emitted = fixture.signals.find((signal) => signal.emission === 'emitted');
+  if (emitted === undefined) {
+    throw new TypeError('El fixture no tiene una señal emitida.');
+  }
+  const unsigned: SignalEvent = {
+    ...emitted,
+    strategy: { ...emitted.strategy, version_id: version },
+    decision: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
+    entry: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
+  };
+  const signal = { ...unsigned, signal_id: deriveSignalEventId(unsigned) };
+  await ready(admin).query(
+    `INSERT INTO buoh_senales.signal_events
+       (signal_id, strategy_version_id, chain_number, row_sha256, signal_jcs, written_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      signal.signal_id,
+      version,
+      entry.chain_number,
+      entry.row_sha256,
+      canonicalJson(signal),
+      '2027-01-20T01:00:30.000Z',
+    ],
+  );
+  const place = (observation: string, time: string) => ({
+    log_number: 7,
+    observation_id: `01947a00-0000-7000-8000-0000000000${observation}`,
+    sequence: 'R_100',
+    source_time_utc: time,
+  });
+  for (const [offset, [, cents]] of liquidations.entries()) {
+    const close = at(rows, 8 + offset)[0];
+    const position = {
+      close_decision_number: close.chain_number,
+      close_row_sha256: close.row_sha256,
+      contract: entryRow['contract'],
+      costs: {
+        applied: '0.36',
+        basis: 'quote',
+        kind: 'commission',
+        quote: {
+          log_number: 3,
+          observation_id: '01947a00-0000-7000-8000-000000000020',
+          received_at_utc: '2027-01-19T23:30:00.000Z',
+          sequence: 'lotes_cotizaciones',
+        },
+        quoted: '0.36',
+      },
+      entry: { place: place('11', '2027-01-20T00:00:01.400Z'), price: '1234.56' },
+      entry_decision_number: entry.chain_number,
+      entry_row_sha256: entry.row_sha256,
+      estimated: false,
+      exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
+      liquidated_at_window_close: false,
+      offer_basis: 'offer',
+      position_number: offset,
+      purchase_utc: entryRow['purchase_utc'],
+      result_cents: cents,
+      schema_version: '1.0.0',
+      signal_id: signal.signal_id,
+      stake: '10',
+      stale_quote: false,
+      strategy_version_id: version,
+      won: null,
+    };
+    await ready(admin).query(
+      `INSERT INTO buoh_senales.positions
+         (strategy_version_id, position_number, chain_number, row_sha256, entry_chain_number,
+          entry_row_sha256, signal_id, position_jcs, written_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        version,
+        position.position_number,
+        close.chain_number,
+        close.row_sha256,
+        entry.chain_number,
+        entry.row_sha256,
+        signal.signal_id,
+        canonicalJson(position as unknown as JsonValue),
+        '2027-01-20T01:00:30.000Z',
+      ],
+    );
+  }
+}
+
 describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', () => {
   it('antes de que exista buoh_senales, el estado está vacío', () => {
     expect(beforeSignals).toEqual({ read_at_utc: new Date(START).toISOString(), status: null });
@@ -478,194 +681,16 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
 
   it('lo que mira la deriva: la activación, los horarios, cada detener y reanudar, las faltas del motor y las posiciones liquidadas antes del corte, y solo con la cadena pasada el corte (PR 7b de ADR-0026 §13)', async () => {
     const version = `sha256:${'d'.repeat(64)}`;
-    const session = {
-      schema_version: '1.0.0',
-      observation_id: '01947a00-0000-7000-8000-0000000000d1',
-      source: 'deriv',
-      connector_version: 'deriv-batch-1.0.0',
-      symbol: 'R_100',
-      trading_date: '2027-01-20',
-      intervals: [
-        { opens_at_utc: '2027-01-20T00:00:00.000Z', closes_at_utc: '2027-01-20T22:00:00.000Z' },
-      ],
-      received_at_utc: '2027-01-20T00:04:00.000Z',
-      raw_payload_sha256: 'c'.repeat(64),
-    };
-    const sessionJcs = canonicalJson(session);
-    const source = fixture.chain as unknown as Record<string, unknown>[];
-    const recordRow = at(source, 1);
-    const entryRow = at(source, 2);
-    const timeRow = at(source, 3);
-    const stopRow = at(source, 4);
-    const liquidate = (instant: string, position: number): Record<string, unknown> => ({
-      ...stopRow,
-      decision: 'liquidar',
-      cause: 'take_profit',
-      position_number: position,
-      contract: entryRow['contract'],
-      result_cents: 714,
-      instant_utc: instant,
-    });
-    // La cadena del fixture y, después, el horario del día, una falta del motor, un reanudar, una
-    // posición liquidada antes del corte y otra en él, y una fila pasado el corte.
-    const extra: [Record<string, unknown>, string | null][] = [
-      [
-        {
-          ...recordRow,
-          instant_utc: '2027-01-20T00:10:00.000Z',
-          record: {
-            ...(recordRow['record'] as Record<string, unknown>),
-            record_class: 'trading_session',
-            record_sha256: sha256Hex(sessionJcs),
-          },
-        },
-        sessionJcs,
-      ],
-      [
-        {
-          ...Object.fromEntries(Object.entries(timeRow).filter(([key]) => key !== 'deadlines')),
-          input: 'engine_unavailable',
-          unavailable_from_utc: '2027-01-20T00:12:00.000Z',
-          unavailable_until_utc: '2027-01-20T00:13:00.000Z',
-          instant_utc: '2027-01-20T00:12:00.000Z',
-        },
-        null,
-      ],
-      [
-        {
-          ...stopRow,
-          decision: 'reanudar',
-          cause: 'owner_resume',
-          instant_utc: '2027-01-20T00:20:00.000Z',
-        },
-        null,
-      ],
-      [liquidate('2027-01-20T00:25:00.000Z', 0), null],
-      [liquidate('2027-01-20T00:30:00.000Z', 1), null],
-      [{ ...at(source, 5), instant_utc: '2027-01-20T01:00:00.000Z' }, null],
-    ];
-    let previous: string | null = null;
-    const rows = [
-      ...fixture.chain
-        .filter((row) => row['input'] !== 'batch_record')
-        .map((row) => [row as unknown as Record<string, unknown>, null] as const),
-      ...extra,
-    ].map(([row, record], index) => {
-      const value = {
-        ...row,
-        strategy_version_id: version,
-        chain_number: index,
-        previous_row_sha256: previous,
-      } as unknown as ShadowChainRow;
-      const hashed = { ...value, row_sha256: deriveShadowRowSha256(value) } as ShadowChainRow;
-      previous = hashed.row_sha256;
-      return [hashed, record] as const;
-    });
-    for (const [row, record] of rows) {
-      await ready(admin).query(
-        `INSERT INTO buoh_senales.chain_rows
-           (strategy_version_id, chain_number, row_sha256, previous_row_sha256, row_jcs,
-            record_jcs, written_at_utc)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          row.strategy_version_id,
-          row.chain_number,
-          row.row_sha256,
-          row.previous_row_sha256,
-          canonicalJson(row),
-          record,
-          '2027-01-20T01:00:30.000Z',
-        ],
-      );
-    }
-    // La señal emitida del entrar y las dos posiciones, como las guarda el motor con su liquidar.
-    const entry = at(rows, 1)[0];
-    const emitted = fixture.signals.find((signal) => signal.emission === 'emitted');
-    if (emitted === undefined) {
-      throw new TypeError('El fixture no tiene una señal emitida.');
-    }
-    const unsigned: SignalEvent = {
-      ...emitted,
-      strategy: { ...emitted.strategy, version_id: version },
-      decision: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
-      entry: { chain_number: entry.chain_number, row_sha256: entry.row_sha256 },
-    };
-    const signal = { ...unsigned, signal_id: deriveSignalEventId(unsigned) };
-    await ready(admin).query(
-      `INSERT INTO buoh_senales.signal_events
-         (signal_id, strategy_version_id, chain_number, row_sha256, signal_jcs, written_at_utc)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [
-        signal.signal_id,
-        version,
-        entry.chain_number,
-        entry.row_sha256,
-        canonicalJson(signal),
-        '2027-01-20T01:00:30.000Z',
-      ],
-    );
-    const place = (observation: string, time: string) => ({
-      log_number: 7,
-      observation_id: `01947a00-0000-7000-8000-0000000000${observation}`,
-      sequence: 'R_100',
-      source_time_utc: time,
-    });
-    for (const [index, cents] of [
-      [8, 714],
-      [9, 300],
-    ] as const) {
-      const close = at(rows, index)[0];
-      const position = {
-        close_decision_number: close.chain_number,
-        close_row_sha256: close.row_sha256,
-        contract: entryRow['contract'],
-        costs: {
-          applied: '0.36',
-          basis: 'quote',
-          kind: 'commission',
-          quote: {
-            log_number: 3,
-            observation_id: '01947a00-0000-7000-8000-000000000020',
-            received_at_utc: '2027-01-19T23:30:00.000Z',
-            sequence: 'lotes_cotizaciones',
-          },
-          quoted: '0.36',
-        },
-        entry: { place: place('11', '2027-01-20T00:00:01.400Z'), price: '1234.56' },
-        entry_decision_number: entry.chain_number,
-        entry_row_sha256: entry.row_sha256,
-        estimated: false,
-        exit: { cause: 'take_profit', place: place('12', '2027-01-20T00:05:00.000Z'), price: null },
-        liquidated_at_window_close: false,
-        offer_basis: 'offer',
-        position_number: index - 8,
-        purchase_utc: entryRow['purchase_utc'],
-        result_cents: cents,
-        schema_version: '1.0.0',
-        signal_id: signal.signal_id,
-        stake: '10',
-        stale_quote: false,
-        strategy_version_id: version,
-        won: null,
-      };
-      await ready(admin).query(
-        `INSERT INTO buoh_senales.positions
-           (strategy_version_id, position_number, chain_number, row_sha256, entry_chain_number,
-            entry_row_sha256, signal_id, position_jcs, written_at_utc)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          version,
-          position.position_number,
-          close.chain_number,
-          close.row_sha256,
-          entry.chain_number,
-          entry.row_sha256,
-          signal.signal_id,
-          canonicalJson(position as unknown as JsonValue),
-          '2027-01-20T01:00:30.000Z',
-        ],
-      );
-    }
+    await insertDriftChain(version, [
+      ['2027-01-20T00:25:00.000Z', 714],
+      ['2027-01-20T00:30:00.000Z', 300],
+    ]);
+    // Otra versión, con sus posiciones en los mismos números de su cadena: no se mezclan.
+    const other = `sha256:${'e'.repeat(64)}`;
+    await insertDriftChain(other, [
+      ['2027-01-20T00:24:00.000Z', 111],
+      ['2027-01-20T00:29:00.000Z', 222],
+    ]);
     // Sin una fila desde el corte, el motor todavía no lo pasó: espera.
     expect(await reader.driftSample(version, '2027-01-20T01:00:00.001Z')).toBeNull();
     expect(await reader.driftSample(version, '2027-01-20T00:30:00.000Z')).toEqual({
@@ -698,6 +723,11 @@ describe('las lecturas del motor de señales contra PostgreSQL (ADR-0026 §6)', 
     expect((await reader.driftSample(version, '2027-01-20T00:30:00.001Z'))?.trades).toEqual([
       { settled_ms: Date.parse('2027-01-20T00:25:00.000Z'), cents: 714 },
       { settled_ms: Date.parse('2027-01-20T00:30:00.000Z'), cents: 300 },
+    ]);
+    // Y la otra versión ve solo las suyas.
+    expect((await reader.driftSample(other, '2027-01-20T00:30:00.000Z'))?.trades).toEqual([
+      { settled_ms: Date.parse('2027-01-20T00:24:00.000Z'), cents: 111 },
+      { settled_ms: Date.parse('2027-01-20T00:29:00.000Z'), cents: 222 },
     ]);
   });
 

@@ -2201,6 +2201,39 @@ async function driftBasis(owner: Account, versionId: string) {
   return rows[0] ?? null;
 }
 
+/** Los intentos de la deriva de una versión, de la base o de sus pruebas diarias. */
+async function driftAttempts(
+  owner: Account,
+  versionId: string,
+  kind: 'basis' | 'test',
+): Promise<readonly string[]> {
+  const { rows } = await ready(admin).query<{ started_at_utc: string }>(
+    `SELECT started_at_utc FROM buoh_api.strategy_drift_attempts
+      WHERE account_id = $1 AND version_id = $2 AND kind = $3
+      ORDER BY started_at_utc, attempt_id`,
+    [owner.accountId, versionId, kind],
+  );
+  return rows.map((row) => row.started_at_utc);
+}
+
+/**
+ * Con su base fallida, la versión no se prueba nunca: ni en cuatro vueltas del mismo día, que con
+ * una prueba cortada en cada una la dejarían `interrupted`, ni al día siguiente.
+ */
+async function neverTested(
+  queue: { readonly drain: () => Promise<void> },
+  owner: Account,
+  versionId: string,
+): Promise<void> {
+  for (let round = 0; round < 4; round += 1) {
+    await queue.drain();
+  }
+  now += DAY_MS;
+  await queue.drain();
+  expect(await driftAttempts(owner, versionId, 'test')).toEqual([]);
+  expect(await driftRows(owner, versionId)).toEqual([]);
+}
+
 /** Aprueba una versión de demostración probada y da su versión de shadow y la hora. */
 async function promoted(owner: Account, entries: number) {
   const item = await tested(owner, entries, true);
@@ -2444,7 +2477,7 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     const validation = must((await readReviewValidation(owner, item.versionId)).validation);
     const jobs: DriftJob[] = [];
     now = (Math.floor(Date.parse(decided.decided_at_utc) / DAY_MS) + 5) * DAY_MS + 60_000;
-    await driftQueueWith(
+    const { queue } = driftQueueWith(
       (versionId) =>
         Promise.resolve(
           versionId === shadowId
@@ -2453,14 +2486,15 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
         ),
       driftChild(jobs),
       (job) => child(matching(VALIDATION_FROM, { [validation]: 1 }))(job),
-    ).queue.drain();
+    );
+    await queue.drain();
     expect(await driftBasis(owner, shadowId)).toMatchObject({
       outcome: 'failed',
       code: 'basis_mismatch',
       basis_jcs: null,
     });
+    await neverTested(queue, owner, shadowId);
     expect(jobs).toEqual([]);
-    expect(await driftRows(owner, shadowId)).toEqual([]);
   });
 
   it('una prueba fuera de muestra sin sus horas, como las terminadas antes del PR 7b, deja la base fallida con out_of_sample_unavailable, y sin pruebas', async () => {
@@ -2506,10 +2540,8 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
       basis_jcs: null,
     });
     // Ni ese día ni el siguiente la prueba: la versión queda sin pruebas de deriva.
-    now += DAY_MS;
-    await queue.queue.drain();
+    await neverTested(queue.queue, owner, shadowId);
     expect(jobs).toEqual([]);
-    expect(await driftRows(owner, shadowId)).toEqual([]);
     expect(queue.lines).toContainEqual(
       expect.objectContaining({
         job: 'drift_basis',
@@ -2524,35 +2556,36 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     const { shadowId, decided } = await promoted(owner, 91);
     const activation = Date.parse(decided.decided_at_utc);
     const jobs: DriftJob[] = [];
-    const queue = driftQueueWith(
+    // Cada corte llega un minuto después de empezar, así que cada intento empieza en otro minuto.
+    const { queue } = driftQueueWith(
       (versionId) =>
         Promise.resolve(versionId === shadowId ? r100Sample(activation, 4, 10, 100) : null),
       driftChild(jobs),
-      () => ({ result: Promise.resolve({ kind: 'interrupted' as const }), stop: () => undefined }),
+      () => {
+        now += 60_000;
+        return { result: Promise.resolve({ kind: 'interrupted' as const }), stop: () => undefined };
+      },
     );
-    const attempts = async (): Promise<number> => {
-      const { rows } = await ready(admin).query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM buoh_api.strategy_drift_attempts
-          WHERE account_id = $1 AND version_id = $2 AND kind = 'basis'`,
-        [owner.accountId, shadowId],
-      );
-      return must(rows[0]).n;
-    };
-    await queue.queue.drain();
-    expect(await attempts()).toBe(3);
+    await queue.drain();
+    const first = await driftAttempts(owner, shadowId, 'basis');
+    expect(first.map((at) => Date.parse(at) - Date.parse(must(first[0])))).toEqual([
+      0, 60_000, 120_000,
+    ]);
     expect(await driftBasis(owner, shadowId)).toBeNull();
-    // Un minuto antes de las 24 horas desde el tercero, no lo vuelve a intentar.
-    now += QUEUE_ROUND_WAIT_MS - 60_000;
-    await queue.queue.drain();
-    expect(await attempts()).toBe(3);
-    now += 60_000;
-    await queue.queue.drain();
-    expect(await attempts()).toBe(6);
+    // Un milisegundo antes de las 24 horas desde el tercero, no lo vuelve a intentar.
+    const third = Date.parse(must(first[2]));
+    now = third + QUEUE_ROUND_WAIT_MS - 1;
+    await queue.drain();
+    expect(await driftAttempts(owner, shadowId, 'basis')).toHaveLength(3);
+    now = third + QUEUE_ROUND_WAIT_MS;
+    await queue.drain();
+    expect(await driftAttempts(owner, shadowId, 'basis')).toHaveLength(6);
     expect(await driftBasis(owner, shadowId)).toMatchObject({
       outcome: 'failed',
       code: 'interrupted',
       basis_jcs: null,
     });
+    await neverTested(queue, owner, shadowId);
     expect(jobs).toEqual([]);
   });
 
