@@ -93,6 +93,15 @@ describe('el principio de la muestra de shadow', () => {
     expect(driftSampleFrom(jobFor({ days: 4, resumed_ms: resumed }))).toBe(resumed);
   });
 
+  it('reanudada después del corte, como el mismo día de su prueba, la muestra empieza en el corte, vacía', () => {
+    const job = jobFor({ days: 4, resumed_ms: DAY_0 + 4 * DAY + 10 * HOUR });
+    expect(driftSampleFrom(job)).toBe(job.cutoff_ms);
+    const statistics = driftTestOf(job);
+    expect(statistics.sample_from_utc).toBe(new Date(job.cutoff_ms).toISOString());
+    expect(statistics.shadow).toEqual({ trades: 0, decidable_ms: 0, net_result_cents: 0 });
+    expect(statistics.drift).toBeNull();
+  });
+
   it('sin ningún horario conocido, la muestra está vacía, y ninguna prueba tiene lo mínimo', () => {
     const job = jobFor({ days: 4, rows: [] });
     expect(driftSampleFrom(job)).toBe(job.cutoff_ms);
@@ -153,6 +162,19 @@ describe('la prueba diaria', () => {
     expect(long.shadow.decidable_ms).toBeGreaterThanOrEqual(72 * HOUR);
     expect(long.frequency).not.toBeNull();
     expect(long.result).not.toBeNull();
+    // Con 72 horas justas, con el horario de cada día desde sus 00:00, ya la prueba.
+    const rows: DriftRow[] = [1, 2, 3].map((offset) => {
+      const day = DAY_0 + offset * DAY;
+      return {
+        kind: 'schedule',
+        instant_ms: day,
+        date: dateOf(day),
+        intervals: [[day, day + DAY]],
+      };
+    });
+    const exact = driftTestOf(jobFor({ days: 4, rows }));
+    expect(exact.shadow.decidable_ms).toBe(72 * HOUR);
+    expect(exact.frequency).not.toBeNull();
   });
 
   it('con la frecuencia y el resultado en deriva, el motivo es la frecuencia', () => {

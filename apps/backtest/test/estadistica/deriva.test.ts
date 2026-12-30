@@ -128,6 +128,37 @@ describe('las horas en que podía decidir (DecidableClock)', () => {
     expect(clock.finish()).toBe(9 * HOUR);
   });
 
+  it('una falta del motor dentro de otra se resta una vez, y una hora repetida de la entrada cuenta una vez', () => {
+    const day = fullDay(MONDAY);
+    const blocked = new DecidableClock({
+      entry: ALL,
+      fromMs: MONDAY,
+      toMs: MONDAY + DAY,
+      blocked: [
+        { fromMs: MONDAY + 2 * HOUR, toMs: MONDAY + 6 * HOUR },
+        // Entera dentro de la anterior.
+        { fromMs: MONDAY + 3 * HOUR, toMs: MONDAY + 4 * HOUR },
+      ],
+    });
+    blocked.schedule(MONDAY, day.date, day.intervals);
+    expect(blocked.finish()).toBe(DAY - 4 * HOUR);
+    const repeated = new DecidableClock({
+      entry: { hours_utc: [10, 10, 11], weekdays_utc: null },
+      fromMs: MONDAY,
+      toMs: MONDAY + DAY,
+    });
+    repeated.schedule(MONDAY, day.date, day.intervals);
+    expect(repeated.finish()).toBe(2 * HOUR);
+  });
+
+  it('un detener después del fin, antes de terminar, no suma lo que queda fuera', () => {
+    const clock = new DecidableClock({ entry: ALL, fromMs: MONDAY, toMs: MONDAY + 12 * HOUR });
+    const day = fullDay(MONDAY);
+    clock.schedule(MONDAY, day.date, day.intervals);
+    clock.stop(MONDAY + 20 * HOUR);
+    expect(clock.finish()).toBe(12 * HOUR);
+  });
+
   it('detenida al principio, no cuenta hasta reanudar', () => {
     const clock = new DecidableClock({ entry: ALL, fromMs: MONDAY + DAY, toMs: MONDAY + 2 * DAY });
     const day = fullDay(MONDAY + DAY);

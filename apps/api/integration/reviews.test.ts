@@ -2522,6 +2522,13 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     expect(jobs[1]?.resumed_ms).toBe(Date.parse(resumedAt));
     const second = must((await driftRows(valeria, shadowId)).at(-1));
     expect(second).toMatchObject({ outcome: 'no_drift', reason: null, lifecycle_event_id: null });
+    // Su línea del registro dice si la pausó solo con una deriva.
+    const noDrift = queue.lines.find(
+      (line) =>
+        line.event === 'api_queue_job' && line.job === 'drift' && line.outcome === 'no_drift',
+    );
+    expect(noDrift).toMatchObject({ code: null });
+    expect(noDrift).not.toHaveProperty('paused');
     expect(
       driftStatisticsSchema.parse(JSON.parse(must(second.statistics_jcs))).sample_from_utc,
     ).toBe(resumedAt);
@@ -3056,14 +3063,24 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
         return { kind: 'message', message: JSON.parse(JSON.stringify(message)) as unknown };
       }),
     );
+    // Cada vuelta termina. Si la cola no saltara una versión cuya muestra falla, repetiría su fallo
+    // sin final: la parada a los 5 s la corta, para que la prueba falle en lugar de colgarse.
+    const drainOnce = async () => {
+      const guard = setTimeout(() => void queue.stop(), 5_000);
+      await queue.drain();
+      clearTimeout(guard);
+    };
     // Las dos bases, el mismo día de la última aprobación.
-    await queue.drain();
+    await drainOnce();
     const day = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
     const testDate = new Date(day).toISOString().slice(0, 10);
     now = day + 60_000;
     // La muestra de u falla: la cola la salta en esta vuelta, sigue con v y termina.
-    await queue.drain();
-    expect(lines).toContainEqual({ event: 'api_queue_failed', error: 'TypeError' });
+    const failedFrom = lines.length;
+    await drainOnce();
+    const failures = lines.slice(failedFrom).filter((line) => line.event === 'api_queue_failed');
+    expect(failures.length).toBe(1);
+    expect(failures[0]).toEqual({ event: 'api_queue_failed', error: 'TypeError' });
     expect(await driftAttempts(yuri, u.shadowId, 'test')).toEqual([]);
     expect(await driftRows(yuri, u.shadowId)).toEqual([]);
     expect((await driftRows(yves, v.shadowId)).map((row) => row.test_date)).toEqual([testDate]);
@@ -3071,7 +3088,7 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     // un mensaje que no vale: tres intentos sin fila, y la prueba del día queda `interrupted`.
     failing = false;
     const before = lines.length;
-    await queue.drain();
+    await drainOnce();
     expect(
       lines
         .slice(before)
@@ -3336,6 +3353,119 @@ describe('la deriva de cada versión en shadow, contra PostgreSQL (ADR-0025 §9 
     ).toEqual([item.versionId, pending.versionId]);
     expect(await driftBasis(vera, shadowId)).toMatchObject({ outcome: 'computed' });
     expect(await lastState(vera, pending.versionId)).toBe('reviewed');
+  });
+
+  it('pararla con el hijo de la base o de la prueba en curso no guarda lo que da, y la vuelta siguiente lo repite', async () => {
+    const xavier = await account('xavier');
+    const x = await promoted(xavier, 191);
+    const activation = Date.parse(x.decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    const sample = (versionId: string) =>
+      Promise.resolve(versionId === x.shadowId ? r100Sample(activation, 10, 200, -500) : null);
+    // La parada llega mientras corre el hijo, que termina igual, con lo que calculó.
+    const holder: { queue: { stop: () => Promise<void> } | null } = { queue: null };
+    const stops: Promise<void>[] = [];
+    const stoppedWith = (outcome: () => ChildOutcome): RunningChild => ({
+      result: Promise.resolve().then(() => {
+        stops.push(must(holder.queue).stop());
+        return outcome();
+      }),
+      stop: () => undefined,
+    });
+    const tested = (job: DriftJob): ChildOutcome => ({
+      kind: 'message',
+      message: JSON.parse(
+        JSON.stringify({ kind: 'tested', statistics: driftTestOf(job) }),
+      ) as unknown,
+    });
+    const basis = driftQueueWith(sample, driftChild([]), (job) =>
+      replicaVersionOf(job) === x.item.versionId
+        ? stoppedWith(() => matching(VALIDATION_FROM)(job))
+        : child(matching(VALIDATION_FROM))(job),
+    );
+    holder.queue = basis.queue;
+    await basis.queue.drain();
+    await Promise.all(stops);
+    expect(stops).toHaveLength(1);
+    expect(await driftAttempts(xavier, x.shadowId, 'basis')).toHaveLength(1);
+    expect(await driftBasis(xavier, x.shadowId)).toBeNull();
+    expect(basis.lines).toContainEqual(
+      expect.objectContaining({ job: 'drift_basis', outcome: 'retry', code: 'interrupted' }),
+    );
+    await driftQueueWith(sample, driftChild([])).queue.drain();
+    expect(await driftAttempts(xavier, x.shadowId, 'basis')).toHaveLength(2);
+    expect(await driftBasis(xavier, x.shadowId)).toMatchObject({ outcome: 'computed' });
+
+    // El día 10, lo mismo con el hijo de la prueba, que daría deriva.
+    now = firstDay + 10 * DAY_MS + 60_000;
+    const test = driftQueueWith(sample, (job) =>
+      job.version_id === x.shadowId ? stoppedWith(() => tested(job)) : driftChild([])(job),
+    );
+    holder.queue = test.queue;
+    await test.queue.drain();
+    await Promise.all(stops);
+    expect(stops).toHaveLength(2);
+    expect(await driftAttempts(xavier, x.shadowId, 'test')).toHaveLength(1);
+    expect(await driftRows(xavier, x.shadowId)).toEqual([]);
+    expect(await lastState(xavier, x.shadowId)).toBe('active');
+    expect(test.lines).toContainEqual(
+      expect.objectContaining({ job: 'drift', outcome: 'retry', code: 'interrupted' }),
+    );
+    await driftQueueWith(sample, driftChild([])).queue.drain();
+    expect(await driftAttempts(xavier, x.shadowId, 'test')).toHaveLength(2);
+    expect(await driftRows(xavier, x.shadowId)).toEqual([
+      expect.objectContaining({ outcome: 'drift', reason: 'frequency' }),
+    ]);
+  });
+
+  it('sin la réplica, la cola no calcula la base de ninguna versión ni falla', async () => {
+    const yara = await account('yara');
+    const y = await promoted(yara, 193);
+    const lines: ApiLogLine[] = [];
+    const queue = createEvaluationQueue({
+      pool: ready(api),
+      clock,
+      newId,
+      log: (line) => lines.push(line),
+      isReady: () => true,
+      startStatistics: null,
+      reviews: null,
+      outOfSample: null,
+      drift: { sample: () => Promise.resolve(null), start: driftChild([]) },
+      schedule: () => () => undefined,
+    });
+    await queue.drain();
+    expect(await driftAttempts(yara, y.shadowId, 'basis')).toEqual([]);
+    expect(await driftBasis(yara, y.shadowId)).toBeNull();
+    expect(lines).not.toContainEqual(expect.objectContaining({ event: 'api_queue_failed' }));
+  });
+
+  it('reanudada el mismo día de su prueba, después del corte, la prueba de ese día mira una muestra vacía', async () => {
+    const zara = await account('zara');
+    const { shadowId, decided } = await promoted(zara, 197);
+    const activation = Date.parse(decided.decided_at_utc);
+    const firstDay = (Math.floor(activation / DAY_MS) + 1) * DAY_MS;
+    const sample = (versionId: string) =>
+      Promise.resolve(versionId === shadowId ? r100Sample(activation, 12, 200, -500) : null);
+    const queue = driftQueueWith(sample, driftChild([]));
+    await queue.queue.drain();
+    now = firstDay + 10 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    expect((await lifecycle(zara, shadowId)).at(-1)).toEqual(['paused', 'system', 'drift']);
+    // El día 11, en pausa, no se prueba; el propietario la reanuda a las 10:00 y la cola corre después.
+    now = firstDay + 11 * DAY_MS + 60_000;
+    await queue.queue.drain();
+    now = firstDay + 11 * DAY_MS + 10 * 3_600_000;
+    await ownerEvent(zara, shadowId, 'active', 'resumed', decided.audit_event_id);
+    now += 60_000;
+    await queue.queue.drain();
+    const cutoff = new Date(firstDay + 11 * DAY_MS).toISOString();
+    const last = must((await driftRows(zara, shadowId)).at(-1));
+    expect(last).toMatchObject({ test_date: cutoff.slice(0, 10), outcome: 'no_drift' });
+    const statistics = driftStatisticsSchema.parse(JSON.parse(must(last.statistics_jcs)));
+    expect(statistics.sample_from_utc).toBe(cutoff);
+    expect(statistics.shadow).toEqual({ trades: 0, decidable_ms: 0, net_result_cents: 0 });
+    expect(queue.lines).not.toContainEqual(expect.objectContaining({ event: 'api_queue_failed' }));
   });
 
   it('pararla mientras prepara la base no arranca el hijo de la réplica, y la vuelta siguiente la calcula', async () => {
