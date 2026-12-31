@@ -61,6 +61,16 @@ import type { LogInfo, LogPosition } from './sequence.js';
 /** El margen del reloj del motor sobre un plazo antes de pasarlo él (ADR-0026 §2). */
 export const CLOCK_MARGIN_MS = 1000;
 
+/**
+ * La primera fila registrada que no sale igual al volver a aplicar: su número, su hash y el de la
+ * fila que salió en su lugar, o `null` si no salió ninguna.
+ */
+export interface ReplayDivergence {
+  readonly chain_number: number;
+  readonly recorded_row_sha256: string;
+  readonly replayed_row_sha256: string | null;
+}
+
 /** Lo que la versión necesita de su registro y de su evaluación, que le da quien lee la API. */
 export interface VersionContext {
   readonly definition: StrategyDefinition;
@@ -235,6 +245,8 @@ export class ShadowVersion {
   /** La última acción de la API registrada desde el estado guardado, y si fue la retirada. */
   private registeredAction: { lifecycle_event_id: string; retired: boolean } | null = null;
   private mismatch = false;
+  /** La primera fila registrada que no salió igual al volver a aplicar, o `null` (`replayStatus`). */
+  private divergence: ReplayDivergence | null = null;
 
   private constructor(state: VersionState) {
     this.state = state;
@@ -643,6 +655,7 @@ export class ShadowVersion {
     this.expectedPayloads = payloads;
     this.registeredHead = registered;
     this.mismatch = false;
+    this.divergence = null;
     this.registeredAction = null;
     for (const row of rows) {
       if (
@@ -684,7 +697,7 @@ export class ShadowVersion {
       this.replayInput(head, nowMs, out);
       if (this.expected !== null && this.expected.length === before) {
         // La entrada no salió igual: es un incidente y deja de comparar.
-        this.markMismatch();
+        this.markMismatch(this.expected[0] ?? head, null);
       }
       if (this.expected === null) {
         return;
@@ -695,7 +708,7 @@ export class ShadowVersion {
   /** Termina de volver a aplicar: lo registrado que no salió es un incidente (`replayed_row`). */
   endReplay(nowMs: number, out: Outbox): void {
     if (this.expected !== null && this.expected.length > 0) {
-      this.markMismatch();
+      this.markMismatch(this.expected[0] ?? null, null);
     }
     this.closeMismatch(nowMs, out);
     this.expected = null;
@@ -714,7 +727,7 @@ export class ShadowVersion {
       case 'batch_record': {
         const payload = this.expectedPayloads.get(row.chain_number);
         if (payload === undefined) {
-          this.markMismatch();
+          this.markMismatch(row, null);
           return;
         }
         this.applyBatch(payload, nowMs, out);
@@ -738,15 +751,34 @@ export class ShadowVersion {
         );
         break;
       case 'activation':
-        this.markMismatch();
+        this.markMismatch(row, null);
         break;
     }
   }
 
-  private markMismatch(): void {
+  /**
+   * Lo que va de volver a aplicar (`decisions:replay`, ADR-0026 §9): cuántas filas registradas
+   * quedan por salir, o `null` si ya no compara, y la primera que no salió igual.
+   */
+  replayStatus(): {
+    readonly remaining: number | null;
+    readonly divergence: ReplayDivergence | null;
+  } {
+    return { divergence: this.divergence, remaining: this.expected?.length ?? null };
+  }
+
+  private markMismatch(recorded: ShadowChainRow | null, replayedSha256: string | null): void {
     if (this.expected !== null) {
       this.mismatch = true;
       this.expected = null;
+      this.divergence ??=
+        recorded === null
+          ? null
+          : {
+              chain_number: recorded.chain_number,
+              recorded_row_sha256: recorded.row_sha256,
+              replayed_row_sha256: replayedSha256,
+            };
     }
   }
 
@@ -938,7 +970,7 @@ export class ShadowVersion {
           this.expected.shift();
           return null;
         }
-        this.markMismatch();
+        this.markMismatch(head, checked.row_sha256);
         return null;
       }
       // Lo registrado se acabó: lo que sigue son filas nuevas.

@@ -292,6 +292,39 @@ Si te saltas el punto 2 y el actualizador viejo arma la versión antes del punto
 
 **Un reinicio bloqueado** (`shadow_restart_blocked`). Al arrancar, el motor vuelve a aplicar lo que ya había registrado y compara cada fila. Si el objeto de un evento de la captura ya no pasa sus comprobaciones, con su tamaño o su SHA-256 distintos de los de su fila, el motor espera, lo vuelve a leer en cada vuelta y avisa una vez por minuto, sin aplicar nada nuevo ni detener ninguna versión (ADR-0026 §13, precisión del PR 3b1, «El reinicio»). Si es un fallo de R2, se resuelve solo cuando la lectura vuelve a pasar. Si dura más de 10 minutos, el agente lo trata como un posible incidente de integridad ([seguridad y rigor](../gobierno/seguridad-y-rigor-cuantitativo.md) §7): no borra ni cambia nada de `buoh_senales`, del log ni de `buoh-captura`, compara el objeto con su fila y te presenta lo que encontró. Cómo seguir, por ejemplo desde un estado posterior, es una decisión tuya, y su cambio va en un PR.
 
+## La réplica de las decisiones
+
+`decisions:replay` vuelve a armar, solo con los datasets publicados, la cadena de cada versión de `shadow` con filas en un período, y la compara fila a fila con la que guardó el motor ([ADR-0026](../arquitectura/adr/0026-motor-de-senales-shadow.md) §9, precisión del PR 8 de su §13). La corre el agente en una entrada al VPS, como una unidad temporal con el usuario, las variables y las credenciales de `buoh-senales@`: su token de R2 solo lee, y la réplica abre cada sesión de PostgreSQL de solo lectura (`default_transaction_read_only`), aunque el rol del motor también inserta. No toma el bloqueo del motor ni escribe nada. Ninguna credencial va en la orden: las carga systemd.
+
+1. **La orden**, con el período en UTC:
+
+   ```bash
+   c=/etc/buoh-produccion/credenciales
+   sudo systemd-run --unit=buoh-replica --wait --collect --quiet \
+     -p User=buoh-senales -p Group=buoh-senales \
+     -p WorkingDirectory=/var/lib/buoh-produccion/actual \
+     -p MemoryMax=512M -p MemorySwapMax=0 -p RuntimeMaxSec=2h -p UMask=0077 \
+     -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes \
+     -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" -p CapabilityBoundingSet= \
+     -E BUOH_DEPLOYMENT_ENVIRONMENT=production \
+     -E BUOH_POSTGRES_HOST=127.0.0.1 -E BUOH_POSTGRES_PORT=5432 -E BUOH_POSTGRES_DB=buoh \
+     -E BUOH_POSTGRES_USER=buoh_senales -E BUOH_POSTGRES_SSLMODE=require \
+     -E BUOH_S3_REGION=auto -E BUOH_S3_BUCKET=buoh-captura \
+     -p LoadCredentialEncrypted=BUOH_POSTGRES_PASSWORD:$c/postgres-senales.cred \
+     -p LoadCredentialEncrypted=BUOH_S3_ENDPOINT:$c/r2-endpoint.cred \
+     -p LoadCredentialEncrypted=BUOH_S3_ACCESS_KEY_ID:$c/r2-senales-id.cred \
+     -p LoadCredentialEncrypted=BUOH_S3_SECRET_ACCESS_KEY:$c/r2-senales-secreto.cred \
+     /usr/local/lib/buoh-produccion/arrancar.sh \
+     /var/lib/buoh-produccion/actual/node_modules/.bin/node \
+     --max-semi-space-size=1 --max-old-space-size=256 \
+     apps/signal-engine/dist/cli/replica.js --from <UTC> --to <UTC> --json
+   ```
+
+2. **Lo que se mira.** Su línea JSON, con `journalctl -u buoh-replica -o cat`, que solo lleva identificadores, números, hashes y códigos. De cada versión, `status`, las filas y las decisiones del período que coinciden (`matched`), las que no (`mismatched`) y las que esperan su dataset (`pending`), que se publica cada 6 horas, y, si una no coincide, `divergence`, con su número, sus dos hashes y su motivo. Las acciones de la API se comprueban con las filas del motor (`api_actions_checked_with`). Sale con 0 si ninguna fila es distinta y todas las versiones se arman; con 1 si alguna fila es distinta, si una versión queda `unavailable` (`reason`) o si falla PostgreSQL o R2 (`UNEXPECTED`, con solo el nombre del error); y con 2 por un error de uso o de configuración.
+3. **Una fila distinta** es un hallazgo: el agente se la presenta al propietario con su número, su motivo y el período, antes de dar por buena la evidencia de F2.10 o la ventana de F2.11 (ADR-0026 §11, punto 6).
+
+En local, desde la raíz, `pnpm run decisions:replay -- --from <UTC> --to <UTC> --json` lo compila antes y deja en stdout solo la línea JSON, con la configuración de `infra/.env.example`.
+
 ## La historia de los horarios que faltan
 
 Lo hace el agente una vez, en una entrada al VPS, después de que el actualizador instale el commit del PR de los horarios que faltan ([ADR-0021](../arquitectura/adr/0021-mercados-reales-y-fuentes-de-investigacion.md) §9, precisión de ese PR). El VPS no tiene unidad para la historia: el agente la corre como una unidad temporal, con las variables, las credenciales y los límites de `buoh-operaciones.service`, salvo `BUOH_HISTORIA_POSTGRES_*`, la base sin usuario, y sin la credencial dueña, como pide el comando (runbook de ingesta, «La historia (`history`)»). Ninguna credencial va en la orden: las carga systemd y las pasa `arrancar.sh`. Se corre antes de que la retención borre los logs de las historias de antes, a los 30 días de su última escritura (`LOG_RETENTION_MS`), hacia finales de diciembre de 2026: sin ellos, el comando no puede seguirlas y termina con 1 sin pedir nada.

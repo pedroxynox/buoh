@@ -457,6 +457,14 @@ export class ShadowEngine {
     this.restarting = false;
   }
 
+  /**
+   * Lo que va de volver a aplicar lo registrado de una versión (`decisions:replay`, ADR-0026 §9), o
+   * `null` si el motor no la sigue.
+   */
+  replayStatus(versionId: string): ReturnType<ShadowVersion['replayStatus']> | null {
+    return this.versions.get(versionId)?.replayStatus() ?? null;
+  }
+
   /** El estado del servicio del minuto que empieza en `minuteMs` (§6, `ShadowEngineStatus`). */
   status(minuteMs: number, recordedAtMs: number): ShadowEngineStatus {
     const delays = this.minutes.get(minuteMs) ?? null;

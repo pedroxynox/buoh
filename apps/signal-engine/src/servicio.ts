@@ -75,6 +75,26 @@ export {
   type ShadowRunnerDeps,
 } from './runner.js';
 export {
+  decisionsReplayCommand,
+  parseReplayArgs,
+  ReplayUsageError,
+  type ReplayCommandDeps,
+  type ReplayRequest,
+} from './replay-command.js';
+export { PostgresReplaySource } from './replay-source.js';
+export {
+  replayDecisions,
+  replayVersion,
+  type Counts,
+  type DecisionsReplayReport,
+  type DivergenceReason,
+  type RecordedVersion,
+  type ReplayDeps,
+  type ReplayReason,
+  type ReplaySource,
+  type VersionReplay,
+} from './replay.js';
+export {
   PostgresSignalStore,
   SIGNALS_SCHEMA,
   snapshotJcs,

@@ -20,6 +20,7 @@
     "data:health": "node scripts/data-health.mjs",
     "data:replay": "node scripts/data-replay.mjs",
     "data:smoke": "node scripts/data-smoke.mjs",
+    "decisions:replay": "node scripts/decisions-replay.mjs",
     "docs:check": "node scripts/check-doc-impact.mjs",
     "docs:check:pr": "node scripts/check-doc-impact.mjs --require-base",
     "format": "prettier --write .",

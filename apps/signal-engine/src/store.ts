@@ -138,7 +138,8 @@ function positionBefore(left: LogPosition, right: LogPosition): boolean {
   );
 }
 
-function parseRow(jcs: string): ShadowChainRow {
+/** Una fila guardada, comprobada: su contrato, su JCS y su hash. */
+export function parseRow(jcs: string): ShadowChainRow {
   const value = JSON.parse(jcs) as Record<string, unknown>;
   const row = 'input' in value ? shadowInputSchema.parse(value) : shadowDecisionSchema.parse(value);
   if (canonicalJson(row) !== jcs || deriveShadowRowSha256(row) !== row.row_sha256) {

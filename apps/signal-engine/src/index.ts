@@ -34,6 +34,7 @@ export {
   type ApiAction,
   type FailedCheck,
   type Outbox,
+  type ReplayDivergence,
   type VersionContext,
   type VersionState,
   type VersionWarmup,
