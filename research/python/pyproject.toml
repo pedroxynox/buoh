@@ -33,6 +33,10 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
 xfail_strict = true
+# La carpeta de cada prueba que pasa se borra al terminarla: en buoh-motor-probar, /tmp es un tmpfs
+# y lo que guarda cuenta en su MemoryMax=1G (ADR-0023 §14, precisión del PR que hace caber otra vez
+# las pruebas en buoh-motor-probar).
+tmp_path_retention_policy = "failed"
 
 [tool.ruff]
 line-length = 100
