@@ -27,17 +27,19 @@
 Con la API de la evaluación (`ServiceContext.evaluation`; PR 6b de ADR-0025 §15), antes del
 resumen calcula los filtros de ADR-0025 §4 de cada control con la familia de la API
 (`buoh_research.freeze`), y su resultado va en el resumen. Después del resumen, en cualquier
-mercado, espera a que la API tenga los estadísticos de su familia y repite sus finalistas con sus
-vecinas y los filtros; en una búsqueda sobre ticks de R_100 o del oro, pide después la congelación
-de las que los pasan, o de la de demostración. Los filtros de su serie del mercado, sus hallazgos,
-en las demás, y cada congelación registrada llegan al ciclo para el informe semanal
-(`SearchObserver.evaluated` y `SearchObserver.frozen`; precisión del PR del informe semanal en
-ADR-0023 §14). Las listas de una búsqueda con finalistas que se pueden congelar van a
-`permanente/`, y las demás a `temporal/` (ADR-0023 §6). El resumen, que dice dónde están, se
-registra antes de la repetición, así que van a `permanente/` las de una búsqueda que puede
-congelar con lo que se sabe entonces (`_location`): sobre ticks en vivo, con finalistas, con la
-PBO hasta 0,5, con todos sus controles calculados y sin nada que detenga su familia o la versión
-del motor.
+mercado, espera a que la API tenga los estadísticos de su familia y repite sus finalistas: la base
+de todas; con los filtros, las variantes y las vecinas de las que pasan la muestra mínima, y las
+variantes de las que las repiten para ser la de demostración, sin sus vecinas si no la pasan
+(precisión del PR de la repetición en ADR-0023 §14); en una búsqueda sobre ticks de R_100 o del
+oro, pide después la congelación de las que los pasan, o de la de demostración. Los filtros de su
+serie del mercado, sus hallazgos, en las demás, y cada congelación registrada llegan al ciclo para
+el informe semanal (`SearchObserver.evaluated` y `SearchObserver.frozen`; precisión del PR del
+informe semanal en ADR-0023 §14). Las listas de una búsqueda con finalistas que se pueden
+congelar van a `permanente/`, y las demás a `temporal/` (ADR-0023 §6). El resumen, que dice
+dónde están, se registra antes de la repetición, así que van a `permanente/` las de una búsqueda
+que puede congelar con lo que se sabe entonces (`_location`): sobre ticks en vivo, con
+finalistas, con la PBO hasta 0,5, con todos sus controles calculados y sin nada que detenga su
+familia o la versión del motor.
 
 El reloj y la espera llegan de fuera (`Clock` y `Retrying`), para que las pruebas no usen el reloj
 real. El ciclo, con la agenda, el estudio, el estado de cada hora y el informe semanal, está en
@@ -527,7 +529,17 @@ def _replay(
             return outcome
         if plan.family_state == "waiting":
             _await_family(plan, context)
-        replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+        evaluation = context.evaluation
+        demonstration = evaluation is not None and fz.can_freeze(
+            spec, outcome.summary, plan, evaluation.gate(spec["versions"]["engine"])
+        )
+        replayer.replay(
+            spec,
+            registration,
+            plan,
+            lambda done: _save_plan(context, done),
+            demonstration=demonstration,
+        )
         if context.evaluation is not None and plan.family_state == "ready":
             _evaluate(
                 spec, registration, outcome, plan, context=context, evaluation=context.evaluation

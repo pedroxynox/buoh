@@ -912,7 +912,8 @@ def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: 
     assert engine.run_round()
     (entry,) = engine.journal.searches.values()
     assert entry.status == "completed" and entry.finalists > 0
-    assert len(harness.api.backtests) == 6 * entry.finalists
+    # Ninguna pasa la muestra mínima con los días de validación de la prueba: solo su base.
+    assert len(harness.api.backtests) == 2 * entry.finalists
     assert {body["search_id"] for body in harness.api.backtests} == {entry.search_id}
     assert set(engine.journal.parity_mismatches) == {gr.ENGINE_VERSION}
     assert fetched == [1, 1]
@@ -1008,7 +1009,8 @@ def test_el_informe_escrito_mientras_repite_cuenta_la_busqueda_terminada_con_su_
     (entry,) = engine.journal.searches.values()
     assert entry.finished_ms is not None and entry.finished_ms < monday
     assert not entry.replaying and entry.finalists > 0
-    assert len(harness.api.backtests) == 6 * entry.finalists
+    # Ninguna pasa la muestra mínima con los días de validación de la prueba: solo su base.
+    assert len(harness.api.backtests) == 2 * entry.finalists
     (report,) = harness.bucket.documents("permanente/informes/", "research-weekly-report")
     assert report["week"]["from_utc"] == ds.iso(monday - rp.WEEK_MS)
     (search,) = report["searches"]
@@ -1066,7 +1068,7 @@ def test_una_repeticion_cortada_se_sigue_y_la_que_no_avanza_en_8_dias_se_abandon
     assert harness.loads == loads
     (done,) = engine.journal.searches.values()
     assert not done.replaying and done.summary_sha256 == entry.summary_sha256
-    assert len(harness.api.backtests) == 6 * done.finalists
+    assert len(harness.api.backtests) == 2 * done.finalists
     assert done.evaluation() == evaluated.evaluation()
 
     # Otra que sigue rechazada: a los 8 días sin avanzar, sigue en el registro sin repetir.

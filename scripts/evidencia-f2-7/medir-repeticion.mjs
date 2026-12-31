@@ -7,16 +7,20 @@
 //
 //   node scripts/evidencia-f2-7/medir-repeticion.mjs --directorio <dir> [--dias 1,4,5]
 //     [--finalistas 3] [--vecinas 7] [--hilos 1,3] [--repeticiones 1] [--encargo <encargo.js>]
+//     [--paso todo|base|variantes]
 //
 // Primero publica en `<dir>/cache/objetos/`, como la caché del motor, una serie sintética del oro
 // (`frxXAUUSD`) de los días de arranque, entrenamiento y validación de `--dias`, con dos ticks cada
 // 3 s, unos 57 600 al día, como los unos 56 500 por día de calendario del oro (ADR-0023 §14,
 // precisión de la búsqueda del oro), en datasets de 16 000 ticks; sus cotizaciones, unas 9000 al
 // día en datasets de 3 horas; y sus horarios, uno por día. Si `<dir>` ya la tiene, la usa. Después
-// arma un encargo 1.1.0 con los filtros, como `filter_chunks` del motor: de cada finalista, el
-// entrenamiento, la validación y sus cuatro variantes, y `--vecinas` vecinas, cada una la validación
-// con un parámetro cambiado (ADR-0025 §4); las finalistas van con las temporalidades `tick`, `15s`,
-// `1m` y `5m` de la gramática del oro, en ese orden. Lo corre con `runJobs`, en un proceso aparte por
+// arma un encargo 1.1.0 con los filtros: de cada finalista, el entrenamiento, la validación y sus
+// cuatro variantes, y `--vecinas` vecinas, cada una la validación con un parámetro cambiado
+// (ADR-0025 §4), como el de antes del PR de la repetición (ADR-0023 §14, precisión de ese PR). Con
+// `--paso base`, el de la base de ese PR, un 1.0.0 con el entrenamiento y la validación de cada
+// finalista, y con `--paso variantes`, el de sus variantes, un 1.1.0 con la validación, sus cuatro
+// variantes y sus vecinas, como `plan_jobs` del motor. Las finalistas van con las temporalidades
+// `tick`, `15s`, `1m` y `5m` de la gramática del oro, en ese orden. Lo corre con `runJobs`, en un proceso aparte por
 // cada valor de `--hilos` y cada repetición, y da de cada corrida su duración, su CPU, el máximo de
 // su memoria residente (`process.resourceUsage().maxRSS`) y de su memoria anónima (`RssAnon`, que
 // el padre lee cada 100 ms en `/proc/<pid>/status`), y el SHA-256 de lo que dejó en `resultados/`:
@@ -77,6 +81,7 @@ const { values } = parseArgs({
     finalistas: { type: 'string' },
     hijo: { type: 'boolean' },
     hilos: { type: 'string' },
+    paso: { type: 'string' },
     repeticiones: { type: 'string' },
     vecinas: { type: 'string' },
     corrida: { type: 'string' },
@@ -591,8 +596,12 @@ const FAMILY = {
   statistics: { count: 50, sum_micros: '1000000', sum_squares_micros: '500000000000' },
 };
 
-/** El encargo, como lo arma `filter_chunks`: cada finalista con sus backtests y sus vecinas. */
-function jobOf(series, days, finalists, neighbors) {
+/**
+ * El encargo de `step`: con `todo`, cada finalista con sus backtests y sus vecinas, como antes del PR
+ * de la repetición; con `base`, su entrenamiento y su validación; y con `variantes`, su validación,
+ * sus variantes y sus vecinas, como `plan_jobs` del motor.
+ */
+function jobOf(series, days, finalists, neighbors, step) {
   const [warmup, train, validation] = days;
   const from = T0 * 1000;
   const trainFrom = from + warmup * DAY_S * 1000;
@@ -616,7 +625,7 @@ function jobOf(series, days, finalists, neighbors) {
     if (!checked.ok) {
       throw new Error(`La finalista ${number} no es válida: ${JSON.stringify(checked.errors)}`);
     }
-    const runs = [
+    const all = [
       [[trainFrom, trainTo], { cost_scale: '1', latency_ms: 1000 }],
       [[trainTo, validationTo], { cost_scale: '1', latency_ms: 1000 }],
       [[trainTo, validationTo], { cost_scale: '1.5', latency_ms: 1000 }],
@@ -624,26 +633,32 @@ function jobOf(series, days, finalists, neighbors) {
       [[trainTo, validationTo], { cost_scale: '1', latency_ms: 0 }],
       [[trainTo, validationTo], { cost_scale: '1', latency_ms: 2000 }],
     ];
+    const runs = step === 'base' ? all.slice(0, 2) : step === 'variantes' ? all.slice(1) : all;
     const first = backtests.length;
     for (const [window, execution] of runs) {
       backtests.push({ definition, spec: spec(definition, window, execution) });
     }
-    const near = neighborsOf(finalist, number, neighbors).map((other) => {
+    const near = (step === 'base' ? [] : neighborsOf(finalist, number, neighbors)).map((other) => {
       backtests.push({
         definition: other,
         spec: spec(other, [trainTo, validationTo], { cost_scale: '1', latency_ms: 1000 }),
       });
       return backtests.length - 1;
     });
+    // Sin el entrenamiento, cada backtest va un lugar antes.
+    const shift = step === 'variantes' ? -1 : 0;
     candidates.push({
-      'cost_scale_1.5': first + 2,
-      latency_2000: first + 5,
+      'cost_scale_1.5': first + 2 + shift,
+      latency_2000: first + 5 + shift,
       neighbors: near,
-      validation: first + 1,
+      validation: first + 1 + shift,
     });
   }
   if (backtests.length > 50) {
     throw new Error(`El encargo lleva ${backtests.length} backtests, más de 50.`);
+  }
+  if (step === 'base') {
+    return { backtests, datasets: series.datasets, schema_version: '1.0.0', version: VERSION };
   }
   return {
     backtests,
@@ -775,6 +790,7 @@ async function main() {
   const neighbors = Number(values.vecinas ?? '7');
   const repetitions = Number(values.repeticiones ?? '1');
   const workers = (values.hilos ?? '1,3').split(',').map(Number);
+  const step = values.paso ?? 'todo';
   const valid = (value) => Number.isSafeInteger(value) && value >= 0;
   if (
     directory === undefined ||
@@ -787,9 +803,13 @@ async function main() {
     !valid(neighbors) ||
     !valid(repetitions) ||
     repetitions < 1 ||
-    !workers.every((item) => valid(item) && item >= 1)
+    !workers.every((item) => valid(item) && item >= 1) ||
+    !['todo', 'base', 'variantes'].includes(step)
   ) {
-    process.stderr.write('Uso: --directorio <dir> [--dias a,e,v] [--finalistas k] [--hilos 1,3]\n');
+    process.stderr.write(
+      'Uso: --directorio <dir> [--dias a,e,v] [--finalistas k] [--hilos 1,3]' +
+        ' [--paso todo|base|variantes]\n',
+    );
     process.exit(2);
   }
   if (values.hijo === true) {
@@ -799,7 +819,7 @@ async function main() {
   mkdirSync(directory, { recursive: true });
   const total = days[0] + days[1] + days[2];
   const series = generate(directory, total);
-  const job = jobOf(series, days, finalists, neighbors);
+  const job = jobOf(series, days, finalists, neighbors, step);
   const bytes = Buffer.from(canonicalJson(job), 'utf8');
   const sha256 = sha256Hex(bytes);
   writeFileSync(join(directory, 'encargo.json'), bytes);
@@ -820,6 +840,7 @@ async function main() {
         finalists,
         generated_ms: series.generated_ms,
         node: process.version,
+        paso: step,
         runs,
         same_files: same,
         ticks: series.ticks,
