@@ -424,30 +424,28 @@ def test_las_finalistas_son_las_definiciones_de_su_busqueda_comprobadas_por_su_h
     assert found[SEARCH_ID] == definitions
 
 
-def test_de_cada_numero_la_finalista_es_la_primera_que_se_escribio_y_no_sus_vecinas() -> None:
-    """La repetición sube la definición de cada finalista con su base, y las de sus vecinas, con
-    su mismo origen y su mismo número, después, solo si pasa la muestra mínima en su validación
-    repetida: la finalista es la primera de su número. Un número cuyas dos más viejas tienen la
-    misma hora no se mide."""
+def test_si_un_numero_tuviera_mas_de_una_definicion_va_la_primera_que_se_escribio() -> None:
+    """La repetición solo sube la definición de cada finalista, nunca las de sus vecinas: si un
+    número tuviera más de una, con el mismo origen, va la primera que se escribió, y un número
+    cuyas dos más viejas tienen la misma hora no se mide."""
     bucket = Bucket()
     definitions = _definitions(3)
-    neighbors = [
-        {**definitions[number], "description": f"Una vecina de la candidata {number}."}
-        for number in (0, 1)
+    others = [
+        {**definitions[number], "description": f"Otra candidata {number}."} for number in (0, 1)
     ]
     keys = [bucket.strategy(item) for item in definitions]
-    later = [bucket.strategy(item) for item in neighbors]
-    # Escritas antes las vecinas, ganarían ellas: cuenta la hora, no el nombre.
+    later = [bucket.strategy(item) for item in others]
+    # Escritas antes las otras, ganan ellas: cuenta la hora, no el nombre.
     reversed_bucket = Bucket()
-    for item in [*neighbors, *definitions]:
+    for item in [*others, *definitions]:
         reversed_bucket.strategy(item)
     assert cm.finalist_definitions(reversed_bucket, [SEARCH_ID], RETRYING)[SEARCH_ID] == [
-        *neighbors,
+        *others,
         definitions[2],
     ]
     found = cm.finalist_definitions(bucket, [SEARCH_ID], RETRYING)
     assert found[SEARCH_ID] == definitions
-    # La de la candidata 1 y su vecina, con la misma hora.
+    # La de la candidata 1 y la otra, con la misma hora.
     bucket.modified[later[1]] = bucket.modified[keys[1]]
     found = cm.finalist_definitions(bucket, [SEARCH_ID], RETRYING)
     assert found[SEARCH_ID] == [definitions[0], definitions[2]]
@@ -720,6 +718,10 @@ def measured(
         "precio-en-una-vela",
         "precio-en-una-fila",
         "diferencia",
+        "precio-como-diferencia",
+        "precio-en-el-periodo",
+        "commit",
+        "contrato",
         "costo",
         "medidas",
         "campo",
@@ -764,6 +766,14 @@ def test_la_forma_de_la_medicion_rechaza_lo_que_no_es_suyo(
             rows[0]["buoh"]["entry_price"] = 2000
         case "diferencia":
             document["candles"]["timeframes"][0]["difference_bps"]["close"]["max"] = 0.5
+        case "precio-como-diferencia":
+            document["candles"]["timeframes"][0]["difference_bps"]["close"]["max"] = "2034.56"
+        case "precio-en-el-periodo":
+            document["candles"]["period"]["close"] = 2034.56
+        case "commit":
+            document["engine_commit"] = {"close": "2034.56"}
+        case "contrato":
+            rows[0]["contract_type"] = "2034.56"
         case "costo":
             document["cost"]["peak_rss_bytes"] = -1
         case "medidas":

@@ -21,15 +21,14 @@ búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen (`mea
    tarda una confirmación.
 
 Las finalistas son las definiciones de `permanente/estrategias/` cuyo origen es una de esas
-búsquedas, comprobadas por su SHA-256, que la repetición sube antes de registrar sus backtests
-(`buoh_research.replay`): de cada número, la primera que se escribió, porque las de sus vecinas, con
-el mismo origen y el mismo número, se escriben después (`finalist_definitions`). El registro del
-ciclo dice cuántas tiene cada búsqueda, y el documento dice cuántas encontró. La serie de velas de
-Deriv es la del conjunto registrado de la búsqueda (`GET /api/v1/investigacion/busquedas/{id}`), y
-la de ticks del oro, la que da la API para su período con
-`POST /api/v1/investigacion/datasets/seleccion`, sin registrar nada (ADR-0033 §7, «Los datos»). Las
-dos se comprueban con sus hashes (`buoh_research.datasets`) y se arman con el `view_loader` del
-ciclo.
+búsquedas, comprobadas por su SHA-256, que la repetición sube antes de registrar sus backtests, y
+solo las de las finalistas, nunca las de sus vecinas (`buoh_research.replay`); si un número tuviera
+más de una, la primera que se escribió (`finalist_definitions`). El registro del ciclo dice cuántas
+tiene cada búsqueda, y el documento dice cuántas encontró. La serie de velas de Deriv es la del
+conjunto registrado de la búsqueda (`GET /api/v1/investigacion/busquedas/{id}`), y la de ticks del
+oro, la que da la API para su período con `POST /api/v1/investigacion/datasets/seleccion`, sin
+registrar nada (ADR-0033 §7, «Los datos»). Las dos se comprueban con sus hashes
+(`buoh_research.datasets`) y se arman con el `view_loader` del ciclo.
 
 Escribe solo cifras agregadas, sin ningún precio, en `permanente/mediciones/velas/`, con el
 SHA-256 de su JCS por nombre (`MEASUREMENTS`), que no vence; el agente la lee con su token. Una
@@ -90,6 +89,10 @@ _PULSE_EVERY: Final = 256
 _DAY_MS: Final = 86_400_000
 _FIELDS: Final = ("open", "high", "low", "close")
 _HEX: Final = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+_SEARCH_ID: Final = re.compile(r"sha256:[0-9a-f]{64}\Z", re.ASCII)
+_COMMIT: Final = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
+_BPS: Final = re.compile(r"[0-9]+\.[0-9]{4}\Z", re.ASCII)
+_CONTRACT_TYPES: Final = frozenset({"MULTUP", "MULTDOWN", "CALL", "PUT"})
 _VERSION: Final = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z", re.ASCII)
 
 
@@ -393,14 +396,12 @@ def written(bucket: MeasurementBucket, retrying: Retrying) -> bool:
 def finalist_definitions(
     bucket: MeasurementBucket, search_ids: Iterable[str], retrying: Retrying
 ) -> dict[str, list[dict[str, Any]]]:
-    """Las finalistas de cada búsqueda de `search_ids`, en el orden de su número: de las
-    definiciones de `permanente/estrategias/` con ese origen, la primera que se escribió de cada
-    número. Con la finalista, la repetición sube las de sus vecinas, con su mismo origen y su mismo
-    número (`buoh_research.neighbors`), pero después: la de la finalista va con su base, y las de
-    sus vecinas, en el segundo paso, solo si pasa la muestra mínima en su validación repetida
-    (`buoh_research.replay`). Así la finalista no depende de la validación. Un número cuyas
-    definiciones más viejas tienen la misma hora no se mide. Una definición que no es la de su
-    nombre, no está en JCS o no cumple su contrato o sus reglas no se usa."""
+    """Las finalistas de cada búsqueda de `search_ids`, en el orden de su número: las definiciones
+    de `permanente/estrategias/` con ese origen. Solo la repetición escribe ahí, y solo las de las
+    finalistas: de las vecinas no sube nada (`buoh_research.replay`). Si un número tuviera más de
+    una, se toma la primera que se escribió, y un número cuyas dos más viejas tienen la misma hora
+    no se mide. Una definición que no es la de su nombre, no está en JCS o no cumple su contrato o
+    sus reglas no se usa."""
     targets = set(search_ids)
     found: dict[str, dict[int, list[tuple[int, dict[str, Any]]]]] = {
         search_id: {} for search_id in targets
@@ -734,13 +735,29 @@ _QUANTILE_KEYS: Final = {name for name, _level in QUANTILES}
 
 
 def _quantiles_fit(value: object, kind: type) -> bool:
+    """Los cuantiles de una cifra, o `None`: los milisegundos, enteros no negativos; las
+    diferencias, en diezmilésimas con cuatro decimales."""
     if value is None:
         return True
-    return (
-        isinstance(value, dict)
-        and set(value) == _QUANTILE_KEYS
-        and all(type(item) is kind for item in value.values())
-    )
+    if not isinstance(value, dict) or set(value) != _QUANTILE_KEYS:
+        return False
+    if kind is int:
+        return all(_is_count(item) for item in value.values())
+    return all(isinstance(item, str) and _BPS.match(item) for item in value.values())
+
+
+def _is_instant(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        instant_ms(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _matches(pattern: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and pattern.match(value) is not None
 
 
 def _timeframe_errors(item: object) -> bool:
@@ -799,7 +816,7 @@ def _row_errors(row: object) -> bool:
         or not _is_count(row["matched_entries"])
         or row["matched_entries"] > row["deriv"]["entries"]
         or row["timeframe"] not in TIMEFRAMES
-        or not isinstance(row["contract_type"], str)
+        or row["contract_type"] not in _CONTRACT_TYPES
     )
 
 
@@ -827,6 +844,12 @@ def measurement_errors(document: object) -> list[str]:
         errors.append("La medición es de su formato y su versión.")
     if not _is_count(document["duration_ms"]):
         errors.append("duration_ms es un recuento.")
+    if not (
+        (document["engine_commit"] is None or _matches(_COMMIT, document["engine_commit"]))
+        and _matches(_VERSION, document["engine_version"])
+        and _is_instant(document["written_at_utc"])
+    ):
+        errors.append("La versión, el commit y la hora de la medición tienen su forma.")
     decisions = document["decisions"]
     if not _keys(
         decisions, {"below_half", "deriv_entries", "matched_entries", "searches", "window"}
@@ -844,7 +867,7 @@ def measurement_errors(document: object) -> list[str]:
                 isinstance(search["rows"], list)
                 and _is_count(search["finalists"])
                 and search["measured"] == len(search["rows"])
-                and isinstance(search["search_id"], str)
+                and _matches(_SEARCH_ID, search["search_id"])
             ):
                 shaped = False
                 continue
@@ -873,6 +896,12 @@ def measurement_errors(document: object) -> list[str]:
         or [item["timeframe"] for item in timeframes] != list(TIMEFRAMES)
     ):
         errors.append("Las velas son las de 1, 5 y 15 minutos, en orden y con su forma.")
+    elif not (
+        _matches(_SEARCH_ID, candles["search_id"])
+        and _keys(candles["period"], {"from_utc", "to_utc"})
+        and all(_is_instant(value) for value in candles["period"].values())
+    ):
+        errors.append("Las velas son de una búsqueda y de su período.")
     cost = document["cost"]
     if not _keys(
         cost, {"days", "duration_ms", "peak_rss_bytes", "rss_start_bytes", "ticks"}
