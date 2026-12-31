@@ -1487,3 +1487,18 @@ def test_una_medicion_que_falla_cuenta_su_codigo_no_detiene_el_ciclo_y_no_se_rep
     # El ciclo sigue: la vuelta corre la búsqueda de la agenda.
     engine.run(rounds=1)
     assert len(harness.api.registered) == 1
+
+
+def test_con_otra_version_lista_no_mide_y_la_medicion_queda_para_la_nueva(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = Measured()
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    newer: list[str | None] = ["b" * 40]
+    engine = harness.engine(_agenda("primera"), commit="a" * 40, current_version=lambda: newer[0])
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert not engine.measure()
+    assert measured.calls == []
+    newer[0] = "a" * 40
+    assert engine.measure()
+    assert measured.calls == [["sha256:" + "c" * 64]]

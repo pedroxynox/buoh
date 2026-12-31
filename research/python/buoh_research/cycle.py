@@ -865,9 +865,10 @@ class Engine:
         una búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen y sin
         repetición en curso, y no hay una medición escrita (`buoh_research.candle_measurement`).
         Este proceso la intenta una sola vez: un fallo cuenta su código en el estado, no detiene el
-        ciclo y no se repite hasta que el motor vuelve a arrancar, como con otra versión. Dice si
-        la escribió."""
-        if self._measurement_tried or not self._journal_ready:
+        ciclo y no se repite hasta que el motor vuelve a arrancar, como con otra versión. Con otra
+        versión lista, no empieza: la medición la hace la nueva. Dice si la escribió."""
+        if self._measurement_tried or not self._journal_ready or self._newer_ready():
+            # Con otra versión lista, mide la nueva: esta no la retiene horas (ADR-0023 §9).
             return False
         entries = cm.measured_searches(self.journal.searches.values())
         if not entries:
