@@ -1722,7 +1722,7 @@ Lo que fija [ADR-0033](adr/0033-busquedas-en-velas-hasta-shadow.md) para llevar 
 
 ### La medición de las velas
 
-Lo que el motor escribe una vez en `permanente/mediciones/velas/` de `buoh-investigacion`, con el SHA-256 de su JCS por nombre (ADR-0033 §7, precisión del PR 1b). No es un contrato de `packages/contracts`: solo la lee el agente, para la evidencia del PR 2, y `measurement_errors` de `research/python/buoh_research/candle_measurement.py` comprueba su forma.
+Lo que el motor escribe una vez en `permanente/mediciones/velas/` de `buoh-investigacion`, con el SHA-256 de su JCS por nombre (ADR-0033 §7, precisión del PR 1b). No es un contrato de `packages/contracts`: solo la lee el agente, para la evidencia del PR 2, y `measurement_errors` de `research/python/buoh_research/candle_measurement.py` comprueba antes de escribirlo cada campo, y solo esos, sus recuentos enteros y coherentes y que sus decisiones son solo las del entrenamiento.
 
 ```text
 CandleMeasurement: { format: "buoh-research-candle-measurement", format_version: 1,
@@ -1730,7 +1730,7 @@ CandleMeasurement: { format: "buoh-research-candle-measurement", format_version:
   candles: { search_id, period: { from_utc, to_utc }, timeframes: Timeframe[] },  # 1m, 5m y 15m
   decisions: { window: "train", deriv_entries, matched_entries, below_half: boolean | null,
                searches: { search_id, finalists, measured, rows: Row[] }[] },
-  cost: { days, ticks, duration_ms, peak_rss_bytes | null } }
+  cost: { days, ticks, duration_ms, rss_start_bytes | null, peak_rss_bytes | null } }
 Timeframe: { timeframe, deriv: { candles, paired }, buoh: { candles, paired, incomplete },
   equal: { open, high, low, close },                          # parejas con el mismo precio
   difference_bps: { open, high, low, close: Quantiles<"0.0000"> | null },
@@ -1741,8 +1741,8 @@ Quantiles: { p50, p90, p99, max }                             # de la muestra, s
 ```
 
 - **Las velas** son las de la búsqueda más reciente, en su período: las que cierra el anfitrión con cada serie, como las ve la estrategia; la de buoh, con el tick que la cierra, y la de Deriv que termina en el fin del período no llega a la estrategia. Cuentan solo las que caen enteras dentro de un intervalo del horario de su día, el de la serie de Deriv. Una pareja tiene el mismo inicio. `difference_bps` es la diferencia sin signo entre los dos precios, en diezmilésimas del de Deriv, con cuatro decimales. `decision_delay_ms` es lo que tarda en decidir cada vela de buoh después de su fin: en milisegundos, las que decide un tick del intervalo siguiente, y cuántas decide uno posterior, después de un intervalo sin ticks.
-- **Las decisiones** son solo las del entrenamiento de cada búsqueda medida, con su latencia y `cost_scale` 1: de cada finalista, sus entradas, sus operaciones liquidadas y su resultado neto en centavos, con sus velas de Deriv (`deriv`) y con su versión en ticks (`buoh`). Una entrada va con la última vela que cerró en su instante o antes, y `matched_entries` cuenta las entradas en velas de Deriv que tienen una en velas de buoh en la vela con el mismo inicio y con el mismo lado, cada una para una sola. `below_half` es `matched_entries * 2 < deriv_entries`, o `null` sin entradas. `finalists` es lo que dice el registro del ciclo, y `measured`, las que el motor encontró en `permanente/estrategias/`.
-- **El costo** es el de armar las velas de 1 minuto de buoh con los ticks del período de la búsqueda más reciente, en un recorrido nuevo: los días, los ticks, los milisegundos y la memoria residente más alta del proceso durante ese recorrido (`VmHWM`), o `null` si no la puede volver a contar.
+- **Las decisiones** son solo las del entrenamiento de cada búsqueda medida, con su latencia y `cost_scale` 1: de cada finalista, sus entradas, sus operaciones liquidadas y su resultado neto en centavos, con sus velas de Deriv (`deriv`) y con su versión en ticks (`buoh`). Una entrada va con la última vela que cerró en su instante o antes, y `matched_entries` cuenta las entradas en velas de Deriv que tienen una en velas de buoh en la vela con el mismo inicio y con el mismo lado, cada una para una sola. `below_half` es `matched_entries * 2 < deriv_entries`, o `null` sin entradas. `finalists` es lo que dice el registro del ciclo, y `measured`, las que el motor encontró en `permanente/estrategias/`: de cada número, la primera definición que se escribió, porque las de sus vecinas, con el mismo origen y el mismo número, se escriben después (ADR-0033 §7, precisión del PR 1b).
+- **El costo** es el de armar las velas de 1 minuto de buoh con los ticks del período de la búsqueda más reciente, en un recorrido nuevo: los días, los ticks, los milisegundos, la memoria residente del proceso al empezar (`VmRSS`), con lo que ya tenía cargado, y la más alta durante ese recorrido (`VmHWM`), cada una `null` si no la puede leer o, la más alta, volver a contar.
 - **Sin precios:** solo recuentos, diferencias relativas, duraciones, memoria y resultados en centavos.
 
 ## Motor `shadow`

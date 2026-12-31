@@ -195,6 +195,10 @@ class CycleContext:
     evaluation: fz.EvaluationApi | None = None
 
 
+class _MeasurementStoppedError(Exception):
+    """Otra versión quedó lista mientras el motor medía las velas: la medición queda para ella."""
+
+
 class VersionChangedError(Exception):
     """Hay otra versión lista y ninguna búsqueda en curso de la que corre sigue dentro de su tope:
     el ciclo sale."""
@@ -274,6 +278,8 @@ class Engine:
         self.beacon: Final = (
             None if context.notes_dir is None else Beacon(context.notes_dir, context.clock.now_ms)
         )
+        # Lo que avisa, en la búsqueda, de que sigue (`search.set_pulse`).
+        self._search_pulse: Callable[[], None] | None = None
         # El estado de cada entrada de la agenda para la nota (ADR-0027 §1, punto 5): `waiting`,
         # con su motivo, o `done`, con su búsqueda si los datos la cubren. La que corre y la
         # siguiente salen de aquí al escribir el parte (`_agenda_items`).
@@ -288,9 +294,8 @@ class Engine:
             # calcular cada entrada: así la búsqueda que sigue sale como la de su entrada, y al
             # terminar, su entrada queda hecha o esperando con su motivo (`_settle`).
             self._agenda.update(_restored_agenda(previous, self._agenda))
-            se.set_pulse(lambda: beacon.beat(LONG_MS))
-        else:
-            se.set_pulse(None)
+            self._search_pulse = lambda: beacon.beat(LONG_MS)
+        se.set_pulse(self._search_pulse)
         # Por qué no terminó la última vez cada búsqueda que no terminó.
         self._failures: dict[str, str] = {}
         now = context.clock.now_ms()
@@ -853,11 +858,15 @@ class Engine:
 
     def _pulse(self) -> None:
         """Mientras mide, el estado de cada hora y el parte siguen saliendo, como mucho una vez
-        por minuto, y el aviso dice que el proceso principal sigue."""
+        por minuto, y el aviso dice que el proceso principal sigue. Con otra versión lista, la
+        medición para (`_MeasurementStoppedError`): la hace la nueva, y esta no la retiene
+        (ADR-0023 §9)."""
         now = self.context.clock.now_ms()
         if now - self._pulsed_ms >= 60_000:
             self._pulsed_ms = now
             self.tick(now)
+            if self._newer_ready():
+                raise _MeasurementStoppedError
         self._beat(LONG_MS)
 
     def measure(self) -> bool:
@@ -866,7 +875,8 @@ class Engine:
         repetición en curso, y no hay una medición escrita (`buoh_research.candle_measurement`).
         Este proceso la intenta una sola vez: un fallo cuenta su código en el estado, no detiene el
         ciclo y no se repite hasta que el motor vuelve a arrancar, como con otra versión. Con otra
-        versión lista, no empieza: la medición la hace la nueva. Dice si la escribió."""
+        versión lista, no empieza, y si queda lista mientras mide, para (`_pulse`): la medición la
+        hace la nueva. Dice si la escribió."""
         if self._measurement_tried or not self._journal_ready or self._newer_ready():
             # Con otra versión lista, mide la nueva: esta no la retiene horas (ADR-0023 §9).
             return False
@@ -874,6 +884,8 @@ class Engine:
         if not entries:
             return False
         self._measurement_tried = True
+        # Las entradas en entrenamiento avisan con lo mismo que la medición.
+        se.set_pulse(self._pulse)
         try:
             if cm.written(self.context.bucket, self.retrying):
                 return False
@@ -895,6 +907,8 @@ class Engine:
                     memory=cm.PeakMemory(),
                 ),
             )
+        except _MeasurementStoppedError:
+            return False
         except cm.MeasurementError as error:
             self._error(error.code)
             return False
@@ -915,6 +929,7 @@ class Engine:
                 self._error("internal")
             return False
         finally:
+            se.set_pulse(self._search_pulse)
             self.tick(self.context.clock.now_ms())
         return True
 

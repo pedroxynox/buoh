@@ -373,11 +373,14 @@ class Bucket:
 
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
+        # La hora de escritura de cada objeto: su orden, salvo la que se fije.
+        self.modified: dict[str, int] = {}
 
     def put_if_absent(self, key: str, data: bytes) -> bool:
         if key in self.objects:
             return False
         self.objects[key] = data
+        self.modified[key] = len(self.modified)
         return True
 
     def get(self, key: str, max_bytes: int) -> bytes:
@@ -389,7 +392,7 @@ class Bucket:
 
     def list_prefix(self, prefix: str, *, delimiter: bool = False) -> tuple[ListedObject, ...]:
         return tuple(
-            ListedObject(key, len(data), 0)
+            ListedObject(key, len(data), self.modified[key])
             for key, data in sorted(self.objects.items())
             if key.startswith(prefix)
         )
@@ -397,7 +400,7 @@ class Bucket:
     def strategy(self, definition: Any) -> str:
         data = canonical_json(definition)
         key = STRATEGIES + hashlib.sha256(data).hexdigest()
-        self.objects[key] = data
+        self.put_if_absent(key, data)
         return key
 
 
@@ -406,25 +409,48 @@ RETRYING: Final = Retrying(sleep=lambda _seconds: None, on_error=lambda _code: N
 
 def test_las_finalistas_son_las_definiciones_de_su_busqueda_comprobadas_por_su_hash() -> None:
     bucket = Bucket()
-    definitions = _definitions(3)
-    for item in reversed(definitions):
+    definitions = _definitions(4)
+    for item in definitions:
         bucket.strategy(item)
-    # De otra búsqueda, con otro nombre, que no es JCS, inválida o con el número repetido.
-    bucket.strategy({**definitions[0], "origin": {**definitions[0]["origin"], "search_id": "x"}})
+    # De otra búsqueda, que no es la de su nombre, que no está en JCS o que no cumple su contrato.
     other = copy.deepcopy(definitions[1])
     other["origin"]["search_id"] = "sha256:" + "9" * 64
     bucket.strategy(other)
-    bucket.objects[STRATEGIES + "0" * 64] = canonical_json(definitions[2])
+    bucket.put_if_absent(STRATEGIES + "0" * 64, canonical_json(definitions[2]))
     loose = json.dumps(definitions[2], indent=1).encode()
-    bucket.objects[STRATEGIES + hashlib.sha256(loose).hexdigest()] = loose
-    broken = {**definitions[2], "side": "sideways"}
-    bucket.strategy(broken)
-    repeated = {**definitions[0], "description": "Otra candidata 0."}
-    bucket.strategy(repeated)
+    bucket.put_if_absent(STRATEGIES + hashlib.sha256(loose).hexdigest(), loose)
+    bucket.strategy({**definitions[2], "side": "sideways"})
     found = cm.finalist_definitions(bucket, [SEARCH_ID], RETRYING)
-    numbers = [item["origin"]["candidate_number"] for item in found[SEARCH_ID]]
-    assert numbers == [0, 1, 2]
-    assert found[SEARCH_ID][1:] == definitions[1:]
+    assert found[SEARCH_ID] == definitions
+
+
+def test_de_cada_numero_la_finalista_es_la_primera_que_se_escribio_y_no_sus_vecinas() -> None:
+    """La repetición sube la definición de cada finalista con su base, y las de sus vecinas, con
+    su mismo origen y su mismo número, después, solo si pasa la muestra mínima en su validación
+    repetida: la finalista es la primera de su número. Un número cuyas dos más viejas tienen la
+    misma hora no se mide."""
+    bucket = Bucket()
+    definitions = _definitions(3)
+    neighbors = [
+        {**definitions[number], "description": f"Una vecina de la candidata {number}."}
+        for number in (0, 1)
+    ]
+    keys = [bucket.strategy(item) for item in definitions]
+    later = [bucket.strategy(item) for item in neighbors]
+    # Escritas antes las vecinas, ganarían ellas: cuenta la hora, no el nombre.
+    reversed_bucket = Bucket()
+    for item in [*neighbors, *definitions]:
+        reversed_bucket.strategy(item)
+    assert cm.finalist_definitions(reversed_bucket, [SEARCH_ID], RETRYING)[SEARCH_ID] == [
+        *neighbors,
+        definitions[2],
+    ]
+    found = cm.finalist_definitions(bucket, [SEARCH_ID], RETRYING)
+    assert found[SEARCH_ID] == definitions
+    # La de la candidata 1 y su vecina, con la misma hora.
+    bucket.modified[later[1]] = bucket.modified[keys[1]]
+    found = cm.finalist_definitions(bucket, [SEARCH_ID], RETRYING)
+    assert found[SEARCH_ID] == [definitions[0], definitions[2]]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -478,6 +504,9 @@ class Memory(cm.PeakMemory):
 
     def peak_bytes(self) -> int | None:
         return 123_456
+
+    def resident_bytes(self) -> int | None:
+        return 100_000
 
 
 def _context(
@@ -596,6 +625,7 @@ def test_mide_y_escribe_cifras_agregadas_en_permanente_sin_precios(
         "days": DAYS,
         "duration_ms": 1000,
         "peak_rss_bytes": 123_456,
+        "rss_start_bytes": 100_000,
         "ticks": DAYS * 86_400_000 // STEP_MS,
     }
     assert (document["engine_version"], document["engine_commit"]) == (gr.ENGINE_VERSION, "c" * 40)
@@ -659,32 +689,23 @@ def test_sin_finalistas_no_hay_medicion(tmp_path: Path) -> None:
     assert not cm.written(bucket, RETRYING)
 
 
-def _document() -> dict[str, Any]:
-    row = {
-        "buoh": {"entries": 3, "net_cents": -5, "trades": 3},
-        "candidate_number": 0,
-        "contract_type": "MULTUP",
-        "deriv": {"entries": 4, "net_cents": 10, "trades": 4},
-        "matched_entries": 1,
-        "timeframe": "1m",
-    }
-    return {
-        "candles": {"timeframes": [{"timeframe": name} for name in cm.TIMEFRAMES]},
-        "cost": {},
-        "decisions": {
-            "below_half": True,
-            "deriv_entries": 4,
-            "matched_entries": 1,
-            "searches": [{"rows": [row]}],
-            "window": "train",
-        },
-        "duration_ms": 0,
-        "engine_commit": None,
-        "engine_version": gr.ENGINE_VERSION,
-        "format": cm.FORMAT,
-        "format_version": cm.FORMAT_VERSION,
-        "written_at_utc": ds.iso(ds.START),
-    }
+@pytest.fixture(scope="module")
+def measured(
+    data: tuple[se.SeriesData, se.SeriesData], tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Any]:
+    """Una medición entera, con las series sintéticas."""
+    bucket = Bucket()
+    for item in _definitions():
+        bucket.strategy(item)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            cm,
+            "fetch_datasets",
+            lambda _source, _cache, refs: (tuple(VerifiedDataset(ref, ()) for ref in refs), ()),
+        )
+        context = _context(bucket, Api(), data, [], tmp_path_factory.mktemp("medida"))
+        document, _key = cm.run_measurement([_entry()], context)
+    return document
 
 
 @pytest.mark.parametrize(
@@ -696,30 +717,57 @@ def _document() -> dict[str, Any]:
         "totales",
         "mas-que-entradas",
         "temporalidades",
+        "precio-en-una-vela",
+        "precio-en-una-fila",
+        "diferencia",
+        "costo",
+        "medidas",
         "campo",
         "formato",
     ],
 )
-def test_la_forma_de_la_medicion_rechaza_lo_que_no_es_suyo(edit: str) -> None:
-    document = _document()
+def test_la_forma_de_la_medicion_rechaza_lo_que_no_es_suyo(
+    measured: dict[str, Any], edit: str
+) -> None:
+    document = copy.deepcopy(measured)
     assert cm.measurement_errors(document) == []
     decisions = document["decisions"]
+    rows = decisions["searches"][0]["rows"]
     match edit:
         case "validacion":
             decisions["window"] = "validation"
         case "mitad":
-            decisions["below_half"] = False
+            decisions["below_half"] = True
         case "empate":
             # La mitad justa no es menos de la mitad.
-            decisions["searches"][0]["rows"][0]["matched_entries"] = 2
-            decisions["matched_entries"] = 2
+            for row in rows:
+                row["matched_entries"] = 0
+            rows[0]["deriv"]["entries"] = decisions["deriv_entries"] = (
+                2 * rows[0]["deriv"]["entries"]
+            )
+            for row in rows[1:]:
+                row["deriv"]["entries"] = 0
+            rows[0]["matched_entries"] = decisions["matched_entries"] = (
+                rows[0]["deriv"]["entries"] // 2
+            )
+            decisions["below_half"] = True
         case "totales":
-            decisions["deriv_entries"] = 5
+            decisions["deriv_entries"] += 1
         case "mas-que-entradas":
-            decisions["searches"][0]["rows"][0]["matched_entries"] = 5
-            decisions["matched_entries"] = 5
+            rows[0]["matched_entries"] = rows[0]["deriv"]["entries"] + 1
+            decisions["matched_entries"] += 1
         case "temporalidades":
             document["candles"]["timeframes"].pop()
+        case "precio-en-una-vela":
+            document["candles"]["timeframes"][0]["deriv"]["close"] = 2000
+        case "precio-en-una-fila":
+            rows[0]["buoh"]["entry_price"] = 2000
+        case "diferencia":
+            document["candles"]["timeframes"][0]["difference_bps"]["close"]["max"] = 0.5
+        case "costo":
+            document["cost"]["peak_rss_bytes"] = -1
+        case "medidas":
+            decisions["searches"][0]["measured"] += 1
         case "campo":
             document["prices"] = []
         case "formato":
@@ -733,9 +781,11 @@ def test_la_memoria_mas_alta_se_lee_de_proc(tmp_path: Path) -> None:
     assert memory.reset()
     assert (tmp_path / "clear_refs").read_text() == "5"
     assert memory.peak_bytes() == 2048 * 1024
+    assert memory.resident_bytes() == 1024
     missing = cm.PeakMemory(tmp_path / "no-existe")
     assert not missing.reset()
     assert missing.peak_bytes() is None
+    assert missing.resident_bytes() is None
 
 
 def test_los_datasets_de_una_busqueda_en_velas_son_los_de_su_registro() -> None:

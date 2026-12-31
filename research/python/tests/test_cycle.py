@@ -1502,3 +1502,40 @@ def test_con_otra_version_lista_no_mide_y_la_medicion_queda_para_la_nueva(
     newer[0] = "a" * 40
     assert engine.measure()
     assert measured.calls == [["sha256:" + "c" * 64]]
+
+
+def test_si_otra_version_queda_lista_mientras_mide_la_medicion_para_y_queda_para_la_nueva(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0023 §9: la medición no retiene la versión. La medición avisa de que sigue, también
+    desde las entradas en entrenamiento (`search.set_pulse`), y con otra versión lista para sin
+    contar un fallo; la nueva la vuelve a empezar."""
+    newer: list[str | None] = ["a" * 40]
+    pulses: list[int] = []
+
+    def measuring(_entries: Any, context: cm.MeasurementContext) -> Any:
+        context.pulse()
+        se._pulse()
+        pulses.append(1)
+        newer[0] = "b" * 40
+        for _ in range(3):
+            context.pulse()
+            se._pulse()
+        pulses.append(2)
+        raise AssertionError("La medición siguió con otra versión lista.")
+
+    monkeypatch.setattr(cm, "run_measurement", measuring)
+    engine = harness.engine(_agenda("primera"), commit="a" * 40, current_version=lambda: newer[0])
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert not engine.measure()
+    assert pulses == [1]
+    assert _codes(harness, engine) == []
+    # Fuera de la medición, la búsqueda ya no avisa con la medición.
+    se._pulse()
+    # La versión nueva, con el mismo registro, la vuelve a empezar.
+    measured = Measured()
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    fresh = harness.engine(_agenda("primera"), commit="b" * 40, current_version=lambda: newer[0])
+    fresh.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert fresh.measure()
+    assert measured.calls == [["sha256:" + "c" * 64]]

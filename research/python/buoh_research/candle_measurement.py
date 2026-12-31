@@ -2,7 +2,7 @@
 su §9).
 
 Antes del código de la confirmación, el motor mide una vez, entre dos búsquedas, en cuanto hay una
-búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen (`pending`):
+búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen (`measured_searches`):
 
 1. **Las velas.** En el período de la más reciente de esas búsquedas, en 1, 5 y 15 minutos y
    dentro del horario, qué parte de las velas de Deriv tiene una de buoh con el mismo inicio, y al
@@ -17,20 +17,23 @@ búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen (`pen
    (`search.train_trades`, con la versión en ticks de `buoh_research.tick_version`). La medición
    no tiene ninguna forma de pedir la validación.
 3. **El costo.** El tiempo y la memoria más alta del proceso al armar las velas de 1 minuto de buoh
-   con los ticks del período (`PeakMemory`), para estimar lo que tarda una confirmación.
+   con los ticks del período, con la que ya tenía al empezar (`PeakMemory`), para estimar lo que
+   tarda una confirmación.
 
 Las finalistas son las definiciones de `permanente/estrategias/` cuyo origen es una de esas
 búsquedas, comprobadas por su SHA-256, que la repetición sube antes de registrar sus backtests
-(`buoh_research.replay`); el registro del ciclo dice cuántas tiene cada búsqueda, y el documento
-dice cuántas encontró. La serie de velas de Deriv es la del conjunto registrado de la búsqueda
-(`GET /api/v1/investigacion/busquedas/{id}`), y la de ticks del oro, la que da la API para su
-período con `POST /api/v1/investigacion/datasets/seleccion`, sin registrar nada (ADR-0033 §7,
-«Los datos»). Las dos se comprueban con sus hashes (`buoh_research.datasets`) y se arman con el
-`view_loader` del ciclo.
+(`buoh_research.replay`): de cada número, la primera que se escribió, porque las de sus vecinas, con
+el mismo origen y el mismo número, se escriben después (`finalist_definitions`). El registro del
+ciclo dice cuántas tiene cada búsqueda, y el documento dice cuántas encontró. La serie de velas de
+Deriv es la del conjunto registrado de la búsqueda (`GET /api/v1/investigacion/busquedas/{id}`), y
+la de ticks del oro, la que da la API para su período con
+`POST /api/v1/investigacion/datasets/seleccion`, sin registrar nada (ADR-0033 §7, «Los datos»). Las
+dos se comprueban con sus hashes (`buoh_research.datasets`) y se arman con el `view_loader` del
+ciclo.
 
 Escribe solo cifras agregadas, sin ningún precio, en `permanente/mediciones/velas/`, con el
 SHA-256 de su JCS por nombre (`MEASUREMENTS`), que no vence; el agente la lee con su token. Una
-medición escrita no se repite (`pending`).
+medición escrita no se repite (`written`).
 
 **Lo que decide** (ADR-0033 §7): si menos de la mitad de las entradas en velas de Deriv de las
 finalistas medidas tienen una en velas de buoh en la misma vela y con el mismo lado, `below_half`
@@ -330,13 +333,21 @@ class PeakMemory:
             return False
         return True
 
-    def peak_bytes(self) -> int | None:
+    def _status(self, name: str) -> int | None:
         try:
             text = (self._proc / "status").read_text(encoding="ascii")
         except OSError:
             return None
-        found = re.search(r"^VmHWM:\s+([0-9]+) kB$", text, re.MULTILINE)
+        found = re.search(rf"^{name}:\s+([0-9]+) kB$", text, re.MULTILINE)
         return None if found is None else int(found.group(1)) * 1024
+
+    def peak_bytes(self) -> int | None:
+        """La memoria residente más alta desde `reset` (`VmHWM`)."""
+        return self._status("VmHWM")
+
+    def resident_bytes(self) -> int | None:
+        """La memoria residente de ahora (`VmRSS`): lo que el proceso ya tenía antes de medir."""
+        return self._status("VmRSS")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -382,11 +393,18 @@ def written(bucket: MeasurementBucket, retrying: Retrying) -> bool:
 def finalist_definitions(
     bucket: MeasurementBucket, search_ids: Iterable[str], retrying: Retrying
 ) -> dict[str, list[dict[str, Any]]]:
-    """Las definiciones de `permanente/estrategias/` cuyo origen es una de `search_ids`, por su
-    búsqueda y en el orden de su número. Una que no es la de su nombre, no cumple su contrato o
-    repite su número no se usa."""
+    """Las finalistas de cada búsqueda de `search_ids`, en el orden de su número: de las
+    definiciones de `permanente/estrategias/` con ese origen, la primera que se escribió de cada
+    número. Con la finalista, la repetición sube las de sus vecinas, con su mismo origen y su mismo
+    número (`buoh_research.neighbors`), pero después: la de la finalista va con su base, y las de
+    sus vecinas, en el segundo paso, solo si pasa la muestra mínima en su validación repetida
+    (`buoh_research.replay`). Así la finalista no depende de la validación. Un número cuyas
+    definiciones más viejas tienen la misma hora no se mide. Una definición que no es la de su
+    nombre, no está en JCS o no cumple su contrato o sus reglas no se usa."""
     targets = set(search_ids)
-    found: dict[str, dict[int, dict[str, Any]]] = {search_id: {} for search_id in targets}
+    found: dict[str, dict[int, list[tuple[int, dict[str, Any]]]]] = {
+        search_id: {} for search_id in targets
+    }
     validator = load_validator("strategy-definition")
     listed = retry(lambda: bucket.list_prefix(STRATEGIES), retrying)
     for item in sorted(listed, key=lambda listed_item: listed_item.key):
@@ -408,12 +426,19 @@ def finalist_definitions(
         search_id = origin.get("search_id")
         if origin["kind"] != "research_engine" or search_id not in targets:
             continue
-        number = origin["candidate_number"]
-        found[search_id].setdefault(number, definition)
-    return {
-        search_id: [by_number[number] for number in sorted(by_number)]
-        for search_id, by_number in found.items()
-    }
+        found[search_id].setdefault(origin["candidate_number"], []).append(
+            (item.modified_ms, definition)
+        )
+    out: dict[str, list[dict[str, Any]]] = {}
+    for search_id, by_number in found.items():
+        chosen = []
+        for number in sorted(by_number):
+            written = sorted(by_number[number], key=lambda pair: pair[0])
+            if len(written) > 1 and written[0][0] == written[1][0]:
+                continue
+            chosen.append(written[0][1])
+        out[search_id] = chosen
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -597,6 +622,7 @@ def run_measurement(
             # velas: es lo que tardaría una confirmación en armarlas.
             memory = context.memory
             reset = memory is not None and memory.reset()
+            resident = memory.resident_bytes() if memory is not None else None
             before = context.clock.now_ms()
             minute_template = tick_version(_template(templates, "1m"))
             minute = candle_series(
@@ -609,6 +635,7 @@ def run_measurement(
                 "days": (loaded.period[1] - loaded.period[0]) // _DAY_MS,
                 "duration_ms": after - before,
                 "peak_rss_bytes": peak,
+                "rss_start_bytes": resident,
                 "ticks": minute.ticks,
             }
         spec_market = loaded.spec["market"]
@@ -699,13 +726,89 @@ def _is_count(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
+def _keys(value: object, keys: set[str]) -> bool:
+    return isinstance(value, dict) and set(value) == keys
+
+
+_QUANTILE_KEYS: Final = {name for name, _level in QUANTILES}
+
+
+def _quantiles_fit(value: object, kind: type) -> bool:
+    if value is None:
+        return True
+    return (
+        isinstance(value, dict)
+        and set(value) == _QUANTILE_KEYS
+        and all(type(item) is kind for item in value.values())
+    )
+
+
+def _timeframe_errors(item: object) -> bool:
+    """Si una temporalidad de las velas no tiene su forma."""
+    expected = {"timeframe", "deriv", "buoh", "equal", "difference_bps", "decision_delay_ms"}
+    if not _keys(item, expected):
+        return True
+    assert isinstance(item, dict)
+    deriv, buoh, equal = item["deriv"], item["buoh"], item["equal"]
+    delay, difference = item["decision_delay_ms"], item["difference_bps"]
+    if not (
+        _keys(deriv, {"candles", "paired"})
+        and _keys(buoh, {"candles", "paired", "incomplete"})
+        and _keys(equal, set(_FIELDS))
+        and _keys(difference, set(_FIELDS))
+        and _keys(delay, {"next_interval", "later", "quantiles"})
+    ):
+        return True
+    counts = [*deriv.values(), *buoh.values(), *equal.values()]
+    counts += [delay["next_interval"], delay["later"]]
+    return (
+        not all(_is_count(value) for value in counts)
+        or deriv["paired"] != buoh["paired"]
+        or deriv["paired"] > deriv["candles"]
+        or buoh["paired"] > buoh["candles"]
+        or buoh["incomplete"] > buoh["candles"]
+        or any(value > deriv["paired"] for value in equal.values())
+        or delay["next_interval"] + delay["later"] != buoh["candles"]
+        or not all(_quantiles_fit(value, str) for value in difference.values())
+        or not _quantiles_fit(delay["quantiles"], int)
+    )
+
+
+def _row_errors(row: object) -> bool:
+    """Si una fila de las decisiones no tiene su forma."""
+    expected = {
+        "buoh",
+        "candidate_number",
+        "contract_type",
+        "deriv",
+        "matched_entries",
+        "timeframe",
+    }
+    if not _keys(row, expected):
+        return True
+    assert isinstance(row, dict)
+    for side in (row["deriv"], row["buoh"]):
+        if not _keys(side, {"entries", "net_cents", "trades"}):
+            return True
+        if not (_is_count(side["entries"]) and _is_count(side["trades"])):
+            return True
+        if type(side["net_cents"]) is not int:
+            return True
+    return (
+        not _is_count(row["candidate_number"])
+        or not _is_count(row["matched_entries"])
+        or row["matched_entries"] > row["deriv"]["entries"]
+        or row["timeframe"] not in TIMEFRAMES
+        or not isinstance(row["contract_type"], str)
+    )
+
+
 def measurement_errors(document: object) -> list[str]:
     """Lo que no cumple la forma de la medición, para quien la lee de `buoh-investigacion`, que es
-    dato no confiable: sus campos, sus recuentos enteros no negativos y que solo mide el
-    entrenamiento. No lleva ningún precio."""
+    dato no confiable: sus campos y solo esos, sus recuentos enteros no negativos y coherentes, y
+    que solo mide el entrenamiento. Con esa forma no lleva ningún precio: solo recuentos,
+    diferencias en diezmilésimas, duraciones, memoria y resultados en centavos."""
     errors: list[str] = []
-    if not isinstance(document, dict):
-        return ["La medición es un objeto."]
     expected = {
         "candles",
         "cost",
@@ -717,45 +820,68 @@ def measurement_errors(document: object) -> list[str]:
         "format_version",
         "written_at_utc",
     }
-    if set(document) != expected:
+    if not _keys(document, expected):
         return ["La medición tiene sus campos, y solo esos."]
+    assert isinstance(document, dict)
     if document["format"] != FORMAT or document["format_version"] != FORMAT_VERSION:
         errors.append("La medición es de su formato y su versión.")
+    if not _is_count(document["duration_ms"]):
+        errors.append("duration_ms es un recuento.")
     decisions = document["decisions"]
-    if not isinstance(decisions, dict) or decisions.get("window") != "train":
+    if not _keys(
+        decisions, {"below_half", "deriv_entries", "matched_entries", "searches", "window"}
+    ):
+        errors.append("Las decisiones tienen sus campos, y solo esos.")
+    elif decisions["window"] != "train":
         errors.append("Las decisiones son solo las del entrenamiento.")
     else:
-        searches = decisions.get("searches")
+        searches = decisions["searches"]
         listed = searches if isinstance(searches, list) else []
-        rows = [
-            row
-            for search in listed
-            for row in (search.get("rows") if isinstance(search, dict) else None) or []
-        ]
-        totals = (decisions.get("deriv_entries"), decisions.get("matched_entries"))
-        try:
-            counted = (
+        rows: list[Any] = []
+        shaped = isinstance(searches, list)
+        for search in listed:
+            if not _keys(search, {"finalists", "measured", "rows", "search_id"}) or not (
+                isinstance(search["rows"], list)
+                and _is_count(search["finalists"])
+                and search["measured"] == len(search["rows"])
+                and isinstance(search["search_id"], str)
+            ):
+                shaped = False
+                continue
+            rows.extend(search["rows"])
+        totals = (decisions["deriv_entries"], decisions["matched_entries"])
+        if not shaped or any(_row_errors(row) for row in rows):
+            errors.append("Cada búsqueda y cada fila de las decisiones tienen su forma.")
+        elif (
+            not all(_is_count(value) for value in totals)
+            or (
                 sum(row["deriv"]["entries"] for row in rows),
                 sum(row["matched_entries"] for row in rows),
             )
-            fits = all(
-                _is_count(row["matched_entries"])
-                and _is_count(row["deriv"]["entries"])
-                and row["matched_entries"] <= row["deriv"]["entries"]
-                for row in rows
-            )
-        except KeyError, TypeError:
-            counted, fits = (None, None), False
-        if not all(_is_count(value) for value in totals) or not isinstance(searches, list):
-            errors.append("Las decisiones cuentan sus entradas.")
-        elif not fits or counted != totals:
+            != totals
+        ):
             errors.append("Las entradas son las de sus filas.")
-        elif decisions.get("below_half") != (None if totals[0] == 0 else totals[1] * 2 < totals[0]):
+        elif decisions["below_half"] != (None if totals[0] == 0 else totals[1] * 2 < totals[0]):
             errors.append("below_half es menos de la mitad de las entradas.")
     candles = document["candles"]
-    timeframes = candles.get("timeframes") if isinstance(candles, dict) else None
-    if not isinstance(timeframes, list) or [
-        item.get("timeframe") for item in timeframes if isinstance(item, dict)
-    ] != list(TIMEFRAMES):
-        errors.append("Las velas son las de 1, 5 y 15 minutos, en orden.")
+    timeframes = (
+        candles.get("timeframes") if _keys(candles, {"period", "search_id", "timeframes"}) else None
+    )
+    if (
+        not isinstance(timeframes, list)
+        or any(_timeframe_errors(item) for item in timeframes)
+        or [item["timeframe"] for item in timeframes] != list(TIMEFRAMES)
+    ):
+        errors.append("Las velas son las de 1, 5 y 15 minutos, en orden y con su forma.")
+    cost = document["cost"]
+    if not _keys(
+        cost, {"days", "duration_ms", "peak_rss_bytes", "rss_start_bytes", "ticks"}
+    ) or not (
+        all(_is_count(cost[name]) for name in ("days", "duration_ms", "ticks"))
+        and all(
+            cost[name] is None or _is_count(cost[name])
+            for name in ("peak_rss_bytes", "rss_start_bytes")
+        )
+    ):
+        errors.append("El costo tiene sus campos, y solo esos.")
     return errors
