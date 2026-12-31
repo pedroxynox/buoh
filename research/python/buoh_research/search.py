@@ -15,7 +15,8 @@ Es determinista: el azar sale de la semilla registrada, con un `Generator` PCG64
 muestreadores de Optuna con su semilla; los lotes y las generaciones tienen el tamaño que fija la
 especificación, y los resultados se reúnen por el número de cada candidata. Con uno o con varios
 procesos, la lista sale igual. Los procesos se crean con `fork` después de compilar el bucle, así
-heredan lo compilado por Numba y las series sin copiarlas.
+heredan lo compilado por Numba y las series sin copiarlas, y con los objetos de este proceso
+congelados para su recolector de basura (`_fork_pool`).
 
 Las candidatas de un grupo del bucle compilado (`buoh_research.compiled_loop`) comparten sus
 arrays. La memoria no guarda la serie ni los eventos de un grupo (PR 4d1 de ADR-0023 §14): la
@@ -32,6 +33,7 @@ proceso arma los suyos en memoria, para las pruebas y las series cortas.
 import dataclasses
 import fcntl
 import functools
+import gc
 import gzip
 import hashlib
 import itertools
@@ -941,6 +943,22 @@ def _put(
     finished.put((number, outcome))
 
 
+def _fork_pool(processes: int) -> Any:
+    """Los procesos de la búsqueda, creados con `fork` mientras los objetos de este proceso están
+    congelados para el recolector de basura (`gc.freeze`). Cada proceso los hereda congelados, y su
+    recolector no los recorre: si los recorriera, escribiría en cada uno y copiaría su página, que
+    dejaría de ser compartida. Los ciclos que este proceso todavía no había recogido quedan así en
+    cada uno, compartidos y sin sus finalizadores. Aquí se descongelan en cuanto están creados, así
+    que este proceso sigue recogiendo los suyos, y uno que el `Pool` vuelve a crear porque murió
+    otro nace sin congelar. No cambia lo que mide ningún proceso (ADR-0023 §14, precisión del PR que
+    hace caber otra vez las pruebas en `buoh-motor-probar`)."""
+    gc.freeze()
+    try:
+        return multiprocessing.get_context("fork").Pool(processes)
+    finally:
+        gc.unfreeze()
+
+
 class _Runner:
     """Reparte las mediciones entre los procesos y las reúne por el número de cada candidata."""
 
@@ -954,7 +972,7 @@ class _Runner:
         # Compila el bucle aquí, antes de crear los procesos, para que lo hereden.
         _measure(warm)
         if self.processes > 1:
-            self.pool = multiprocessing.get_context("fork").Pool(self.processes)
+            self.pool = _fork_pool(self.processes)
 
     def close(self) -> None:
         if self.pool is not None:
@@ -2127,7 +2145,7 @@ def finalist_decisions(
             found: Iterable[list[_FinalistAnswer]] = [_finalist_group(work[0])]
             rest = work[1:]
             if rest and processes > 1:
-                pool = multiprocessing.get_context("fork").Pool(min(processes, len(rest)))
+                pool = _fork_pool(min(processes, len(rest)))
                 found = itertools.chain(found, pool.imap_unordered(_finalist_group, rest))
             else:
                 found = itertools.chain(found, map(_finalist_group, rest))

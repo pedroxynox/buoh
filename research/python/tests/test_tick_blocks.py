@@ -520,9 +520,10 @@ def test_las_filas_del_bucle_y_los_puntos_son_los_de_cada_evento(
             for path in sorted((directory / "a").iterdir()):
                 assert (directory / "b" / path.name).read_bytes() == path.read_bytes(), path.name
         if directory is not None:
-            # pytest guarda la carpeta de cada prueba hasta el final de la suite, y en el /tmp de
-            # buoh-motor-probar, que en Ubuntu 26.04 es por defecto un tmpfs, sus archivos cuentan
-            # en su MemoryMax: unos 77 MiB entre los 43 casos.
+            # En el /tmp de buoh-motor-probar, que en Ubuntu 26.04 es por defecto un tmpfs, sus
+            # archivos cuentan en su MemoryMax: unos 77 MiB entre los 43 casos. pytest borra la
+            # carpeta de cada prueba que pasa (`tmp_path_retention_policy`), y estas, en cuanto se
+            # comparan.
             shutil.rmtree(directory / "a")
             shutil.rmtree(directory / "b")
 

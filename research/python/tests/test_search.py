@@ -2,8 +2,10 @@
 ADR-0023 §6 y §13; ADR-0025 §2 a §4)."""
 
 import dataclasses
+import gc
 import gzip
 import hashlib
+import inspect
 import itertools
 import json
 import os
@@ -64,6 +66,26 @@ def test_la_lista_sale_igual_con_uno_y_con_cuatro_procesos(
         assert se.candidate_list(result.search_id, first) == se.candidate_list(
             again.search_id, second
         )
+
+
+def test_los_procesos_heredan_congelados_los_objetos_del_que_reparte() -> None:
+    """Cada proceso nace con los objetos del que reparte fuera de su recolector de basura, que así
+    no copia sus páginas, y el que reparte los descongela en cuanto los crea."""
+    pool = se._fork_pool(1)
+    try:
+        assert pool.apply(gc.get_freeze_count) > 0
+    finally:
+        pool.terminate()
+        pool.join()
+    assert gc.get_freeze_count() == 0
+
+
+def test_la_busqueda_y_las_decisiones_de_las_finalistas_crean_sus_procesos_con_fork_pool() -> None:
+    source = inspect.getsource(se)
+    assert source.count("Pool(") == 1
+    assert "Pool(" in inspect.getsource(se._fork_pool)
+    assert "_fork_pool(" in inspect.getsource(se._Runner.start)
+    assert "_fork_pool(" in inspect.getsource(se.finalist_decisions)
 
 
 def test_cada_etapa_gasta_su_presupuesto(spec: dict[str, Any], result: se.SearchResult) -> None:
