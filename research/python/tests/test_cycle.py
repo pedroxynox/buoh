@@ -14,6 +14,7 @@ from typing import Any, Final
 
 import pytest
 
+from buoh_research import candle_measurement as cm
 from buoh_research import cycle as cy
 from buoh_research import freeze as fz
 from buoh_research import grammar as gr
@@ -239,6 +240,9 @@ class Api:
         if new:
             self.backtests.append(dict(body))
         return dict(body), new
+
+    def dataset_selection(self, query: Any) -> dict[str, Any]:
+        raise ApiRejectedError(422, "search_rejected", reason="datasets_not_covered")
 
 
 class Probe:
@@ -1376,3 +1380,110 @@ def test_al_registrar_los_controles_de_una_busqueda_la_version_queda_marcada_si_
     assert engine.journal.failing_controls == {}
     engine.replaying(sv.SearchOutcome(summary, {"search_id": search_id}))
     assert list(engine.journal.failing_controls) == ["1.0.0"]
+
+
+# ---------------------------------------------------------------------------------------------
+# La medición de las velas (ADR-0033 §7; PR 1b de su §9)
+
+
+def _candle_search(**changes: Any) -> jn.SearchEntry:
+    values: dict[str, Any] = {
+        "search_id": "sha256:" + "c" * 64,
+        "engine_version": "1.1.0",
+        "symbol": "frxXAUUSD",
+        "data": "deriv_candles",
+        "started_ms": NOW - 3 * DAY,
+        "last_ms": NOW - 2 * DAY,
+        "status": "completed",
+        "finished_ms": NOW - 2 * DAY,
+        "summary_sha256": "a" * 64,
+        "finalists": 50,
+    }
+    values.update(changes)
+    return jn.SearchEntry(**values)
+
+
+class Measured:
+    """`run_measurement` sin medir: guarda con qué búsquedas la llamó el ciclo, o falla."""
+
+    def __init__(self, failure: Exception | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.failure = failure
+
+    def __call__(self, entries: Any, context: cm.MeasurementContext) -> Any:
+        self.calls.append([entry.search_id for entry in entries])
+        assert context.api is not None and context.view_loader is not None
+        context.pulse()
+        if self.failure is not None:
+            raise self.failure
+        data = b"{}"
+        key = cm.MEASUREMENTS + hashlib.sha256(data).hexdigest()
+        context.bucket.put_if_absent(key, data)
+        return {}, key
+
+
+def _codes(harness: Harness, engine: cy.Engine) -> list[str]:
+    engine._status(harness.clock.now_ms())
+    return [item["code"] for item in harness.statuses()[-1]["errors"]]
+
+
+def test_entre_busquedas_mide_una_vez_en_cuanto_hay_una_busqueda_del_oro_en_velas(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = Measured()
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    engine = harness.engine(_agenda("primera"))
+    # Sin búsquedas del oro en velas de la 1.1.0 con su resumen, no mide, y puede medir después.
+    engine.journal.searches["sha256:" + "d" * 64] = _candle_search(
+        search_id="sha256:" + "d" * 64, data="ticks"
+    )
+    engine.journal.searches["sha256:" + "e" * 64] = _candle_search(
+        search_id="sha256:" + "e" * 64, replaying=True
+    )
+    assert not engine.measure()
+    assert measured.calls == []
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert engine.measure()
+    assert measured.calls == [["sha256:" + "c" * 64]]
+    # Una vez: ni este proceso ni otro la repiten con la medición escrita.
+    assert not engine.measure()
+    assert not harness.engine(_agenda("primera")).measure()
+    assert measured.calls == [["sha256:" + "c" * 64]]
+
+
+def test_la_vuelta_mide_despues_de_seguir_las_busquedas_en_curso(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = Measured()
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    engine = harness.engine(_agenda("primera"))
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    engine.run(rounds=1)
+    assert measured.calls == [["sha256:" + "c" * 64]]
+    # La búsqueda de la agenda corrió después de medir.
+    assert len(harness.api.registered) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (cm.MeasurementError("dataset_excluded"), "dataset_excluded"),
+        (SeriesError("out_of_memory"), "out_of_memory"),
+        (StorageRejectedError("PutObject"), "storage_rejected"),
+        (RuntimeError("fallo de la medición"), "internal"),
+    ],
+)
+def test_una_medicion_que_falla_cuenta_su_codigo_no_detiene_el_ciclo_y_no_se_repite(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str
+) -> None:
+    measured = Measured(failure)
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    engine = harness.engine(_agenda("primera"))
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert not engine.measure()
+    assert not engine.measure()
+    assert len(measured.calls) == 1
+    assert code in _codes(harness, engine)
+    # El ciclo sigue: la vuelta corre la búsqueda de la agenda.
+    engine.run(rounds=1)
+    assert len(harness.api.registered) == 1

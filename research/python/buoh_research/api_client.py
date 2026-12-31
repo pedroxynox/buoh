@@ -1,6 +1,7 @@
 """El cliente de la API del motor (ADR-0023 §5 y §6; PR 4d2 de su §14).
 
-Habla solo con las rutas de `/api/v1/investigacion/` y, desde el PR de la agenda de su §14, con
+Habla solo con las rutas de `/api/v1/investigacion/`, también, desde el PR 1b de ADR-0033 §9, con
+la de los datasets de la medición, y, desde el PR de la agenda de su §14, con
 `GET /api/v2/investigacion/datasets` (`DATASETS_PATH`), con la credencial del motor en
 `Authorization: Bearer`, y solo con el origen de su configuración: `UrllibTransport` abre su
 conexión con ese host y ese puerto, no sigue redirecciones ni reintenta (ADR-0023 §8). Nunca manda
@@ -267,6 +268,30 @@ class ApiClient:
         _, document = self._call(
             "GET", DATASETS_PATH, None, frozenset({200}), "research-dataset-coverage"
         )
+        return document  # type: ignore[no-any-return]
+
+    def dataset_selection(self, query: Mapping[str, Any]) -> Mapping[str, Any]:
+        """`POST /api/v1/investigacion/datasets/seleccion`: los datasets publicados y verificados
+        que la API registraría para una búsqueda con las series y el período de `query`
+        (`ResearchDatasetQuery`), con sus manifiestos (`ResearchDatasetSelection`), sin registrar
+        nada (ADR-0033 §7, «Los datos», precisión del PR 1a). Comprueba las reglas del conjunto,
+        como en un registro, y que cada secuencia del conjunto es de una serie de `query`. Unas
+        series que los datasets no dan en ese período son `ApiRejectedError` con
+        `search_rejected` y su motivo, como `datasets_not_covered`."""
+        if _validator("research-dataset-query").errors(query):
+            raise ValueError("La consulta no cumple su contrato.")
+        _, document = self._call(
+            "POST",
+            f"{API_PREFIX}datasets/seleccion",
+            query,
+            frozenset({200}),
+            "research-dataset-selection",
+        )
+        asked = {name for item in query["series"] for name in item["sequences"]}
+        if registration_errors(document) or any(
+            item["sequence"] not in asked for item in document["dataset_set"]["series"]
+        ):
+            raise ApiUnavailableError("response_invalid")
         return document  # type: ignore[no-any-return]
 
     def register_search(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:

@@ -1,0 +1,10 @@
+# Vectores de la versión en ticks de una finalista
+
+Vectores de la conversión de [ADR-0033](../../../docs/arquitectura/adr/0033-busquedas-en-velas-hasta-shadow.md) §2, del PR 1b de su §9: la versión en ticks de una finalista de una búsqueda del oro en velas de Deriv es la misma definición con dos cambios en `market`, `data` de `deriv_candles` a `ticks` y el perfil de calidad de la secuencia en vivo del oro, `deriv_options-publication-v1-frxXAUUSD`, el que declaran las búsquedas del oro en ticks de la agenda ([contratos de dominio](../../../docs/arquitectura/contratos-de-dominio.md), «La versión en ticks de una finalista»). Las definiciones son sintéticas: ninguna es de una búsqueda de producción.
+
+- `versions.json`:
+  - `cases`: una definición por temporalidad de las búsquedas del oro en velas (`1m`, `5m` y `15m`) y por tipo de contrato (`MULTUP`, `MULTDOWN`, `CALL` y `PUT`), cada una con su `strategy_version_id` (`definition_version_id`), su versión en ticks (`expected`) y la huella de esa versión (`expected_version_id`), el `sha256:` del SHA-256 de su JCS;
+  - `rejected`: definiciones que no tienen versión en ticks: una que ya es de ticks, una de otro mercado en velas (`frxEURUSD`), una que no cumple su JSON Schema (la temporalidad `2m`) y una que no cumple sus reglas entre campos (los indicadores fuera de su orden canónico).
+- `manifest.json`: el tamaño y el SHA-256 de los bytes de cada archivo. Cambiar un vector cambia su hash, y la prueba falla hasta actualizar el manifiesto.
+
+Las definiciones salen de las gramáticas de `oro-velas-multiplicadores-hasta-2026-12-28` y `oro-velas-sube-baja-hasta-2026-12-28` de `research/python/agenda.json`, con un generador con semilla, la primera de cada temporalidad y tipo de contrato. Cada versión esperada se escribió cambiando a mano esos tres campos de `market`, sin la conversión del motor, y su huella se calculó con `rfc8785` y `hashlib`. Los comprueba `research/python/tests/test_tick_version.py`, con `tick_version`; la conversión en TypeScript del PR 3 de ADR-0033 §9 los comprobará también.

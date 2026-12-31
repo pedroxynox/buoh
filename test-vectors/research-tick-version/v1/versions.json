@@ -1,0 +1,2889 @@
+{
+  "cases": [
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 14339380,
+          "multiplier": 250,
+          "stop_loss": "6.73",
+          "take_profit": "16.58"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 9 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-1.5"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-2.1"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            1,
+            2,
+            3,
+            5,
+            6,
+            8,
+            12,
+            22,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "zscore",
+            "n": 54
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 9,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 20,
+          "min_seconds_between_entries": 2710,
+          "signal_expiry_ms": 30038
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-9",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:044dd853b36511317c5c0f3d94542782565de078b5eb4504df742d38b39538fa",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 14339380,
+          "multiplier": 250,
+          "stop_loss": "6.73",
+          "take_profit": "16.58"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 9 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-1.5"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-2.1"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            1,
+            2,
+            3,
+            5,
+            6,
+            8,
+            12,
+            22,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "zscore",
+            "n": 54
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 9,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 20,
+          "min_seconds_between_entries": 2710,
+          "signal_expiry_ms": 30038
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-9",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:999a94aebbe506f6d6d1a91c4424119acdc19b7d7eeeea2e61c8de98e81ef288",
+      "name": "1m-multup"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 21161833,
+          "multiplier": 100,
+          "stop_loss": "3.25",
+          "take_profit": "20.14"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 1 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "1.15"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "12.65"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "4.6"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            6,
+            8,
+            10,
+            16,
+            17,
+            19,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 1,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 32,
+          "min_seconds_between_entries": 1430,
+          "signal_expiry_ms": 29071
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-1",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:cb43373bb9fad1960ec3fce77b05875df47c3223322cbac8afe9507625983d0e",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 21161833,
+          "multiplier": 100,
+          "stop_loss": "3.25",
+          "take_profit": "20.14"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 1 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "1.15"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "12.65"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "4.6"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            6,
+            8,
+            10,
+            16,
+            17,
+            19,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 1,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 32,
+          "min_seconds_between_entries": 1430,
+          "signal_expiry_ms": 29071
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-1",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:6fdc4edbbdf2e90cc74ff326fe93130d44e6141910c9f0f63ce41d1c6b5173f3",
+      "name": "1m-multdown"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 1 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "18.4"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            4,
+            8,
+            10,
+            15,
+            16,
+            20,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 1,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 11,
+          "min_seconds_between_entries": 2154,
+          "signal_expiry_ms": 22204
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-1",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:627c2bb2f148c38ee0c5fb2d87eec97e36b8a921347d0aba4e4bf26c5625c6ea",
+      "expected": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 1 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "18.4"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            4,
+            8,
+            10,
+            15,
+            16,
+            20,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 1,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 11,
+          "min_seconds_between_entries": 2154,
+          "signal_expiry_ms": 22204
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-1",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:122d26b3648e7d85cd5b47c19816928ec2f31f45b2d0bc8cfc7025b6e4161087",
+      "name": "1m-call"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 2 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "6.9"
+                }
+              }
+            ],
+            [
+              {
+                "left": 1,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.6"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          },
+          {
+            "indicator": "zscore",
+            "n": 36
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 2,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 11,
+          "min_seconds_between_entries": 2701,
+          "signal_expiry_ms": 58826
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-2",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:d516f9f79f0be2b45deff6537296e6a69027237d56cde6b0bac200b24199db6e",
+      "expected": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 2 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "6.9"
+                }
+              }
+            ],
+            [
+              {
+                "left": 1,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.6"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          },
+          {
+            "indicator": "zscore",
+            "n": 36
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "1m"
+        },
+        "origin": {
+          "candidate_number": 2,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 11,
+          "min_seconds_between_entries": 2701,
+          "signal_expiry_ms": 58826
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-2",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:e63f665c3a5e9417c0b6a30f6aa54a8a4631395d0f1a249b8c78d7109ebbafdb",
+      "name": "1m-put"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "zscore",
+            "n": 21
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:e44d16dca5d896608a6df74692b186f68bffec73065011ca0390eb1295b18948",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "zscore",
+            "n": 21
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:b57d522da390ddff60a3b9c2cb6098842fd4cd3b89dc69d669beda5bffb5d028",
+      "name": "5m-multup"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 14025668,
+          "multiplier": 50,
+          "stop_loss": "4.87",
+          "take_profit": "20.81"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 4 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            3,
+            6,
+            8,
+            9,
+            11,
+            14,
+            15,
+            18,
+            22,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "crosses_above",
+              "right": {
+                "kind": "constant",
+                "value": "66"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 10
+          },
+          {
+            "indicator": "rsi",
+            "n": 11
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 4,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 28,
+          "min_seconds_between_entries": 3298,
+          "signal_expiry_ms": 36337
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-4",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:eb374bdb7e8f1e9e48d889e626f71bb2df0fac3bf3927df6963acdddeeb3bf4b",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 14025668,
+          "multiplier": 50,
+          "stop_loss": "4.87",
+          "take_profit": "20.81"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 4 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            3,
+            6,
+            8,
+            9,
+            11,
+            14,
+            15,
+            18,
+            22,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "crosses_above",
+              "right": {
+                "kind": "constant",
+                "value": "66"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 10
+          },
+          {
+            "indicator": "rsi",
+            "n": 11
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 4,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 28,
+          "min_seconds_between_entries": 3298,
+          "signal_expiry_ms": 36337
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-4",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:a388a4c826640b509cd543dcfaa36ad048617ab8c2be11b31282578eee8057f0",
+      "name": "5m-multdown"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "rsi",
+            "n": 41
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 33,
+          "min_seconds_between_entries": 203,
+          "signal_expiry_ms": 20805
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:f6342933afaacb22257c55e6e9a042c3e6786d6eb32fbe058cb7e7d26c8eed96",
+      "expected": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "rsi",
+            "n": 41
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 33,
+          "min_seconds_between_entries": 203,
+          "signal_expiry_ms": 20805
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:8de7a9b50165ec0a1b4ad94d338b11b788dcd939e648dbeddeb452e7a069039b",
+      "name": "5m-call"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 3 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "14.95"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "21.85"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            0,
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 3,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 1453,
+          "signal_expiry_ms": 19782
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-3",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:5a3964aae5f6e0c08a29e2d6f4f273cc86fdb16ae9e7beaf4d6ab81604549cab",
+      "expected": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 3 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "14.95"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "21.85"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            0,
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "hour_utc"
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 3,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 1453,
+          "signal_expiry_ms": 19782
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-3",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:8a622918b17ecbeedeb88ccdba173b5d06b021a117adec9b7ed1dcdbae6038bf",
+      "name": "5m-put"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 4951712,
+          "multiplier": 50,
+          "stop_loss": "2.94",
+          "take_profit": "11.31"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 3 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            5,
+            10,
+            11,
+            12,
+            13,
+            15,
+            19,
+            20,
+            21
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "lowest",
+            "n": 48
+          },
+          {
+            "indicator": "price"
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 3,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 19,
+          "min_seconds_between_entries": 2406,
+          "signal_expiry_ms": 58033
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-3",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:8258bd4b5283b39bda88fc39725cdfd67bf772ba1cd9910d2119ae086e44e899",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 4951712,
+          "multiplier": 50,
+          "stop_loss": "2.94",
+          "take_profit": "11.31"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 3 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "index": 1,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            5,
+            10,
+            11,
+            12,
+            13,
+            15,
+            19,
+            20,
+            21
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "lowest",
+            "n": 48
+          },
+          {
+            "indicator": "price"
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 3,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 19,
+          "min_seconds_between_entries": 2406,
+          "signal_expiry_ms": 58033
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-3",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:0a4b9b2c1bee229b7eeef301127f2ce5bee76871fe44816c45917c7eba848a94",
+      "name": "15m-multup"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 13985599,
+          "multiplier": 250,
+          "stop_loss": "5.57",
+          "take_profit": "12.11"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 5 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 2,
+                  "kind": "indicator"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "lt",
+                "right": {
+                  "index": 2,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9,
+            16,
+            18,
+            19,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "ema",
+            "n": 91
+          },
+          {
+            "indicator": "highest",
+            "n": 59
+          },
+          {
+            "indicator": "highest",
+            "n": 75
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 5,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 3,
+          "min_seconds_between_entries": 2187,
+          "signal_expiry_ms": 13104
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-5",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:420bb600646a9770020ddf45370a93774e049f01210044319d487a917ce14d5a",
+      "expected": {
+        "contract": {
+          "contract_type": "MULTDOWN",
+          "max_duration_ms": 13985599,
+          "multiplier": 250,
+          "stop_loss": "5.57",
+          "take_profit": "12.11"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 5 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "index": 2,
+                  "kind": "indicator"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "lt",
+                "right": {
+                  "index": 2,
+                  "kind": "indicator"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            7,
+            8,
+            9,
+            16,
+            18,
+            19,
+            23
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "ema",
+            "n": 91
+          },
+          {
+            "indicator": "highest",
+            "n": 59
+          },
+          {
+            "indicator": "highest",
+            "n": 75
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 5,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 3,
+          "min_seconds_between_entries": 2187,
+          "signal_expiry_ms": 13104
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-5",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:7a8bebdd9767a4335a766d290727c75d41e7218406ac1509979508a253080f6d",
+      "name": "15m-multdown"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 60,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 10 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "4.2"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.1"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "5.4"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            1,
+            2,
+            3,
+            5
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "bollinger_pct",
+            "k": "1.5",
+            "n": 46
+          },
+          {
+            "indicator": "weekday_utc"
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 10,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 10,
+          "min_seconds_between_entries": 3294,
+          "signal_expiry_ms": 58099
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-10",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:d418c3e9535afa7f3b576ff8df57c583aa2f643e46b3ccbf093f87b8ab584a0b",
+      "expected": {
+        "contract": {
+          "contract_type": "CALL",
+          "duration": {
+            "duration": 60,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 10 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "4.2"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "lt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.1"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "5.4"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            1,
+            2,
+            3,
+            5
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "bollinger_pct",
+            "k": "1.5",
+            "n": 46
+          },
+          {
+            "indicator": "weekday_utc"
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 10,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 10,
+          "min_seconds_between_entries": 3294,
+          "signal_expiry_ms": 58099
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-10",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:7ef903c7c4857ff1ba2e11fa4ce82caeef9ea3e622cd665e609e3907ae7b7699",
+      "name": "15m-call"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 18 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "1"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-0.5"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            0,
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "bollinger_pct",
+            "k": "1.5",
+            "n": 80
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 18,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 2,
+          "min_seconds_between_entries": 1100,
+          "signal_expiry_ms": 24766
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-18",
+        "strategy_schema_version": "1.0.0"
+      },
+      "definition_version_id": "sha256:f30b21fffcc9e15ff3f7fae3f719bbdbe88da92091c65b39fc5044e5178a3602",
+      "expected": {
+        "contract": {
+          "contract_type": "PUT",
+          "duration": {
+            "duration": 240,
+            "duration_unit": "m"
+          }
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 18 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_above",
+                "right": {
+                  "kind": "constant",
+                  "value": "1"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "0.3"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "-0.5"
+                }
+              }
+            ]
+          ],
+          "hours_utc": null,
+          "weekdays_utc": [
+            0,
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        "execution_mode": "disabled",
+        "exit": null,
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "bollinger_pct",
+            "k": "1.5",
+            "n": 80
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "15m"
+        },
+        "origin": {
+          "candidate_number": 18,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "down",
+        "signals": {
+          "max_entries_per_day": 2,
+          "min_seconds_between_entries": 1100,
+          "signal_expiry_ms": 24766
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-18",
+        "strategy_schema_version": "1.0.0"
+      },
+      "expected_version_id": "sha256:56d1056843c2f83e0140a1eb87b30f2a8f93a3e85b27a233603235cfe7a03534",
+      "name": "15m-put"
+    }
+  ],
+  "rejected": [
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "zscore",
+            "n": 21
+          }
+        ],
+        "market": {
+          "data": "ticks",
+          "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+          "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "name": "ya-en-ticks"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "zscore",
+            "n": 21
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxEURUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "name": "otro-mercado-en-velas"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "rsi",
+            "n": 17
+          },
+          {
+            "indicator": "zscore",
+            "n": 21
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "2m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "name": "no-cumple-su-esquema"
+    },
+    {
+      "definition": {
+        "contract": {
+          "contract_type": "MULTUP",
+          "max_duration_ms": 18863185,
+          "multiplier": 250,
+          "stop_loss": "2.73",
+          "take_profit": "2.63"
+        },
+        "data_policy": {
+          "max_data_age_ms": 60000
+        },
+        "description": "Candidata 0 de la búsqueda sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4 del motor de investigación.",
+        "entry": {
+          "groups": [
+            [
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "38"
+                }
+              },
+              {
+                "left": 0,
+                "operator": "crosses_below",
+                "right": {
+                  "kind": "constant",
+                  "value": "54"
+                }
+              }
+            ],
+            [
+              {
+                "left": 0,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "26"
+                }
+              },
+              {
+                "left": 1,
+                "operator": "gt",
+                "right": {
+                  "kind": "constant",
+                  "value": "0"
+                }
+              }
+            ]
+          ],
+          "hours_utc": [
+            0,
+            2,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            22
+          ],
+          "weekdays_utc": null
+        },
+        "execution_mode": "disabled",
+        "exit": {
+          "conditions": [
+            {
+              "left": 0,
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "left": 0,
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "46"
+              }
+            }
+          ]
+        },
+        "indicator_library_version": "1.0.0",
+        "indicators": [
+          {
+            "indicator": "zscore",
+            "n": 21
+          },
+          {
+            "indicator": "rsi",
+            "n": 17
+          }
+        ],
+        "market": {
+          "data": "deriv_candles",
+          "quality_profile_id": "deriv_options-lotes-v1-velas",
+          "quality_profile_sha256": "cfd28f452e86d54ec22e908a761ff6e53163bdbf1bcd14332941ce326dc3bbec",
+          "source": "deriv_options",
+          "symbol": "frxXAUUSD",
+          "timeframe": "5m"
+        },
+        "origin": {
+          "candidate_number": 0,
+          "kind": "research_engine",
+          "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+        },
+        "position": {
+          "currency": "USD",
+          "initial_capital": "1000",
+          "max_drawdown_percent": "50",
+          "stake": "10"
+        },
+        "promoted_from": null,
+        "responsible": "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f",
+        "semantic_version": "1.0.0",
+        "side": "up",
+        "signals": {
+          "max_entries_per_day": 31,
+          "min_seconds_between_entries": 759,
+          "signal_expiry_ms": 12403
+        },
+        "strategy_id": "bc4c4c4c4c4c4c4c4-0",
+        "strategy_schema_version": "1.0.0"
+      },
+      "name": "no-cumple-sus-reglas"
+    }
+  ],
+  "schema_version": "1.0.0"
+}

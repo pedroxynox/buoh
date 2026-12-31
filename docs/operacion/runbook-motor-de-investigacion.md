@@ -188,6 +188,8 @@ Con `delimiter=True` lista solo la raíz de `estado/`, donde van los diagnóstic
 
 La nota de cada minuto (`ResearchEngineNote`, desde el PR 1b de ADR-0027 §9) se lee igual, con `research-engine-note` y `note_rule_errors` de `buoh_research.note`, desde la carpeta de su hora UTC: `list_prefix("estado/notas/2026-12-20T14/")`, por ejemplo, tiene como mucho unas 60. Dice la fase de la búsqueda, su presupuesto, la agenda, las muestras de cada hora y, en `main`, el último aviso del proceso principal y hasta cuándo puede tardar el siguiente: si una nota reciente tiene un aviso que pasó de ese plazo y de sus 5 minutos, el proceso principal está colgado aunque las notas sigan llegando.
 
+La medición de las velas de [ADR-0033](../arquitectura/adr/0033-busquedas-en-velas-hasta-shadow.md) §7, desde el PR 1b de su §9, se lee igual, con `list_prefix("permanente/mediciones/velas/")`: es un solo objeto, con el SHA-256 de su JCS por nombre, que se comprueba antes de usarlo, y `measurement_errors` de `buoh_research.candle_measurement` ([contratos de dominio](../arquitectura/contratos-de-dominio.md), «La medición de las velas»). Mientras el motor mide, la nota no tiene una fase propia, sigue con las de la última búsqueda y el aviso sigue llegando; un fallo de la medición sale en `errors` del estado con su código, y el motor no la repite hasta que vuelve a arrancar.
+
 ## Si algo falla al preparar
 
 - `preparar.sh` para con una línea que empieza por `preparar.sh:`. Pásasela al agente: dice qué falta, sin ningún secreto.

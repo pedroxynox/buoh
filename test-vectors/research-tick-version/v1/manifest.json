@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "bytes": 81980,
+      "path": "versions.json",
+      "sha256": "2c5f23f4d324eb979fe169390830b497fb34d91cdb332119e4c60a0368611073"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "vector_id": "research-tick-version-v1"
+}

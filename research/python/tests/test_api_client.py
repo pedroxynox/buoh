@@ -371,6 +371,77 @@ def test_da_los_tramos_de_los_datasets() -> None:
             client.datasets()
 
 
+#: La consulta de los datasets de la medición (ADR-0033 §7): las series del mercado de la
+#: especificación de los contratos, con su mercado y su período.
+QUERY: Final = {
+    "market": {"symbol": SPEC["market"]["symbol"], "data": SPEC["market"]["data"]},
+    "period": SPEC["period"],
+    "series": [
+        {"symbol": item["symbol"], "sequences": item["sequences"]}
+        for item in SPEC["series"]
+        if item["role"] != "shuffled"
+    ],
+}
+
+
+def _selection() -> dict[str, Any]:
+    registration = _registration()
+    return {key: registration[key] for key in ("dataset_set_id", "dataset_set", "datasets")}
+
+
+def test_pide_los_datasets_de_la_medicion_sin_registrar_nada() -> None:
+    api = FakeApi((200, _selection()))
+    client = ac.ApiClient(api, TOKEN)
+    assert client.dataset_selection(QUERY) == _selection()
+    method, path, headers, body = api.requests[0]
+    assert (method, path) == ("POST", "/api/v1/investigacion/datasets/seleccion")
+    assert body == canonical_json(QUERY)
+    assert headers["Authorization"] == f"Bearer {TOKEN}"
+    assert "Origin" not in headers
+
+
+@pytest.mark.parametrize("edit", ["orden", "conjunto", "otra-secuencia", "con-busqueda"])
+def test_una_seleccion_que_no_es_la_de_su_conjunto_o_de_la_consulta_no_vale(edit: str) -> None:
+    selection = _selection()
+    match edit:
+        case "orden":
+            datasets = selection["datasets"]
+            datasets[0], datasets[1] = datasets[1], datasets[0]
+        case "conjunto":
+            selection["dataset_set_id"] = "sha256:" + "0" * 64
+        case "otra-secuencia":
+            # Un conjunto válido, con una secuencia que la consulta no pidió.
+            query = {**QUERY, "series": [QUERY["series"][0]]}
+            api = FakeApi((200, selection))
+            with pytest.raises(ac.ApiUnavailableError):
+                ac.ApiClient(api, TOKEN).dataset_selection(query)
+            return
+        case "con-busqueda":
+            # El registro de una búsqueda no es una selección: lleva la búsqueda y su hora.
+            selection = _registration()
+    api = FakeApi((200, selection))
+    with pytest.raises(ac.ApiUnavailableError):
+        ac.ApiClient(api, TOKEN).dataset_selection(QUERY)
+
+
+def test_unas_series_que_los_datasets_no_dan_son_un_rechazo_con_su_motivo() -> None:
+    api = FakeApi((422, _error("search_rejected", reason="datasets_not_covered")))
+    with pytest.raises(ac.ApiRejectedError) as raised:
+        ac.ApiClient(api, TOKEN).dataset_selection(QUERY)
+    assert (raised.value.status, raised.value.error, raised.value.reason) == (
+        422,
+        "search_rejected",
+        "datasets_not_covered",
+    )
+
+
+def test_una_consulta_que_no_cumple_su_contrato_no_sale() -> None:
+    api = FakeApi()
+    with pytest.raises(ValueError, match="contrato"):
+        ac.ApiClient(api, TOKEN).dataset_selection({**QUERY, "search_id": SEARCH_ID})
+    assert api.requests == []
+
+
 def test_un_cuerpo_de_mas_de_64_kib_no_sale() -> None:
     api = FakeApi()
     with pytest.raises(ValueError, match="64 KiB"):
