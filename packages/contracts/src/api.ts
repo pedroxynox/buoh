@@ -43,7 +43,12 @@ import {
   uuidV7Schema,
 } from './scalars.js';
 import { derivActiveSymbolEntrySchema } from './source-catalog.js';
-import { deriveStrategyVersionId, strategyDefinitionSchema } from './strategy-definition.js';
+import {
+  deriveStrategyVersionId,
+  STRATEGY_MARKETS,
+  STRATEGY_SYMBOLS,
+  strategyDefinitionSchema,
+} from './strategy-definition.js';
 
 /**
  * Mensajes de la API de buoh (ADR-0019 §6; contratos de dominio, «Mensajes de la API»). Las rutas
@@ -1465,8 +1470,15 @@ const researchSearchRegistrationShape = {
   datasets: z.array(researchDatasetManifestSchema).min(1).max(RESEARCH_DATASET_SET_MAX),
 };
 
+/**
+ * Las reglas de un conjunto de datasets con sus manifiestos, en el registro de una búsqueda y en la
+ * selección (`ResearchDatasetSelection`).
+ */
 function checkRegistration(
-  value: z.infer<z.ZodObject<typeof researchSearchRegistrationShape>>,
+  value: Pick<
+    z.infer<z.ZodObject<typeof researchSearchRegistrationShape>>,
+    'dataset_set_id' | 'dataset_set' | 'datasets'
+  >,
   context: z.core.$RefinementCtx,
 ): void {
   const ids = value.dataset_set.series.flatMap((item) => item.dataset_ids);
@@ -1514,6 +1526,90 @@ export const researchSearchRegistrationStructuralSchema = z
  */
 export const researchSearchRegistrationSchema =
   researchSearchRegistrationStructuralSchema.superRefine(checkRegistration);
+
+/**
+ * El cuerpo de `POST /api/v1/investigacion/datasets/seleccion` (`ResearchDatasetQuery`; precisión
+ * del PR 1a de ADR-0033 §9): las series de las que el motor pide los datasets, con su mercado y su
+ * período, como en `ResearchSearchSpec`, sin registrar ninguna búsqueda. La API elige los datasets
+ * con las mismas reglas que al registrar una (ADR-0023 §6; ADR-0024 §4). Es para la medición de
+ * ADR-0033 §7, que necesita los ticks del oro del período de una búsqueda en velas.
+ */
+export const researchDatasetQueryStructuralSchema = z
+  .strictObject({
+    market: z.strictObject({
+      symbol: z.enum(STRATEGY_SYMBOLS),
+      data: z.enum(['ticks', 'deriv_candles']),
+    }),
+    /** La serie entera, desde el arranque de los indicadores: `[from_utc, to_utc)`. */
+    period: z.strictObject({ from_utc: utcTimestampMsSchema, to_utc: utcTimestampMsSchema }),
+    series: z
+      .array(
+        z.strictObject({
+          symbol: z.enum(STRATEGY_SYMBOLS),
+          /** Las de `dataset_log_ranges` que usa, en orden y sin repetir. */
+          sequences: z.array(logSequenceNameSchema).min(1).max(8),
+        }),
+      )
+      .min(1)
+      .max(3),
+  })
+  .meta({ id: 'ResearchDatasetQuery', title: 'ResearchDatasetQuery' });
+
+export const researchDatasetQuerySchema = researchDatasetQueryStructuralSchema.superRefine(
+  (query, context) => {
+    const issue = (message: string, path: (number | string)[]) => {
+      context.addIssue({ code: 'custom', message, path });
+    };
+    const place = STRATEGY_MARKETS[query.market.symbol];
+    if (query.market.data === 'ticks' ? !place.ticks : !place.candles) {
+      issue('El mercado no tiene esos datos (ADR-0022 §2).', ['market', 'data']);
+    }
+    if (!(query.period.from_utc < query.period.to_utc)) {
+      issue('El intervalo [from_utc, to_utc) no puede estar vacío.', ['period']);
+    }
+    // El símbolo de cada serie es el del mercado o, en una del oro sobre ticks, también R_100, el
+    // de su control, como el de los papeles de `ResearchSearchSpec` (ADR-0023 §6).
+    const withR100 = query.market.data === 'ticks' && query.market.symbol === 'frxXAUUSD';
+    query.series.forEach((item, index) => {
+      if (!isSortedUnique(item.sequences)) {
+        issue('sequences va en orden, sin repetir.', ['series', index, 'sequences']);
+      }
+      if (item.symbol !== query.market.symbol && !(withR100 && item.symbol === 'R_100')) {
+        issue('El símbolo de la serie es el del mercado o el de su control.', [
+          'series',
+          index,
+          'symbol',
+        ]);
+      }
+    });
+  },
+  { when: (payload) => payload.issues.length === 0 },
+);
+
+export type ResearchDatasetQuery = z.infer<typeof researchDatasetQueryStructuralSchema>;
+
+/**
+ * La forma de `ResearchDatasetSelection`, para su JSON Schema, que leerá `research/python`: la de
+ * `ResearchSearchRegistration` sin la búsqueda ni su hora.
+ */
+export const researchDatasetSelectionStructuralSchema = z
+  .strictObject({
+    dataset_set_id: researchSearchRegistrationShape.dataset_set_id,
+    dataset_set: researchSearchRegistrationShape.dataset_set,
+    datasets: researchSearchRegistrationShape.datasets,
+  })
+  .meta({ id: 'ResearchDatasetSelection', title: 'ResearchDatasetSelection' });
+
+/**
+ * La respuesta de `POST /api/v1/investigacion/datasets/seleccion` (precisión del PR 1a de ADR-0033
+ * §9): el conjunto de datasets que la API registraría para una búsqueda con esas series, por su
+ * identidad (`deriveResearchDatasetSetId`), con los manifiestos de sus datasets en su orden. La API
+ * no lo guarda ni registra nada.
+ */
+export const researchDatasetSelectionSchema =
+  researchDatasetSelectionStructuralSchema.superRefine(checkRegistration);
+
+export type ResearchDatasetSelection = z.infer<typeof researchDatasetSelectionStructuralSchema>;
 
 /** La forma de `ResearchSearch`, para su JSON Schema, como la del registro. */
 export const researchSearchStructuralSchema = z

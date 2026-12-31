@@ -167,6 +167,18 @@ describe('buildOpenApiDocument', () => {
     for (const url of ['/api/v1/investigacion/datasets', '/api/v2/investigacion/datasets']) {
       expect(statuses(url, 'get'), url).toEqual(['200', '400', '401', '403', '429', '500', '503']);
     }
+    expect(statuses('/api/v1/investigacion/datasets/seleccion', 'post')).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '413',
+      '415',
+      '422',
+      '429',
+      '500',
+      '503',
+    ]);
     expect(statuses('/api/v1/investigacion/busquedas', 'post')).toEqual([
       '200',
       '201',
@@ -299,6 +311,8 @@ describe('buildOpenApiDocument', () => {
       'ResearchCandidateFreeze',
       'ResearchCandidateFreezeRegistration',
       'ResearchDatasetCoverage',
+      'ResearchDatasetQuery',
+      'ResearchDatasetSelection',
       'ResearchDatasetSet',
       'ResearchDatasets',
       'ResearchEngineNote',

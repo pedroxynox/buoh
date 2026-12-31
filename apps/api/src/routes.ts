@@ -36,6 +36,8 @@ import {
   researchCandidateFreezeRegistrationSchema,
   researchCandidateFreezeSchema,
   researchDatasetCoverageSchema,
+  researchDatasetQuerySchema,
+  researchDatasetSelectionSchema,
   researchDatasetsSchema,
   researchFamilyParamsSchema,
   researchFamilyStatsSchema,
@@ -73,6 +75,7 @@ import {
   type PreferencesRequest,
   type ResearchBacktest,
   type ResearchCandidateFreeze,
+  type ResearchDatasetQuery,
   type ResearchSearchParams,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -713,6 +716,34 @@ const INVESTIGACION_DATASETS_V2 = {
   },
 } as const satisfies ApiRouteSpec;
 
+/**
+ * Los datasets de unas series sin registrar ninguna búsqueda (precisión del PR 1a de ADR-0033 §9):
+ * los que la API registraría para una búsqueda con esas series, para la medición de ADR-0033 §7.
+ * No guarda nada, ni deja auditoría: es una lectura de `buoh_datasets`, como la de los tramos.
+ */
+const INVESTIGACION_DATASETS_SELECCION = {
+  method: 'POST',
+  url: '/api/v1/investigacion/datasets/seleccion',
+  operationId: 'postInvestigacionDatasetsSeleccion',
+  summary:
+    'Los datasets publicados y verificados que la API registraría para una búsqueda con esas series y ese período, con la identidad de su conjunto y sus manifiestos, leídos de buoh_datasets, sin registrar nada (ADR-0023 §4 y §6; ADR-0033 §7).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  body: researchDatasetQuerySchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: { 200: researchDatasetSelectionSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el cuerpo no es un ResearchDatasetQuery válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'Los datasets publicados y verificados no dan esas series en ese período, con su motivo, el mismo que al registrar una búsqueda (search_rejected).',
+    429: RESEARCH_RATE_LIMITED,
+    503: RESEARCH_NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 const INVESTIGACION_BUSQUEDAS = {
   method: 'POST',
   url: '/api/v1/investigacion/busquedas',
@@ -928,6 +959,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_BACKTEST,
   INVESTIGACION_DATASETS,
   INVESTIGACION_DATASETS_V2,
+  INVESTIGACION_DATASETS_SELECCION,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
   INVESTIGACION_RESUMEN,
@@ -1629,6 +1661,27 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
       ...INVESTIGACION_DATASETS_V2,
       authenticate: authenticateResearch,
       handler: async () => ({ status: 200, body: await research().datasetCoverage() }),
+    },
+    {
+      ...INVESTIGACION_DATASETS_SELECCION,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        try {
+          const selection = await research().selectDatasets({
+            query: request.body as ResearchDatasetQuery,
+          });
+          return { status: 200, body: selection };
+        } catch (error) {
+          if (error instanceof ResearchSearchRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'search_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
+      },
     },
     {
       ...INVESTIGACION_BUSQUEDAS,

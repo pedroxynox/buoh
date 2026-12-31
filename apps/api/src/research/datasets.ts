@@ -378,6 +378,17 @@ function seriesJoins(
   });
 }
 
+/**
+ * Lo que decide el conjunto de datasets: el mercado, el período y las secuencias de cada serie, con
+ * su símbolo. Lo tienen una búsqueda (`ResearchSearchSpec`) y lo que pide el motor sin registrar
+ * ninguna (`ResearchDatasetQuery`; precisión del PR 1a de ADR-0033 §9).
+ */
+export interface ResearchSelectionInput {
+  readonly market: Pick<ResearchSearchSpec['market'], 'data'>;
+  readonly period: ResearchSearchSpec['period'];
+  readonly series: readonly Pick<ResearchSearchSpec['series'][number], 'symbol' | 'sequences'>[];
+}
+
 /** El conjunto de datasets de una búsqueda y los manifiestos de sus datasets, en su orden. */
 export interface ResearchSelection {
   readonly set: ResearchDatasetSet;
@@ -395,7 +406,7 @@ export interface ResearchSelection {
  * (`too_many_datasets`). Lanza `ResearchSearchRejectedError` con el primer motivo.
  */
 export function selectResearchDatasets(
-  spec: ResearchSearchSpec,
+  spec: ResearchSelectionInput,
   datasets: readonly ResearchStoredDataset[],
 ): ResearchSelection {
   const { from_utc: from, to_utc: to } = spec.period;

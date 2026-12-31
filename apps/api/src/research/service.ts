@@ -24,6 +24,8 @@ import {
   type ResearchCandidateFreeze,
   type ResearchCandidateFreezeRegistration,
   type ResearchDatasetCoverage,
+  type ResearchDatasetQuery,
+  type ResearchDatasetSelection,
   type ResearchDatasets,
   type ResearchFamilyStats,
   type ResearchFreezeRejection,
@@ -164,6 +166,14 @@ export interface ResearchService {
    * la credencial de lectura.
    */
   datasetCoverage(): Promise<ResearchDatasetCoverage>;
+  /**
+   * El conjunto de datasets que la API registraría para unas series (`selectResearchDatasets`), con
+   * su identidad y sus manifiestos, sin guardar ni registrar nada (precisión del PR 1a de ADR-0033
+   * §9). Lanza `ResearchSearchRejectedError`, o `not_ready` sin la credencial de lectura.
+   */
+  selectDatasets(input: {
+    readonly query: ResearchDatasetQuery;
+  }): Promise<ResearchDatasetSelection>;
   /**
    * Registra una búsqueda de la cuenta (ADR-0023 §6), o devuelve la ya registrada con la misma
    * especificación, sin otra entrada. Lanza `ResearchSearchRejectedError`, `ApiRequestError` con
@@ -721,6 +731,19 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
       return researchDatasetCoverageOf(
         await readResearchDatasets(requireReader(), deps.environment),
       );
+    },
+
+    async selectDatasets({ query }) {
+      const selection = selectResearchDatasets(
+        query,
+        await readResearchDatasets(requireReader(), deps.environment),
+      );
+      const set = researchDatasetSetSchema.parse(selection.set);
+      return {
+        dataset_set_id: deriveResearchDatasetSetId(set),
+        dataset_set: set,
+        datasets: selection.manifests,
+      };
     },
 
     async register({ principal, spec, requestId }) {

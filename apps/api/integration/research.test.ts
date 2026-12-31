@@ -19,6 +19,7 @@ import {
   laboratoryReportsSchema,
   laboratorySearchSchema,
   laboratorySearchesSchema,
+  researchDatasetSelectionSchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -729,6 +730,54 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
     });
   });
 
+  it('la selección da el conjunto que registraría la búsqueda, sin registrar nada (PR 1a de ADR-0033 §9)', async () => {
+    const { research } = services();
+    const spec = specOf(1);
+    const before = (await researchAudit()).length;
+    const queryOf = (from: ResearchSearchSpec) => ({
+      market: { symbol: from.market.symbol, data: from.market.data },
+      period: from.period,
+      series: from.series.map(({ symbol, sequences }) => ({ symbol, sequences })),
+    });
+    const selection = await research.selectDatasets({ query: queryOf(spec) });
+    expect(researchDatasetSelectionSchema.parse(selection)).toEqual(selection);
+    // El mismo conjunto que registra la búsqueda de la semilla 1 en la prueba siguiente.
+    const set = {
+      schema_version: '1.0.0' as const,
+      series: [
+        { sequence: 'R_100', dataset_ids: [ids['R2']] },
+        { sequence: 'frxXAUUSD', dataset_ids: [ids['L1']] },
+        { sequence: 'lotes_cotizaciones', dataset_ids: [ids['Q1'], ids['Q2']] },
+        { sequence: 'lotes_historia_frxxauusd', dataset_ids: [ids['H1'], ids['H2']] },
+        { sequence: 'lotes_historia_r_100', dataset_ids: [ids['R1']] },
+        { sequence: 'lotes_horarios', dataset_ids: [ids['S1'], ids['S2'], ids['S3']] },
+      ],
+    };
+    expect(selection.dataset_set).toEqual(set);
+    expect(selection.dataset_set_id).toBe(deriveResearchDatasetSetId(set as never));
+    expect(selection.datasets.map((item) => item.dataset_id)).toEqual(
+      set.series.flatMap((item) => item.dataset_ids),
+    );
+    // Solo la serie del oro, la que pide la medición: sin las secuencias de R_100.
+    const gold = await research.selectDatasets({
+      query: {
+        ...queryOf(spec),
+        series: [{ symbol: 'frxXAUUSD', sequences: spec.series[0]?.sequences ?? [] }],
+      },
+    });
+    expect(gold.dataset_set.series).toEqual(
+      set.series.filter((item) => !['R_100', 'lotes_historia_r_100'].includes(item.sequence)),
+    );
+    const notCovered = await failure(
+      research.selectDatasets({ query: queryOf(specOf(2, '2026-01-20T00:00:00.000Z')) }),
+    );
+    expect(notCovered).toBeInstanceOf(ResearchSearchRejectedError);
+    expect((notCovered as ResearchSearchRejectedError).reason).toBe('datasets_not_covered');
+    // Ni una búsqueda ni una entrada de auditoría: la búsqueda de la semilla 1 sigue sin registrar.
+    expect(await researchAudit()).toHaveLength(before);
+    expect(await research.search({ principal, searchId: deriveResearchSearchId(spec) })).toBeNull();
+  });
+
   it('registra la búsqueda una vez, con su conjunto, sus manifiestos y su entrada de auditoría', async () => {
     const { research } = services();
     const spec = specOf(1);
@@ -792,6 +841,23 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       'research_dataset_set',
       'research_search',
     ]);
+
+    // Con los mismos datos, la selección de sus series da el conjunto registrado (PR 1a de
+    // ADR-0033 §9), sin otra entrada.
+    expect(
+      await research.selectDatasets({
+        query: {
+          market: { symbol: spec.market.symbol, data: spec.market.data },
+          period: spec.period,
+          series: spec.series.map(({ symbol, sequences }) => ({ symbol, sequences })),
+        },
+      }),
+    ).toEqual({
+      dataset_set_id: registration.dataset_set_id,
+      dataset_set: registration.dataset_set,
+      datasets: registration.datasets,
+    });
+    expect(await researchAudit()).toHaveLength(before + 1);
 
     // La misma especificación devuelve la ya registrada, sin otra entrada, aunque cambien los datos.
     await publish('lotes_horarios', 2, { published: '2026-01-12T00:00:00.000Z' });

@@ -50,6 +50,8 @@ import {
   researchBacktestRegistrationSchema,
   researchBacktestSchema,
   researchDatasetCoverageSchema,
+  researchDatasetQuerySchema,
+  researchDatasetSelectionSchema,
   researchDatasetsSchema,
   researchSearchParamsSchema,
   researchSearchRegistrationSchema,
@@ -1601,6 +1603,117 @@ describe('los mensajes del motor de investigación', () => {
         key,
       ).toBe(false);
     }
+  });
+
+  it('la selección pide unas series con su mercado y su período, y da el conjunto con sus manifiestos, sin búsqueda (PR 1a de ADR-0033 §9)', () => {
+    const query = {
+      market: { symbol: 'frxXAUUSD', data: 'ticks' },
+      period: { from_utc: '2025-12-26T00:00:00.000Z', to_utc: '2026-12-28T00:00:00.000Z' },
+      series: [
+        {
+          symbol: 'frxXAUUSD',
+          sequences: [
+            'frxXAUUSD',
+            'lotes_cotizaciones',
+            'lotes_historia_frxxauusd',
+            'lotes_horarios',
+          ],
+        },
+      ],
+    };
+    expect(researchDatasetQuerySchema.parse(query)).toEqual(query);
+    const [series] = query.series as [(typeof query.series)[number]];
+    for (const [name, value] of [
+      [
+        'secuencias fuera de orden',
+        { ...query, series: [{ ...series, sequences: [...series.sequences].reverse() }] },
+      ],
+      [
+        'secuencia repetida',
+        { ...query, series: [{ ...series, sequences: ['frxXAUUSD', 'frxXAUUSD'] }] },
+      ],
+      ['sin secuencias', { ...query, series: [{ ...series, sequences: [] }] }],
+      ['sin series', { ...query, series: [] }],
+      ['cuatro series', { ...query, series: [series, series, series, series] }],
+      [
+        'período vacío',
+        { ...query, period: { from_utc: query.period.to_utc, to_utc: query.period.to_utc } },
+      ],
+      [
+        'período al revés',
+        { ...query, period: { from_utc: query.period.to_utc, to_utc: query.period.from_utc } },
+      ],
+      ['R_100 sin velas', { ...query, market: { symbol: 'R_100', data: 'deriv_candles' } }],
+      ['plata sin ticks', { ...query, market: { symbol: 'frxXAGUSD', data: 'ticks' } }],
+      ['un campo de más', { ...query, schema_version: '1.0.0' }],
+      ['un símbolo que no es de buoh', { ...query, series: [{ ...series, symbol: 'XAU' }] }],
+      ['una serie de otro mercado', { ...query, series: [{ ...series, symbol: 'frxXAGUSD' }] }],
+      [
+        'R_100 en velas',
+        {
+          ...query,
+          market: { symbol: 'frxEURUSD', data: 'deriv_candles' },
+          series: [
+            { symbol: 'R_100', sequences: ['lotes_cotizaciones', 'lotes_horarios', 'lotes_velas'] },
+          ],
+        },
+      ],
+      [
+        'el oro como control de R_100',
+        { ...query, market: { symbol: 'R_100', data: 'ticks' }, series: [series] },
+      ],
+      [
+        'R_100 con el oro en velas',
+        {
+          ...query,
+          market: { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+          series: [
+            { symbol: 'R_100', sequences: ['lotes_cotizaciones', 'lotes_horarios', 'lotes_velas'] },
+          ],
+        },
+      ],
+    ] as const) {
+      expect(accepts(researchDatasetQuerySchema, value), name).toBe(false);
+    }
+    expect(
+      accepts(researchDatasetQuerySchema, {
+        ...query,
+        market: { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+      }),
+    ).toBe(true);
+    // El control de R_100 de una búsqueda del oro en ticks.
+    expect(
+      accepts(researchDatasetQuerySchema, {
+        ...query,
+        series: [
+          series,
+          {
+            symbol: 'R_100',
+            sequences: ['R_100', 'lotes_cotizaciones', 'lotes_historia_r_100', 'lotes_horarios'],
+          },
+        ],
+      }),
+    ).toBe(true);
+
+    const selection = {
+      dataset_set_id: registration.dataset_set_id,
+      dataset_set: registration.dataset_set,
+      datasets: registration.datasets,
+    };
+    expect(researchDatasetSelectionSchema.parse(selection)).toEqual(selection);
+    expect(accepts(researchDatasetSelectionSchema, registration)).toBe(false);
+    expect(
+      accepts(researchDatasetSelectionSchema, {
+        ...selection,
+        datasets: [...selection.datasets].reverse(),
+      }),
+    ).toBe(false);
+    expect(
+      accepts(researchDatasetSelectionSchema, {
+        ...selection,
+        dataset_set_id: `sha256:${'0'.repeat(64)}`,
+      }),
+    ).toBe(false);
   });
 
   it('cada manifiesto lleva su lugar en dataset_log_ranges, de la secuencia de su serie (PR 4d2)', () => {
