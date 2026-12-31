@@ -1152,26 +1152,27 @@ def test_sin_ninguna_que_pase_la_muestra_congela_la_de_demostracion_con_sus_vari
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Precisión del PR de la repetición en ADR-0023 §14: sin ninguna que pase la muestra mínima,
-    todas repiten solo su base, y la de mayor Sharpe diario en validación repite además sus cuatro
-    variantes, sin sus vecinas, y se congela como de demostración."""
+    todas repiten solo su base, y la de mayor Sharpe diario en validación de las que tienen alguna
+    operación repite además sus cuatro variantes, sin sus vecinas, y se congela como de
+    demostración."""
     outcome, api, harness, _recorder = _evaluation_run(
         tmp_path, spec, market, monkeypatch, passes=False
     )
-    freezable = reference.pbo_micros is None or reference.pbo_micros <= 500_000
+    # La búsqueda del fixture puede congelar: con una PBO por encima de 0,5, esta prueba no diría
+    # nada de la de demostración.
+    assert reference.pbo_micros is None or reference.pbo_micros <= 500_000
     measured = {
-        number: reference.series[0].rows[number].validation for number, _v in reference.finalists
+        number: item
+        for number, _v in reference.finalists
+        if (item := reference.series[0].rows[number].validation) is not None
     }
-    assert all(item is not None for item in measured.values())
+    assert len(measured) == len(reference.finalists)
     best = max(
-        measured,
-        key=lambda number: (measured[number].metric_micros, -number),  # type: ignore[union-attr]
+        (number for number, item in measured.items() if item.trade_count > 0),
+        key=lambda number: (measured[number].metric_micros, -number),
     )
     variants = [job for job in harness.backtest.jobs if job["schema_version"] == "1.1.0"]
     registered = harness.replay_api.backtests.registered
-    if not freezable:
-        assert variants == [] and api.frozen == []
-        assert len(registered) == 2 * len(reference.finalists)
-        return
     [job] = variants
     assert len(job["backtests"]) == 5
     assert job["filters"]["candidates"][0]["neighbors"] == []

@@ -750,7 +750,9 @@ def test_un_fallo_de_systemd_deja_un_resultado_fallido_del_motor(
         }
         assert load_validator("backtest-result").errors(result) == []
     assert not done.mismatch
-    assert list(done.samples.values()) == [None]
+    # Sin la muestra de su validación: el fallo es de la unidad, y no se sabe si pasa.
+    assert done.samples == {}
+    assert rp.sample_state(done, done.finalists[0], backtests[1].backtest_id) == "unknown"
     assert harness.files() == []
 
 
@@ -1142,29 +1144,52 @@ def test_la_de_demostracion_repite_sus_variantes_sin_sus_vecinas(harness: Harnes
     assert [len(job["backtests"]) for job in other.backtest.jobs] == [6]
 
 
-def test_la_de_demostracion_sale_de_las_que_se_pueden_citar_y_se_sabe_que_no_pasan() -> None:
-    plan = _demonstration(3, [500_000, 300_000, 200_000])
+def test_la_de_demostracion_sale_de_las_tres_de_mayor_sharpe_que_se_pueden_citar() -> None:
+    """Las que pueden ser la de demostración son las 3 de mayor Sharpe diario en validación con
+    alguna operación, de lo que midió la búsqueda; la elegida, la primera con su base registrada
+    en `match`, salvo si ya repitió sus variantes y no se puede citar."""
+    plan = _demonstration(5, [500_000, 300_000, 200_000, 100_000, 400_000])
     backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
     _with_base(plan, backtests, rp.Sample(9, 120))
+    assert rp.demonstration_candidates(plan) == (0, 4, 1)
     assert rp.demonstration_pick(plan, backtests) == 0
-    # La de mayor Sharpe con su validación distinta de la de Python, o sin operaciones, no.
+    # Sin operaciones en validación, no.
+    plan.finalists = (
+        *plan.finalists[:4],
+        dataclasses.replace(plan.finalists[4], measured=rp.Measured(30, 0, 400_000)),
+    )
+    assert rp.demonstration_candidates(plan) == (0, 1, 2)
+    # Con su validación distinta de la de Python, o con su entrenamiento sin registrar, no.
     plan.done[_validation_id(backtests, 0)] = "mismatch"
     assert rp.demonstration_pick(plan, backtests) == 1
-    plan.samples[_validation_id(backtests, 1)] = rp.Sample(0, 0)
+    train = next(
+        item for item in backtests if item.candidate_number == 1 and item.window == "train"
+    )
+    plan.unusable.add(train.backtest_id)
     assert rp.demonstration_pick(plan, backtests) == 2
+    # Ya con sus variantes, se queda si se puede citar; si no, no hay otra: la 3 no es de las tres.
+    validation = _validation_id(backtests, 2)
+    for item in backtests:
+        if item.candidate_number == 2 and item.variant is not None:
+            plan.done[item.backtest_id] = "not_compared"
+    plan.filters[validation] = {"backtest_id": validation, "failed": [], "neighbors": []}
+    assert rp.demonstration_pick(plan, backtests) == 2
+    plan.filters[validation] = None
+    assert rp.demonstration_pick(plan, backtests) is None
     # Una sin su validación repetida que pasa la muestra en la búsqueda pudo haber pasado: no hay
     # de demostración; si no la pasa, sí.
-    del plan.samples[_validation_id(backtests, 1)]
+    plan.filters[validation] = {"backtest_id": validation, "failed": [], "neighbors": []}
+    del plan.samples[_validation_id(backtests, 3)]
     plan.finalists = (
-        plan.finalists[0],
-        dataclasses.replace(plan.finalists[1], measured=MEASURED),
-        plan.finalists[2],
+        *plan.finalists[:3],
+        dataclasses.replace(plan.finalists[3], measured=MEASURED),
+        plan.finalists[4],
     )
     assert rp.demonstration_pick(plan, backtests) is None
     plan.finalists = (
-        plan.finalists[0],
-        dataclasses.replace(plan.finalists[1], measured=rp.Measured(30, 30, 0)),
-        plan.finalists[2],
+        *plan.finalists[:3],
+        dataclasses.replace(plan.finalists[3], measured=rp.Measured(30, 30, 0)),
+        plan.finalists[4],
     )
     assert rp.demonstration_pick(plan, backtests) == 2
 
@@ -1218,4 +1243,35 @@ def test_un_encargo_compartido_que_falla_repite_solas_las_que_valen_la_pena(
     third.backtest.failures = ["version_unsupported"]
     done = third.replay(_plan(*[(TEMPLATE_SHA, TEMPLATE_SHA)] * 2))
     assert [len(job["backtests"]) for job in third.backtest.jobs] == [4]
+    assert done.alone == {"base": set(), "variants": set()}
+
+
+def test_con_la_de_demostracion_la_base_que_falla_repite_solas_las_que_pueden_serlo(
+    harness: Harness,
+) -> None:
+    """Si la búsqueda puede congelar, una base compartida que falla vuelve también con cada una de
+    las que pueden ser la de demostración sola, aunque no pase la muestra en la búsqueda: la de
+    mayor Sharpe no queda a merced de otra finalista de su encargo."""
+    harness.backtest.sample = (9, 120)
+    harness.backtest.failures = ["internal", "internal"]
+    done = harness.replayer().replay(
+        _search_spec(),
+        _registration(),
+        _demonstration(4, [200_000, 500_000, 400_000, 300_000]),
+        lambda _saved: None,
+        demonstration=True,
+    )
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), done)
+    # Falla la base de la 0, la 1 y la 2. Vuelven solas la 1 y la 2, que pueden ser la de
+    # demostración, y la 0, que no, se queda sin repetición. La 1 sola falla otra vez: la de
+    # demostración es la 2, con sus variantes.
+    assert [len(job["backtests"]) for job in harness.backtest.jobs] == [6, 2, 2, 2, 5]
+    assert done.alone == {"base": {1, 2}, "variants": set()}
+    assert rp.demonstration_pick(done, backtests) == 2
+    # Sin `demonstration`, ninguna vuelve sola: la base de las tres se queda sin repetición.
+    other = Harness(harness.folder.parent / "sin-demostracion")
+    other.backtest.sample = (9, 120)
+    other.backtest.failures = ["internal"]
+    done = other.replay(_demonstration(4, [200_000, 500_000, 400_000, 300_000]))
+    assert [len(job["backtests"]) for job in other.backtest.jobs] == [6, 2]
     assert done.alone == {"base": set(), "variants": set()}

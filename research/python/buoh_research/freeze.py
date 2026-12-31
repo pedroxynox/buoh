@@ -19,12 +19,14 @@
   resultado. Si no pasa ninguna, tampoco entre las que no puede citar, y de cada una se sabe que
   no pasa, congela como candidata de demostración la de mayor Sharpe diario en validación, con un
   empate la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). Desde el PR de la
-  repetición (precisión de ADR-0023 §14), solo tienen sus filtros las finalistas que pasan la
-  muestra mínima con un resultado neto positivo en su validación repetida, y de las demás se sabe
-  que no pasan; y la de demostración es la que repitió con sus variantes
-  (`replay.demonstration_pick`), sin sus vecinas si no pasa la muestra. El mecanismo va siempre
-  como `not_identified`: el motor no sabe por qué funciona una regla que encontró. La API
-  comprueba todo otra vez y puede rechazarla; el motor sigue con la siguiente.
+  repetición (precisión de ADR-0023 §14), tienen sus filtros las finalistas que pasan la muestra
+  mínima con un resultado neto positivo en su validación repetida y las que repitieron sus
+  variantes para ser la de demostración (`replay.demonstration_pick`), sin sus vecinas si no
+  pasan la muestra; la de demostración sale de estas. De una sin filtros se sabe que no pasa si
+  no pasa la muestra en su validación repetida, o en lo que midió la búsqueda si de su
+  validación no se sabe, porque no se repitió o falló por systemd. El mecanismo va siempre como
+  `not_identified`: el motor no sabe por qué funciona una regla que encontró. La API comprueba
+  todo otra vez y puede rechazarla; el motor sigue con la siguiente.
 - **Lo que cuenta el informe semanal** (ADR-0023 §14, precisión del PR del informe semanal): de
   cada búsqueda repetida con sus filtros, en cualquier mercado, cuántas finalistas tienen sus
   filtros y cuántas pasan cada uno (`market_filters`), y, en una búsqueda que no puede congelar,
@@ -180,33 +182,6 @@ class Gate:
         return self.mismatch or self.failing or self.approved >= FAILING_CONTROLS
 
 
-def _backtests(
-    plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest], number: int
-) -> dict[str, str] | None:
-    """Las repeticiones de una finalista que cita la congelación, si están registradas como pide
-    la API: el entrenamiento y la validación en `match`, las variantes `not_compared`, y la
-    variante de la latencia de la búsqueda, la validación misma; ninguna fallida ni rechazada por
-    la API (`ReplayPlan.unusable`)."""
-    own = [item for item in backtests if item.candidate_number == number and not item.neighbor]
-    cited: dict[str, str] = {}
-    for item in own:
-        expected = "match" if item.variant is None else "not_compared"
-        if plan.done.get(item.backtest_id) != expected:
-            return None
-        cited[item.window if item.variant is None else item.variant] = item.backtest_id
-        if item.backtest_id in plan.unusable:
-            return None
-    validation = cited.get("validation")
-    if validation is None or "train" not in cited:
-        return None
-    for name in ("latency_0", "latency_2000"):
-        cited.setdefault(name, validation)
-    names = ("train", "validation", "cost_scale_1.5", "cost_scale_2", "latency_0", "latency_2000")
-    if any(name not in cited for name in names):
-        return None
-    return {name: cited[name] for name in names}
-
-
 def _validations(plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]) -> dict[int, str]:
     return {
         item.candidate_number: item.backtest_id
@@ -254,19 +229,12 @@ def _ready(
     plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]
 ) -> list[tuple[rp.FinalistPlan, dict[str, str], Mapping[str, Any]]]:
     """Las finalistas que se pueden citar, con sus repeticiones y sus filtros, y todas sus vecinas
-    con resultado."""
-    validations = _validations(plan, backtests)
+    con resultado (`replay.citation`)."""
     ready: list[tuple[rp.FinalistPlan, dict[str, str], Mapping[str, Any]]] = []
     for finalist in plan.finalists:
-        cited = _backtests(plan, backtests, finalist.candidate_number)
-        filters = plan.filters.get(validations.get(finalist.candidate_number, ""))
-        if (
-            cited is None
-            or filters is None
-            or any(item["validation_net_result_cents"] is None for item in filters["neighbors"])
-        ):
-            continue
-        ready.append((finalist, cited, filters))
+        found = rp.citation(plan, backtests, finalist.candidate_number)
+        if found is not None:
+            ready.append((finalist, *found))
     return ready
 
 
@@ -356,10 +324,10 @@ def freeze_bodies(
     if any(item is not None and not item["failed"] for item in found):
         return [body(*item, False) for item in ready if not item[2]["failed"]]
     # Una finalista sin filtros puede haber pasado si pasó la muestra en su validación repetida,
-    # porque su encargo de las variantes falló o lo que dejó `buoh-backtest` no valía, o si su
-    # validación no se repitió y pasa la muestra en lo que midió la búsqueda: sin saberlo, no hay
-    # de demostración. Sin la muestra no pasa la de ADR-0025 §4 o el Sharpe deflactado (precisión
-    # del PR de la repetición en ADR-0023 §14).
+    # porque su encargo de las variantes falló o lo que dejó `buoh-backtest` no valía, o si de su
+    # validación no se sabe, porque no se repitió o falló por systemd, y pasa la muestra en lo que
+    # midió la búsqueda: sin saberlo, no hay de demostración. Sin la muestra no pasa la de
+    # ADR-0025 §4 o el Sharpe deflactado (precisión del PR de la repetición en ADR-0023 §14).
     for finalist, item in zip(plan.finalists, found, strict=True):
         if item is not None:
             continue

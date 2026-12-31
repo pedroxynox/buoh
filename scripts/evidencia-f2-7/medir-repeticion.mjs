@@ -806,7 +806,10 @@ async function main() {
     !workers.every((item) => valid(item) && item >= 1) ||
     !['todo', 'base', 'variantes'].includes(step)
   ) {
-    process.stderr.write('Uso: --directorio <dir> [--dias a,e,v] [--finalistas k] [--hilos 1,3]\n');
+    process.stderr.write(
+      'Uso: --directorio <dir> [--dias a,e,v] [--finalistas k] [--hilos 1,3]' +
+        ' [--paso todo|base|variantes]\n',
+    );
     process.exit(2);
   }
   if (values.hijo === true) {

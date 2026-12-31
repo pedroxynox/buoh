@@ -5,6 +5,7 @@ y la de demostración, y lo que hace con los rechazos de la API."""
 import copy
 import dataclasses
 import json
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -428,6 +429,8 @@ def test_sin_de_demostracion_si_alguna_paso_aunque_no_se_pueda_citar() -> None:
 
 
 def test_una_repeticion_fallida_o_que_la_api_no_registro_no_se_cita() -> None:
+    """Las dos repitieron sus variantes para ser la de demostración: la 0, la primera elegida, con
+    una fallida, y después la 1 (`replay.demonstration_pick`)."""
     plan, backtests = _plan(2)
     _filters(plan, backtests, 0, failed=["min_sample"], sharpe="0.500000")
     _filters(plan, backtests, 1, failed=["min_sample"], sharpe="0.400000")
@@ -580,3 +583,134 @@ def test_en_un_mercado_que_no_se_congela_las_que_pasan_son_hallazgos() -> None:
     for number in range(3):
         _filters(plan, backtests, number, failed=["min_sample"], sharpe="0.500000")
     assert fz.findings(CANDLES, SUMMARY, plan, backtests, OPEN) == []
+
+
+# -- De punta a punta con la repetición (precisión del PR de la repetición en ADR-0023 §14)
+
+
+def _searched(metrics: list[int], passing: tuple[int, ...] = ()) -> rp.ReplayPlan:
+    """Un plan con los filtros por repetir, cada finalista con su Sharpe diario en validación en
+    lo que midió la búsqueda, y sin la muestra mínima salvo las de `passing`."""
+    plan, _backtests = _plan(len(metrics))
+    plan.done.clear()
+    plan.finalists = tuple(
+        dataclasses.replace(
+            finalist,
+            train=tr.TEMPLATE_SHA,
+            validation=tr.TEMPLATE_SHA,
+            measured=rp.Measured(43, 40 if number in passing else 9, metric),
+        )
+        for number, (finalist, metric) in enumerate(zip(plan.finalists, metrics, strict=True))
+    )
+    return plan
+
+
+def _replayed(
+    harness: tr.Harness, plan: rp.ReplayPlan
+) -> tuple[rp.ReplayPlan, tuple[rp.Backtest, ...], list[tuple[int, bool]]]:
+    """El plan repetido como en una búsqueda que puede congelar, sus backtests y lo que congela,
+    por el número de cada una y si es de demostración."""
+    done = harness.replayer().replay(
+        SPEC, tr._registration(), plan, lambda _saved: None, demonstration=True
+    )
+    backtests = rp.finalist_backtests(SPEC, tr._registration(), done)
+    bodies = fz.freeze_bodies(SPEC, SUMMARY, done, backtests, OPEN)
+    return done, backtests, [(body["candidate_number"], body["demonstration"]) for body in bodies]
+
+
+def _harness(path: Path, failures: tuple[str, ...] = ()) -> tr.Harness:
+    harness = tr.Harness(path)
+    harness.backtest.sample = (9, 120)
+    harness.backtest.failures = list(failures)
+    return harness
+
+
+def _jobs(harness: tr.Harness) -> list[int]:
+    return [len(job["backtests"]) for job in harness.backtest.jobs]
+
+
+def _failing(harness: tr.Harness, plan: rp.ReplayPlan, ids: set[str]) -> None:
+    """`apps/backtest` da fallidos, con `result_too_large`, los backtests de `ids`."""
+
+    def failed(result: dict[str, Any]) -> None:
+        if result["backtest_id"] in ids:
+            result.update(tr._BACKTEST["failed"], backtest_id=result["backtest_id"])
+            result["error_code"] = "result_too_large"
+
+    for finalist in plan.finalists:
+        harness.backtest.results[finalist.strategy_version_id] = failed
+
+
+def test_la_de_mayor_sharpe_vuelve_sola_si_falla_su_base_compartida(tmp_path: Path) -> None:
+    """La de mayor Sharpe, en una base compartida que falla, vuelve sola y se congela como de
+    demostración; si sola falla otra vez, la siguiente, que también volvió sola."""
+    metrics = [500_000, 400_000, 300_000, 200_000]
+    harness = _harness(tmp_path / "una", ("internal",))
+    _done, _backtests, frozen = _replayed(harness, _searched(metrics))
+    assert _jobs(harness) == [6, 2, 2, 2, 2, 5]
+    assert frozen == [(0, True)]
+    harness = _harness(tmp_path / "dos", ("internal", "internal"))
+    _done, _backtests, frozen = _replayed(harness, _searched(metrics))
+    assert _jobs(harness) == [6, 2, 2, 2, 2, 5]
+    assert frozen == [(1, True)]
+
+
+def test_si_la_elegida_no_se_puede_citar_la_de_demostracion_es_la_siguiente(
+    tmp_path: Path,
+) -> None:
+    """La elegida con una variante fallida no se puede citar: repite sus variantes la siguiente, y
+    se congela. Si no se puede citar ninguna de las tres de mayor Sharpe, no hay de demostración,
+    y la cuarta no repite sus variantes."""
+    metrics = [500_000, 400_000, 300_000, 200_000]
+    backtests = rp.finalist_backtests(SPEC, tr._registration(), _searched(metrics))
+    variants = {
+        item.candidate_number: item.backtest_id
+        for item in backtests
+        if item.variant == "cost_scale_2"
+    }
+    harness = _harness(tmp_path / "la-primera")
+    plan = _searched(metrics)
+    _failing(harness, plan, {variants[0]})
+    _done, _backtests, frozen = _replayed(harness, plan)
+    assert _jobs(harness) == [6, 2, 5, 5]
+    assert frozen == [(1, True)]
+    harness = _harness(tmp_path / "las-tres")
+    plan = _searched(metrics)
+    _failing(harness, plan, {variants[0], variants[1], variants[2]})
+    done, _backtests, frozen = _replayed(harness, plan)
+    assert _jobs(harness) == [6, 2, 5, 5, 5]
+    assert frozen == []
+    assert not any(
+        item.backtest_id in done.done
+        for item in backtests
+        if item.candidate_number == 3 and item.variant is not None
+    )
+
+
+def test_una_validacion_fallida_por_systemd_que_pasa_en_la_busqueda_impide_la_de_demostracion(
+    tmp_path: Path,
+) -> None:
+    """La 0 pasa la muestra en lo que midió la búsqueda, y su base, sola tras una compartida que
+    falla, falla otra vez por systemd: no se sabe si pasa, y no hay de demostración. Si es
+    `apps/backtest` el que da su validación fallida, se sabe que no pasa, como en sus filtros, y la
+    de demostración es la 1."""
+    metrics = [500_000, 400_000, 300_000, 200_000]
+    harness = _harness(tmp_path / "systemd", ("out_of_memory", "out_of_memory"))
+    done, backtests, frozen = _replayed(harness, _searched(metrics, passing=(0,)))
+    assert _jobs(harness) == [6, 2, 2, 2, 2]
+    validation = next(
+        item.backtest_id
+        for item in backtests
+        if item.candidate_number == 0 and item.window == "validation" and item.variant is None
+    )
+    assert done.done[validation] == "not_compared"
+    assert rp.sample_state(done, done.finalists[0], validation) == "unknown"
+    assert rp.demonstration_pick(done, backtests) is None
+    assert frozen == []
+    harness = _harness(tmp_path / "apps-backtest")
+    plan = _searched(metrics, passing=(0,))
+    _failing(harness, plan, {validation})
+    done, backtests, frozen = _replayed(harness, plan)
+    assert _jobs(harness) == [6, 2, 5]
+    assert rp.sample_state(done, done.finalists[0], validation) == "fails"
+    assert frozen == [(1, True)]

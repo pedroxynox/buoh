@@ -49,9 +49,10 @@ igual.
 Desde el PR de la repetición, un encargo de varias finalistas que termina sin un resultado que se
 pueda usar, por cualquier código salvo `version_unsupported`, se repite una vez con cada una de
 sus finalistas que valen la pena sola en su encargo: en la base, las que pasan la muestra en la
-medición de validación de la búsqueda (`measured_passes`), y en las variantes, todas. Así una
-finalista que rompe su encargo no deja sin repetición a las demás. Las otras quedan como antes:
-con un `failed` del motor si el fallo es de systemd, y sin repetición si no.
+medición de validación de la búsqueda (`measured_passes`) y, si la búsqueda puede congelar, las
+que pueden ser la de demostración (`demonstration_candidates`); en las variantes, todas. Así una
+finalista que rompe su encargo no deja sin repetición a las que se podrían congelar. Las otras
+quedan como antes: con un `failed` del motor si el fallo es de systemd, y sin repetición si no.
 """
 
 import hashlib
@@ -126,9 +127,24 @@ FORMAT: Final = "buoh-research-replay"
 #: finalistas que van solas en su encargo (PR de la repetición).
 FORMAT_VERSION: Final = 3
 #: Las finalistas de un encargo, como mucho: una por hilo de `buoh-backtest` (`JOB_WORKERS` de
-#: `apps/backtest/src/repeticion.ts`), así que un encargo dura lo que su finalista más larga, y una
-#: que rompe su encargo deja sin repetición a como mucho otras dos.
+#: `apps/backtest/src/repeticion.ts`), así que, si no falla ningún hilo, un encargo dura lo que su
+#: finalista más larga, y una que rompe su encargo deja sin repetición a como mucho otras dos. Si
+#: falla un hilo, `buoh-backtest` repite el encargo entero en un solo recorrido (ADR-0024 §9,
+#: «Encargos»).
 FINALISTS_PER_JOB: Final = 3
+#: Las finalistas que pueden ser la de demostración, como mucho: las de mayor Sharpe diario en
+#: validación (`demonstration_candidates`). Cada una que no se puede citar deja paso a la
+#: siguiente, así que la de demostración pide como mucho 3 veces sus variantes.
+DEMONSTRATION_CANDIDATES: Final = 3
+#: Las repeticiones que cita la congelación de una finalista (ADR-0025 §5).
+CITED: Final = (
+    "train",
+    "validation",
+    "cost_scale_1.5",
+    "cost_scale_2",
+    "latency_0",
+    "latency_2000",
+)
 
 type Window = Literal["train", "validation"]
 type Parity = Literal["match", "mismatch", "not_compared"]
@@ -303,8 +319,9 @@ class ReplayPlan:
     """Lo que repite el motor de una búsqueda y lo que ya hizo, por la identidad de cada
     `BacktestSpec`; con los filtros, la familia de la serie del mercado que dio la API y lo que
     calculó `buoh-backtest` de cada finalista, por la identidad de su validación, o `None` si su
-    encargo no los dio; la muestra de cada validación repetida, o `None` si su repetición falló;
-    y, de cada paso, las finalistas que van solas en su encargo, tras uno compartido que falló."""
+    encargo no los dio; la muestra de cada validación repetida, o `None` si `apps/backtest` la dio
+    fallida; y, de cada paso, las finalistas que van solas en su encargo, tras uno compartido que
+    falló."""
 
     search_id: str
     finalists: tuple[FinalistPlan, ...]
@@ -728,7 +745,9 @@ def sample_state(plan: ReplayPlan, finalist: FinalistPlan, validation_id: str) -
     """Si la finalista pasa la muestra mínima con un resultado neto positivo en su validación
     repetida: sus operaciones y su resultado neto, de su `BacktestResult`, y los días con horario
     de la ventana, que son los de todas sus finalistas, de lo que midió la búsqueda. Una validación
-    cuya repetición falló no la pasa, y una que no se repitió no se sabe."""
+    que `apps/backtest` dio fallida no la pasa, como en sus filtros, donde no pasa `min_sample`. De
+    una que no se repitió, o cuyo encargo falló por systemd, con el `BacktestResult` del motor, no
+    se sabe: el fallo es de la unidad, y no dice nada de la estrategia."""
     if validation_id not in plan.samples:
         return "unknown"
     sample = plan.samples[validation_id]
@@ -739,39 +758,76 @@ def sample_state(plan: ReplayPlan, finalist: FinalistPlan, validation_id: str) -
     return "passes" if passes_sample(days, sample.trade_count, positive) else "fails"
 
 
+def citation(
+    plan: ReplayPlan, backtests: Sequence[Backtest], number: int
+) -> tuple[dict[str, str], Mapping[str, Any]] | None:
+    """Lo que cita la congelación de una finalista, si se puede citar (ADR-0025 §5): sus seis
+    repeticiones (`CITED`), registradas como pide la API, el entrenamiento y la validación en
+    `match`, las variantes `not_compared` y la variante de la latencia de la búsqueda, la
+    validación misma, ninguna fallida ni rechazada por la API (`ReplayPlan.unusable`); y sus
+    filtros, con todas sus vecinas con resultado. Si no, `None`."""
+    cited: dict[str, str] = {}
+    for item in _own(backtests).get(number, ()):
+        expected = "match" if item.variant is None else "not_compared"
+        if plan.done.get(item.backtest_id) != expected or item.backtest_id in plan.unusable:
+            return None
+        cited[item.window if item.variant is None else item.variant] = item.backtest_id
+    validation = cited.get("validation")
+    if validation is None or "train" not in cited:
+        return None
+    for name in ("latency_0", "latency_2000"):
+        cited.setdefault(name, validation)
+    filters = plan.filters.get(validation)
+    if (
+        any(name not in cited for name in CITED)
+        or filters is None
+        or any(item["validation_net_result_cents"] is None for item in filters["neighbors"])
+    ):
+        return None
+    return {name: cited[name] for name in CITED}, filters
+
+
+def demonstration_candidates(plan: ReplayPlan) -> tuple[int, ...]:
+    """Las finalistas que pueden ser la de demostración, en orden (ADR-0025 §4; precisión del PR
+    de la repetición en ADR-0023 §14): las `DEMONSTRATION_CANDIDATES` de mayor Sharpe diario en
+    validación, con un empate la de menor número, de las que tienen alguna operación en su
+    validación. El Sharpe y las operaciones son los que midió la búsqueda: con la paridad en
+    `match`, sus decisiones, y con ellas sus resultados diarios, son los de la repetición."""
+    ranked = sorted(
+        (-item.measured.metric_micros, item.candidate_number)
+        for item in plan.finalists
+        if item.measured is not None and item.measured.trade_count > 0
+    )
+    return tuple(number for _key, number in ranked[:DEMONSTRATION_CANDIDATES])
+
+
 def demonstration_pick(plan: ReplayPlan, backtests: Sequence[Backtest]) -> int | None:
     """La finalista que se repite con sus variantes para congelarla como de demostración si no pasa
-    ninguna (ADR-0025 §4; precisión del PR de la repetición en ADR-0023 §14): la de mayor Sharpe
-    diario en validación, con un empate la de menor número, de las que tienen su entrenamiento y
-    su validación repetidos con la paridad en `match`, registrados y con alguna operación en la
-    validación. El Sharpe es el que midió la búsqueda: con la paridad en `match`, sus decisiones,
-    y con ellas sus resultados diarios, son los de la repetición. `None` sin ninguna, o si alguna
-    finalista sin su validación repetida pasa la muestra en lo que midió la búsqueda: sin saber si
-    pasa sus filtros, no hay de demostración."""
+    ninguna: la primera de `demonstration_candidates` con su entrenamiento y su validación
+    repetidos con la paridad en `match` y registrados, salvo si ya repitió sus variantes y no se
+    puede citar (`citation`), porque falló o la API rechazó alguna: entonces, la siguiente. `None`
+    sin ninguna, o si de alguna finalista no se sabe si pasa la muestra en su validación repetida
+    (`sample_state`) y la pasa en lo que midió la búsqueda: sin saber si pasa sus filtros, no hay
+    de demostración."""
     by_number = _own(backtests)
-    best: tuple[tuple[int, int], int] | None = None
     for finalist in plan.finalists:
-        own = by_number[finalist.candidate_number]
-        validation = _validation_of(own)
+        validation = _validation_of(by_number[finalist.candidate_number])
         state = sample_state(plan, finalist, validation.backtest_id)
         if state == "unknown" and measured_passes(finalist):
             return None
-        train = next(item for item in own if item.window == "train")
-        sample = plan.samples.get(validation.backtest_id)
-        if (
-            any(
-                plan.done.get(item.backtest_id) != "match" or item.backtest_id in plan.unusable
-                for item in (train, validation)
-            )
-            or sample is None
-            or sample.trade_count == 0
-            or finalist.measured is None
+    for number in demonstration_candidates(plan):
+        own = by_number[number]
+        validation = _validation_of(own)
+        if any(
+            plan.done.get(item.backtest_id) != "match" or item.backtest_id in plan.unusable
+            for item in own
+            if item.variant is None
         ):
             continue
-        key = (finalist.measured.metric_micros, -finalist.candidate_number)
-        if best is None or key > best[0]:
-            best = (key, finalist.candidate_number)
-    return None if best is None else best[1]
+        if validation.backtest_id in plan.filters and citation(plan, backtests, number) is None:
+            continue
+        return number
+    return None
 
 
 def _pack(
@@ -808,9 +864,9 @@ def _plain_job(phase: Phase, groups: Sequence[tuple[int, tuple[Backtest, ...]]])
 
 
 def _filtered_job(plan: ReplayPlan, groups: Sequence[tuple[int, tuple[Backtest, ...]]]) -> Job:
-    """Un encargo de las variantes con los filtros: cada finalista entera, con su validación, sus
-    variantes y sus vecinas (ADR-0025 §4, «en el mismo recorrido»), y sus filtros, con la familia
-    del plan."""
+    """Un encargo de las variantes con los filtros: cada finalista con su validación, sus variantes
+    y sus vecinas, sin su entrenamiento (ADR-0025 §4, «en el mismo recorrido»), y sus filtros, con
+    la familia del plan."""
     if plan.family is None:
         raise ValueError("Los filtros necesitan la familia.")
     chunk = tuple(item for _number, group in groups for item in group)
@@ -848,7 +904,7 @@ def plan_jobs(
     entrenamiento y la validación de cada una, hasta que no falte ninguno; después, las variantes
     de las que pasan la muestra (`sample_state`), con su validación y sus vecinas si el plan lleva
     los filtros, y, con `demonstration`, las de la que elige `demonstration_pick`, sin sus
-    vecinas si no la pasa."""
+    vecinas si no la pasa. Si la elegida no se puede citar, la siguiente vez elige otra."""
     by_number = _own(backtests)
     base: list[tuple[int, tuple[Backtest, ...]]] = []
     for finalist in plan.finalists:
@@ -970,8 +1026,9 @@ class Replayer:
         demonstration: bool = False,
     ) -> ReplayPlan:
         """Repite lo que falta del plan, encargo a encargo (`plan_jobs`), y guarda lo hecho con
-        `save` después de cada uno. Con `demonstration`, la búsqueda puede congelar, y repite
-        también las variantes de la de demostración. Da el plan con lo hecho."""
+        `save` después de cada uno. Con `demonstration`, la búsqueda puede congelar: repite
+        también las variantes de la de demostración, y las que pueden serlo vuelven solas tras una
+        base compartida que falla. Da el plan con lo hecho."""
         backtests = finalist_backtests(spec, registration, plan)
         datasets = job_datasets(spec, registration)
         prepared = False
@@ -979,11 +1036,18 @@ class Replayer:
             if not prepared and self.prepare is not None:
                 self.prepare(datasets)
                 prepared = True
-            self._run(plan, jobs[0], datasets)
+            self._run(plan, jobs[0], datasets, demonstration=demonstration)
             save(plan)
         return plan
 
-    def _run(self, plan: ReplayPlan, job: Job, datasets: Sequence[DatasetRef]) -> None:
+    def _run(
+        self,
+        plan: ReplayPlan,
+        job: Job,
+        datasets: Sequence[DatasetRef],
+        *,
+        demonstration: bool = False,
+    ) -> None:
         document = job_document(self.version, datasets, job.backtests, job.filters)
         data = canonical_json(document)
         if self._job_validator.errors(document) or len(data) > JOB_MAX_BYTES:
@@ -1003,7 +1067,7 @@ class Replayer:
                 if None in entries:
                     self.retrying.on_error("internal")
         else:
-            retried = self._retry(plan, job, code)
+            retried = self._retry(plan, job, code, demonstration=demonstration)
             rest = [item for item in job.backtests if item.candidate_number not in retried]
             if code in SYSTEMD_FAILURES:
                 for item in rest:
@@ -1026,18 +1090,20 @@ class Replayer:
             for path in (self.folder / RESULTS).iterdir():
                 _remove(path)
 
-    def _retry(self, plan: ReplayPlan, job: Job, code: str) -> set[int]:
+    def _retry(self, plan: ReplayPlan, job: Job, code: str, *, demonstration: bool) -> set[int]:
         """Las finalistas de un encargo de varias que terminó sin resultado y que se repiten solas
-        en su encargo, una vez: en la base, las que pasan la muestra en lo que midió la búsqueda,
+        en su encargo, una vez: en la base, las que pasan la muestra en lo que midió la búsqueda
+        y, con `demonstration`, las que pueden ser la de demostración (`demonstration_candidates`);
         y en las variantes, todas. Con `version_unsupported`, ninguna: `buoh-backtest` no tiene la
         versión de la búsqueda, y sola tampoco la tendría."""
         if len(job.numbers) < 2 or code == "version_unsupported":
             return set()
         by_number = {item.candidate_number: item for item in plan.finalists}
+        candidates = set(demonstration_candidates(plan)) if demonstration else set()
         found = {
             number
             for number in job.numbers
-            if job.phase == "variants" or measured_passes(by_number[number])
+            if job.phase == "variants" or measured_passes(by_number[number]) or number in candidates
         }
         plan.alone[job.phase] |= found
         return found
@@ -1168,8 +1234,8 @@ class Replayer:
         raw = canonical_json(document)
         sha256 = _sha256(raw)
         self._put(sha256, raw)
-        if _is_base_validation(item):
-            plan.samples[item.backtest_id] = None
+        # Sin la muestra de su validación: de una finalista cuyo encargo falló por systemd no se
+        # sabe si pasa (`sample_state`).
         self._register(plan, item, sha256, "not_compared", completed=False)
 
     def _put(self, sha256: str, data: bytes) -> None:
