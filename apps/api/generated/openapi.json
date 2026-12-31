@@ -1858,6 +1858,130 @@
         }
       }
     },
+    "/api/v1/investigacion/datasets/seleccion": {
+      "post": {
+        "operationId": "postInvestigacionDatasetsSeleccion",
+        "summary": "Los datasets publicados y verificados que la API registraría para una búsqueda con esas series y ese período, con la identidad de su conjunto y sus manifiestos, leídos de buoh_datasets, sin registrar nada (ADR-0023 §4 y §6; ADR-0033 §7).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchDatasetQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchDatasetSelection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el cuerpo no es un ResearchDatasetQuery válido (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Los datasets publicados y verificados no dan esas series en ese período, con su motivo, el mismo que al registrar una búsqueda (search_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o la credencial de lectura de los datos (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/investigacion/familias/{busqueda}": {
       "get": {
         "operationId": "getInvestigacionFamilia",
@@ -13468,6 +13592,181 @@
         ],
         "additionalProperties": false,
         "title": "ResearchDatasetCoverage"
+      },
+      "ResearchDatasetQuery": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "enum": [
+                  "R_100",
+                  "cryBTCUSD",
+                  "cryETHUSD",
+                  "frxEURUSD",
+                  "frxGBPUSD",
+                  "frxUSDJPY",
+                  "frxXAGUSD",
+                  "frxXAUUSD"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "enum": [
+                  "ticks",
+                  "deriv_candles"
+                ]
+              }
+            },
+            "required": [
+              "symbol",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "to_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "from_utc",
+              "to_utc"
+            ],
+            "additionalProperties": false
+          },
+          "series": {
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "enum": [
+                    "R_100",
+                    "cryBTCUSD",
+                    "cryETHUSD",
+                    "frxEURUSD",
+                    "frxGBPUSD",
+                    "frxUSDJPY",
+                    "frxXAGUSD",
+                    "frxXAUUSD"
+                  ]
+                },
+                "sequences": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_]{1,64}$"
+                  }
+                }
+              },
+              "required": [
+                "symbol",
+                "sequences"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "market",
+          "period",
+          "series"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchDatasetQuery"
+      },
+      "ResearchDatasetSelection": {
+        "type": "object",
+        "properties": {
+          "dataset_set_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dataset_set": {
+            "$ref": "#/components/schemas/ResearchDatasetSet"
+          },
+          "datasets": {
+            "minItems": 1,
+            "maxItems": 10000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataset_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "log_number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999
+                },
+                "first_segment": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "last_segment": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "manifest_key": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9._:-]+(?:\\/[A-Za-z0-9._:-]+)*$"
+                },
+                "manifest_document_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "manifest_object_bytes_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "dataset_id",
+                "sequence",
+                "log_number",
+                "first_segment",
+                "last_segment",
+                "manifest_key",
+                "manifest_document_sha256",
+                "manifest_object_bytes_sha256"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "dataset_set_id",
+          "dataset_set",
+          "datasets"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchDatasetSelection"
       },
       "ResearchDatasetSet": {
         "type": "object",

@@ -8,6 +8,8 @@ import {
   type ResearchBacktest,
   type ResearchBacktestRegistration,
   type ResearchCandidateFreezeRegistration,
+  type ResearchDatasetQuery,
+  type ResearchDatasetSelection,
   type ResearchSearchRegistration,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -79,6 +81,20 @@ const REGISTRATION: ResearchSearchRegistration = {
   ],
 };
 
+/** Lo que pide la medición de ADR-0033 §7: la serie del oro de la especificación de ejemplo. */
+const QUERY: ResearchDatasetQuery = {
+  market: { symbol: 'frxXAUUSD', data: 'ticks' },
+  period: SPEC.period,
+  series: [
+    { symbol: 'frxXAUUSD', sequences: ['frxXAUUSD', 'lotes_cotizaciones', 'lotes_horarios'] },
+  ],
+};
+const SELECTION: ResearchDatasetSelection = {
+  dataset_set_id: REGISTRATION.dataset_set_id,
+  dataset_set: REGISTRATION.dataset_set,
+  datasets: REGISTRATION.datasets,
+};
+
 /** La familia de la búsqueda sola, todavía sin resumen. */
 const FAMILY = composeFamily(SEARCH_ID, SPEC, [
   {
@@ -135,6 +151,7 @@ const FREEZE_REGISTRATION: ResearchCandidateFreezeRegistration = {
 function fakeResearch(
   behavior: {
     readonly register?: ResearchService['register'];
+    readonly selectDatasets?: ResearchService['selectDatasets'];
     readonly summarize?: ResearchService['summarize'];
     readonly registerBacktest?: ResearchService['registerBacktest'];
     readonly freeze?: ResearchService['freeze'];
@@ -163,6 +180,10 @@ function fakeResearch(
           },
         ],
       }),
+    selectDatasets: (input) => {
+      calls.push({ selectDatasets: input });
+      return behavior.selectDatasets?.(input) ?? Promise.resolve(SELECTION);
+    },
     register: (input) => {
       calls.push({ register: input });
       return (
@@ -303,6 +324,74 @@ describe('las rutas del motor de investigación', () => {
     expect(second.json()).toEqual(REGISTRATION);
   });
 
+  it('POST datasets/seleccion da el conjunto de unas series sin registrar nada, sin Origin ni CSRF (PR 1a de ADR-0033 §9)', async () => {
+    const { app, calls } = appWith();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/investigacion/datasets/seleccion',
+      headers: JSON_BODY,
+      payload: QUERY,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(SELECTION);
+    expect(calls).toEqual([
+      { authenticate: { authorization: `Bearer ${TOKEN}`, address: '127.0.0.1' } },
+      { selectDatasets: { query: QUERY } },
+    ]);
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/datasets/seleccion',
+        headers: { 'content-type': 'application/json' },
+        payload: QUERY,
+      }),
+      401,
+      'unauthenticated',
+    );
+  });
+
+  it('una selección que no cumple su contrato es invalid_request, y una que los datos no cubren, search_rejected con su motivo', async () => {
+    const { app, calls } = appWith();
+    const series = QUERY.series[0] ?? { symbol: 'frxXAUUSD', sequences: [] };
+    for (const payload of [
+      { ...QUERY, series: [{ ...series, sequences: [...series.sequences].reverse() }] },
+      { ...QUERY, period: { from_utc: QUERY.period.to_utc, to_utc: QUERY.period.to_utc } },
+      { ...QUERY, market: { symbol: 'R_100', data: 'deriv_candles' } },
+      { ...QUERY, series: [] },
+      { ...QUERY, schema_version: '1.0.0' },
+      { ...QUERY, market: { ...QUERY.market, quality_profile_id: 'x' } },
+    ]) {
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/investigacion/datasets/seleccion',
+          headers: JSON_BODY,
+          payload,
+        }),
+        400,
+        'invalid_request',
+      );
+    }
+    expect(calls.filter((call) => 'selectDatasets' in (call as object))).toEqual([]);
+    const rejected = appWith({
+      selectDatasets: () => Promise.reject(new ResearchSearchRejectedError('sequence_mismatch')),
+    });
+    const response = await rejected.app.inject({
+      method: 'POST',
+      url: '/api/v1/investigacion/datasets/seleccion',
+      headers: JSON_BODY,
+      payload: QUERY,
+    });
+    expectError(response, 422, 'search_rejected');
+    expect(response.json()).toEqual({
+      error: {
+        code: 'search_rejected',
+        request_id: expect.any(String) as string,
+        reason: 'sequence_mismatch',
+      },
+    });
+  });
+
   it('una petición con Origin es csrf_rejected antes de mirar la credencial, también el propio', async () => {
     for (const origin of [TEST_ORIGIN, 'https://otro.example']) {
       const { app, calls } = appWith();
@@ -310,6 +399,7 @@ describe('las rutas del motor de investigación', () => {
         ['GET', '/api/v1/investigacion/datasets'],
         ['GET', '/api/v2/investigacion/datasets'],
         ['POST', '/api/v1/investigacion/busquedas'],
+        ['POST', '/api/v1/investigacion/datasets/seleccion'],
         ['GET', `/api/v1/investigacion/busquedas/${SEARCH_ID}`],
         ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],
         ['GET', `/api/v1/investigacion/familias/${SEARCH_ID}`],
@@ -319,7 +409,9 @@ describe('las rutas del motor de investigación', () => {
           ? SUMMARY
           : url.endsWith('/congelaciones')
             ? FREEZE
-            : SPEC;
+            : url.endsWith('/seleccion')
+              ? QUERY
+              : SPEC;
         const response = await app.inject({
           method,
           url,

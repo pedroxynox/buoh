@@ -394,6 +394,52 @@ describe('el conjunto de datasets de una búsqueda', () => {
     );
   });
 
+  it('lo que pide el motor sin registrar una búsqueda elige con las mismas reglas, solo con sus series (PR 1a de ADR-0033 §9)', () => {
+    const { all, ids } = world();
+    const [market] = SPEC.series;
+    const query = {
+      market: { data: 'ticks' as const },
+      period: SPEC.period,
+      series: [{ symbol: 'frxXAUUSD' as const, sequences: market?.sequences ?? [] }],
+    };
+    expect(selectResearchDatasets(query, all).set).toEqual({
+      schema_version: '1.0.0',
+      series: [
+        { sequence: 'frxXAUUSD', dataset_ids: ids('L1', 'L2') },
+        { sequence: 'lotes_cotizaciones', dataset_ids: ids('Q1', 'Q2', 'Q3', 'Q4') },
+        { sequence: 'lotes_historia_frxxauusd', dataset_ids: ids('H1', 'H2', 'H3') },
+        { sequence: 'lotes_horarios', dataset_ids: ids('S1', 'S2', 'S3') },
+      ],
+    });
+    // Las mismas comprobaciones: unas velas en una serie de ticks, un período que los datos no
+    // cubren y una secuencia que no es de buoh.
+    const sequences = market?.sequences ?? [];
+    expect(
+      rejection(() =>
+        selectResearchDatasets(
+          { ...query, series: [{ symbol: 'frxXAUUSD', sequences: [...sequences, 'lotes_velas'] }] },
+          all,
+        ),
+      ),
+    ).toBe('sequence_mismatch');
+    expect(
+      rejection(() =>
+        selectResearchDatasets(
+          { ...query, period: { ...query.period, to_utc: '2026-01-20T00:00:00.000Z' } },
+          all,
+        ),
+      ),
+    ).toBe('datasets_not_covered');
+    expect(
+      rejection(() =>
+        selectResearchDatasets(
+          { ...query, series: [{ symbol: 'frxXAUUSD', sequences: ['otra', ...sequences] }] },
+          all,
+        ),
+      ),
+    ).toBe('sequence_unknown');
+  });
+
   it('empieza en el log donde empieza el período, aunque los anteriores estén verificados', () => {
     const { all, ids } = world();
     const later = specWith(() => ({
