@@ -311,8 +311,10 @@ def _series_estimate(
       mejores, que pueden ser de cualquiera.
     - La validación arma un grupo por finalista, como mucho uno por grupo de entrenamiento.
     - No cuenta los grupos de entrenamiento que la PBO volvería a armar si la validación los sacó
-      de la carpeta: con las seis entradas que el motor no había empezado caben todos, y con los
-      costos de hoy serían como mucho unas 0,11 horas por serie."""
+      de la carpeta: con las entradas de la agenda desde el PR de la búsqueda y la agenda, en las
+      de ticks los grupos de entrenamiento y los de validación de una serie no caben juntos, y
+      volver a armarlos todos costaría, con los costos de hoy, como mucho unas 0,3 horas por
+      serie."""
     per_day = TICKS_PER_DAY[series["symbol"]] if spec["market"]["data"] == "ticks" else None
     per_day = CANDLES_PER_DAY if per_day is None else per_day
     train_events = per_day * (days["warmup"] + days["train"])
@@ -529,6 +531,12 @@ def parse_agenda(document: Any) -> Agenda:
         errors = spec_errors(probe)
         if errors:
             raise AgendaError(f"{name}: no da una especificación válida: {', '.join(errors)}.")
+        try:
+            gr.Grammar(probe)
+        except ValueError as error:
+            # Las reglas de la gramática que su contrato no comprueba, como la del take profit
+            # (ADR-0023 §6, precisión del PR de la búsqueda y la agenda).
+            raise AgendaError(f"{name}: su gramática no vale: {error}") from None
         _warmup(item, name)
         _fits(probe, name)
         entries.append(entry)

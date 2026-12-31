@@ -18,6 +18,7 @@ import pytest
 from buoh_research import checkpoint as ck
 from buoh_research import evidence as ef
 from buoh_research import freeze as fz
+from buoh_research import grammar as gr
 from buoh_research import replay as rp
 from buoh_research import search as se
 from buoh_research import service as sv
@@ -32,7 +33,7 @@ from tests import test_replay as tr
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
     "cpu_model": "sintetica",
-    "engine_version": "1.0.0",
+    "engine_version": gr.ENGINE_VERSION,
     "packages": [{"name": "numba", "version": "0.68.1"}, {"name": "optuna", "version": "5.1.0"}],
     "python_version": "3.14.10",
 }
@@ -989,7 +990,9 @@ def _evaluation_run(
         api=api,
         retrying=context.retrying,
         clock=context.clock,
-        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
+        recent_controls=lambda version, extra=(): (
+            (20, 3) if version == gr.ENGINE_VERSION else (0, 0)
+        ),
         mismatch=lambda _version: False,
     )
     recorder = Recorder()
@@ -1071,7 +1074,9 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
         api=api,
         retrying=context.retrying,
         clock=context.clock,
-        recent_controls=lambda version, extra=(): (20, 3) if version == "1.0.0" else (0, 0),
+        recent_controls=lambda version, extra=(): (
+            (20, 3) if version == gr.ENGINE_VERSION else (0, 0)
+        ),
         mismatch=lambda _version: False,
     )
     outcome = sv.run_registered_search(

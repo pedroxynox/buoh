@@ -16,6 +16,7 @@ import pytest
 
 from buoh_research import cycle as cy
 from buoh_research import freeze as fz
+from buoh_research import grammar as gr
 from buoh_research import journal as jn
 from buoh_research import note as nt
 from buoh_research import report as rp
@@ -40,7 +41,7 @@ from tests import test_replay as tr
 RESPONSIBLE: Final = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 ENVIRONMENT: Final = {
     "cpu_model": "sintetica",
-    "engine_version": "1.0.0",
+    "engine_version": gr.ENGINE_VERSION,
     "packages": [{"name": "numba", "version": "0.68.1"}],
     "python_version": "3.14.10",
 }
@@ -544,7 +545,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
         "candidates_evaluated": engine.journal.searches[search_id].candidates_evaluated,
         "controls": [{"result": "not_computed", "role": "shuffled"}],
         "data": "ticks",
-        "engine_version": "1.0.0",
+        "engine_version": gr.ENGINE_VERSION,
         "finalists": len(summary["finalists"]),
         "market_filters": None,
         "search_id": search_id,
@@ -556,7 +557,7 @@ def test_cada_lunes_escribe_el_informe_de_la_semana_que_termina(harness: Harness
     assert first["controls"] == {
         "approved": 0,
         "considered": 0,
-        "engine_version": "1.0.0",
+        "engine_version": gr.ENGINE_VERSION,
         "failing": False,
         "stopped_since_utc": None,
     }
@@ -913,11 +914,11 @@ def test_con_su_version_y_su_carpeta_de_encargos_repite_las_finalistas(harness: 
     assert entry.status == "completed" and entry.finalists > 0
     assert len(harness.api.backtests) == 6 * entry.finalists
     assert {body["search_id"] for body in harness.api.backtests} == {entry.search_id}
-    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
+    assert set(engine.journal.parity_mismatches) == {gr.ENGINE_VERSION}
     assert fetched == [1, 1]
     assert all(job["version"] == commit for job in backtest.jobs)
-    report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version="1.0.0")
-    assert [item["engine_version"] for item in report["parity_mismatches"]] == ["1.0.0"]
+    report = rp.weekly_report(engine.journal, rp.week_start(NOW), engine_version=gr.ENGINE_VERSION)
+    assert [item["engine_version"] for item in report["parity_mismatches"]] == [gr.ENGINE_VERSION]
 
 
 def test_con_su_resumen_registrado_una_busqueda_que_no_se_puede_repetir_se_da_por_hecha(
@@ -975,9 +976,9 @@ def test_una_diferencia_de_paridad_se_guarda_al_saberse(harness: Harness) -> Non
     engine = harness.engine(_agenda("a"), commit="c" * 40, jobs_dir=backtest.folder, sleep=sleep)
     assert not engine.run_round()
     assert harness.api.backtests == []
-    assert set(engine.journal.parity_mismatches) == {"1.0.0"}
+    assert set(engine.journal.parity_mismatches) == {gr.ENGINE_VERSION}
     saved = jn.parse_journal((harness.tmp_path / "estado" / "registro.json").read_bytes())
-    assert set(saved.parity_mismatches) == {"1.0.0"}
+    assert set(saved.parity_mismatches) == {gr.ENGINE_VERSION}
 
 
 def test_el_informe_escrito_mientras_repite_cuenta_la_busqueda_terminada_con_su_resumen(
@@ -1211,22 +1212,22 @@ def test_las_notas_no_entran_en_la_busqueda_del_registro(harness: Harness) -> No
 
 
 def test_el_presupuesto_de_cada_serie_es_el_de_su_especificacion() -> None:
-    # ADR-0027 §4: el de las de R_100 son 20 000 por serie desde el PR del presupuesto de la agenda
-    # (ADR-0023 §14, precisión de ese PR): 14 000 al azar, 8 · 500 y 10 · 200.
+    # ADR-0027 §4: el de las del oro en ticks son 40 000 por serie desde el PR de la búsqueda y la
+    # agenda (ADR-0023 §14, precisión de ese PR): 28 000 al azar, 16 · 500 y 20 · 200.
     (entry,) = (
         item
         for item in load_agenda(AGENDA_PATH).entries
-        if item.name == "r100-ticks-multiplicadores"
+        if item.name == "oro-ticks-multiplicadores-hasta-2026-12-28"
     )
     spec = {
         "methods": entry.document["methods"],
-        "series": [{"role": "market"}, {"role": "shuffled"}],
+        "series": [{"role": "market"}, {"role": "shuffled"}, {"role": "r_100"}],
     }
-    assert cy.series_budgets(spec) == [("market", 20_000), ("shuffled", 20_000)]
+    assert cy.series_budgets(spec) == [("market", 40_000), ("shuffled", 40_000), ("r_100", 40_000)]
     methods = copy.deepcopy(entry.document["methods"])
     methods["optuna"]["structures"] = 0
     assert cy.series_budgets({"methods": methods, "series": [{"role": "market"}]}) == [
-        ("market", 18_000)
+        ("market", 36_000)
     ]
 
 

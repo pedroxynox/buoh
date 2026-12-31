@@ -57,6 +57,18 @@ RESPONSIBLE = "01934f3a-7b2c-7d4e-8f60-0a1b2c3d4e5f"
 #: nombre y con `END_UTC`: así se rehace, con la misma semilla que en las mediciones anteriores.
 ENTRY = "r100-ticks-multiplicadores-hasta-2026-06-15"
 BASE_ENTRY = "r100-ticks-multiplicadores"
+#: Las entradas que salieron de la agenda y que rehacen los scripts y las pruebas, como estaban en
+#: `agenda.json` al salir: `BASE_ENTRY` y la del oro en ticks de `sha256:01587b8d…`, que salieron
+#: con el PR de la búsqueda y la agenda (ADR-0023 §14, precisión de ese PR).
+PAST_ENTRIES = Path(__file__).with_name("entradas_anteriores.json")
+
+
+def past_entry(name: str) -> ag.AgendaEntry:
+    """Una entrada que salió de la agenda, como estaba en ella."""
+    document = json.loads(PAST_ENTRIES.read_text(encoding="utf-8"))[name]
+    return ag.AgendaEntry(name, document)
+
+
 END_UTC = "2026-06-15T00:00:00.000Z"
 WARMUP_DAYS = 2
 #: Los días de la serie de la primera búsqueda en producción: del 2026-02-13 al 2026-06-15.
@@ -209,7 +221,7 @@ DATA_AGE_MS = {"min": 5000, "max": 60000}
 
 
 def _spec(train: int, validation: int, random: int) -> dict[str, Any]:
-    base = next(item for item in ag.load_agenda().entries if item.name == BASE_ENTRY)
+    base = past_entry(BASE_ENTRY)
     document = {**base.document, "name": ENTRY, "end_utc": END_UTC}
     document["days"] = {"warmup": WARMUP_DAYS, "train": train, "validation": validation}
     # Con la antigüedad que probaba al salir de la agenda: así la semilla y la gramática siguen

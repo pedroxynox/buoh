@@ -87,6 +87,10 @@ PBO_STRUCTURES: Final = 50
 # Las finalistas de una misma estructura (`Grammar.structure`) que mide como mucho cada serie en
 # validación (ADR-0023 §6, precisión del PR de las finalistas por idea).
 FINALISTS_PER_STRUCTURE: Final = 3
+# Las operaciones por día UTC con horario de su ventana de entrenamiento que necesita una
+# finalista, en la serie del mercado y en cada control (ADR-0023 §6, precisión del PR de la
+# búsqueda y la agenda).
+MIN_TRADES_PER_MARKET_DAY: Final = 2
 # Las filas de cada parte de una lista (`RESEARCH_PART_ROWS`).
 PART_ROWS: Final = 50_000
 # Lo que dura una búsqueda como mucho (ADR-0023 §6), del principio de su resumen a su fin.
@@ -170,11 +174,16 @@ class SeriesData:
 @dataclass(frozen=True, slots=True)
 class Measurement:
     """Lo que mide una candidata en una ventana: su métrica principal en millonésimas, sus
-    operaciones y la caída de su resultado acumulado, en centavos."""
+    operaciones, la caída de su resultado acumulado, en centavos, y los días UTC de la ventana con
+    horario (`statistics.schedule_days`); en entrenamiento, también la huella de sus decisiones
+    (`decisions.rows_fingerprint`), y en validación, `None`. Los días y la huella deciden si puede
+    ser finalista (`_select`)."""
 
     metric_micros: int
     trade_count: int
     drawdown_cents: int
+    market_days: int
+    fingerprint: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -687,6 +696,20 @@ def _settlements(
     execution: ev.EvaluatorExecution,
 ) -> list[tuple[int, int]]:
     """El instante y el resultado de cada posición liquidada, en orden."""
+    return _decided(role, window, group, definition, execution, fingerprint=False)[0]
+
+
+def _decided(
+    role: str,
+    window: WindowName,
+    group: _Group,
+    definition: Mapping[str, Any],
+    execution: ev.EvaluatorExecution,
+    *,
+    fingerprint: bool,
+) -> tuple[list[tuple[int, int]], str | None]:
+    """Lo de `_settlements` y, con `fingerprint`, la huella de las decisiones de la candidata
+    (`decisions.rows_fingerprint`), o `None` sin él."""
     rows = None
     if group.compiled is not None:
         indicators = [_indicator(group, item) for item in definition["indicators"]]
@@ -694,25 +717,35 @@ def _settlements(
         rows = loop.run_candidate(group.compiled, definition, rules)
     if rows is not None:
         settled = rows[rows[:, loop.O_KIND] == loop.D_SETTLE]
+        found = dec.rows_fingerprint(rows, definition) if fingerprint else None
         return list(
             zip(
                 settled[:, loop.O_INSTANT].tolist(),
                 settled[:, loop.O_RESULT].tolist(),
                 strict=True,
             )
-        )
+        ), found
     # Lo que el bucle no cubre lo decide la referencia, con el mismo resultado, con los eventos
     # del anfitrión otra vez, de uno en uno.
     out: list[tuple[int, int]] = []
-    steps = ev.evaluate_stream(
-        definition, execution, lambda: _group_events(role, window, definition)
-    )
-    for step in steps:
-        for decision in step.decisions:
-            if decision.decision == "liquidar":
-                assert decision.result_cents is not None
-                out.append((decision.instant_ms, decision.result_cents))
-    return out
+
+    def decided() -> Iterator[ev.EvaluatorDecision]:
+        steps = ev.evaluate_stream(
+            definition, execution, lambda: _group_events(role, window, definition)
+        )
+        for step in steps:
+            for decision in step.decisions:
+                if decision.decision == "liquidar":
+                    assert decision.result_cents is not None
+                    out.append((decision.instant_ms, decision.result_cents))
+                yield decision
+
+    if fingerprint:
+        found = dec.decisions_fingerprint(decided(), definition)
+        return out, found
+    for _decision in decided():
+        pass
+    return out, None
 
 
 @dataclass(frozen=True, slots=True)
@@ -865,13 +898,22 @@ def _measure(task: _Task) -> _Answer:
         responsible=context.responsible,
     )
     group = _group(task.role, task.window, definition)
-    settlements = _settlements(task.role, task.window, group, definition, context.execution)
+    settlements, fingerprint = _decided(
+        task.role,
+        task.window,
+        group,
+        definition,
+        context.execution,
+        fingerprint=task.window == "train",
+    )
     to_ms = context.windows[task.window][1]
     days = st.daily_cents(settlements, group.days, to_ms)
     measurement = Measurement(
         metric_micros=st.micros(st.daily_sharpe(days)),
         trade_count=len(settlements),
         drawdown_cents=st.max_drawdown_cents(settlements),
+        market_days=len(group.days),
+        fingerprint=fingerprint,
     )
     daily = None
     if task.daily:
@@ -1280,25 +1322,50 @@ def _fraction_micros(text: str) -> int:
     return value.numerator
 
 
-def _rank(measurement: Measurement, number: int) -> tuple[int, int]:
-    """El orden de la selección: mayor métrica y, con un empate, menor número."""
-    return -measurement.metric_micros, number
+def _eligible(measurement: Measurement) -> bool:
+    """Si puede ser finalista: al menos `MIN_TRADES_PER_MARKET_DAY` operaciones por cada día UTC
+    de su ventana con horario."""
+    return measurement.trade_count >= MIN_TRADES_PER_MARKET_DAY * measurement.market_days
 
 
-def _capped(ranked: Iterable[int], structure: Callable[[int], str], count: int) -> list[int]:
-    """Las primeras `count` de `ranked`, que va en el orden de la selección, con como mucho
-    `FINALISTS_PER_STRUCTURE` de cada estructura: una de una estructura que ya tiene las suyas se
-    salta, y la siguiente ocupa su lugar. Con pocas estructuras salen menos de `count`. Solo pide la
-    estructura de las que recorre."""
+def _rank(measurement: Measurement, number: int) -> tuple[int, int, int]:
+    """El orden de la selección: primero las que pueden ser finalistas (`_eligible`), y en cada
+    parte, mayor métrica y, con un empate, menor número. Es el de la evolución, el de las bases de
+    Optuna y el de las estructuras de la PBO, además del de las finalistas (ADR-0023 §6, precisión
+    del PR de la búsqueda y la agenda)."""
+    return (0 if _eligible(measurement) else 1), -measurement.metric_micros, number
+
+
+def _select(
+    ranked: Iterable[int],
+    measured: Callable[[int], Measurement],
+    structure: Callable[[int], str],
+    count: int,
+) -> list[int]:
+    """Las finalistas: las primeras `count` de `ranked`, que va en el orden de la selección. Una
+    que no tiene sus operaciones por día de mercado (`_eligible`) no puede serlo; una de una
+    estructura que ya tiene sus `FINALISTS_PER_STRUCTURE` se salta; y una con la huella de las
+    decisiones en entrenamiento de una finalista anterior, también. En cada caso, la siguiente
+    ocupa su lugar, y con pocas salen menos de `count`. Solo pide la medición y la estructura de
+    las que recorre, y la estructura, de las que pueden ser finalistas."""
     chosen: list[int] = []
     taken: dict[str, int] = {}
+    seen: set[str] = set()
     for number in ranked:
         if len(chosen) >= count:
             break
+        measurement = measured(number)
+        if not _eligible(measurement):
+            continue
         key = structure(number)
-        if taken.get(key, 0) < FINALISTS_PER_STRUCTURE:
-            taken[key] = taken.get(key, 0) + 1
-            chosen.append(number)
+        if taken.get(key, 0) >= FINALISTS_PER_STRUCTURE:
+            continue
+        if measurement.fingerprint is not None:
+            if measurement.fingerprint in seen:
+                continue
+            seen.add(measurement.fingerprint)
+        taken[key] = taken.get(key, 0) + 1
+        chosen.append(number)
     return chosen
 
 
@@ -1559,11 +1626,12 @@ class _SeriesSearch:
         return self.grammar.structure(gr.from_genome(self.genomes[number]))
 
     def measure_finalists(self, count: int) -> list[int]:
-        """Mide en validación las `count` mejores en entrenamiento, con como mucho
-        `FINALISTS_PER_STRUCTURE` de cada estructura (`_capped`), y da sus números en orden."""
+        """Mide en validación las `count` mejores en entrenamiento que pueden ser finalistas, con
+        como mucho `FINALISTS_PER_STRUCTURE` de cada estructura y sin dos con las mismas
+        decisiones en entrenamiento (`_select`), y da sus números en orden."""
         self._start("validation")
         ranked = sorted(self._evaluated(), key=lambda number: _rank(self._measured(number), number))
-        finalists = sorted(_capped(ranked, self._structure, count))
+        finalists = sorted(_select(ranked, self._measured, self._structure, count))
         if self.recorded is not None and len(self.recorded.rows) > len(self.genomes):
             raise CheckpointMismatchError("El punto de control tiene más filas que la búsqueda.")
         if self.recorded is not None and self.recorded.validation is not None:

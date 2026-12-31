@@ -45,7 +45,13 @@ def _list(role: str, symbol: str, count: int) -> sr.CandidateList:
             stage="random",
             genome=(number, 1, 2),
             duplicate_of=None,
-            train=sr.Measurement(metric_micros=number - 3, trade_count=2, drawdown_cents=0),
+            train=sr.Measurement(
+                metric_micros=number - 3,
+                trade_count=2,
+                drawdown_cents=0,
+                market_days=1,
+                fingerprint=None,
+            ),
             validation=None,
         )
         for number in range(count)

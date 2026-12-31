@@ -167,7 +167,7 @@ def test_sin_familia_en_su_plazo_o_con_la_ruta_rechazada() -> None:
 
 def _result(measured: list[int]) -> se.SearchResult:
     rows = tuple(
-        se.CandidateRow(index, "random", (0,), None, None, se.Measurement(value, 30, 0))
+        se.CandidateRow(index, "random", (0,), None, None, se.Measurement(value, 30, 0, 15, None))
         for index, value in enumerate(measured)
     )
     market = se.SeriesResult("market", "R_100", (), ())

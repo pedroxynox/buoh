@@ -15,6 +15,7 @@ import botocore.exceptions
 import pytest
 
 from buoh_research import diagnostic as dg
+from buoh_research import grammar as gr
 from buoh_research import start
 from buoh_research.config import (
     CAPTURE_CREDENTIAL,
@@ -224,7 +225,7 @@ def test_el_diagnostico_lleva_las_versiones_las_unidades_el_disco_la_memoria_y_l
     assert document["versions"] == {"current": B, "in_use": [A, B], "installed": [A, B]}
     assert document["memory"] == {"available_bytes": 3_072_000_000, "total_bytes": 8_192_000_000}
     assert document["last_update"] == UPDATE
-    assert document["engine_version"] == "1.0.0"
+    assert document["engine_version"] == gr.ENGINE_VERSION == "1.1.0"
     assert document["written_at_utc"] == utc_text(NOW)
     assert 0 < document["disk"]["used_bytes"] <= document["disk"]["total_bytes"]
     path, service = document["units"][0], document["units"][5]

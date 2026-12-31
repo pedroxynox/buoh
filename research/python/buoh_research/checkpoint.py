@@ -1,14 +1,15 @@
 """Los puntos de control de una búsqueda (ADR-0023 §6 y §7; PR 4d3 de su §14).
 
 Un punto de control guarda lo que la búsqueda ya midió y no se puede volver a sacar sin medirlo:
-cada fila de cada serie empezada, con su medición de entrenamiento y la caída de su resultado, que
-el afinado con NSGA-II necesita y la lista no lleva; las finalistas medidas en validación; la PBO;
-la hora en que empezó la búsqueda, de la que cuenta su tope de 48 horas; y el SHA-256 de la lista
-de cada serie terminada, cuyas partes ya están escritas. El estado de los muestreadores no se
-guarda tal cual: al seguir, la búsqueda vuelve a recorrer sus etapas con la semilla registrada y
-con estas mediciones, sin evaluar otra vez, y los muestreadores vuelven al estado en que estaban
-(`buoh_research.search.run_search` con `recorded`). Así un punto de control no depende de cómo
-guarda Optuna sus estudios.
+cada fila de cada serie empezada, con su medición de entrenamiento y lo que la lista no lleva: la
+caída de su resultado, que necesita el afinado con NSGA-II, y sus días con horario y la huella de
+sus decisiones, que necesita la selección de las finalistas; las finalistas medidas en
+validación; la PBO; la hora en que empezó la búsqueda, de la que cuenta su tope de 48 horas; y el
+SHA-256 de la lista de cada serie terminada, cuyas partes ya están escritas. El estado de los
+muestreadores no se guarda tal cual: al seguir, la búsqueda vuelve a recorrer sus etapas con la
+semilla registrada y con estas mediciones, sin evaluar otra vez, y los muestreadores vuelven al
+estado en que estaban (`buoh_research.search.run_search` con `recorded`). Así un punto de control
+no depende de cómo guarda Optuna sus estudios.
 
 Las filas van en trozos (*chunks*) de 50 000, en NDJSON en gzip, con una fila en JCS por línea y
 sin fecha en el gzip. Un trozo lleno no cambia, así que cada punto de control escribe solo los
@@ -40,7 +41,9 @@ from buoh_research.storage import ListedObject, ObjectReadError, StorageUnavaila
 from buoh_research.view import instant_ms
 
 FORMAT: Final = "buoh-research-checkpoint"
-FORMAT_VERSION: Final = 1
+#: La 2, desde la versión 1.1.0 del motor, guarda también los días con horario y la huella de las
+#: decisiones de cada medición (`search.Measurement`); un punto de control de la 1 no se usa.
+FORMAT_VERSION: Final = 2
 #: Las filas de cada trozo.
 CHUNK_ROWS: Final = 50_000
 #: Un trozo en gzip y descomprimido, como una parte de una lista, y el documento, como mucho.
@@ -119,9 +122,11 @@ class _Chunk:
 # Las filas
 
 
-def _measurement(value: se.Measurement) -> dict[str, int]:
+def _measurement(value: se.Measurement) -> dict[str, Any]:
     return {
         "drawdown_cents": value.drawdown_cents,
+        "fingerprint": value.fingerprint,
+        "market_days": value.market_days,
         "metric_micros": value.metric_micros,
         "trade_count": value.trade_count,
     }
@@ -153,14 +158,19 @@ _BIG: Final = 2**63 - 1
 def _parse_measurement(value: Any) -> se.Measurement:
     if not isinstance(value, dict) or set(value) != {
         "drawdown_cents",
+        "fingerprint",
+        "market_days",
         "metric_micros",
         "trade_count",
     }:
         raise CheckpointError("Una medición del punto de control no es válida.")
+    fingerprint = value["fingerprint"]
     return se.Measurement(
         metric_micros=_int(value["metric_micros"], -_BIG, _BIG),
         trade_count=_int(value["trade_count"], 0, _BIG),
         drawdown_cents=_int(value["drawdown_cents"], 0, _BIG),
+        market_days=_int(value["market_days"], 0, _BIG),
+        fingerprint=None if fingerprint is None else _hex(fingerprint),
     )
 
 

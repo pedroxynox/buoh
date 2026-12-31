@@ -615,3 +615,161 @@ def test_las_decisiones_no_corren_dentro_de_una_busqueda(
 
     se.run_search(spec, {"market": patterned}, responsible=RESPONSIBLE, on_batch=nested)
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# La huella de las decisiones (ADR-0023 §6, precisión del PR de la búsqueda y la agenda)
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_la_huella_del_bucle_compilado_es_la_de_la_referencia(case: dict[str, Any]) -> None:
+    rows, _events_of_case = _compiled_rows(case)
+    definition = case["definition"]
+    reference = [
+        decision
+        for step in ev.evaluate(definition, execution_of(case), _events(case))
+        for decision in step.decisions
+    ]
+    assert dec.rows_fingerprint(rows, definition) == dec.decisions_fingerprint(
+        reference, definition
+    )
+
+
+def _traded() -> tuple[dict[str, Any], list[ev.EvaluatorDecision]]:
+    """Un vector con alguna posición liquidada y las decisiones de la referencia."""
+    for case in CASES:
+        decisions = [
+            decision
+            for step in ev.evaluate(case["definition"], execution_of(case), _events(case))
+            for decision in step.decisions
+        ]
+        if any(decision.decision == "liquidar" for decision in decisions):
+            return case["definition"], decisions
+    raise AssertionError("Ningún vector liquida una posición.")
+
+
+def test_la_huella_es_la_de_sus_filas_sin_su_lugar_ni_su_perfil() -> None:
+    """Las decisiones con las mismas filas de `DecisionRows`, que dan el mismo hash lógico, tienen
+    la misma huella, y también con otro lugar o con otro perfil, que no cambian la operación; con
+    otro resultado, otra."""
+    definition, decisions = _traded()
+    stake = definition["position"]["stake"]
+    found = dec.decisions_fingerprint(decisions, definition)
+    assert found == dec.decisions_fingerprint(list(decisions), definition)
+    other = ev.EvaluatorProfile(id="otro-perfil", sha256="02" * 32)
+    moved = [
+        dataclasses.replace(
+            decision,
+            place=None
+            if decision.place is None
+            else dataclasses.replace(decision.place, observation_id=ds.observation(987_654)),
+            profile=other,
+        )
+        for decision in decisions
+    ]
+    assert any(decision.place is not None for decision in moved)
+    assert dec.decisions_fingerprint(moved, definition) == found
+    assert dec.decision_parts(stake, moved) != dec.decision_parts(stake, decisions)
+    settled = next(
+        index for index, decision in enumerate(decisions) if decision.decision == "liquidar"
+    )
+    changed = list(decisions)
+    result = changed[settled].result_cents
+    assert result is not None
+    changed[settled] = dataclasses.replace(changed[settled], result_cents=result + 1)
+    assert dec.decisions_fingerprint(changed, definition) != found
+    assert dec.decision_parts(stake, changed) != dec.decision_parts(stake, decisions)
+    # El contrato y la apuesta van en las filas de `entrar` y de `liquidar`: con otros, otra huella.
+    other_stake = {**definition, "position": {**definition["position"], "stake": "11"}}
+    assert dec.decisions_fingerprint(decisions, other_stake) != found
+    other_contract = {**definition, "contract": {**definition["contract"], "contract_type": "otro"}}
+    assert dec.decisions_fingerprint(decisions, other_contract) != found
+    # Sin entradas ni liquidadas, el contrato no va en ninguna fila, y no cambia la huella.
+    omissions = [_omit(T0), _omit(T0 + 5)]
+    assert dec.decisions_fingerprint(omissions, other_contract) == dec.decisions_fingerprint(
+        omissions, definition
+    )
+
+
+def test_las_omisiones_agrupadas_dan_la_misma_huella_si_dan_las_mismas_filas() -> None:
+    """Tres omisiones seguidas con la misma causa son una fila con su número y su último instante:
+    con otro instante en medio, el hash lógico y la huella son los mismos; con dos, otros."""
+    definition = CASES[0]["definition"]
+
+    def fingerprint(*instants: int) -> str:
+        return dec.decisions_fingerprint([_omit(instant) for instant in instants], definition)
+
+    def logical(*instants: int) -> str:
+        return dec.decisions_logical_sha256(
+            dec.decision_parts("10", [_omit(instant) for instant in instants])
+        )
+
+    assert logical(T0, T0 + 2, T0 + 5) == logical(T0, T0 + 3, T0 + 5)
+    assert fingerprint(T0, T0 + 2, T0 + 5) == fingerprint(T0, T0 + 3, T0 + 5)
+    assert fingerprint(T0, T0 + 5) != fingerprint(T0, T0 + 2, T0 + 5)
+    assert fingerprint(T0) != dec.decisions_fingerprint([_omit(T0, omitted="salir")], definition)
+
+
+def test_la_huella_de_las_omisiones_del_bucle_es_la_de_sus_decisiones() -> None:
+    def omit(instant: int, cause: str, omitted: int) -> list[int]:
+        row = [-1] * loop.O_COLUMNS
+        row[loop.O_EVENT] = 0
+        row[loop.O_KIND] = loop.D_OMIT
+        row[loop.O_CAUSE] = loop.CAUSES.index(cause)
+        row[loop.O_INSTANT] = instant
+        row[loop.O_OMITTED] = omitted
+        return row
+
+    rows = np.array(
+        [
+            omit(T0, "data_stale", 0),
+            omit(T0 + 1, "data_stale", 0),
+            omit(T0 + 2, "data_stale", 1),
+            omit(T0 + 3, "market_closed", 1),
+        ],
+        dtype=np.int64,
+    )
+    definition = CASES[0]["definition"]
+    decisions = list(dec.compiled_decisions(rows, definition, lambda: []))
+    assert dec.rows_fingerprint(rows, definition) == dec.decisions_fingerprint(
+        decisions, definition
+    )
+    assert dec.rows_fingerprint(rows[:2], definition) != dec.rows_fingerprint(rows, definition)
+    empty = np.empty((0, loop.O_COLUMNS), dtype=np.int64)
+    assert dec.rows_fingerprint(empty, definition) == dec.decisions_fingerprint([], definition)
+
+
+def test_el_contrato_y_la_apuesta_van_en_la_huella_si_una_fila_entra_o_liquida() -> None:
+    definition = CASES[0]["definition"]
+    stake = "12" if definition["position"]["stake"] == "11" else "11"
+    other = {**definition, "position": {**definition["position"], "stake": stake}}
+    for kind in (loop.D_ENTER, loop.D_SETTLE):
+        row = [-1] * loop.O_COLUMNS
+        row[loop.O_EVENT] = 0
+        row[loop.O_KIND] = kind
+        row[loop.O_INSTANT] = T0
+        rows = np.array([row], dtype=np.int64)
+        assert dec.rows_fingerprint(rows, definition) != dec.rows_fingerprint(rows, other)
+        decisions = list(dec.compiled_decisions(rows, definition, lambda: []))
+        assert dec.decisions_fingerprint(decisions, definition) != dec.decisions_fingerprint(
+            decisions, other
+        )
+
+
+def test_la_huella_del_bucle_por_partes_es_la_de_todas_sus_filas_de_una_vez(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Las filas de la huella se arman de `_FINGERPRINT_ROWS` en `_FINGERPRINT_ROWS`, para que su
+    memoria no crezca con las de la candidata, y dan la misma huella que de una vez: también con
+    un grupo de omisiones que pasa de una parte a la siguiente."""
+    case = max(CASES, key=lambda item: len(_compiled_rows(item)[0]))
+    rows, _events_of_case = _compiled_rows(case)
+    kinds = set(rows[:, loop.O_KIND].tolist())
+    assert {loop.D_ENTER, loop.D_SETTLE, loop.D_OMIT} <= kinds
+    merged = dec._merged(rows)
+    assert merged.any()
+    definition = case["definition"]
+    whole = dec.rows_fingerprint(rows, definition)
+    for size in (1, 2, 3):
+        monkeypatch.setattr(dec, "_FINGERPRINT_ROWS", size)
+        assert dec.rows_fingerprint(rows, definition) == whole
