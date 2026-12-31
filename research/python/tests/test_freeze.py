@@ -3,6 +3,7 @@
 y la de demostración, y lo que hace con los rechazos de la API."""
 
 import copy
+import dataclasses
 import json
 from typing import Any, Final
 
@@ -461,8 +462,8 @@ def test_el_paso_de_la_version_mira_tambien_los_controles_que_fallaron() -> None
 
 
 def test_sin_de_demostracion_si_alguna_finalista_quedo_sin_filtros() -> None:
-    """Una finalista sin filtros, porque su encargo falló, puede haber pasado: sin saberlo, no hay
-    de demostración."""
+    """Una finalista sin filtros que pasó la muestra en su validación repetida, porque falló el
+    encargo de sus variantes, puede haber pasado: sin saberlo, no hay de demostración."""
     plan, backtests = _plan(2)
     _filters(plan, backtests, 0, failed=["min_sample"], sharpe="0.500000")
     validation = next(
@@ -471,7 +472,72 @@ def test_sin_de_demostracion_si_alguna_finalista_quedo_sin_filtros() -> None:
         if item.candidate_number == 1 and item.window == "validation" and item.variant is None
     )
     plan.filters[validation] = None
+    plan.samples[validation] = rp.Sample(30, 1)
+    plan.finalists = (
+        plan.finalists[0],
+        dataclasses.replace(plan.finalists[1], measured=rp.Measured(30, 30, 1)),
+    )
     assert fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN) == []
+
+
+@pytest.mark.parametrize(
+    ("sample", "measured", "frozen"),
+    [
+        (rp.Sample(12, 300), rp.Measured(30, 12, 1), True),
+        (rp.Sample(30, -1), rp.Measured(30, 30, 1), True),
+        (None, rp.Measured(30, 30, 1), True),
+        ("no-repetida", rp.Measured(30, 12, 1), True),
+        ("no-repetida", rp.Measured(30, 30, 0), True),
+        ("no-repetida", None, True),
+        ("no-repetida", rp.Measured(30, 30, 1), False),
+    ],
+    ids=[
+        "sin-30-operaciones",
+        "neto-negativo",
+        "validacion-fallida",
+        "sin-repetir-y-sin-muestra",
+        "sin-repetir-y-sin-sharpe",
+        "sin-repetir-y-sin-medicion",
+        "sin-repetir-y-con-muestra",
+    ],
+)
+def test_sin_la_muestra_minima_se_sabe_que_no_pasa_y_hay_de_demostracion(
+    sample: rp.Sample | str | None, measured: rp.Measured | None, frozen: bool
+) -> None:
+    """Precisión del PR de la repetición en ADR-0023 §14: una finalista que no pasa la muestra
+    mínima con un resultado neto positivo en su validación repetida no repite sus variantes ni
+    tiene filtros, y se sabe que no pasa. Una cuya validación no se repitió, porque su encargo
+    falló, se sabe que no pasa si no la pasa en lo que midió la búsqueda."""
+    plan, backtests = _plan(2)
+    _filters(plan, backtests, 0, failed=["neighbors"], sharpe="0.400000", neighbors=())
+    validation = next(
+        item.backtest_id
+        for item in backtests
+        if item.candidate_number == 1 and item.window == "validation" and item.variant is None
+    )
+    if sample != "no-repetida":
+        assert not isinstance(sample, str)
+        plan.samples[validation] = sample
+    plan.finalists = (
+        plan.finalists[0],
+        dataclasses.replace(plan.finalists[1], measured=measured),
+    )
+    bodies = fz.freeze_bodies(SPEC, SUMMARY, plan, backtests, OPEN)
+    if frozen:
+        [body] = bodies
+        assert (body["candidate_number"], body["demonstration"], body["neighbors"]) == (0, True, [])
+    else:
+        assert bodies == []
+
+
+def test_puede_congelar_si_nada_lo_impide_salvo_los_filtros() -> None:
+    plan, _backtests = _plan()
+    assert fz.can_freeze(SPEC, SUMMARY, plan, OPEN)
+    assert not fz.can_freeze(CANDLES, SUMMARY, plan, OPEN)
+    assert not fz.can_freeze(SPEC, {**SUMMARY, "pbo": "0.500001"}, plan, OPEN)
+    assert not fz.can_freeze(SPEC, SUMMARY, plan, fz.Gate(20, 0, True))
+    plan.family_state, plan.family = "off", None
+    assert not fz.can_freeze(SPEC, SUMMARY, plan, OPEN)
 
 
 CANDLES: Final = {**SPEC, "market": {"data": "deriv_candles", "symbol": "frxXAUUSD"}}

@@ -696,7 +696,9 @@ def test_repite_las_finalistas_despues_del_resumen_y_borra_sus_puntos_de_control
     outcome = harness.run(spec, market, Clock(START_MS, 20 * MINUTE))
     calls = harness.replay_api.backtests.calls
     assert harness.replay_api.events == ["summary"] + ["backtest"] * len(calls)
-    assert len(calls) == 6 * len(reference.finalists)
+    # Con la plantilla de `buoh-backtest` y los días de validación de la búsqueda, ninguna pasa
+    # la muestra mínima: solo su base, el entrenamiento y la validación (PR de la repetición).
+    assert len(calls) == 2 * len(reference.finalists)
     assert {call["search_id"] for call in calls} == {reference.search_id}
     # La plantilla de `buoh-backtest` no da las decisiones de Python.
     assert {call["parity"] for call in calls[:2]} == {"mismatch"}
@@ -715,7 +717,14 @@ def test_repite_las_finalistas_despues_del_resumen_y_borra_sus_puntos_de_control
     ]
     registration, _new = harness.replay_api.register_search(spec)
     expected = rp.finalist_backtests(spec, registration, plan)
-    assert [call["backtest_id"] for call in calls] == [item.backtest_id for item in expected]
+    assert [call["backtest_id"] for call in calls] == [
+        item.backtest_id for item in expected if item.variant is None
+    ]
+    assert {job["schema_version"] for job in harness.backtest.jobs} == {"1.0.0"}
+    assert [len(job["backtests"]) for job in harness.backtest.jobs] == [
+        2 * len(reference.finalists[start : start + rp.FINALISTS_PER_JOB])
+        for start in range(0, len(reference.finalists), rp.FINALISTS_PER_JOB)
+    ]
 
 
 def test_si_se_corta_al_repetir_sigue_sin_volver_a_buscar(
@@ -730,9 +739,9 @@ def test_si_se_corta_al_repetir_sigue_sin_volver_a_buscar(
         spec, _no_loader, harness.context(Clock(START_MS + 3_600_000, MINUTE))
     )
     assert outcome.registration is not None
-    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    assert len(harness.replay_api.backtests.registered) == 2 * len(reference.finalists)
     # El resultado del encargo que quedó se usa: `buoh-backtest` no lo corre otra vez.
-    assert len(harness.backtest.jobs) == -(-6 * len(reference.finalists) // rp.MAX_BACKTESTS)
+    assert len(harness.backtest.jobs) == -(-len(reference.finalists) // rp.FINALISTS_PER_JOB)
     assert not _checkpoint_dir(harness, spec).exists()
 
 
@@ -750,7 +759,7 @@ def test_sin_el_plan_lo_arma_con_su_punto_de_control_y_sus_datos(
         spec, _counting_loader(market, loads), harness.context(Clock(START_MS + 3_600_000, MINUTE))
     )
     assert loads == [1]
-    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    assert len(harness.replay_api.backtests.registered) == 2 * len(reference.finalists)
     assert harness.codes == []
 
 
@@ -772,7 +781,7 @@ def test_un_plan_guardado_con_otras_finalistas_que_su_resumen_se_rehace(
         spec, _counting_loader(market, loads), harness.context(Clock(START_MS + 3_600_000, MINUTE))
     )
     assert loads == [1]
-    assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+    assert len(harness.replay_api.backtests.registered) == 2 * len(reference.finalists)
     assert harness.codes == []
 
 
@@ -799,7 +808,7 @@ def test_despues_del_tope_sigue_con_su_plan_o_lo_arma_con_sus_datos_despues_del_
         assert outcome.summary["outcome"] == "completed"
         assert loads == ([] if keep_plan else [1])
         assert harness.replay_api.events[0] == "summary"
-        assert len(harness.replay_api.backtests.registered) == 6 * len(reference.finalists)
+        assert len(harness.replay_api.backtests.registered) == 2 * len(reference.finalists)
         assert not _checkpoint_dir(harness, spec).exists()
 
 
@@ -967,13 +976,8 @@ class Recorder(Observer):
         self.frozen_bodies.append((search_id, body["candidate_number"]))
 
 
-def _evaluation_run(
-    tmp_path: Path,
-    spec: dict[str, Any],
-    market: se.SeriesData,
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[sv.SearchOutcome, EvaluationApi, ReplayHarness, Recorder]:
-    # La plantilla de `buoh-backtest` no da las decisiones de Python: aquí coinciden.
+def _same_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La plantilla de `buoh-backtest` no da las decisiones de Python: aquí coinciden."""
     monkeypatch.setattr(
         rp,
         "parity_of",
@@ -983,6 +987,25 @@ def _evaluation_run(
             else "match"
         ),
     )
+
+
+def _all_pass_the_sample(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los días de validación de la búsqueda de las pruebas no llegan a los 30 de la muestra
+    mínima: aquí basta un resultado neto positivo, que da la plantilla de `buoh-backtest`."""
+    monkeypatch.setattr(rp, "passes_sample", lambda _days, _trades, positive: positive)
+
+
+def _evaluation_run(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    passes: bool = True,
+) -> tuple[sv.SearchOutcome, EvaluationApi, ReplayHarness, Recorder]:
+    _same_decisions(monkeypatch)
+    if passes:
+        _all_pass_the_sample(monkeypatch)
     harness = ReplayHarness(tmp_path, spec)
     api = EvaluationApi(spec, harness.replay_api.summaries)
     context = harness.context(Clock(START_MS, 20 * MINUTE))
@@ -1035,8 +1058,10 @@ def test_en_un_mercado_que_no_se_congela_calcula_los_filtros_y_da_sus_hallazgos(
     los pasan son sus hallazgos."""
     monkeypatch.setattr(fz, "filters_apply", lambda _spec: False)
     outcome, api, harness, recorder = _evaluation_run(tmp_path, spec, market, monkeypatch)
-    assert {job["schema_version"] for job in harness.backtest.jobs} == {"1.1.0"}
-    assert all(job["filters"] is not None for job in harness.backtest.jobs)
+    # La base sin los filtros, y las variantes con ellos.
+    variants = [job for job in harness.backtest.jobs if job["schema_version"] == "1.1.0"]
+    assert {job["schema_version"] for job in harness.backtest.jobs} == {"1.0.0", "1.1.0"}
+    assert variants and all(job["filters"] is not None for job in variants)
     assert api.frozen == [] and recorder.frozen_bodies == []
     assert {item["list"]["location"] for item in outcome.summary["series"]} == {"temporal"}
     count = len(reference.finalists)
@@ -1057,16 +1082,8 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
     reference: se.SearchResult,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # La plantilla de `buoh-backtest` no da las decisiones de Python: aquí coinciden.
-    monkeypatch.setattr(
-        rp,
-        "parity_of",
-        lambda backtest, result: (
-            "not_compared"
-            if backtest.variant is not None or result["status"] != "completed"
-            else "match"
-        ),
-    )
+    _same_decisions(monkeypatch)
+    _all_pass_the_sample(monkeypatch)
     harness = ReplayHarness(tmp_path, spec)
     api = EvaluationApi(spec, harness.replay_api.summaries)
     context = harness.context(Clock(START_MS, 20 * MINUTE))
@@ -1101,9 +1118,10 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
         spec, {"market": market}, reference, families, responsible=RESPONSIBLE
     )
     assert shuffled["filters"] == controls[0].counts()
-    # Cada encargo lleva los filtros, con la familia del mercado que dio la API.
-    jobs = harness.backtest.jobs
-    assert {job["schema_version"] for job in jobs} == {"1.1.0"}
+    # Cada encargo de las variantes lleva los filtros, con la familia del mercado que dio la API;
+    # los de la base, no.
+    jobs = [job for job in harness.backtest.jobs if job["schema_version"] == "1.1.0"]
+    assert {job["schema_version"] for job in harness.backtest.jobs} == {"1.0.0", "1.1.0"}
     validation = summary["series"][0]["statistics"]["validation"]
     assert jobs[0]["filters"]["family"] == {
         "n": max(spec["series"][0]["validation_finalists"], validation["count"]),
@@ -1124,6 +1142,51 @@ def test_con_la_evaluacion_calcula_los_controles_espera_a_la_familia_y_congela(
         assert body["pbo"] == summary["pbo"]
         assert body["demonstration"] is False
     assert not _checkpoint_dir(harness, spec).exists()
+
+
+def test_sin_ninguna_que_pase_la_muestra_congela_la_de_demostracion_con_sus_variantes(
+    tmp_path: Path,
+    spec: dict[str, Any],
+    market: se.SeriesData,
+    reference: se.SearchResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Precisión del PR de la repetición en ADR-0023 §14: sin ninguna que pase la muestra mínima,
+    todas repiten solo su base, y la de mayor Sharpe diario en validación repite además sus cuatro
+    variantes, sin sus vecinas, y se congela como de demostración."""
+    outcome, api, harness, _recorder = _evaluation_run(
+        tmp_path, spec, market, monkeypatch, passes=False
+    )
+    freezable = reference.pbo_micros is None or reference.pbo_micros <= 500_000
+    measured = {
+        number: reference.series[0].rows[number].validation for number, _v in reference.finalists
+    }
+    assert all(item is not None for item in measured.values())
+    best = max(
+        measured,
+        key=lambda number: (measured[number].metric_micros, -number),  # type: ignore[union-attr]
+    )
+    variants = [job for job in harness.backtest.jobs if job["schema_version"] == "1.1.0"]
+    registered = harness.replay_api.backtests.registered
+    if not freezable:
+        assert variants == [] and api.frozen == []
+        assert len(registered) == 2 * len(reference.finalists)
+        return
+    [job] = variants
+    assert len(job["backtests"]) == 5
+    assert job["filters"]["candidates"][0]["neighbors"] == []
+    assert len(registered) == 2 * len(reference.finalists) + 4
+    [body] = api.frozen
+    assert (body["candidate_number"], body["demonstration"], body["neighbors"]) == (best, True, [])
+    assert set(body["backtests"]) == {
+        "train",
+        "validation",
+        "cost_scale_1.5",
+        "cost_scale_2",
+        "latency_0",
+        "latency_2000",
+    }
+    assert outcome.summary["finalists"]
 
 
 @pytest.mark.parametrize(

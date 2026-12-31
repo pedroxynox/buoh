@@ -16,9 +16,13 @@
   ahora: una versión cuyos controles fallaron no congela hasta una versión nueva (§4). Congela
   cada finalista que pasa todos los filtros de su repetición, con sus repeticiones registradas en
   `match` o, en sus variantes, `not_compared`, ninguna fallida, y todas sus vecinas con
-  resultado. Si no pasa ninguna, tampoco entre las que no puede citar, y todas tienen sus filtros,
-  congela como candidata de demostración la de mayor Sharpe diario en validación, con un empate
-  la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). El mecanismo va siempre
+  resultado. Si no pasa ninguna, tampoco entre las que no puede citar, y de cada una se sabe que
+  no pasa, congela como candidata de demostración la de mayor Sharpe diario en validación, con un
+  empate la de menor número, con lo mismo salvo los filtros (`F2-SEARCH-001`). Desde el PR de la
+  repetición (precisión de ADR-0023 §14), solo tienen sus filtros las finalistas que pasan la
+  muestra mínima con un resultado neto positivo en su validación repetida, y de las demás se sabe
+  que no pasan; y la de demostración es la que repitió con sus variantes
+  (`replay.demonstration_pick`), sin sus vecinas si no pasa la muestra. El mecanismo va siempre
   como `not_identified`: el motor no sabe por qué funciona una regla que encontró. La API
   comprueba todo otra vez y puede rechazarla; el motor sigue con la siguiente.
 - **Lo que cuenta el informe semanal** (ADR-0023 §14, precisión del PR del informe semanal): de
@@ -236,6 +240,16 @@ def _eligible(
     return controls
 
 
+def can_freeze(
+    spec: Mapping[str, Any], summary: Mapping[str, Any], plan: rp.ReplayPlan, gate: Gate
+) -> bool:
+    """Si la búsqueda puede congelar alguna finalista, salvo por sus filtros: sobre ticks en vivo,
+    repetida con sus filtros, con la PBO hasta 0,5, con todos sus controles calculados y sin nada
+    que detenga la versión del motor. Solo entonces se repiten las variantes de la de
+    demostración (`replay.demonstration_pick`)."""
+    return filters_apply(spec) and _eligible(summary, plan, gate) is not None
+
+
 def _ready(
     plan: rp.ReplayPlan, backtests: Sequence[rp.Backtest]
 ) -> list[tuple[rp.FinalistPlan, dict[str, str], Mapping[str, Any]]]:
@@ -335,15 +349,23 @@ def freeze_bodies(
             raise ValueError("El motor armó una congelación que no cumple su contrato.")
         return document
 
-    found = _filters_of(plan, _validations(plan, backtests))
+    validations = _validations(plan, backtests)
+    found = _filters_of(plan, validations)
     # «Si ninguna pasa» mira todas las finalistas con sus filtros, también las que no se pueden
     # citar: si alguna pasa, no hay de demostración.
     if any(item is not None and not item["failed"] for item in found):
         return [body(*item, False) for item in ready if not item[2]["failed"]]
-    # Una finalista sin filtros, porque su encargo falló o lo que dejó `buoh-backtest` no valía,
-    # puede haber pasado: sin saberlo, no hay de demostración.
-    if any(item is None for item in found):
-        return []
+    # Una finalista sin filtros puede haber pasado si pasó la muestra en su validación repetida,
+    # porque su encargo de las variantes falló o lo que dejó `buoh-backtest` no valía, o si su
+    # validación no se repitió y pasa la muestra en lo que midió la búsqueda: sin saberlo, no hay
+    # de demostración. Sin la muestra no pasa la de ADR-0025 §4 o el Sharpe deflactado (precisión
+    # del PR de la repetición en ADR-0023 §14).
+    for finalist, item in zip(plan.finalists, found, strict=True):
+        if item is not None:
+            continue
+        state = rp.sample_state(plan, finalist, validations.get(finalist.candidate_number, ""))
+        if state == "passes" or (state == "unknown" and rp.measured_passes(finalist)):
+            return []
     ranked = [
         (Fraction(item[2]["daily_sharpe"]["sharpe"]), -item[0].candidate_number, item)
         for item in ready

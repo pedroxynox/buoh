@@ -527,7 +527,17 @@ def _replay(
             return outcome
         if plan.family_state == "waiting":
             _await_family(plan, context)
-        replayer.replay(spec, registration, plan, lambda done: _save_plan(context, done))
+        evaluation = context.evaluation
+        demonstration = evaluation is not None and fz.can_freeze(
+            spec, outcome.summary, plan, evaluation.gate(spec["versions"]["engine"])
+        )
+        replayer.replay(
+            spec,
+            registration,
+            plan,
+            lambda done: _save_plan(context, done),
+            demonstration=demonstration,
+        )
         if context.evaluation is not None and plan.family_state == "ready":
             _evaluate(
                 spec, registration, outcome, plan, context=context, evaluation=context.evaluation
