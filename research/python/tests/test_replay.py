@@ -1159,8 +1159,12 @@ def test_la_de_demostracion_sale_de_las_tres_de_mayor_sharpe_que_se_pueden_citar
         dataclasses.replace(plan.finalists[4], measured=rp.Measured(30, 0, 400_000)),
     )
     assert rp.demonstration_candidates(plan) == (0, 1, 2)
-    # Con su validación distinta de la de Python, o con su entrenamiento sin registrar, no.
-    plan.done[_validation_id(backtests, 0)] = "mismatch"
+    # Con una diferencia de paridad en cualquiera, la versión no congela: ninguna.
+    plan.done[_validation_id(backtests, 3)] = "mismatch"
+    assert rp.demonstration_pick(plan, backtests) is None
+    plan.done[_validation_id(backtests, 3)] = "match"
+    # Con su validación sin repetir, o con su entrenamiento sin registrar, no.
+    plan.done[_validation_id(backtests, 0)] = "not_replayed"
     assert rp.demonstration_pick(plan, backtests) == 1
     train = next(
         item for item in backtests if item.candidate_number == 1 and item.window == "train"
@@ -1287,3 +1291,16 @@ def test_con_la_de_demostracion_la_base_que_falla_repite_solas_las_que_pueden_se
     done = other.replay(_demonstration(4, [200_000, 500_000, 400_000, 300_000]))
     assert [len(job["backtests"]) for job in other.backtest.jobs] == [6, 2]
     assert done.alone == {"base": set(), "variants": set()}
+    # Tras una diferencia de paridad, que deja la versión sin congelar, tampoco.
+    plan = _demonstration(4, [200_000, 500_000, 400_000, 300_000])
+    backtests = rp.finalist_backtests(_search_spec(), _registration(), plan)
+    plan.done[backtests[0].backtest_id] = "mismatch"
+    [job, _rest] = rp.plan_jobs(plan, backtests, demonstration=True)
+    third = Harness(harness.folder.parent / "paridad")
+    assert third.replayer()._retry(plan, job, "internal", demonstration=True) == set()
+    assert plan.alone == {"base": set(), "variants": set()}
+    # Y, hecha la base, ninguna repite sus variantes para ser la de demostración.
+    _with_base(plan, backtests, rp.Sample(9, 120))
+    assert len(rp.plan_jobs(plan, backtests, demonstration=True)) == 1
+    plan.done[backtests[0].backtest_id] = "mismatch"
+    assert rp.plan_jobs(plan, backtests, demonstration=True) == []

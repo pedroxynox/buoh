@@ -27,9 +27,11 @@
 Con la API de la evaluación (`ServiceContext.evaluation`; PR 6b de ADR-0025 §15), antes del
 resumen calcula los filtros de ADR-0025 §4 de cada control con la familia de la API
 (`buoh_research.freeze`), y su resultado va en el resumen. Después del resumen, en cualquier
-mercado, espera a que la API tenga los estadísticos de su familia y repite sus finalistas con sus
-vecinas y los filtros; en una búsqueda sobre ticks de R_100 o del oro, pide después la congelación
-de las que los pasan, o de la de demostración. Los filtros de su serie del mercado, sus hallazgos,
+mercado, espera a que la API tenga los estadísticos de su familia y repite sus finalistas: la base
+de todas y, con sus vecinas y los filtros, las variantes de las que pasan la muestra mínima y de
+las que las repiten para ser la de demostración (precisión del PR de la repetición en ADR-0023
+§14); en una búsqueda sobre ticks de R_100 o del oro, pide después la congelación de las que los
+pasan, o de la de demostración. Los filtros de su serie del mercado, sus hallazgos,
 en las demás, y cada congelación registrada llegan al ciclo para el informe semanal
 (`SearchObserver.evaluated` y `SearchObserver.frozen`; precisión del PR del informe semanal en
 ADR-0023 §14). Las listas de una búsqueda con finalistas que se pueden congelar van a

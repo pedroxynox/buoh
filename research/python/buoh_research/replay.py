@@ -808,11 +808,14 @@ def demonstration_pick(plan: ReplayPlan, backtests: Sequence[Backtest]) -> int |
     ninguna: la primera de `demonstration_candidates` con su entrenamiento y su validación
     repetidos con la paridad en `match` y registrados, salvo si ya repitió sus variantes y no se
     puede citar (`citation`), porque falló o la API rechazó alguna: entonces, la siguiente. `None`
-    sin ninguna, o si ya no puede haber de demostración (`freeze.freeze_bodies`): si alguna pasa
-    todos sus filtros, si alguna pasó la muestra en su validación repetida y se quedó sin filtros,
-    o si de alguna no se sabe si pasa la muestra en su validación repetida (`sample_state`) y la
-    pasa en lo que midió la búsqueda, porque sin saber si pasa sus filtros no hay de
-    demostración."""
+    sin ninguna, o si ya no puede haber de demostración (`freeze.freeze_bodies`): si alguna
+    repetición dio otras decisiones que Python, que detiene la versión del motor (ADR-0024 §9); si
+    alguna pasa todos sus filtros; si alguna pasó la muestra en su validación repetida y se quedó
+    sin filtros; o si de alguna no se sabe si pasa la muestra en su validación repetida
+    (`sample_state`) y la pasa en lo que midió la búsqueda, porque sin saber si pasa sus filtros no
+    hay de demostración."""
+    if plan.mismatch:
+        return None
     by_number = _own(backtests)
     for finalist in plan.finalists:
         validation_id = _validation_of(by_number[finalist.candidate_number]).backtest_id
@@ -1102,13 +1105,15 @@ class Replayer:
     def _retry(self, plan: ReplayPlan, job: Job, code: str, *, demonstration: bool) -> set[int]:
         """Las finalistas de un encargo de varias que terminó sin resultado y que se repiten solas
         en su encargo, una vez: en la base, las que pasan la muestra en lo que midió la búsqueda
-        y, con `demonstration`, las que pueden ser la de demostración (`demonstration_candidates`);
-        y en las variantes, todas. Con `version_unsupported`, ninguna: `buoh-backtest` no tiene la
-        versión de la búsqueda, y sola tampoco la tendría."""
+        y, con `demonstration` y sin una diferencia de paridad, que la deja sin congelar, las que
+        pueden ser la de demostración (`demonstration_candidates`); y en las variantes, todas. Con
+        `version_unsupported`, ninguna: `buoh-backtest` no tiene la versión de la búsqueda, y sola
+        tampoco la tendría."""
         if len(job.numbers) < 2 or code == "version_unsupported":
             return set()
         by_number = {item.candidate_number: item for item in plan.finalists}
-        candidates = set(demonstration_candidates(plan)) if demonstration else set()
+        wanted = demonstration and not plan.mismatch
+        candidates = set(demonstration_candidates(plan)) if wanted else set()
         found = {
             number
             for number in job.numbers
