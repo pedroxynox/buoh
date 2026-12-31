@@ -53,10 +53,10 @@ const NO_CAPTURE: ReplayDeps['capture'] = {
   rowsAfter: () => Promise.resolve([]),
 };
 
-function segments(events: readonly SourceEvent[]): SourceEvent[][] {
+function segments(events: readonly SourceEvent[], size = SEGMENT): SourceEvent[][] {
   const out: SourceEvent[][] = [];
-  for (let start = 0; start < events.length; start += SEGMENT) {
-    out.push(events.slice(start, start + SEGMENT));
+  for (let start = 0; start < events.length; start += size) {
+    out.push(events.slice(start, start + size));
   }
   return out;
 }
@@ -86,15 +86,15 @@ function rechain(rows: readonly ShadowChainRow[]): ShadowChainRow[] {
  * en su segmento 1. La versión se activa a los 60 s, con los cursores de los lotes después de sus
  * segmentos 0, así que la cotización de los 20 s llega después, como una entrada de la cadena. Con
  * `sameSegment`, esa cotización llega a los 70 s, en el segmento 0 de las cotizaciones, después del
- * cursor.
+ * cursor. Con segmentos de 30 eventos, la activación va en el último de su segmento.
  */
-async function scenario(sameSegment = false) {
+async function scenario(sameSegment = false, segment = SEGMENT) {
   const reader = new MemoryReader();
   const log = new Log('019b76da-a800-7000-8000-0', 'R_100');
   log.opened(A, null, at(-WEEK - 60));
   ticks(log, A, 1, 200);
   ticks(log, A, 216, 600);
-  const live = segments(log.events).map((events, index) =>
+  const live = segments(log.events, segment).map((events, index) =>
     publishLive(reader, [events], { first_segment: index, log_number: 1 }, PROFILE),
   );
   const schedules = [sessionFrame(DAY, 'R_100', T0 - 3600), offerFrame('R_100', T0 - 3600)];
@@ -131,7 +131,7 @@ async function scenario(sameSegment = false) {
         ]),
   ];
   const logs = new MemoryLogs();
-  logs.add('R_100', 1, log.events, SEGMENT);
+  logs.add('R_100', 1, log.events, segment);
   logs.add('lotes_horarios', 1, schedules, 2);
   logs.add('lotes_cotizaciones', 1, [...quotes, lateQuote], sameSegment ? 3 : 2);
   const cursors = new Map<string, BatchCursor>([
@@ -167,7 +167,7 @@ async function scenario(sameSegment = false) {
   const engine = new ShadowEngine();
   engine.follow('R_100');
   const written = new Written();
-  const feeder = new Feeder(engine, written, { segmentEvents: SEGMENT });
+  const feeder = new Feeder(engine, written, { segmentEvents: segment });
   const activationAt = at(59, 999);
   const indicatorsFrom = at(-WEEK - 60);
   const prefix = log.events.filter((event) => instantOf(event) < Date.parse(activationAt));
@@ -266,6 +266,55 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     expect(must(report.versions[0]).rows).toEqual({
       matched: input.recorded.rows.length,
       mismatched: 0,
+      pending: 0,
+    });
+  });
+
+  it('con la activación en el último evento de su segmento, el segmento se cierra una sola vez', async () => {
+    const input = await scenario(false, 30);
+    const activation = must(input.recorded.rows[0]);
+    expect(activation.log_position).toMatchObject({ position: 29, segment_index: 1 });
+    const report = await replay(input);
+    expect(report.status).toBe('matched');
+    expect(must(report.versions[0]).rows.mismatched).toBe(0);
+  });
+
+  it('sin los datasets del log de un cursor de los lotes, la versión espera, no sale distinta', async () => {
+    const input = await scenario();
+    const report = await replay(input, input.recorded, [...input.live, must(input.batch[0])]);
+    expect(report.status).toBe('matched');
+    expect(report.versions[0]).toMatchObject({
+      rows: { matched: 0, mismatched: 0, pending: input.recorded.rows.length },
+      status: 'pending',
+    });
+  });
+
+  it('una fila que falta al final del período, o después de la última registrada, sale distinta', async () => {
+    const input = await scenario();
+    const rows = input.recorded.rows;
+    const index = rows.findIndex(
+      (row, at_) => at_ > input.batchRow.chain_number && 'decision' in row,
+    );
+    expect(index).toBeGreaterThan(0);
+    const removed = must(rows[index]);
+    const middle = rechain(rows.filter((_row, at_) => at_ !== index));
+    const cut = await replay(input, { ...input.recorded, rows: middle }, undefined, {
+      fromUtc: at(-WEEK - 60),
+      toUtc: removed.instant_utc,
+    });
+    expect(cut.status).toBe('mismatched');
+    expect(must(cut.versions[0]).divergence?.chain_number).toBe(index);
+    const last = await replay(input, { ...input.recorded, rows: rows.slice(0, -1) });
+    expect(last.status).toBe('mismatched');
+    expect(must(last.versions[0]).divergence).toMatchObject({
+      chain_number: rows.length - 1,
+      reason: 'not_recorded',
+      recorded_row_sha256: null,
+      replayed_row_sha256: must(rows.at(-1)).row_sha256,
+    });
+    expect(must(last.versions[0]).rows).toEqual({
+      matched: rows.length - 1,
+      mismatched: 1,
       pending: 0,
     });
   });

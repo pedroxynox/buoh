@@ -13,8 +13,8 @@ import type { RecordedVersion, ReplaySource } from './replay.js';
 import { parseRow, SIGNALS_SCHEMA } from './store.js';
 
 /**
- * Lo que lee `decisions:replay` de `buoh_senales` (ADR-0026 §9; PR 8 de su §13), con un rol de solo
- * lectura, como el del agente (`buoh_lectura`): las versiones con filas en el período, sus filas con
+ * Lo que lee `decisions:replay` de `buoh_senales` (ADR-0026 §9; PR 8 de su §13), con un rol que lo
+ * pueda leer, como el del motor en una sesión de solo lectura (`cli/replica.ts`): las versiones con filas en el período, sus filas con
  * la posición del evento de cada registro de los lotes, y, del estado que el motor guardó con la fila
  * de la activación, en la misma transacción y con su misma hora, el contexto de la versión y el
  * cursor de cada log de los lotes. Solo hace `SELECT`.

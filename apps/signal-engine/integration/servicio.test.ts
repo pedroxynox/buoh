@@ -535,7 +535,7 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     expect(alerts).toEqual([]);
   });
 
-  it('decisions:replay lee lo registrado con un rol de solo lectura: las filas, su período y el estado de la activación (PR 8)', async () => {
+  it('decisions:replay lee lo registrado con el rol del motor, solo con SELECT: las filas, su período y el estado de la activación (PR 8)', async () => {
     const source = new PostgresReplaySource(ready(engine), SCHEMA);
     const rows = await chain(versionId);
     const last = rows.at(-1);

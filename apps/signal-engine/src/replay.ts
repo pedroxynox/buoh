@@ -25,7 +25,7 @@ import {
   type LogEventRead,
   type LogPosition,
 } from './sequence.js';
-import type { ReplayDivergence, VersionContext } from './version.js';
+import type { VersionContext } from './version.js';
 import { assembleWarmup, BATCH_MARGIN_MS, datasetLogProfile, WarmupError } from './warmup.js';
 
 /**
@@ -104,12 +104,24 @@ export type DivergenceReason =
   | 'batch_record_not_in_dataset'
   | 'batch_record_position_missing'
   | 'different_row'
+  | 'not_recorded'
   | 'not_reproduced';
 
 export interface Counts {
   readonly matched: number;
   readonly mismatched: number;
   readonly pending: number;
+}
+
+/**
+ * La primera fila que no coincide: su número, el hash de la registrada, o `null` si el motor no la
+ * guardó (`not_recorded`), el de la que salió en la réplica, o `null` si no salió, y el motivo.
+ */
+export interface Divergence {
+  readonly chain_number: number;
+  readonly recorded_row_sha256: string | null;
+  readonly replayed_row_sha256: string | null;
+  readonly reason: DivergenceReason;
 }
 
 export interface VersionReplay {
@@ -127,7 +139,7 @@ export interface VersionReplay {
   readonly decisions: Counts;
   /** Las acciones de la API del período, que se comprueban con lo que guardó el motor. */
   readonly api_actions: number;
-  readonly divergence: (ReplayDivergence & { readonly reason: DivergenceReason }) | null;
+  readonly divergence: Divergence | null;
 }
 
 export interface DecisionsReplayReport {
@@ -150,6 +162,8 @@ const BATCH_ROLES = {
 /** Una posición después de cualquier evento de un segmento. */
 const SEGMENT_END = 2_147_483_647;
 const ZERO: Counts = { matched: 0, mismatched: 0, pending: 0 };
+/** Los datasets de los lotes cuyos registros guarda a la vez. */
+const RECORD_DATASETS = 2;
 
 const isApiAction = (row: ShadowChainRow): boolean =>
   'input' in row && (row.input === 'pause' || row.input === 'resume' || row.input === 'retirement');
@@ -238,16 +252,35 @@ class DatasetLog {
   }
 
   /**
-   * Si sus datasets cubren el log entero: el log ya no está en la captura, o no tiene ninguna fila
-   * después de su último segmento publicado.
+   * Si sus datasets cubren el log entero: el log ya no está en la captura, y sus datasets van
+   * seguidos, o no tiene ninguna fila después de su último segmento publicado.
    */
   async complete(sequence: string, logNumber: number): Promise<boolean> {
     const last = this.own(sequence, logNumber).at(-1)?.last_segment ?? -1;
     if (!(await this.#capture.logs(sequence)).includes(logNumber)) {
+      // De un log que ya no está, lo que sigue a un hueco entre sus datasets ya no se puede leer.
+      if (
+        this.#datasets.some(
+          (item) =>
+            item.sequence === sequence &&
+            item.log_number === logNumber &&
+            item.first_segment > last,
+        )
+      ) {
+        throw new WarmupError(
+          'warmup_unavailable',
+          `Los datasets del log ${String(logNumber)} de ${sequence} tienen un hueco.`,
+        );
+      }
       return last >= 0;
     }
     const cursor = last < 0 ? null : { position: SEGMENT_END, segment_index: last };
     return (await this.#capture.rowsAfter(sequence, logNumber, cursor, 1)).length === 0;
+  }
+
+  /** Los logs de la secuencia que siguen en la captura. */
+  captureLogs(sequence: string): Promise<readonly number[]> {
+    return this.#capture.logs(sequence);
   }
 
   /** El instante del primer evento del log, o `null` sin un dataset en su segmento 0. */
@@ -300,13 +333,13 @@ class DatasetLog {
         for await (const part of readParts(this.#reader, manifest, 'source_events')) {
           const index = dataset.first_segment + part.segment_index;
           if (segment !== index) {
-            // Un segmento anterior a `from` ya lo cerró quien sigue desde ahí.
+            // Un segmento que termina en `from` o antes ya lo cerró quien sigue desde ahí.
             const closed = {
               log_number: logNumber,
               position: position - 1,
               segment_index: segment ?? 0,
             };
-            if (segment !== null && (from === null || !after(from, closed))) {
+            if (segment !== null && (from === null || after(closed, from))) {
               yield {
                 kind: 'close',
                 segment: {
@@ -397,7 +430,11 @@ class DatasetLog {
           }
         }
       }
+      // Solo los dos últimos datasets: la réplica los lee en orden.
       this.#records.set(dataset.dataset_id, bySegment);
+      for (const key of [...this.#records.keys()].slice(0, -RECORD_DATASETS)) {
+        this.#records.delete(key);
+      }
     }
     return bySegment.get(segmentIndex) ?? [];
   }
@@ -446,7 +483,13 @@ async function warmupRecords(
     }
   }
   const out: ShadowBatchRecord[] = [];
-  for (const logNumber of log.logs(sequence).filter((number) => number <= cursor.log_number)) {
+  // Los logs con datasets, los que siguen en la captura y el del cursor, como en `WarmupReader`.
+  const numbers = [
+    ...new Set([...log.logs(sequence), ...(await log.captureLogs(sequence)), cursor.log_number]),
+  ]
+    .filter((number) => number <= cursor.log_number)
+    .sort((left, right) => left - right);
+  for (const logNumber of numbers) {
     const own = log.own(sequence, logNumber);
     const last = own.at(-1)?.last_segment ?? -1;
     const end = logNumber === cursor.log_number ? cursor.segment_index : last;
@@ -538,6 +581,8 @@ async function* warmupView(
 }
 
 interface Classified {
+  /** Una fila del período que sale en la réplica después de la última registrada, o `null`. */
+  readonly notRecorded?: ShadowChainRow | null;
   /** Desde qué número las filas no coinciden, o `null`. */
   readonly mismatchFrom: number | null;
   /** Desde qué número esperan su dataset, o `null`. */
@@ -560,13 +605,18 @@ function counted(
     if (instant < fromMs || instant > toMs || !only(row)) {
       continue;
     }
-    if (classified.pendingFrom !== null && row.chain_number >= classified.pendingFrom) {
-      pending += 1;
-    } else if (classified.mismatchFrom !== null && row.chain_number >= classified.mismatchFrom) {
+    if (classified.mismatchFrom !== null && row.chain_number >= classified.mismatchFrom) {
       mismatched += 1;
+    } else if (classified.pendingFrom !== null && row.chain_number >= classified.pendingFrom) {
+      pending += 1;
     } else {
       matched += 1;
     }
+  }
+  const extra = classified.notRecorded ?? null;
+  if (extra !== null && only(extra)) {
+    // La fila que salió en la réplica dentro del período y el motor no guardó.
+    mismatched += 1;
   }
   return { matched, mismatched, pending };
 }
@@ -619,14 +669,9 @@ export async function replayVersion(
   }
   const symbol = context.definition.market.symbol;
   const activationAt: LogPosition = activationRow.log_position;
-  // Las filas que se comparan: hasta la última del período.
-  let last = -1;
-  recorded.rows.forEach((row, index) => {
-    if (Date.parse(row.instant_utc) <= toMs) {
-      last = index;
-    }
-  });
-  let compared = recorded.rows.slice(0, last + 1);
+  // Se comparan todas las filas registradas, también las posteriores al período: así una fila del
+  // período que falta en lo registrado sale distinta, aunque sea la última.
+  let compared = [...recorded.rows];
 
   const datasets = await deps.catalog.published([symbol, ...SHADOW_BATCH_SEQUENCES]);
   const log = new DatasetLog(datasets, deps.datasets, deps.capture);
@@ -676,14 +721,30 @@ export async function replayVersion(
   const engine = new ShadowEngine();
   engine.follow(symbol);
   let lastApplied: LogPosition | null = null;
+  let lastInstantMs = Number.NEGATIVE_INFINITY;
+  // Tras la activación: si lo registrado se acabó, una fila nueva del período no la guardó el motor.
+  let checking = false;
+  let notRecorded: ShadowChainRow | null = null;
   const apply = (item: StreamItem): void => {
     if (item.kind === 'close') {
       engine.closeSegment(symbol, item.segment, now);
     } else {
       engine.applyEvent(symbol, item.read, item.profile, now);
       lastApplied = item.read;
+      lastInstantMs = Math.max(lastInstantMs, eventInstantMs(item.event));
     }
-    engine.takeOutput();
+    for (const row of engine.takeOutput().rows) {
+      if (
+        checking &&
+        notRecorded === null &&
+        pendingFrom === null &&
+        row.strategy_version_id === id &&
+        row.chain_number >= recorded.rows.length &&
+        Date.parse(row.instant_utc) <= toMs
+      ) {
+        notRecorded = row;
+      }
+    }
   };
   try {
     const indicatorsFromMs = Date.parse(activationRow.start.indicators_from_utc);
@@ -780,9 +841,20 @@ export async function replayVersion(
       now,
     );
     engine.takeOutput();
+    checking = true;
+    // Hasta pasar el período, salvo una fila distinta o, si algo espera su dataset, hasta que se
+    // acaba lo registrado que se puede comparar.
     const done = (): boolean => {
-      const remaining = engine.replayStatus(id)?.remaining ?? null;
-      return remaining === null || remaining === 0;
+      const status = engine.replayStatus(id);
+      if (notRecorded !== null || (status?.divergence ?? null) !== null || status === null) {
+        return true;
+      }
+      const remaining = status.remaining;
+      if (remaining === null || remaining === 0) {
+        return pendingFrom !== null || lastInstantMs > toMs;
+      }
+      const next = rest[rest.length - remaining];
+      return lastInstantMs > toMs && next !== undefined && Date.parse(next.instant_utc) > toMs;
     };
     if (!done()) {
       for await (const item of log.stream(symbol, activationAt.log_number, null, activationAt)) {
@@ -794,6 +866,20 @@ export async function replayVersion(
     }
     const status = engine.replayStatus(id);
     const divergence = status?.divergence ?? null;
+    const extra = notRecorded as ShadowChainRow | null;
+    if (divergence === null && extra !== null) {
+      return finish('mismatched', null, {
+        divergence: {
+          chain_number: extra.chain_number,
+          reason: 'not_recorded',
+          recorded_row_sha256: null,
+          replayed_row_sha256: extra.row_sha256,
+        },
+        mismatchFrom: extra.chain_number,
+        notRecorded: extra,
+        pendingFrom,
+      });
+    }
     if (divergence !== null) {
       const reason = problems.get(divergence.chain_number);
       return finish('mismatched', null, {
