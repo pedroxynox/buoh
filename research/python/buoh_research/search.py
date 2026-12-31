@@ -947,9 +947,11 @@ def _fork_pool(processes: int) -> Any:
     """Los procesos de la búsqueda, creados con `fork` mientras los objetos de este proceso están
     congelados para el recolector de basura (`gc.freeze`). Cada proceso los hereda congelados, y su
     recolector no los recorre: si los recorriera, escribiría en cada uno y copiaría su página, que
-    dejaría de ser compartida. Aquí se descongelan en cuanto están creados, así que este proceso
-    sigue recogiendo los suyos. No cambia lo que mide ningún proceso (ADR-0023 §14, precisión del
-    PR que hace caber otra vez las pruebas en `buoh-motor-probar`)."""
+    dejaría de ser compartida. Los ciclos que este proceso todavía no había recogido quedan así en
+    cada uno, compartidos y sin sus finalizadores. Aquí se descongelan en cuanto están creados, así
+    que este proceso sigue recogiendo los suyos, y uno que el `Pool` vuelve a crear porque murió
+    otro nace sin congelar. No cambia lo que mide ningún proceso (ADR-0023 §14, precisión del PR que
+    hace caber otra vez las pruebas en `buoh-motor-probar`)."""
     gc.freeze()
     try:
         return multiprocessing.get_context("fork").Pool(processes)

@@ -5,6 +5,7 @@ import dataclasses
 import gc
 import gzip
 import hashlib
+import inspect
 import itertools
 import json
 import os
@@ -77,6 +78,14 @@ def test_los_procesos_heredan_congelados_los_objetos_del_que_reparte() -> None:
         pool.terminate()
         pool.join()
     assert gc.get_freeze_count() == 0
+
+
+def test_la_busqueda_y_las_decisiones_de_las_finalistas_crean_sus_procesos_con_fork_pool() -> None:
+    source = inspect.getsource(se)
+    assert source.count("Pool(") == 1
+    assert "Pool(" in inspect.getsource(se._fork_pool)
+    assert "_fork_pool(" in inspect.getsource(se._Runner.start)
+    assert "_fork_pool(" in inspect.getsource(se.finalist_decisions)
 
 
 def test_cada_etapa_gasta_su_presupuesto(spec: dict[str, Any], result: se.SearchResult) -> None:
