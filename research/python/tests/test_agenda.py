@@ -3,6 +3,7 @@ especificaciones válidas, y cada entrada compone la suya con los datos que hay,
 el conjunto (contratos de dominio, «El conjunto»)."""
 
 import copy
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from buoh_research import cycle as cy
 from buoh_research import evidence as ev
 from buoh_research import grammar as gr
 from buoh_research import search as se
+from buoh_research.contracts import canonical_json
 from scripts import datos_sinteticos as ds
 from scripts import medir_oro as mo
 from scripts import medir_tiempos as mt
@@ -26,8 +28,15 @@ HOUR: Final = ds.HOUR
 ROOT: Final = Path(__file__).resolve().parents[3]
 #: Las entradas de la agenda desde el PR de la búsqueda y la agenda, en su orden: las del oro en
 #: velas, que tardan horas, y después las del oro en ticks (decisiones vigentes, «La búsqueda y la
-#: agenda del motor»; ADR-0023 §14, precisión de ese PR).
+#: agenda del motor»; ADR-0023 §14, precisión de ese PR). Desde el PR de las búsquedas del oro en
+#: velas de 1 minuto, las dos de `GOLD_ONE_MINUTE` van delante de todas (decisiones vigentes, «Las
+#: búsquedas del oro en velas de 1 minuto»).
+GOLD_ONE_MINUTE: Final = (
+    "oro-velas-1m-sube-baja-hasta-2026-12-28",
+    "oro-velas-1m-multiplicadores-hasta-2026-12-28",
+)
 GOLD_CANDLES: Final = (
+    *GOLD_ONE_MINUTE,
     "oro-velas-sube-baja-hasta-2026-12-28",
     "oro-velas-multiplicadores-hasta-2026-12-28",
 )
@@ -296,10 +305,10 @@ def test_las_tres_busquedas_del_oro_en_ticks_buscan_187_dias_hasta_el_2026_12_28
     assert len(grammars) == 3
 
 
-def test_las_dos_busquedas_del_oro_en_velas_buscan_un_ano_hasta_el_2026_12_28() -> None:
-    """Las dos buscan en las velas de 1 minuto de Deriv del oro del 2025-12-26 al 2026-12-28, con 7
-    días de arranque, 270 de entrenamiento y 90 de validación, y sus dos series, la del oro y la
-    barajada (ADR-0023 §6), con 60 000 candidatas por serie, 120 000 por búsqueda. Con la forma
+def test_las_cuatro_busquedas_del_oro_en_velas_buscan_un_ano_hasta_el_2026_12_28() -> None:
+    """Las cuatro buscan en las velas de 1 minuto de Deriv del oro del 2025-12-26 al 2026-12-28,
+    con 7 días de arranque, 270 de entrenamiento y 90 de validación, y sus dos series, la del oro y
+    la barajada (ADR-0023 §6), con 60 000 candidatas por serie, 120 000 por búsqueda. Con la forma
     de los datos de producción, cada serie une la historia de velas y `lotes_velas`, con el horario
     del 2026-07-14 de `lotes_historia_horarios_b`."""
     entries = ag.load_agenda().entries[: len(GOLD_CANDLES)]
@@ -384,12 +393,62 @@ def test_cada_busqueda_prueba_120_000_candidatas_con_una_sola_antiguedad() -> No
         assert sum(budgets) == 120_000
 
 
+#: El SHA-256 del JCS de cada entrada que ya estaba en la agenda antes del PR de las búsquedas del
+#: oro en velas de 1 minuto: siguen iguales, así que componen las mismas búsquedas, con su semilla.
+PREVIOUS_ENTRIES: Final = {
+    "oro-velas-sube-baja-hasta-2026-12-28": (
+        "efed20011aee7a02f6128e108816e5cd7bba2e372d5f2df8adf627b1bda607fe"
+    ),
+    "oro-velas-multiplicadores-hasta-2026-12-28": (
+        "8e8192ce7cc00ec145b1afa5956e14ddeadc9a42478c9b2966c01f67378fcffa"
+    ),
+    "oro-ticks-multiplicadores-hasta-2026-12-28": (
+        "81e333dd6ac318f8d5d495c63d32fc8e087d67819fa1e547a00816a131db68bd"
+    ),
+    "oro-ticks-multiplicadores-ruptura-hasta-2026-12-28": (
+        "0055cf56380061f069b0c428344b2e10dec4dea31328de9e569cffc72a2c5885"
+    ),
+    "oro-ticks-impulso-hasta-2026-12-28": (
+        "2a802a9632b43f7d7ea9fc607156c929c33de7563a2d2296661eff14380051f4"
+    ),
+}
+
+
+def test_las_dos_busquedas_del_oro_en_velas_de_1_minuto_van_primero() -> None:
+    """Las dos van delante de las cinco que ya estaban, que siguen iguales, como decidió el
+    propietario el 2026-12-31 (decisiones vigentes, «Las búsquedas del oro en velas de 1 minuto»).
+    Cada una es la de velas de su familia, con las velas de 1 minuto solas, de 20 a 50 entradas
+    por día y como mucho 30 minutos entre dos; la de sube/baja, con el vencimiento más corto que
+    tiene el oro, 5 minutos (`grammar.MARKETS`)."""
+    entries = {entry.name: entry.document for entry in ag.load_agenda().entries}
+    assert list(entries)[: len(GOLD_ONE_MINUTE)] == list(GOLD_ONE_MINUTE)
+    assert {
+        name: hashlib.sha256(canonical_json(entries[name])).hexdigest() for name in PREVIOUS_ENTRIES
+    } == PREVIOUS_ENTRIES
+    assert gr.MARKETS["frxXAUUSD"].durations[0] == (5, "m")
+    for kind in ("sube-baja", "multiplicadores"):
+        new = copy.deepcopy(entries[f"oro-velas-1m-{kind}-hasta-2026-12-28"])
+        old = entries[f"oro-velas-{kind}-hasta-2026-12-28"]
+        grammar = new["grammar"]
+        assert grammar.pop("timeframes") == ["1m"]
+        assert grammar.pop("max_entries_per_day") == {"min": 20, "max": 50}
+        assert grammar.pop("min_seconds_between_entries") == {"min": 0, "max": 1800}
+        expected = copy.deepcopy(old)
+        for key in ("timeframes", "max_entries_per_day", "min_seconds_between_entries"):
+            del expected["grammar"][key]
+        if kind == "sube-baja":
+            assert grammar["callput"].pop("durations") == [{"duration": 5, "duration_unit": "m"}]
+            del expected["grammar"]["callput"]["durations"]
+        del new["name"], expected["name"]
+        assert new == expected
+
+
 def test_las_busquedas_del_oro_son_las_de_sus_familias() -> None:
     """En ticks, temporalidades desde `tick` hasta 5 minutos, y 15 minutos solo con indicadores de
-    n ≤ 100, para que alcance el arranque de 7 días, y en velas, de 1 a 15 minutos con n ≤ 100; sin
-    60 minutos. En ticks, multiplicadores generales, ruptura e impulso, las tres con
-    multiplicadores, y en velas, sube/baja y multiplicadores (decisiones vigentes, «La búsqueda y
-    la agenda del motor»)."""
+    n ≤ 100, para que alcance el arranque de 7 días, y en velas, de 1 a 15 minutos con n ≤ 100, o
+    solo 1 minuto en las de `GOLD_ONE_MINUTE`; sin 60 minutos. En ticks, multiplicadores
+    generales, ruptura e impulso, las tres con multiplicadores, y en velas, sube/baja y
+    multiplicadores (decisiones vigentes, «La búsqueda y la agenda del motor»)."""
     families = {}
     for entry in ag.load_agenda().entries:
         grammar = entry.document["grammar"]
@@ -398,7 +457,7 @@ def test_las_busquedas_del_oro_son_las_de_sus_familias() -> None:
             assert timeframes[:4] == ["tick", "15s", "1m", "5m"]
             assert set(timeframes) <= {"tick", "15s", "1m", "5m", "15m"}
         else:
-            assert timeframes == ["1m", "5m", "15m"]
+            assert timeframes == (["1m"] if entry.name in GOLD_ONE_MINUTE else ["1m", "5m", "15m"])
         if "15m" in timeframes:
             assert all(
                 item["n"] is None or item["n"]["max"] <= 100 for item in grammar["indicators"]
@@ -409,6 +468,14 @@ def test_las_busquedas_del_oro_son_las_de_sus_familias() -> None:
     assert families["oro-velas-sube-baja-hasta-2026-12-28"][0] == (False, True)
     assert {"bollinger_pct", "rsi", "zscore"} <= families["oro-velas-sube-baja-hasta-2026-12-28"][1]
     assert families["oro-velas-multiplicadores-hasta-2026-12-28"][0] == (True, False)
+    assert (
+        families["oro-velas-1m-sube-baja-hasta-2026-12-28"]
+        == (families["oro-velas-sube-baja-hasta-2026-12-28"])
+    )
+    assert (
+        families["oro-velas-1m-multiplicadores-hasta-2026-12-28"]
+        == (families["oro-velas-multiplicadores-hasta-2026-12-28"])
+    )
     assert families["oro-ticks-multiplicadores-hasta-2026-12-28"][0] == (True, False)
     breakout = families["oro-ticks-multiplicadores-ruptura-hasta-2026-12-28"]
     assert breakout[0] == (True, False)
@@ -1162,14 +1229,15 @@ def _probe(entry: ag.AgendaEntry) -> dict[str, Any]:
 
 def test_los_grupos_y_los_eventos_son_los_de_cada_gramatica() -> None:
     """Los grupos de entrenamiento de cada serie del mercado, con un solo nivel de la antigüedad:
-    18 en cada una de velas, 3 temporalidades por 3 contratos por 2 lados, y 24, 50 y 24 en las de
-    ticks. Un grupo del oro en ticks tiene los 7,2 millones de ticks de 127 días de arranque y
-    entrenamiento, uno de R_100, los de 127 días de 43 200, y uno de velas, las 1440 de cada uno de
-    sus 277 días."""
+    18 en cada una de velas de 1, 5 y 15 minutos, 3 temporalidades por 3 contratos por 2 lados; en
+    las de 1 minuto, 2 en la de sube/baja, con un solo vencimiento, y 6 en la de multiplicadores,
+    con sus 3; y 24, 50 y 24 en las de ticks. Un grupo del oro en ticks tiene los 7,2 millones de
+    ticks de 127 días de arranque y entrenamiento, uno de R_100, los de 127 días de 43 200, y uno
+    de velas, las 1440 de cada uno de sus 277 días."""
     estimates = {
         entry.name: ag.estimate_search(_probe(entry)) for entry in ag.load_agenda().entries
     }
-    assert [item.series[0].groups for item in estimates.values()] == [18, 18, 24, 50, 24]
+    assert [item.series[0].groups for item in estimates.values()] == [2, 6, 18, 18, 24, 50, 24]
     gold = estimates[GOLD_TICKS[0]].series
     assert [item.role for item in gold] == ["market", "shuffled", "r_100"]
     assert gold[0].train_events == 127 * 56_500 == 7_175_500
