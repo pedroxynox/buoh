@@ -134,7 +134,8 @@ FORMAT_VERSION: Final = 3
 FINALISTS_PER_JOB: Final = 3
 #: Las finalistas que pueden ser la de demostración, como mucho: las de mayor Sharpe diario en
 #: validación (`demonstration_candidates`). Cada una que no se puede citar deja paso a la
-#: siguiente, así que la de demostración pide como mucho 3 veces sus variantes.
+#: siguiente, así que la de demostración pide las variantes de como mucho 3 finalistas, las de
+#: cada una una vez, o dos si su encargo compartido falla y vuelve sola.
 DEMONSTRATION_CANDIDATES: Final = 3
 #: Las repeticiones que cita la congelación de una finalista (ADR-0025 §5).
 CITED: Final = (
@@ -157,7 +158,8 @@ type FamilyState = Literal["off", "waiting", "ready"]
 #: vecinas si lleva los filtros.
 type Phase = Literal["base", "variants"]
 #: Si una finalista pasa la muestra mínima con un resultado neto positivo en su validación
-#: repetida, si no la pasa, o si no se sabe, porque su validación no se repitió.
+#: repetida, si no la pasa, o si no se sabe, porque su validación no se repitió o su encargo
+#: falló por systemd.
 type SampleState = Literal["passes", "fails", "unknown"]
 
 _DONE: Final = frozenset({"match", "mismatch", "not_compared", "not_replayed"})
@@ -806,25 +808,32 @@ def demonstration_pick(plan: ReplayPlan, backtests: Sequence[Backtest]) -> int |
     ninguna: la primera de `demonstration_candidates` con su entrenamiento y su validación
     repetidos con la paridad en `match` y registrados, salvo si ya repitió sus variantes y no se
     puede citar (`citation`), porque falló o la API rechazó alguna: entonces, la siguiente. `None`
-    sin ninguna, o si de alguna finalista no se sabe si pasa la muestra en su validación repetida
-    (`sample_state`) y la pasa en lo que midió la búsqueda: sin saber si pasa sus filtros, no hay
-    de demostración."""
+    sin ninguna, o si ya no puede haber de demostración (`freeze.freeze_bodies`): si alguna pasa
+    todos sus filtros, si alguna pasó la muestra en su validación repetida y se quedó sin filtros,
+    o si de alguna no se sabe si pasa la muestra en su validación repetida (`sample_state`) y la
+    pasa en lo que midió la búsqueda, porque sin saber si pasa sus filtros no hay de
+    demostración."""
     by_number = _own(backtests)
     for finalist in plan.finalists:
-        validation = _validation_of(by_number[finalist.candidate_number])
-        state = sample_state(plan, finalist, validation.backtest_id)
-        if state == "unknown" and measured_passes(finalist):
+        validation_id = _validation_of(by_number[finalist.candidate_number]).backtest_id
+        state = sample_state(plan, finalist, validation_id)
+        filters = plan.filters.get(validation_id)
+        if (
+            (filters is not None and not filters["failed"])
+            or (state == "passes" and validation_id in plan.filters and filters is None)
+            or (state == "unknown" and measured_passes(finalist))
+        ):
             return None
     for number in demonstration_candidates(plan):
         own = by_number[number]
-        validation = _validation_of(own)
         if any(
             plan.done.get(item.backtest_id) != "match" or item.backtest_id in plan.unusable
             for item in own
             if item.variant is None
         ):
             continue
-        if validation.backtest_id in plan.filters and citation(plan, backtests, number) is None:
+        tried = _validation_of(own).backtest_id in plan.filters
+        if tried and citation(plan, backtests, number) is None:
             continue
         return number
     return None

@@ -659,8 +659,8 @@ def test_si_la_elegida_no_se_puede_citar_la_de_demostracion_es_la_siguiente(
     tmp_path: Path,
 ) -> None:
     """La elegida con una variante fallida no se puede citar: repite sus variantes la siguiente, y
-    se congela. Si no se puede citar ninguna de las tres de mayor Sharpe, no hay de demostración,
-    y la cuarta no repite sus variantes."""
+    se congela. Si no se puede citar ninguna de las tres de mayor Sharpe, y ninguna pasa la
+    muestra, no hay de demostración, y la cuarta no repite sus variantes."""
     metrics = [500_000, 400_000, 300_000, 200_000]
     backtests = rp.finalist_backtests(SPEC, tr._registration(), _searched(metrics))
     variants = {
@@ -714,3 +714,55 @@ def test_una_validacion_fallida_por_systemd_que_pasa_en_la_busqueda_impide_la_de
     assert _jobs(harness) == [6, 2, 5]
     assert rp.sample_state(done, done.finalists[0], validation) == "fails"
     assert frozen == [(1, True)]
+
+
+def test_sin_ninguna_de_las_tres_la_de_demostracion_puede_ser_una_que_pasa_la_muestra(
+    tmp_path: Path,
+) -> None:
+    """Se congela, como antes, la de mayor Sharpe de las que se pueden citar. Si no se puede citar
+    ninguna de las tres de mayor Sharpe, puede ser una que pasa la muestra y no pasa otro filtro,
+    que tiene sus variantes y sus filtros: aquí la 3, sin vecinas."""
+    metrics = [500_000, 400_000, 300_000, 200_000]
+    plan = _searched(metrics, passing=(3,))
+    backtests = rp.finalist_backtests(SPEC, tr._registration(), plan)
+    harness = _harness(tmp_path)
+    harness.backtest.samples[plan.finalists[3].strategy_version_id] = (40, 450)
+    _failing(
+        harness,
+        plan,
+        {item.backtest_id for item in backtests if item.variant == "cost_scale_2"}
+        - {item.backtest_id for item in backtests if item.candidate_number == 3},
+    )
+    done, backtests, frozen = _replayed(harness, plan)
+    # Las variantes de la 0 con las de la 3, que pasa la muestra; después, las de la 1 y la 2.
+    assert _jobs(harness) == [6, 2, 10, 5, 5]
+    assert rp.demonstration_pick(done, backtests) is None
+    assert frozen == [(3, True)]
+
+
+def test_la_de_demostracion_no_repite_sus_variantes_si_ya_no_puede_haberla(
+    tmp_path: Path,
+) -> None:
+    """La 0 pasa la muestra y se queda sin filtros, porque los de su encargo no salen de sus
+    cifras: ya no puede haber de demostración, y ninguna otra repite sus variantes."""
+    metrics = [500_000, 400_000, 300_000, 200_000]
+    plan = _searched(metrics, passing=(0,))
+    backtests = rp.finalist_backtests(SPEC, tr._registration(), plan)
+    validation = next(
+        item.backtest_id
+        for item in backtests
+        if item.candidate_number == 0 and item.window == "validation" and item.variant is None
+    )
+    harness = _harness(tmp_path)
+    harness.backtest.samples[plan.finalists[0].strategy_version_id] = (40, 450)
+
+    def lies(entry: dict[str, Any]) -> None:
+        entry["failed"] = []
+        entry["sample"] = {"schedule_days": 3, "trades": 3}
+
+    harness.backtest.filter_edits[validation] = lies
+    done, backtests, frozen = _replayed(harness, plan)
+    assert _jobs(harness) == [6, 2, 5]
+    assert done.filters == {validation: None}
+    assert rp.sample_state(done, done.finalists[0], validation) == "passes"
+    assert frozen == []

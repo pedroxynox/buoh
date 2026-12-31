@@ -1172,13 +1172,14 @@ def test_la_de_demostracion_sale_de_las_tres_de_mayor_sharpe_que_se_pueden_citar
     for item in backtests:
         if item.candidate_number == 2 and item.variant is not None:
             plan.done[item.backtest_id] = "not_compared"
-    plan.filters[validation] = {"backtest_id": validation, "failed": [], "neighbors": []}
+    entry = {"backtest_id": validation, "failed": ["min_sample"], "neighbors": []}
+    plan.filters[validation] = entry
     assert rp.demonstration_pick(plan, backtests) == 2
     plan.filters[validation] = None
     assert rp.demonstration_pick(plan, backtests) is None
     # Una sin su validación repetida que pasa la muestra en la búsqueda pudo haber pasado: no hay
     # de demostración; si no la pasa, sí.
-    plan.filters[validation] = {"backtest_id": validation, "failed": [], "neighbors": []}
+    plan.filters[validation] = entry
     del plan.samples[_validation_id(backtests, 3)]
     plan.finalists = (
         *plan.finalists[:3],
@@ -1191,6 +1192,17 @@ def test_la_de_demostracion_sale_de_las_tres_de_mayor_sharpe_que_se_pueden_citar
         dataclasses.replace(plan.finalists[3], measured=rp.Measured(30, 30, 0)),
         plan.finalists[4],
     )
+    assert rp.demonstration_pick(plan, backtests) == 2
+    # Ya no puede haber de demostración si una pasó la muestra y se quedó sin filtros, o si una
+    # pasa todos sus filtros.
+    other = _validation_id(backtests, 3)
+    plan.samples[other] = rp.Sample(30, 1)
+    assert rp.demonstration_pick(plan, backtests) == 2
+    plan.filters[other] = None
+    assert rp.demonstration_pick(plan, backtests) is None
+    plan.filters[other] = {**entry, "backtest_id": other, "failed": []}
+    assert rp.demonstration_pick(plan, backtests) is None
+    plan.filters[other] = {**entry, "backtest_id": other, "failed": ["neighbors"]}
     assert rp.demonstration_pick(plan, backtests) == 2
 
 
