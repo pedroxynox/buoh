@@ -842,6 +842,23 @@ describe('las búsquedas contra PostgreSQL (ADR-0023 §6)', () => {
       'research_search',
     ]);
 
+    // Con los mismos datos, la selección de sus series da el conjunto registrado (PR 1a de
+    // ADR-0033 §9), sin otra entrada.
+    expect(
+      await research.selectDatasets({
+        query: {
+          market: { symbol: spec.market.symbol, data: spec.market.data },
+          period: spec.period,
+          series: spec.series.map(({ symbol, sequences }) => ({ symbol, sequences })),
+        },
+      }),
+    ).toEqual({
+      dataset_set_id: registration.dataset_set_id,
+      dataset_set: registration.dataset_set,
+      datasets: registration.datasets,
+    });
+    expect(await researchAudit()).toHaveLength(before + 1);
+
     // La misma especificación devuelve la ya registrada, sin otra entrada, aunque cambien los datos.
     await publish('lotes_horarios', 2, { published: '2026-01-12T00:00:00.000Z' });
     const again = await research.register({

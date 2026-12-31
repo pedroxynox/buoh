@@ -961,6 +961,16 @@ describe('las rutas del motor de investigación', () => {
       503,
       'not_ready',
     );
+    expectError(
+      await waiting.app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/datasets/seleccion',
+        headers: JSON_BODY,
+        payload: QUERY,
+      }),
+      503,
+      'not_ready',
+    );
     expect(calls).toEqual([]);
   });
 });

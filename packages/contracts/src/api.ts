@@ -1567,9 +1567,19 @@ export const researchDatasetQuerySchema = researchDatasetQueryStructuralSchema.s
     if (!(query.period.from_utc < query.period.to_utc)) {
       issue('El intervalo [from_utc, to_utc) no puede estar vacío.', ['period']);
     }
+    // El símbolo de cada serie es el del mercado o, en una del oro sobre ticks, también R_100, el
+    // de su control, como el de los papeles de `ResearchSearchSpec` (ADR-0023 §6).
+    const withR100 = query.market.data === 'ticks' && query.market.symbol === 'frxXAUUSD';
     query.series.forEach((item, index) => {
       if (!isSortedUnique(item.sequences)) {
         issue('sequences va en orden, sin repetir.', ['series', index, 'sequences']);
+      }
+      if (item.symbol !== query.market.symbol && !(withR100 && item.symbol === 'R_100')) {
+        issue('El símbolo de la serie es el del mercado o el de su control.', [
+          'series',
+          index,
+          'symbol',
+        ]);
       }
     });
   },

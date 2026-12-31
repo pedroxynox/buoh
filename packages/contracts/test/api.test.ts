@@ -1647,6 +1647,31 @@ describe('los mensajes del motor de investigación', () => {
       ['plata sin ticks', { ...query, market: { symbol: 'frxXAGUSD', data: 'ticks' } }],
       ['un campo de más', { ...query, schema_version: '1.0.0' }],
       ['un símbolo que no es de buoh', { ...query, series: [{ ...series, symbol: 'XAU' }] }],
+      ['una serie de otro mercado', { ...query, series: [{ ...series, symbol: 'frxXAGUSD' }] }],
+      [
+        'R_100 en velas',
+        {
+          ...query,
+          market: { symbol: 'frxEURUSD', data: 'deriv_candles' },
+          series: [
+            { symbol: 'R_100', sequences: ['lotes_cotizaciones', 'lotes_horarios', 'lotes_velas'] },
+          ],
+        },
+      ],
+      [
+        'el oro como control de R_100',
+        { ...query, market: { symbol: 'R_100', data: 'ticks' }, series: [series] },
+      ],
+      [
+        'R_100 con el oro en velas',
+        {
+          ...query,
+          market: { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+          series: [
+            { symbol: 'R_100', sequences: ['lotes_cotizaciones', 'lotes_horarios', 'lotes_velas'] },
+          ],
+        },
+      ],
     ] as const) {
       expect(accepts(researchDatasetQuerySchema, value), name).toBe(false);
     }
@@ -1654,6 +1679,19 @@ describe('los mensajes del motor de investigación', () => {
       accepts(researchDatasetQuerySchema, {
         ...query,
         market: { symbol: 'frxXAUUSD', data: 'deriv_candles' },
+      }),
+    ).toBe(true);
+    // El control de R_100 de una búsqueda del oro en ticks.
+    expect(
+      accepts(researchDatasetQuerySchema, {
+        ...query,
+        series: [
+          series,
+          {
+            symbol: 'R_100',
+            sequences: ['R_100', 'lotes_cotizaciones', 'lotes_historia_r_100', 'lotes_horarios'],
+          },
+        ],
       }),
     ).toBe(true);
 
