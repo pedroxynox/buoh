@@ -2196,6 +2196,135 @@ def finalist_definitions(
 
 
 # ---------------------------------------------------------------------------------------------
+# Las entradas en entrenamiento, para la medición de ADR-0033 §7 (PR 1b de su §9)
+
+
+@dataclass(frozen=True, slots=True)
+class TrainTrades:
+    """Lo que decide una definición en la ventana de entrenamiento: el instante de cada `entrar`
+    y el instante y el resultado de cada posición liquidada, en orden, y si lo dio el bucle
+    compilado."""
+
+    entries: tuple[int, ...]
+    settlements: tuple[tuple[int, int], ...]
+    compiled: bool
+
+
+def train_trades(
+    spec: Mapping[str, Any],
+    data: SeriesData,
+    definitions: Sequence[Mapping[str, Any]],
+    *,
+    work_dir: Path | None = None,
+    work_bytes: int = WORK_BYTES,
+) -> tuple[TrainTrades, ...]:
+    """Las entradas y las liquidadas de cada definición de `definitions`, en su orden, en la
+    ventana de entrenamiento de `spec`, con su período y su latencia y `cost_scale` 1, como mide la
+    búsqueda (`_decided`): el bucle compilado, si cubre la definición, y si no, la referencia.
+    `data` es la serie de su mercado, en velas de Deriv o en ticks, con el perfil que declaran las
+    definiciones, que no tienen que salir de la gramática de `spec`: la medición de ADR-0033 §7
+    mide las finalistas de una búsqueda en velas y su versión en ticks (`tick_version`).
+
+    Solo mide el entrenamiento, sin ninguna forma de pedir la validación: la medición no mira las
+    decisiones en validación hasta que se registra la confirmación (ADR-0033 §3 y §7). Las
+    definiciones de un mismo grupo comparten sus arrays, que se arman una vez, en este proceso.
+    `work_dir` es el de `run_search`, y se vacía entero al empezar (`_fresh_dir`); la carpeta de
+    los grupos se borra al terminar. No corre a la vez que una búsqueda."""
+    errors = load_validator("research-search-spec").errors(spec)
+    if errors or gr.spec_rule_errors(spec):
+        raise ValueError("La especificación no es válida.")
+    if _STATE.context is not None:
+        raise RuntimeError("Hay una búsqueda en curso.")
+    if not isinstance(work_bytes, int) or work_bytes < 0:
+        raise ValueError("work_bytes es un entero no negativo.")
+    for definition in definitions:
+        market = definition["market"]
+        if (
+            market["symbol"] != data.symbol
+            or market["quality_profile_id"] != data.quality_profile_id
+            or market["quality_profile_sha256"] != data.quality_profile_sha256
+        ):
+            raise ValueError("Las definiciones son del símbolo y del perfil de su serie.")
+    grammar = gr.Grammar(spec)
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    series = {
+        "market": _Series(
+            role=_market_role(spec, grammar),
+            history_profile=data.history_profile,
+            source=data.items if not isinstance(data.items, tuple) else ItemsSource(data.items),
+        )
+    }
+    groups_dir = None if work_dir is None else _fresh_dir(work_dir, digest)
+    context = _new_context(
+        spec,
+        grammar,
+        responsible="",
+        series=series,
+        groups_dir=groups_dir,
+        work_bytes=work_bytes,
+    )
+    _STATE.context = context
+    _GROUPS.clear()
+    _RECENT.clear()
+    window: WindowName = "train"
+    # Por grupo, para armar cada uno una vez; las respuestas, en el orden de `definitions`.
+    order = sorted(range(len(definitions)), key=lambda index: _group_key(definitions[index]))
+    found: dict[int, TrainTrades] = {}
+    previous: tuple[str, str, str] | None = None
+    try:
+        for index in order:
+            definition = definitions[index]
+            _pulse()
+            key = ("market", window, _group_key(definition))
+            if previous is not None and key != previous:
+                # Ninguna definición que falta es de ese grupo: se borra, como en
+                # `_finalist_group`.
+                _GROUPS.pop(previous, None)
+                if groups_dir is not None:
+                    shutil.rmtree(groups_dir / _store_name(previous), ignore_errors=True)
+            previous = key
+            group = _group("market", window, definition)
+            rows = _finalist_rows(group, definition)
+            if rows is not None:
+                entries = rows[rows[:, loop.O_KIND] == loop.D_ENTER][:, loop.O_INSTANT]
+                settled = rows[rows[:, loop.O_KIND] == loop.D_SETTLE]
+                found[index] = TrainTrades(
+                    entries=tuple(entries.tolist()),
+                    settlements=tuple(
+                        zip(
+                            settled[:, loop.O_INSTANT].tolist(),
+                            settled[:, loop.O_RESULT].tolist(),
+                            strict=True,
+                        )
+                    ),
+                    compiled=True,
+                )
+                continue
+            entered: list[int] = []
+            liquidated: list[tuple[int, int]] = []
+            steps = ev.evaluate_stream(
+                definition,
+                context.execution,
+                functools.partial(_group_events, "market", window, definition),
+            )
+            for step in steps:
+                for decision in step.decisions:
+                    if decision.decision == "entrar":
+                        entered.append(decision.instant_ms)
+                    elif decision.decision == "liquidar":
+                        assert decision.result_cents is not None
+                        liquidated.append((decision.instant_ms, decision.result_cents))
+            found[index] = TrainTrades(tuple(entered), tuple(liquidated), compiled=False)
+    finally:
+        _STATE.context = None
+        _GROUPS.clear()
+        _RECENT.clear()
+        if groups_dir is not None:
+            shutil.rmtree(groups_dir, ignore_errors=True)
+    return tuple(found[index] for index in range(len(definitions)))
+
+
+# ---------------------------------------------------------------------------------------------
 # Los filtros de los controles (ADR-0025 §4; PR 6b de su §15)
 
 
