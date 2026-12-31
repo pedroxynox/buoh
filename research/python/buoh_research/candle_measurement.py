@@ -840,7 +840,9 @@ def measurement_errors(document: object) -> list[str]:
     if not _keys(document, expected):
         return ["La medición tiene sus campos, y solo esos."]
     assert isinstance(document, dict)
-    if document["format"] != FORMAT or document["format_version"] != FORMAT_VERSION:
+    if document["format"] != FORMAT or not (
+        type(document["format_version"]) is int and document["format_version"] == FORMAT_VERSION
+    ):
         errors.append("La medición es de su formato y su versión.")
     if not _is_count(document["duration_ms"]):
         errors.append("duration_ms es un recuento.")
@@ -866,6 +868,7 @@ def measurement_errors(document: object) -> list[str]:
             if not _keys(search, {"finalists", "measured", "rows", "search_id"}) or not (
                 isinstance(search["rows"], list)
                 and _is_count(search["finalists"])
+                and _is_count(search["measured"])
                 and search["measured"] == len(search["rows"])
                 and _matches(_SEARCH_ID, search["search_id"])
             ):
@@ -884,7 +887,9 @@ def measurement_errors(document: object) -> list[str]:
             != totals
         ):
             errors.append("Las entradas son las de sus filas.")
-        elif decisions["below_half"] != (None if totals[0] == 0 else totals[1] * 2 < totals[0]):
+        elif not (decisions["below_half"] is None or type(decisions["below_half"]) is bool) or (
+            decisions["below_half"] != (None if totals[0] == 0 else totals[1] * 2 < totals[0])
+        ):
             errors.append("below_half es menos de la mitad de las entradas.")
     candles = document["candles"]
     timeframes = (

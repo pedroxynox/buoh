@@ -722,6 +722,14 @@ def measured(
         "precio-en-el-periodo",
         "commit",
         "contrato",
+        "busqueda-de-las-decisiones",
+        "busqueda-de-las-velas",
+        "version",
+        "hora",
+        "periodo",
+        "mitad-como-entero",
+        "formato-como-booleano",
+        "medidas-como-booleano",
         "costo",
         "medidas",
         "campo",
@@ -774,6 +782,27 @@ def test_la_forma_de_la_medicion_rechaza_lo_que_no_es_suyo(
             document["engine_commit"] = {"close": "2034.56"}
         case "contrato":
             rows[0]["contract_type"] = "2034.56"
+        case "busqueda-de-las-decisiones":
+            decisions["searches"][0]["search_id"] = "otra"
+        case "busqueda-de-las-velas":
+            document["candles"]["search_id"] = "otra"
+        case "version":
+            document["engine_version"] = "1.1"
+        case "hora":
+            document["written_at_utc"] = "ayer"
+        case "periodo":
+            document["candles"]["period"]["to_utc"] = "2026-13-01"
+        case "mitad-como-entero":
+            decisions["below_half"] = 0
+        case "formato-como-booleano":
+            document["format_version"] = True
+        case "medidas-como-booleano":
+            search = decisions["searches"][0]
+            search["rows"] = search["rows"][:1]
+            search["measured"] = True
+            decisions["deriv_entries"] = search["rows"][0]["deriv"]["entries"]
+            decisions["matched_entries"] = search["rows"][0]["matched_entries"]
+            decisions["below_half"] = decisions["matched_entries"] * 2 < decisions["deriv_entries"]
         case "costo":
             document["cost"]["peak_rss_bytes"] = -1
         case "medidas":
