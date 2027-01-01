@@ -38,7 +38,7 @@ Dentro del horario de cada día. «Con pareja» es con el mismo inicio. La difer
 | 15 minutos | 23 102 | 23 102 | 23 102 | 0, 1, 1 y 0 | 9,5498 (el mínimo) | 0,0000 |
 
 - **Sin pareja.** En 1 minuto, 9 de las 346 970 velas de Deriv no tienen pareja en buoh, y en 5 minutos, 1. Ninguna de buoh queda sin pareja.
-- **Diferencias.** Entre las que tienen pareja, en 1 minuto solo 4 tienen otro cierre y 3 otra apertura, otro máximo u otro mínimo. La mayor diferencia es de 5,0958 diezmilésimas, un 0,05 % del precio.
+- **Diferencias.** Entre las que tienen pareja, en 1 minuto solo 4 tienen otro cierre, 3 otra apertura, 3 otro máximo y 3 otro mínimo. La mayor diferencia en 1 minuto es de 5,0958 diezmilésimas, un 0,05 % del precio, y en 5 y 15 minutos, de 9,5498, un 0,1 %.
 - **Incompletas.** De las velas de buoh, 158 de 1 minuto, 110 de 5 y 101 de 15 van marcadas como incompletas: las toca un hueco de los datos, y la estrategia las ve así.
 - **Cuándo decide la estrategia con las velas de buoh.** Lo hace con el primer tick del intervalo siguiente al fin de cada vela. En 1 minuto, 346 655 velas se decidieron así, con una mediana de 0 ms, un p99 de 391 ms y un máximo de 59 321 ms. Otras 306 se decidieron con un tick posterior, después de un intervalo sin ticks. En 5 y 15 minutos, el p99 es de 403 y 416 ms.
 
@@ -59,7 +59,7 @@ Es el de un recorrido nuevo de los ticks del período de la búsqueda más recie
 |---|---|---|---|---|
 | 367 | 20 679 049 | 97 101 ms | 553 123 840 bytes (527,5 MiB) | 598 208 512 bytes (570,5 MiB) |
 
-Armar un año de velas de 1 minuto con los ticks del oro tarda así menos de 2 minutos y sube la memoria residente unos 43 MiB sobre lo que el proceso ya tenía cargado. Esa duración entra en la estimación del PR 4 (§7, «Lo que decide»). Lo que tarda la confirmación entera lo decide la repetición de las finalistas en ticks, no el armado de las velas.
+Armar un año de velas de 1 minuto con los ticks del oro tarda así menos de 2 minutos y sube la memoria residente unos 43 MiB sobre lo que el proceso ya tenía cargado. Esa duración entra en la estimación del PR 4 (§7, «Lo que decide»). Que lo que tarde la confirmación entera dependa sobre todo de la repetición de las finalistas en ticks, y no del armado de las velas, es lectura del agente, sin medir.
 
 ## Lo que decide
 
