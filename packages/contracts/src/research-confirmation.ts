@@ -297,9 +297,25 @@ export function deriveResearchConfirmationId(spec: ResearchConfirmationSpec): `s
   return `sha256:${sha256Hex(canonicalJson(spec))}`;
 }
 
+/** La primera versión del motor cuyas búsquedas en velas se confirman (ADR-0033 §1). */
+const CONFIRMATION_MIN_ENGINE = '1.1.0';
+
+/** Si la versión semántica `version` es `minimum` o posterior. */
+function atLeast(version: string, minimum: string): boolean {
+  const parts = (value: string) => value.split('.').map(Number);
+  const [left, right] = [parts(version), parts(minimum)];
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) {
+      return difference > 0;
+    }
+  }
+  return true;
+}
+
 /**
  * Las reglas entre una confirmación y la especificación de su búsqueda en velas (ADR-0033 §1 y §3):
- * la misma búsqueda, del oro sobre `deriv_candles`; el mismo período, las mismas ventanas y los
+ * la misma búsqueda, del oro sobre `deriv_candles` y de la versión 1.1.0 del motor o posterior; el mismo período, las mismas ventanas y los
  * mismos supuestos de ejecución; y la serie de ticks de su serie del mercado (`tickSequences`).
  * Devuelve los mensajes de lo que no cumple, en orden. Lo que depende del resumen de la búsqueda (sus
  * finalistas, sus listas, la PBO y los controles) lo comprueba la API con él.
@@ -315,6 +331,9 @@ export function researchConfirmationMismatches(
   }
   if (search.market.symbol !== 'frxXAUUSD' || search.market.data !== 'deriv_candles') {
     mismatches.push('Solo se confirma una búsqueda del oro en velas de Deriv.');
+  }
+  if (!atLeast(search.versions.engine, CONFIRMATION_MIN_ENGINE)) {
+    mismatches.push('Solo se confirma una búsqueda de la versión 1.1.0 del motor o posterior.');
   }
   const same = (left: unknown, right: unknown) =>
     canonicalJson(left as JsonValue) === canonicalJson(right as JsonValue);

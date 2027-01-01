@@ -209,14 +209,27 @@ describe('la versión en ticks, con los vectores compartidos', () => {
   it('la inversa rechaza lo que no es la versión en ticks de una del oro', () => {
     const item = at(document.cases, 0);
     const profile = item.definition.market;
-    // Una definición en velas, y una en ticks con otro perfil que el de la secuencia en vivo.
+    // Una definición en velas, también con el perfil en vivo, que es una definición válida.
     expect(() => deriveCandleVersion(item.definition, profile)).toThrow(TickVersionError);
-    const other = clone(item.expected);
-    other.market.quality_profile_id = 'deriv_options-publication-v2-frxXAUUSD';
-    expect(() => deriveCandleVersion(other, profile)).toThrow(TickVersionError);
+    const candlesWithLiveProfile = clone(item.expected);
+    candlesWithLiveProfile.market.data = 'deriv_candles';
+    expect(() => deriveTickVersion(candlesWithLiveProfile)).not.toThrow();
+    expect(() => deriveCandleVersion(candlesWithLiveProfile, profile)).toThrow(TickVersionError);
+    // Una en ticks con otro perfil que el de la secuencia en vivo, por su nombre o por su huella.
+    const otherId = clone(item.expected);
+    otherId.market.quality_profile_id = 'deriv_options-publication-v2-frxXAUUSD';
+    expect(() => deriveCandleVersion(otherId, profile)).toThrow(TickVersionError);
+    const otherSha = clone(item.expected);
+    otherSha.market.quality_profile_sha256 = '7'.repeat(64);
+    expect(() => deriveCandleVersion(otherSha, profile)).toThrow(TickVersionError);
+    // Una que no es una StrategyDefinition, y una cuya versión en velas no lo sería: `5s` no es una
+    // temporalidad de las velas de Deriv.
     expect(() => deriveCandleVersion({ ...item.expected, extra: 1 }, profile)).toThrow(
       TickVersionError,
     );
+    const fiveSeconds = clone(item.expected);
+    fiveSeconds.market.timeframe = '5s';
+    expect(() => deriveCandleVersion(fiveSeconds, profile)).toThrow(TickVersionError);
   });
 
   it('las secuencias de ticks cambian solo las velas, como en research/python', () => {
@@ -352,6 +365,22 @@ describe('ResearchConfirmationSpec', () => {
         value.period.to_utc = value.period.from_utc;
       }),
     ).toEqual(['period', 'windows']);
+    expect(
+      check((value) => {
+        value.windows.train.from_utc = '2025-12-25T00:00:00.000Z';
+      }),
+    ).toEqual(['windows']);
+    expect(
+      check((value) => {
+        value.windows.train.to_utc = value.windows.train.from_utc;
+        value.windows.validation.from_utc = value.windows.train.from_utc;
+      }),
+    ).toEqual(['windows.train']);
+    expect(
+      check((value) => {
+        value.windows.validation.from_utc = value.windows.validation.to_utc;
+      }),
+    ).toEqual(['windows.validation']);
   });
 
   it('su serie va en orden, y sus listas son la del mercado y la barajada, en permanente/', () => {
@@ -411,6 +440,29 @@ describe('researchConfirmationMismatches', () => {
         value.market.data = 'ticks';
       }),
     ).toContain('Solo se confirma una búsqueda del oro en velas de Deriv.');
+    expect(
+      mismatches((value) => {
+        value.market.symbol = 'frxEURUSD';
+      }),
+    ).toContain('Solo se confirma una búsqueda del oro en velas de Deriv.');
+  });
+
+  it('es de una búsqueda de la versión 1.1.0 del motor o posterior (ADR-0033 §1)', () => {
+    const expected = ['Solo se confirma una búsqueda de la versión 1.1.0 del motor o posterior.'];
+    for (const engine of ['1.0.0', '1.0.9', '0.9.9']) {
+      expect(
+        mismatches((value) => {
+          value.versions.engine = engine;
+        }),
+      ).toEqual(expected);
+    }
+    for (const engine of ['1.1.0', '1.1.1', '1.2.0', '1.10.0', '2.0.0']) {
+      expect(
+        mismatches((value) => {
+          value.versions.engine = engine;
+        }),
+      ).toEqual([]);
+    }
   });
 
   it('tiene el período, las ventanas y los supuestos de ejecución de la búsqueda', () => {
@@ -507,6 +559,16 @@ describe('ResearchConfirmationSummary', () => {
         value.statistics.validation = { count: 0, sum_micros: '1', sum_squares_micros: '1' };
       }),
     ).toEqual(['statistics.validation']);
+    expect(
+      check((value) => {
+        value.statistics.validation = { count: 0, sum_micros: '0', sum_squares_micros: '1' };
+      }),
+    ).toEqual(['statistics.validation']);
+    expect(
+      check((value) => {
+        value.environment.packages.reverse();
+      }),
+    ).toEqual(['environment.packages']);
   });
 
   it('unos estadísticos que no son los de sus filas no lo rechazan: la API lo marca', () => {
