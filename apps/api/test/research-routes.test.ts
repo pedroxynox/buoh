@@ -110,7 +110,7 @@ const FAMILY = composeFamily(SEARCH_ID, SPEC, [
   },
 ]);
 
-/** La familia unida de una confirmación sin resumen, de una búsqueda en velas sin resumen. */
+/** La familia unida de una confirmación sin resumen, de una búsqueda en velas en la cola. */
 const CONFIRMED = confirmationFixture();
 const CONFIRMATION_FAMILY = composeConfirmationFamily(
   CONFIRMED.confirmationId,
@@ -119,7 +119,7 @@ const CONFIRMATION_FAMILY = composeConfirmationFamily(
     {
       searchId: CONFIRMED.searchId,
       specJcs: canonicalJson(CONFIRMED.search),
-      summarized: false,
+      summarized: true,
       outcome: null,
       statisticsJcs: null,
     },

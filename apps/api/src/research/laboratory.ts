@@ -586,7 +586,9 @@ export function createResearchLaboratory(deps: {
     async backtest(session, backtestId) {
       const store = objects();
       const row = await findResearchBacktest(deps.pool, session.accountId, backtestId);
-      if (row === null) {
+      // La de una confirmación no es de su búsqueda en velas: la sección no la muestra hasta el PR
+      // 3d de ADR-0033 §9.
+      if (row?.confirmationId !== null) {
         return null;
       }
       // El BacktestSpec se llama como la identidad del backtest, sin `sha256:` (PR 5a de ADR-0024

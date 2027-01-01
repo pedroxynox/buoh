@@ -3064,6 +3064,35 @@ describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4
     );
   });
 
+  it('otra cuenta no ve la confirmación: ni en su familia, ni como familia unida, ni en una repetición', async () => {
+    const clock = testClock(Date.parse('2026-12-19T09:00:00.000Z'));
+    const { research } = services(clock);
+    const confirmed = await confirmedSearch('891', clock);
+    const body = await storedTickBacktest(confirmed);
+    const stranger: ResearchPrincipal = { ...principal, accountId: nextUuid() };
+    expect(
+      await listFamilyConfirmations(ready(api), {
+        accountId: stranger.accountId,
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+      }),
+    ).toEqual([]);
+    expect(
+      await research.family({ principal: stranger, searchId: confirmed.fixture.confirmationId }),
+    ).toBeNull();
+    expect(
+      await research.registerBacktest({ principal: stranger, backtest: body, requestId: REQUEST }),
+    ).toBeNull();
+    // La cuenta de la confirmación sí la tiene.
+    expect(
+      await listFamilyConfirmations(ready(api), {
+        accountId: principal.accountId,
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+      }),
+    ).toContainEqual(expect.objectContaining({ confirmationId: confirmed.fixture.confirmationId }));
+  });
+
   // El último: el tope cuenta las filas desde el principio del día, y las de días posteriores a los
   // de las demás pruebas las llenarían.
   it('cada confirmación cuenta en las 20 búsquedas del día UTC, y con 20 ya registradas es limit_reached', async () => {

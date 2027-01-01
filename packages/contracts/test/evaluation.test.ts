@@ -264,6 +264,14 @@ describe('ResearchConfirmationFamily (ADR-0033 §5)', () => {
     (sums.union['train'] as { statistics: Record<string, unknown> }).statistics['sum_micros'] =
       '149';
     expect(paths(researchConfirmationFamilySchema, sums)).toEqual(['union.train']);
+    const count = copy();
+    (count.union['validation'] as { statistics: Record<string, unknown> }).statistics['count'] = 84;
+    expect(paths(researchConfirmationFamilySchema, count)).toEqual(['union.validation']);
+    const squares = copy();
+    (squares.union['validation'] as { statistics: Record<string, unknown> }).statistics[
+      'sum_squares_micros'
+    ] = '791';
+    expect(paths(researchConfirmationFamilySchema, squares)).toEqual(['union.validation']);
     const ticks = copy();
     ticks.ticks.validation.n = 65;
     expect(paths(researchConfirmationFamilySchema, ticks)).toEqual([
@@ -287,6 +295,30 @@ describe('ResearchConfirmationFamily (ADR-0033 §5)', () => {
     both.candles.validation.n = 100;
     (both.union['validation'] as { n: number }).n = 170;
     expect(paths(researchConfirmationFamilySchema, both)).toEqual(['ticks.searches']);
+  });
+
+  it('la búsqueda en velas tiene su resumen, y la confirmación, solo sus tres estados', () => {
+    const running = copy();
+    const search = at(running.candles.searches, 0);
+    running.candles.searches[0] = { ...search, state: 'running', statistics: null };
+    expect(paths(researchConfirmationFamilySchema, running)).toContain('candles.searches.0.state');
+    for (const state of ['pending', 'asserted', 'failed']) {
+      const other = copy();
+      const own = at(other.ticks.searches, 1);
+      other.ticks.searches[1] = {
+        ...own,
+        state,
+        statistics: state === 'asserted' ? own['statistics'] : null,
+      };
+      expect(paths(researchConfirmationFamilySchema, other), state).toContain(
+        'ticks.searches.1.state',
+      );
+    }
+    // Una búsqueda del oro en ticks de la familia sí puede esperar en la cola.
+    const queued = copy();
+    queued.ticks.searches[0] = { ...at(queued.ticks.searches, 0), state: 'pending' };
+    queued.pending = true;
+    expect(paths(researchConfirmationFamilySchema, queued)).toEqual([]);
   });
 
   it('marca pending y blocked con una búsqueda de cualquiera de las dos familias', () => {

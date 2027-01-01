@@ -296,7 +296,9 @@ function checkFamilyPart(
 /**
  * `ResearchFamilyStats` 1.0.0, la respuesta de `GET /api/v1/investigacion/familias/{busqueda}`
  * (ADR-0025 §3): por cada serie de la búsqueda, en su orden, las búsquedas de su familia y lo que
- * suman. `N_val` suma, de cada una, el mayor de sus `validation_finalists` y de lo medido;
+ * suman. Desde el PR 3b2 de ADR-0033 §9, la serie del mercado de una búsqueda del oro en ticks lleva
+ * también las confirmaciones con la validación solapada, por su identidad en `search_id`. `N_val`
+ * suma, de cada una, el mayor de sus `validation_finalists` y de lo medido;
  * `validation.statistics`, los de las que los tienen, y `V_val` sale de ellos. `pending` es que
  * alguna espera sus estadísticos (`family_pending`), y `blocked`, que alguna es inconsistente o
  * falló, y entonces no se congela nada de la familia.
@@ -408,6 +410,23 @@ export const researchConfirmationFamilySchema =
       }
       if (!own.includes(ids[name])) {
         issue('La familia incluye la búsqueda o la confirmación consultada.', path('searches'));
+      }
+      // La búsqueda en velas tiene su resumen, y la confirmación no espera en la cola ni tiene los
+      // estadísticos de su resumen sin recalcular ni un cálculo que falle.
+      const index = part.searches.findIndex((item) => item.search_id === ids[name]);
+      const state = part.searches[index]?.state;
+      if (
+        state !== undefined &&
+        (name === 'candles'
+          ? state === 'running'
+          : state !== 'running' && state !== 'consistent' && state !== 'inconsistent')
+      ) {
+        issue('La búsqueda o la confirmación consultada no puede estar en ese estado.', [
+          name,
+          'searches',
+          index,
+          'state',
+        ]);
       }
       const states = checkFamilyPart(part, issue, path);
       pending ||= states.pending;
