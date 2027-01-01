@@ -1714,11 +1714,38 @@ Deflated: { n, variance: Fixed6, expected_max: Fixed6, value: Fixed6 | null }
 
 ## Las búsquedas en velas confirmadas en ticks
 
-Lo que fija [ADR-0033](adr/0033-busquedas-en-velas-hasta-shadow.md) para llevar a `shadow` una búsqueda del oro en velas de Deriv. Desde el PR 1b de su §9, en `research/python`: la versión en ticks de una finalista y la medición de §7. Sus contratos de la API llegan con el PR 3.
+Lo que fija [ADR-0033](adr/0033-busquedas-en-velas-hasta-shadow.md) para llevar a `shadow` una búsqueda del oro en velas de Deriv. Desde el PR 1b de su §9, en `research/python`: la versión en ticks de una finalista y la medición de §7. Desde el PR 3a, en `packages/contracts/src/research-confirmation.ts`: la misma conversión en TypeScript y los dos documentos que escribe el motor al confirmar. Sus rutas, sus mensajes y su auditoría llegan con el PR 3b, la congelación y el informe, con el 3c, y la fase de la nota, con el 3d (ADR-0033 §9, precisión del PR 3a).
 
 ### La versión en ticks de una finalista
 
-`tick_version` en `research/python/buoh_research/tick_version.py` (ADR-0033 §2): la misma `StrategyDefinition`, que cumple su JSON Schema y sus reglas entre campos, del oro (`frxXAUUSD`) sobre `deriv_candles`, con dos cambios en `market`: `data` pasa a `ticks`, y `quality_profile_id` y `quality_profile_sha256` pasan a ser los de la secuencia en vivo del oro que declaran las búsquedas del oro en ticks de la agenda, `deriv_options-publication-v1-frxXAUUSD`. Todo lo demás queda igual, también `origin`, así que su huella (`deriveStrategyVersionId`) cambia y su origen sigue siendo la búsqueda en velas con el número de la finalista. Cualquier otra definición no tiene versión en ticks. La serie de ticks que le corresponde tiene las mismas secuencias de los lotes que la serie en velas, con `frxXAUUSD` y `lotes_historia_frxxauusd` en lugar de `lotes_velas` y `lotes_historia_velas`, en orden. Los vectores de [`test-vectors/research-tick-version/v1`](../../test-vectors/research-tick-version/v1/) fijan la salida y su huella de cada temporalidad (`1m`, `5m` y `15m`) y tipo de contrato, y lo que se rechaza; los comprueba `research/python/tests/test_tick_version.py`, y la conversión en TypeScript del PR 3 los comprobará también.
+`tick_version` en `research/python/buoh_research/tick_version.py` (ADR-0033 §2): la misma `StrategyDefinition`, que cumple su JSON Schema y sus reglas entre campos, del oro (`frxXAUUSD`) sobre `deriv_candles`, con dos cambios en `market`: `data` pasa a `ticks`, y `quality_profile_id` y `quality_profile_sha256` pasan a ser los de la secuencia en vivo del oro que declaran las búsquedas del oro en ticks de la agenda, `deriv_options-publication-v1-frxXAUUSD`. Todo lo demás queda igual, también `origin`, así que su huella (`deriveStrategyVersionId`) cambia y su origen sigue siendo la búsqueda en velas con el número de la finalista. Cualquier otra definición no tiene versión en ticks. La serie de ticks que le corresponde tiene las mismas secuencias de los lotes que la serie en velas, con `frxXAUUSD` y `lotes_historia_frxxauusd` en lugar de `lotes_velas` y `lotes_historia_velas`, en orden. Los vectores de [`test-vectors/research-tick-version/v1`](../../test-vectors/research-tick-version/v1/) fijan la salida y su huella de cada temporalidad (`1m`, `5m` y `15m`) y tipo de contrato, y lo que se rechaza; los comprueban `research/python/tests/test_tick_version.py` y, desde el PR 3a, `packages/contracts/test/research-confirmation.test.ts`, con la conversión en TypeScript: `deriveTickVersion`, que rechaza lo mismo con `TickVersionError`, y `tickSequences`, como `tick_sequences`. Su inversa, `deriveCandleVersion`, devuelve a una versión en ticks del oro, con el perfil de la secuencia en vivo, `deriv_candles` y el perfil de la búsqueda en velas: con los vectores, da la definición de la que salió, y es como la API comprobará que una versión en ticks es la de una finalista (ADR-0033 §6).
+
+### La confirmación
+
+`ResearchConfirmationSpec` y `ResearchConfirmationSummary`, los dos en su versión `1.0.0`, con su JSON Schema generado (`research-confirmation-spec` y `research-confirmation-summary`), que leerá `research/python` desde el PR 4 (ADR-0033 §3 y §4). Los escribe el VPS, así que son dato no confiable, como los de «Investigación».
+
+```text
+ResearchConfirmationSpec: { schema_version, search_id,                 # la búsqueda en velas
+  candidate_numbers: integer[1..1000],                                 # sus finalistas, en orden
+  market: { source: "deriv_options", symbol: "frxXAUUSD", data: "ticks",
+            quality_profile_id, quality_profile_sha256 },              # el perfil en vivo del oro
+  period, windows: { train, validation },                              # los de la búsqueda
+  series: { symbol: "frxXAUUSD", sequences },                          # tickSequences, en orden
+  validation_finalists: 1..1000,
+  lists: { location: "permanente", manifests: { role: "market" | "shuffled", manifest_sha256 }[2] },
+  execution: { latency_ms, cost_scale: "1", before_first_quote },      # los de la búsqueda
+  versions: { engine, evaluator }, engine_commit }
+ResearchConfirmationSummary: { schema_version, confirmation_id, outcome: "completed" | "interrupted",
+  started_at_utc, finished_at_utc,                                     # 12 horas como mucho
+  finalists: { candidate_number, strategy_version_id,                  # la de su versión en ticks
+               train: { metric_micros, trade_count, decisions_fingerprint } | null,
+               validation: { metric_micros, trade_count } | null }[1..1000],
+  statistics: { train: Stats, validation: Stats }, environment }       # los de «Investigación»
+```
+
+- **La especificación.** Las finalistas son todas las de la serie del mercado del resumen de la búsqueda, por su número, y `validation_finalists` es cuántas son. Su perfil es el de la versión en ticks, y su período, sus ventanas y su ejecución, los de la búsqueda: `researchConfirmationMismatches` comprueba, con la especificación de la búsqueda, que es del oro sobre `deriv_candles`, que son iguales y que la serie es la de `tickSequences` de su serie del mercado. `lists` es la copia de sus dos listas en `permanente/`, con el SHA-256 de cada manifiesto; la búsqueda en velas no tiene el control de R_100. Su identidad es `deriveResearchConfirmationId`, `sha256:` y el SHA-256 de su JCS. Lo que depende del resumen de la búsqueda, como sus finalistas, sus manifiestos, la PBO y sus controles, lo comprueba la API al registrarla.
+- **El resumen.** Lleva una fila por finalista, en el orden de su especificación (`researchConfirmationSummaryMismatches`, con la misma versión del motor), con la huella de su versión en ticks, y con sus mediciones en millonésimas de la métrica principal, o `null` donde no llegó a medir: una medida en validación lo está en entrenamiento, y una completa, `completed`, mide todas en las dos ventanas; `interrupted` es el tope de 12 horas de ADR-0033 §4. La huella de las decisiones es la de entrenamiento de ADR-0023 §6, «Las copias». `researchConfirmationStatistics` da los estadísticos exactos de sus filas, con enteros sin tope: unos que no coinciden con los del resumen no lo rechazan, y la API deja la confirmación inconsistente, como una búsqueda (ADR-0033 §4). Su identidad es `researchDocumentSha256`.
+- **Validación runtime:** como en «Investigación», el JSON Schema describe la forma, y las reglas entre campos solo las comprueba el runtime, con la forma correcta.
 
 ### La medición de las velas
 

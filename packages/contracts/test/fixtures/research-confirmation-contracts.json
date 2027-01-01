@@ -1,0 +1,139 @@
+{
+  "spec": {
+    "schema_version": "1.0.0",
+    "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+    "candidate_numbers": [3, 17, 42],
+    "market": {
+      "source": "deriv_options",
+      "symbol": "frxXAUUSD",
+      "data": "ticks",
+      "quality_profile_id": "deriv_options-publication-v1-frxXAUUSD",
+      "quality_profile_sha256": "d55f170d962775132e3f4f66ec242fc4767f4c5ea1f450cde96ec9916f5e9a9d"
+    },
+    "period": {
+      "from_utc": "2025-12-26T00:00:00.000Z",
+      "to_utc": "2026-12-28T00:00:00.000Z"
+    },
+    "windows": {
+      "train": {
+        "from_utc": "2026-01-02T00:00:00.000Z",
+        "to_utc": "2026-09-29T00:00:00.000Z"
+      },
+      "validation": {
+        "from_utc": "2026-09-29T00:00:00.000Z",
+        "to_utc": "2026-12-28T00:00:00.000Z"
+      }
+    },
+    "series": {
+      "symbol": "frxXAUUSD",
+      "sequences": [
+        "frxXAUUSD",
+        "lotes_cotizaciones",
+        "lotes_historia_frxxauusd",
+        "lotes_historia_horarios",
+        "lotes_horarios"
+      ]
+    },
+    "validation_finalists": 3,
+    "lists": {
+      "location": "permanente",
+      "manifests": [
+        {
+          "role": "market",
+          "manifest_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        },
+        {
+          "role": "shuffled",
+          "manifest_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        }
+      ]
+    },
+    "execution": {
+      "latency_ms": 1000,
+      "cost_scale": "1",
+      "before_first_quote": "first_quote_backwards"
+    },
+    "versions": {
+      "engine": "1.1.0",
+      "evaluator": "1.0.0"
+    },
+    "engine_commit": "893667071a8ea2e22d3c7af7785df1914b4d517c"
+  },
+  "confirmation_id": "sha256:05f4689eb86250bade39e156bb632f9d869d46e929291034a09f3c929a345f16",
+  "summary": {
+    "schema_version": "1.0.0",
+    "confirmation_id": "sha256:05f4689eb86250bade39e156bb632f9d869d46e929291034a09f3c929a345f16",
+    "outcome": "completed",
+    "started_at_utc": "2027-01-05T10:00:00.000Z",
+    "finished_at_utc": "2027-01-05T14:30:00.000Z",
+    "finalists": [
+      {
+        "candidate_number": 3,
+        "strategy_version_id": "sha256:d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+        "train": {
+          "metric_micros": 1250000,
+          "trade_count": 812,
+          "decisions_fingerprint": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+        },
+        "validation": {
+          "metric_micros": -340000,
+          "trade_count": 201
+        }
+      },
+      {
+        "candidate_number": 17,
+        "strategy_version_id": "sha256:d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+        "train": {
+          "metric_micros": -75000,
+          "trade_count": 640,
+          "decisions_fingerprint": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"
+        },
+        "validation": {
+          "metric_micros": 910000,
+          "trade_count": 188
+        }
+      },
+      {
+        "candidate_number": 42,
+        "strategy_version_id": "sha256:d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3",
+        "train": {
+          "metric_micros": 3000001,
+          "trade_count": 1024,
+          "decisions_fingerprint": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3"
+        },
+        "validation": {
+          "metric_micros": 0,
+          "trade_count": 0
+        }
+      }
+    ],
+    "statistics": {
+      "train": {
+        "count": 3,
+        "sum_micros": "4175001",
+        "sum_squares_micros": "10568131000001"
+      },
+      "validation": {
+        "count": 3,
+        "sum_micros": "570000",
+        "sum_squares_micros": "943700000000"
+      }
+    },
+    "environment": {
+      "python_version": "3.14.10",
+      "engine_version": "1.1.0",
+      "cpu_model": "AMD EPYC-Milan Processor",
+      "packages": [
+        {
+          "name": "numba",
+          "version": "0.68.1"
+        },
+        {
+          "name": "numpy",
+          "version": "2.5.5"
+        }
+      ]
+    }
+  },
+  "summary_sha256": "b7de4e8864350034f56e09468228aaf3752e11ac2d36911116ff77a09f2328b2"
+}
