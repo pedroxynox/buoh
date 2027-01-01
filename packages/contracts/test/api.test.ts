@@ -1480,6 +1480,7 @@ describe('los mensajes del motor de investigación', () => {
   it('backtest_rejected lleva siempre uno de sus motivos (PR 5a de ADR-0024)', () => {
     expect(RESEARCH_BACKTEST_REJECTIONS).toEqual([
       'already_registered',
+      'confirmation_not_summarized',
       'execution_mismatch',
       'not_a_finalist',
       'parity_invalid',
@@ -1524,7 +1525,12 @@ describe('los mensajes del motor de investigación', () => {
       parity: 'match',
     };
     expect(researchBacktestSchema.parse(body)).toEqual(body);
+    // La de una versión en ticks cita su confirmación (PR 3b2 de ADR-0033).
+    const confirmed = { ...body, confirmation_id: `sha256:${'c'.repeat(64)}` };
+    expect(researchBacktestSchema.parse(confirmed)).toEqual(confirmed);
     for (const value of [
+      { ...body, confirmation_id: 'c'.repeat(64) },
+      { ...body, confirmation_id: null },
       { ...body, backtest_id: 'd'.repeat(64) },
       { ...body, result_sha256: `sha256:${'e'.repeat(64)}` },
       { ...body, parity: 'equal' },
@@ -1547,7 +1553,12 @@ describe('los mensajes del motor de investigación', () => {
     expect(
       researchBacktestRegistrationSchema.parse({ ...registration, variant: null, window: 'train' }),
     ).toEqual({ ...registration, variant: null, window: 'train' });
+    const confirmedRegistration = { ...registration, confirmation_id: confirmed.confirmation_id };
+    expect(researchBacktestRegistrationSchema.parse(confirmedRegistration)).toEqual(
+      confirmedRegistration,
+    );
     for (const value of [
+      { ...registration, confirmation_id: null },
       { ...registration, window: 'test' },
       { ...registration, variant: 'cost_scale_3' },
       { ...registration, status: 'interrupted' },

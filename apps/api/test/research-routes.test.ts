@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
 import { ResearchConfirmationRejectedError } from '../src/research/confirmations.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
-import { composeFamily } from '../src/research/family.js';
+import { composeConfirmationFamily, composeFamily } from '../src/research/family.js';
 import { ResearchFreezeRejectedError } from '../src/research/freezes.js';
 import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
@@ -109,6 +109,31 @@ const FAMILY = composeFamily(SEARCH_ID, SPEC, [
     statisticsJcs: null,
   },
 ]);
+
+/** La familia unida de una confirmación sin resumen, de una búsqueda en velas sin resumen. */
+const CONFIRMED = confirmationFixture();
+const CONFIRMATION_FAMILY = composeConfirmationFamily(
+  CONFIRMED.confirmationId,
+  CONFIRMED.searchId,
+  [
+    {
+      searchId: CONFIRMED.searchId,
+      specJcs: canonicalJson(CONFIRMED.search),
+      summarized: false,
+      outcome: null,
+      statisticsJcs: null,
+    },
+  ],
+  [],
+  [
+    {
+      confirmationId: CONFIRMED.confirmationId,
+      specJcs: canonicalJson(CONFIRMED.spec),
+      summaryJcs: null,
+      statistics: null,
+    },
+  ],
+);
 
 const SUMMARY_REGISTRATION: ResearchSearchSummaryRegistration = {
   search_id: SEARCH_ID,
@@ -261,7 +286,13 @@ function fakeResearch(
     },
     family: (input) => {
       calls.push({ family: input });
-      return Promise.resolve(input.searchId === SEARCH_ID ? FAMILY : null);
+      return Promise.resolve(
+        input.searchId === SEARCH_ID
+          ? FAMILY
+          : input.searchId === CONFIRMED.confirmationId
+            ? CONFIRMATION_FAMILY
+            : null,
+      );
     },
     freeze: (input) => {
       calls.push({ freeze: input });
@@ -483,6 +514,14 @@ describe('las rutas del motor de investigación', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(FAMILY);
     expect(calls[1]).toEqual({ family: { principal: PRINCIPAL, searchId: SEARCH_ID } });
+    // Con la identidad de una confirmación, la familia unida (PR 3b2 de ADR-0033).
+    const confirmed = await app.inject({
+      method: 'GET',
+      url: `/api/v1/investigacion/familias/${CONFIRMED.confirmationId}`,
+      headers: BEARER,
+    });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json()).toEqual(CONFIRMATION_FAMILY);
     expectError(
       await app.inject({
         method: 'GET',
@@ -1001,6 +1040,27 @@ describe('las rutas del motor de investigación', () => {
       403,
       'csrf_rejected',
     );
+    // La de una versión en ticks cita su confirmación, y la respuesta la lleva (PR 3b2 de ADR-0033).
+    const withConfirmation = { ...BACKTEST, confirmation_id: CONFIRMED.confirmationId };
+    const confirmed = appWith({
+      registerBacktest: () =>
+        Promise.resolve({
+          created: true,
+          registration: { ...BACKTEST_REGISTRATION, confirmation_id: CONFIRMED.confirmationId },
+        }),
+    });
+    const third = await confirmed.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: withConfirmation,
+    });
+    expect(third.statusCode).toBe(201);
+    expect(third.json()).toEqual({
+      ...BACKTEST_REGISTRATION,
+      confirmation_id: CONFIRMED.confirmationId,
+    });
+    expect(confirmed.calls[1]).toMatchObject({ registerBacktest: { backtest: withConfirmation } });
   });
 
   it('una repetición de una búsqueda que la cuenta no tiene es 404, y una que no cumple su contrato, 400', async () => {

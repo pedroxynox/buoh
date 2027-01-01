@@ -310,6 +310,7 @@ describe('buildOpenApiDocument', () => {
       'ResearchBacktestRegistration',
       'ResearchCandidateFreeze',
       'ResearchCandidateFreezeRegistration',
+      'ResearchConfirmationFamily',
       'ResearchConfirmationRegistration',
       'ResearchConfirmationSpec',
       'ResearchConfirmationSummary',
