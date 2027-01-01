@@ -689,6 +689,20 @@ def test_sin_finalistas_no_hay_medicion(tmp_path: Path) -> None:
     assert not cm.written(bucket, RETRYING)
 
 
+def test_con_definiciones_solo_de_otras_busquedas_la_medicion_espera(tmp_path: Path) -> None:
+    """Las definiciones de `permanente/estrategias/` de otra búsqueda no sirven: sin ninguna de las
+    que mide, la medición espera igual (ADR-0023 §14, precisión del PR de las cotizaciones con
+    ceros finales)."""
+    bucket = Bucket()
+    for item in _definitions(2):
+        bucket.strategy(item)
+    other = "sha256:" + "9" * 64
+    context = _context(bucket, Api(), (None, None), [], tmp_path)  # type: ignore[arg-type]
+    with pytest.raises(cm.MeasurementNotReadyError):
+        cm.run_measurement([_entry(search_id=other)], context)
+    assert not cm.written(bucket, RETRYING)
+
+
 @pytest.fixture(scope="module")
 def measured(
     data: tuple[se.SeriesData, se.SeriesData], tmp_path_factory: pytest.TempPathFactory
