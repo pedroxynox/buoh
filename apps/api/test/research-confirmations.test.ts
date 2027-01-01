@@ -270,6 +270,28 @@ describe('la versión en ticks de cada finalista en permanente/estrategias/ (ADR
       stored.bytes.set(key, bytes);
       expect(await rejection(versions(stored.fixture.summary, stored))).toBe('definition_invalid');
     }
+    // La versión en ticks de otra finalista, en JCS, bajo el nombre de la suya: su SHA-256 no es
+    // su nombre.
+    const renamed = memoryObjects();
+    const [own, next] = renamed.fixture.summary.finalists;
+    const nextText = renamed.bytes.get(
+      `permanente/estrategias/${next?.strategy_version_id.slice(7) ?? ''}`,
+    );
+    if (nextText !== undefined) {
+      renamed.bytes.set(
+        `permanente/estrategias/${own?.strategy_version_id.slice(7) ?? ''}`,
+        nextText,
+      );
+    }
+    expect(await rejection(versions(renamed.fixture.summary, renamed))).toBe('definition_invalid');
+    // La suya, con su SHA-256 por nombre, pero sin escribirla en JCS.
+    const pretty = memoryObjects();
+    const spaced = JSON.stringify(pretty.fixture.ticks[0], null, 1);
+    pretty.bytes.set(`permanente/estrategias/${sha256Hex(spaced)}`, encode(spaced));
+    const prettySummary = structuredClone(pretty.fixture.summary);
+    const prettyRow = prettySummary.finalists[0];
+    if (prettyRow !== undefined) prettyRow.strategy_version_id = `sha256:${sha256Hex(spaced)}`;
+    expect(await rejection(versions(prettySummary, pretty))).toBe('definition_invalid');
     // Con su nombre, pero no una StrategyDefinition: también definition_invalid.
     const other = memoryObjects();
     const foreign = canonicalJson({ hola: 'mundo' });
