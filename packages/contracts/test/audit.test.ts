@@ -18,8 +18,9 @@ import {
 // de la API, con su autor, su hora UTC, su acción, su motivo, sus objetos y su petición. La 1.1.0
 // suma las del motor de investigación (ADR-0023 §5), y la 1.2.0, el registro de las repeticiones de
 // sus finalistas (ADR-0024 §10), la 1.3.0, las siete de la evaluación de F2.8 (ADR-0025 §12), la
-// 1.4.0, la pausa, la reanudación y la retirada de una versión en shadow (ADR-0026 §4), y la 1.5.0,
-// la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13).
+// 1.4.0, la pausa, la reanudación y la retirada de una versión en shadow (ADR-0026 §4), la 1.5.0,
+// la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13), y la 1.6.0, el registro de la
+// confirmación en ticks de una búsqueda en velas y de su resumen (ADR-0033 §3 y §4; PR 3b1 de su §9).
 
 const require = createRequire(import.meta.url);
 const addFormats = require('ajv-formats') as FormatsPlugin;
@@ -46,6 +47,8 @@ const RULES = `sha256:${'4'.repeat(64)}`;
 const REPLICA = `sha256:${'5'.repeat(64)}`;
 const OOS_RESULT = `sha256:${'6'.repeat(64)}`;
 const REPORT = `sha256:${'7'.repeat(64)}`;
+const CONFIRMATION = `sha256:${'8'.repeat(64)}`;
+const CONFIRMATION_SUMMARY = `sha256:${'9'.repeat(64)}`;
 const EVENT = '01900000-0000-7000-8000-0000000000aa';
 const REQUEST = '00000000-0000-4000-8000-000000000001';
 const AT = '2026-11-03T10:00:00.000Z';
@@ -203,6 +206,37 @@ const ENTRIES: Readonly<Record<(typeof AUDIT_ACTIONS)[number], Entry>> = {
     reason: 'already_frozen',
     request_id: REQUEST,
     schema_version: '1.3.0',
+  },
+  research_confirmation_registered: {
+    account_id: ACCOUNT,
+    action: 'research_confirmation_registered',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: CONFIRMATION, kind: 'research_confirmation' },
+      { id: DATASET_SET, kind: 'research_dataset_set' },
+      { id: SEARCH, kind: 'research_search' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'registered',
+    request_id: REQUEST,
+    schema_version: '1.6.0',
+  },
+  research_confirmation_summarized: {
+    account_id: ACCOUNT,
+    action: 'research_confirmation_summarized',
+    actor: 'research_engine',
+    audit_event_id: EVENT,
+    objects: [
+      { id: ACCOUNT, kind: 'account' },
+      { id: CONFIRMATION, kind: 'research_confirmation' },
+      { id: CONFIRMATION_SUMMARY, kind: 'research_confirmation_summary' },
+    ],
+    occurred_at_utc: AT,
+    reason: 'completed',
+    request_id: REQUEST,
+    schema_version: '1.6.0',
   },
   strategy_promoted: {
     account_id: ACCOUNT,
@@ -481,6 +515,8 @@ describe('AuditEvent', () => {
       'oos_test_completed',
       'research_backtest_registered',
       'research_candidate_frozen',
+      'research_confirmation_registered',
+      'research_confirmation_summarized',
       'research_credential_created',
       'research_credential_revoked',
       'research_family_computed',
@@ -516,6 +552,8 @@ describe('AuditEvent', () => {
       'research_backtest',
       'research_backtest_result',
       'research_candidate_freeze',
+      'research_confirmation',
+      'research_confirmation_summary',
       'research_dataset_set',
       'research_search',
       'research_search_statistics',
@@ -533,6 +571,7 @@ describe('AuditEvent', () => {
       '1.3.0',
       '1.4.0',
       '1.5.0',
+      '1.6.0',
     ]);
     expect(Object.keys(ENTRIES).sort()).toEqual([...AUDIT_ACTIONS]);
   });
@@ -586,7 +625,8 @@ describe('AuditEvent', () => {
     expect(accepts(entry('session_started', { schema_version: '1.3.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.4.0' }))).toBe(true);
     expect(accepts(entry('session_started', { schema_version: '1.5.0' }))).toBe(true);
-    expect(accepts(entry('session_started', { schema_version: '1.6.0' }))).toBe(false);
+    expect(accepts(entry('session_started', { schema_version: '1.6.0' }))).toBe(true);
+    expect(accepts(entry('session_started', { schema_version: '1.7.0' }))).toBe(false);
     expect(accepts(entry('session_started', { audit_event_id: REQUEST }))).toBe(false);
     expect(accepts(entry('session_started', { occurred_at_utc: '2026-11-03T10:00:00Z' }))).toBe(
       false,
@@ -663,6 +703,8 @@ describe('AuditEvent', () => {
       evidence_report: REPORT,
       link: LINK,
       research_candidate_freeze: FREEZE,
+      research_confirmation: CONFIRMATION,
+      research_confirmation_summary: CONFIRMATION_SUMMARY,
       research_search_statistics: STATISTICS,
       strategy_oos_result: OOS_RESULT,
       strategy_pre_registration: PRE_REGISTRATION,
@@ -686,7 +728,7 @@ describe('AuditEvent', () => {
                 entry('login_failures', {
                   objects: [{ id: ids[kind], kind }],
                   reason,
-                  schema_version: '1.3.0',
+                  schema_version: '1.6.0',
                 }),
               ),
             ),
@@ -756,7 +798,10 @@ describe('AuditEvent', () => {
 
   it('lo del motor de investigación solo existe desde la 1.1.0, y lo de F2.7, en la 1.2.0', () => {
     for (const action of AUDIT_ACTIONS.filter(
-      (name) => name.startsWith('research_') && !F2_8_ACTIONS.includes(name),
+      (name) =>
+        name.startsWith('research_') &&
+        !F2_8_ACTIONS.includes(name) &&
+        !name.startsWith('research_confirmation_'),
     )) {
       const paths = rejectedPaths(entry(action, { schema_version: '1.0.0' }));
       expect([...new Set(paths)], action).toEqual(['schema_version']);
@@ -1134,6 +1179,78 @@ describe('AuditEvent', () => {
         ),
       ),
     ]).toEqual(['objects']);
+  });
+
+  it('la confirmación solo existe en la 1.6.0, también sus clases de objeto, y lo anterior vale también en ella', () => {
+    const CONFIRMATION_ACTIONS = [
+      'research_confirmation_registered',
+      'research_confirmation_summarized',
+    ] as const;
+    for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0']) {
+      for (const action of CONFIRMATION_ACTIONS) {
+        expect(
+          [...new Set(rejectedPaths(entry(action, { schema_version: version })))],
+          `${action} ${version}`,
+        ).toContain('schema_version');
+      }
+    }
+    for (const action of AUDIT_ACTIONS) {
+      expect(accepts(entry(action, { schema_version: '1.6.0' })), action).toBe(true);
+    }
+    // Una clase de la confirmación en otra acción del motor tampoco vale antes de la 1.6.0.
+    expect(
+      rejectedPaths(
+        entry('research_search_registered', {
+          objects: [
+            { id: ACCOUNT, kind: 'account' },
+            { id: CONFIRMATION, kind: 'research_confirmation' },
+            { id: DATASET_SET, kind: 'research_dataset_set' },
+            { id: SEARCH, kind: 'research_search' },
+          ],
+        }),
+      ),
+    ).toEqual(expect.arrayContaining(['schema_version', 'objects']) as string[]);
+  });
+
+  it('el registro y el resumen de la confirmación son del motor, con su petición y exactamente sus objetos', () => {
+    expect(accepts(entry('research_confirmation_summarized', { reason: 'interrupted' }))).toBe(
+      true,
+    );
+    expect(accepts(entry('research_confirmation_summarized', { reason: 'registered' }))).toBe(
+      false,
+    );
+    expect(accepts(entry('research_confirmation_registered', { reason: 'completed' }))).toBe(false);
+    for (const action of [
+      'research_confirmation_registered',
+      'research_confirmation_summarized',
+    ] as const) {
+      expect(accepts(entry(action, { actor: 'system' })), action).toBe(false);
+      expect(accepts(entry(action, { request_id: null })), action).toBe(false);
+      expect(accepts(entry(action, { code: null })), action).toBe(false);
+    }
+    // El registro nombra su búsqueda y su conjunto de datasets; el resumen, su confirmación.
+    expect(
+      rejectedPaths(
+        entry('research_confirmation_registered', {
+          objects: [
+            { id: ACCOUNT, kind: 'account' },
+            { id: CONFIRMATION, kind: 'research_confirmation' },
+            { id: SEARCH, kind: 'research_search' },
+          ],
+        }),
+      ),
+    ).toEqual(['objects']);
+    expect(
+      rejectedPaths(
+        entry('research_confirmation_summarized', {
+          objects: [
+            { id: ACCOUNT, kind: 'account' },
+            { id: CONFIRMATION, kind: 'research_confirmation' },
+            { id: SUMMARY, kind: 'research_search_summary' },
+          ],
+        }),
+      ),
+    ).toEqual(['objects']);
   });
 
   it('su JSON Schema exportado acepta lo que acepta el runtime, y el esquema estructural no es público', () => {

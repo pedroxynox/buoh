@@ -1340,7 +1340,7 @@
             }
           },
           "429": {
-            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 20 búsquedas del día UTC (limit_reached).",
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 20 búsquedas del día UTC, contando las confirmaciones (limit_reached).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1589,6 +1589,304 @@
           },
           "422": {
             "description": "El resumen no es el de su búsqueda, la búsqueda ya tiene otro, o sus listas no están en buoh-investigacion como dice, con su motivo (summary_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/investigacion/confirmaciones": {
+      "post": {
+        "operationId": "postInvestigacionConfirmaciones",
+        "summary": "Registra la confirmación en ticks de una búsqueda del oro en velas de la cuenta de la credencial, antes de medir: comprueba su búsqueda, su resumen, sus finalistas y la copia de sus listas en permanente/ de buoh-investigacion, y devuelve el conjunto de datasets de su serie de ticks; la misma especificación devuelve la ya registrada (ADR-0033 §3).",
+        "parameters": [],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchConfirmationSpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchConfirmationRegistration"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchConfirmationRegistration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el cuerpo no es un ResearchConfirmationSpec válido (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La API no registra la confirmación, con su motivo (confirmation_rejected): la búsqueda ya tiene otra o no tiene su resumen, la confirmación no es de su búsqueda del oro en velas, la búsqueda no podría congelar por su PBO o sus controles, los números no son sus finalistas, o sus listas no están en permanente/ como dice su resumen. O los datasets publicados y verificados no dan su serie de ticks, con el motivo de una búsqueda (search_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited). O la cuenta ya registró sus 20 búsquedas del día UTC, contando las confirmaciones (limit_reached).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API, la credencial de lectura de los datos o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/investigacion/confirmaciones/{id}/resumen": {
+      "post": {
+        "operationId": "postInvestigacionConfirmacionResumen",
+        "summary": "Registra el resumen de una confirmación de la cuenta de la credencial, después de comprobar que es el suyo y que cada finalista lleva su versión en ticks, guardada en permanente/estrategias/ de buoh-investigacion, y dice si sus estadísticos son los de sus filas; el mismo resumen devuelve el ya registrado (ADR-0033 §4).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchConfirmationSummary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchConfirmationSummaryRegistration"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchConfirmationSummaryRegistration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el resumen no es un ResearchConfirmationSummary válido (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa confirmación (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "El cuerpo pasa del límite de 64 KiB (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "El cuerpo no es application/json (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "La API no registra el resumen, con su motivo (confirmation_rejected): la confirmación ya tiene otro, no es el de su confirmación, o la versión en ticks de una finalista no está en permanente/estrategias/ o no es la de esa finalista.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4034,6 +4332,45 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "const": "confirmation_rejected"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "already_confirmed",
+                      "already_summarized",
+                      "confirmation_mismatch",
+                      "definition_invalid",
+                      "definition_missing",
+                      "finalists_mismatch",
+                      "list_invalid",
+                      "list_mismatch",
+                      "list_missing",
+                      "not_confirmable",
+                      "part_missing",
+                      "search_not_summarized",
+                      "summary_mismatch",
+                      "version_mismatch"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "request_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -4071,7 +4408,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4137,6 +4475,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4192,7 +4532,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4258,6 +4599,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4313,7 +4656,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4379,6 +4723,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4434,7 +4780,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4503,6 +4850,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4556,7 +4905,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4625,6 +4975,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4680,7 +5032,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4746,6 +5099,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4801,7 +5156,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -4878,6 +5234,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -4943,7 +5301,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5049,6 +5408,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5103,7 +5464,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5172,6 +5534,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5227,7 +5591,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5296,6 +5661,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5351,7 +5718,259 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "research_engine"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_confirmation_registered"
+              },
+              "reason": {
+                "type": "string",
+                "const": "registered"
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0",
+                  "1.4.0",
+                  "1.5.0",
+                  "1.6.0"
+                ]
+              },
+              "audit_event_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "occurred_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "account_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "actor": {
+                "type": "string",
+                "const": "research_engine"
+              },
+              "action": {
+                "type": "string",
+                "const": "research_confirmation_summarized"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "interrupted"
+                ]
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account",
+                            "credential",
+                            "link",
+                            "research_credential",
+                            "session"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "evidence_report",
+                            "research_backtest",
+                            "research_backtest_result",
+                            "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
+                            "research_dataset_set",
+                            "research_search",
+                            "research_search_statistics",
+                            "research_search_summary",
+                            "strategy_oos_result",
+                            "strategy_pre_registration",
+                            "strategy_replica",
+                            "strategy_rules",
+                            "strategy_version"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "audit_event_id",
+              "occurred_at_utc",
+              "account_id",
+              "actor",
+              "action",
+              "reason",
+              "objects",
+              "request_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0.0",
+                  "1.1.0",
+                  "1.2.0",
+                  "1.3.0",
+                  "1.4.0",
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5420,6 +6039,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5473,7 +6094,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5539,6 +6161,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5592,7 +6216,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5678,6 +6303,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5732,7 +6359,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5803,6 +6431,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -5858,7 +6488,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -5937,6 +6568,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6002,7 +6635,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6068,6 +6702,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6123,7 +6759,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6192,6 +6829,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6247,7 +6886,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6319,6 +6959,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6374,7 +7016,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6440,6 +7083,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6495,7 +7140,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6569,6 +7215,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6631,7 +7279,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6700,6 +7349,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6753,7 +7404,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6832,6 +7484,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -6888,7 +7542,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -6967,6 +7622,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -7023,7 +7680,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -7095,6 +7753,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -7151,7 +7811,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -7223,6 +7884,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -7279,7 +7942,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -7351,6 +8015,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -7407,7 +8073,8 @@
                   "1.2.0",
                   "1.3.0",
                   "1.4.0",
-                  "1.5.0"
+                  "1.5.0",
+                  "1.6.0"
                 ]
               },
               "audit_event_id": {
@@ -7508,6 +8175,8 @@
                             "research_backtest",
                             "research_backtest_result",
                             "research_candidate_freeze",
+                            "research_confirmation",
+                            "research_confirmation_summary",
                             "research_dataset_set",
                             "research_search",
                             "research_search_statistics",
@@ -13490,6 +14159,619 @@
         ],
         "additionalProperties": false,
         "title": "ResearchCandidateFreezeRegistration"
+      },
+      "ResearchConfirmationRegistration": {
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "registered_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "dataset_set_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dataset_set": {
+            "$ref": "#/components/schemas/ResearchDatasetSet"
+          },
+          "datasets": {
+            "minItems": 1,
+            "maxItems": 10000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataset_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                },
+                "log_number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999
+                },
+                "first_segment": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "last_segment": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "manifest_key": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[A-Za-z0-9._:-]+(?:\\/[A-Za-z0-9._:-]+)*$"
+                },
+                "manifest_document_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "manifest_object_bytes_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "dataset_id",
+                "sequence",
+                "log_number",
+                "first_segment",
+                "last_segment",
+                "manifest_key",
+                "manifest_document_sha256",
+                "manifest_object_bytes_sha256"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "confirmation_id",
+          "search_id",
+          "registered_at_utc",
+          "dataset_set_id",
+          "dataset_set",
+          "datasets"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchConfirmationRegistration"
+      },
+      "ResearchConfirmationSpec": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "search_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "candidate_numbers": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "market": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "deriv_options"
+              },
+              "symbol": {
+                "type": "string",
+                "const": "frxXAUUSD"
+              },
+              "data": {
+                "type": "string",
+                "const": "ticks"
+              },
+              "quality_profile_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "quality_profile_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "source",
+              "symbol",
+              "data",
+              "quality_profile_id",
+              "quality_profile_sha256"
+            ],
+            "additionalProperties": false
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "from_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              },
+              "to_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+              }
+            },
+            "required": [
+              "from_utc",
+              "to_utc"
+            ],
+            "additionalProperties": false
+          },
+          "windows": {
+            "type": "object",
+            "properties": {
+              "train": {
+                "type": "object",
+                "properties": {
+                  "from_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  },
+                  "to_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  }
+                },
+                "required": [
+                  "from_utc",
+                  "to_utc"
+                ],
+                "additionalProperties": false
+              },
+              "validation": {
+                "type": "object",
+                "properties": {
+                  "from_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  },
+                  "to_utc": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+                  }
+                },
+                "required": [
+                  "from_utc",
+                  "to_utc"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "train",
+              "validation"
+            ],
+            "additionalProperties": false
+          },
+          "series": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "const": "frxXAUUSD"
+              },
+              "sequences": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]{1,64}$"
+                }
+              }
+            },
+            "required": [
+              "symbol",
+              "sequences"
+            ],
+            "additionalProperties": false
+          },
+          "validation_finalists": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "lists": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string",
+                "const": "permanente"
+              },
+              "manifests": {
+                "minItems": 2,
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "market",
+                        "shuffled"
+                      ]
+                    },
+                    "manifest_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "manifest_sha256"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "location",
+              "manifests"
+            ],
+            "additionalProperties": false
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000
+              },
+              "cost_scale": {
+                "type": "string",
+                "const": "1"
+              },
+              "before_first_quote": {
+                "type": "string",
+                "const": "first_quote_backwards"
+              }
+            },
+            "required": [
+              "latency_ms",
+              "cost_scale",
+              "before_first_quote"
+            ],
+            "additionalProperties": false
+          },
+          "versions": {
+            "type": "object",
+            "properties": {
+              "engine": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
+              "evaluator": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              }
+            },
+            "required": [
+              "engine",
+              "evaluator"
+            ],
+            "additionalProperties": false
+          },
+          "engine_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        "required": [
+          "schema_version",
+          "search_id",
+          "candidate_numbers",
+          "market",
+          "period",
+          "windows",
+          "series",
+          "validation_finalists",
+          "lists",
+          "execution",
+          "versions",
+          "engine_commit"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchConfirmationSpec"
+      },
+      "ResearchConfirmationSummary": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "1.0.0"
+          },
+          "confirmation_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "interrupted"
+            ]
+          },
+          "started_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "finished_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "finalists": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "candidate_number": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "strategy_version_id": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "train": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "metric_micros": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "trade_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "decisions_fingerprint": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "metric_micros",
+                        "trade_count",
+                        "decisions_fingerprint"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "validation": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "metric_micros": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "trade_count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "metric_micros",
+                        "trade_count"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "candidate_number",
+                "strategy_version_id",
+                "train",
+                "validation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "statistics": {
+            "type": "object",
+            "properties": {
+              "train": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sum_micros": {
+                    "type": "string",
+                    "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                  },
+                  "sum_squares_micros": {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                  }
+                },
+                "required": [
+                  "count",
+                  "sum_micros",
+                  "sum_squares_micros"
+                ],
+                "additionalProperties": false
+              },
+              "validation": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sum_micros": {
+                    "type": "string",
+                    "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                  },
+                  "sum_squares_micros": {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                  }
+                },
+                "required": [
+                  "count",
+                  "sum_micros",
+                  "sum_squares_micros"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "train",
+              "validation"
+            ],
+            "additionalProperties": false
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "python_version": {
+                "type": "string",
+                "pattern": "^3\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+              },
+              "engine_version": {
+                "type": "string",
+                "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$"
+              },
+              "cpu_model": {
+                "type": "string",
+                "pattern": "^[\\x20-\\x7E]{1,256}$"
+              },
+              "packages": {
+                "minItems": 1,
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[0-9A-Za-z.+!-]{1,64}$"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "python_version",
+              "engine_version",
+              "cpu_model",
+              "packages"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "confirmation_id",
+          "outcome",
+          "started_at_utc",
+          "finished_at_utc",
+          "finalists",
+          "statistics",
+          "environment"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchConfirmationSummary"
+      },
+      "ResearchConfirmationSummaryRegistration": {
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "summary_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "summarized_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+          },
+          "statistics": {
+            "type": "string",
+            "enum": [
+              "consistent",
+              "inconsistent"
+            ]
+          }
+        },
+        "required": [
+          "confirmation_id",
+          "summary_id",
+          "summarized_at_utc",
+          "statistics"
+        ],
+        "additionalProperties": false,
+        "title": "ResearchConfirmationSummaryRegistration"
       },
       "ResearchDatasetCoverage": {
         "type": "object",

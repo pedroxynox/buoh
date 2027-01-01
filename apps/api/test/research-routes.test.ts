@@ -8,6 +8,8 @@ import {
   type ResearchBacktest,
   type ResearchBacktestRegistration,
   type ResearchCandidateFreezeRegistration,
+  type ResearchConfirmationRegistration,
+  type ResearchConfirmationSummaryRegistration,
   type ResearchDatasetQuery,
   type ResearchDatasetSelection,
   type ResearchSearchRegistration,
@@ -19,6 +21,7 @@ import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it } from 'vitest';
 
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
+import { ResearchConfirmationRejectedError } from '../src/research/confirmations.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
 import { composeFamily } from '../src/research/family.js';
 import { ResearchFreezeRejectedError } from '../src/research/freezes.js';
@@ -26,6 +29,7 @@ import { ResearchSummaryRejectedError } from '../src/research/summaries.js';
 import type { ResearchPrincipal, ResearchService } from '../src/research/service.js';
 import { ApiRequestError } from '../src/errors.js';
 import { apiRoutes } from '../src/routes.js';
+import { confirmationFixture } from './confirmation-fixture.js';
 import { freezeOf, R100_DEFINITION } from './freeze-fixture.js';
 import {
   EXPECTED_JSON_HEADERS,
@@ -148,8 +152,25 @@ const FREEZE_REGISTRATION: ResearchCandidateFreezeRegistration = {
   demonstration: false,
 };
 
+const CONFIRMATION = confirmationFixture();
+
+const CONFIRMATION_REGISTRATION: ResearchConfirmationRegistration = {
+  ...REGISTRATION,
+  confirmation_id: CONFIRMATION.confirmationId,
+  search_id: CONFIRMATION.searchId,
+};
+
+const CONFIRMATION_SUMMARY_REGISTRATION: ResearchConfirmationSummaryRegistration = {
+  confirmation_id: CONFIRMATION.confirmationId,
+  summary_id: `sha256:${'e'.repeat(64)}`,
+  summarized_at_utc: '2027-01-05T14:31:00.000Z',
+  statistics: 'consistent',
+};
+
 function fakeResearch(
   behavior: {
+    readonly confirm?: ResearchService['confirm'];
+    readonly summarizeConfirmation?: ResearchService['summarizeConfirmation'];
     readonly register?: ResearchService['register'];
     readonly selectDatasets?: ResearchService['selectDatasets'];
     readonly summarize?: ResearchService['summarize'];
@@ -201,6 +222,28 @@ function fakeResearch(
         Promise.resolve(
           input.searchId === SEARCH_ID
             ? { created: true, registration: SUMMARY_REGISTRATION }
+            : null,
+        )
+      );
+    },
+    confirm: (input) => {
+      calls.push({ confirm: input });
+      return (
+        behavior.confirm?.(input) ??
+        Promise.resolve(
+          input.spec.search_id === CONFIRMATION.searchId
+            ? { created: true, registration: CONFIRMATION_REGISTRATION }
+            : null,
+        )
+      );
+    },
+    summarizeConfirmation: (input) => {
+      calls.push({ summarizeConfirmation: input });
+      return (
+        behavior.summarizeConfirmation?.(input) ??
+        Promise.resolve(
+          input.confirmationId === CONFIRMATION.confirmationId
+            ? { created: true, registration: CONFIRMATION_SUMMARY_REGISTRATION }
             : null,
         )
       );
@@ -404,14 +447,20 @@ describe('las rutas del motor de investigación', () => {
         ['POST', `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`],
         ['GET', `/api/v1/investigacion/familias/${SEARCH_ID}`],
         ['POST', '/api/v1/investigacion/congelaciones'],
+        ['POST', '/api/v1/investigacion/confirmaciones'],
+        ['POST', `/api/v1/investigacion/confirmaciones/${CONFIRMATION.confirmationId}/resumen`],
       ] as const) {
-        const payload = url.endsWith('/resumen')
-          ? SUMMARY
-          : url.endsWith('/congelaciones')
-            ? FREEZE
-            : url.endsWith('/seleccion')
-              ? QUERY
-              : SPEC;
+        const payload = url.startsWith('/api/v1/investigacion/confirmaciones/')
+          ? CONFIRMATION.summary
+          : url.endsWith('/confirmaciones')
+            ? CONFIRMATION.spec
+            : url.endsWith('/resumen')
+              ? SUMMARY
+              : url.endsWith('/congelaciones')
+                ? FREEZE
+                : url.endsWith('/seleccion')
+                  ? QUERY
+                  : SPEC;
         const response = await app.inject({
           method,
           url,
@@ -709,6 +758,207 @@ describe('las rutas del motor de investigación', () => {
       503,
       'not_ready',
     );
+  });
+
+  it('POST confirmaciones: 201 la primera vez y 200 si ya estaba, sin Origin ni CSRF (PR 3b1 de ADR-0033)', async () => {
+    const url = '/api/v1/investigacion/confirmaciones';
+    const created = appWith();
+    const first = await created.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: CONFIRMATION.spec,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual(CONFIRMATION_REGISTRATION);
+    expect(created.calls[1]).toEqual({
+      confirm: {
+        principal: PRINCIPAL,
+        spec: CONFIRMATION.spec,
+        requestId: expect.any(String) as string,
+      },
+    });
+    const again = appWith({
+      confirm: () => Promise.resolve({ created: false, registration: CONFIRMATION_REGISTRATION }),
+    });
+    const second = await again.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: CONFIRMATION.spec,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual(CONFIRMATION_REGISTRATION);
+  });
+
+  it('una confirmación de una búsqueda que la cuenta no tiene es 404, y una que no cumple su contrato, 400', async () => {
+    const { app, calls } = appWith();
+    expectError(
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/confirmaciones',
+        headers: JSON_BODY,
+        payload: { ...CONFIRMATION.spec, search_id: `sha256:${'0'.repeat(64)}` },
+      }),
+      404,
+      'not_found',
+    );
+    for (const payload of [
+      { ...CONFIRMATION.spec, extra: 1 },
+      // Las reglas entre campos las comprueba el esquema runtime, no el JSON Schema.
+      { ...CONFIRMATION.spec, validation_finalists: 2 },
+      { ...CONFIRMATION.spec, candidate_numbers: [17, 3, 42] },
+      { ...CONFIRMATION.spec, market: { ...CONFIRMATION.spec.market, data: 'deriv_candles' } },
+    ]) {
+      expectError(
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/investigacion/confirmaciones',
+          headers: JSON_BODY,
+          payload,
+        }),
+        400,
+        'invalid_request',
+      );
+    }
+    expect(calls.filter((call) => 'confirm' in (call as object))).toHaveLength(1);
+  });
+
+  it('confirmation_rejected y search_rejected llevan su motivo; limit_reached es 429; sin los tokens, not_ready', async () => {
+    const post = (app: ReturnType<typeof appWith>['app']) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/investigacion/confirmaciones',
+        headers: JSON_BODY,
+        payload: CONFIRMATION.spec,
+      });
+    for (const reason of [
+      'already_confirmed',
+      'search_not_summarized',
+      'confirmation_mismatch',
+      'not_confirmable',
+      'finalists_mismatch',
+      'list_missing',
+    ] as const) {
+      const { app } = appWith({
+        confirm: () => Promise.reject(new ResearchConfirmationRejectedError(reason)),
+      });
+      const response = await post(app);
+      expectError(response, 422, 'confirmation_rejected');
+      expect(response.json()).toEqual({
+        error: { code: 'confirmation_rejected', request_id: expect.any(String) as string, reason },
+      });
+    }
+    const datasets = appWith({
+      confirm: () => Promise.reject(new ResearchSearchRejectedError('datasets_not_covered')),
+    });
+    const uncovered = await post(datasets.app);
+    expectError(uncovered, 422, 'search_rejected');
+    expect(uncovered.json()).toEqual({
+      error: {
+        code: 'search_rejected',
+        request_id: expect.any(String) as string,
+        reason: 'datasets_not_covered',
+      },
+    });
+    const limit = appWith({
+      confirm: () => Promise.reject(new ApiRequestError({ status: 429, code: 'limit_reached' })),
+    });
+    const limited = await post(limit.app);
+    expectError(limited, 429, 'limit_reached');
+    expect(limited.headers['retry-after']).toBeUndefined();
+    const notReady = appWith({
+      confirm: () => Promise.reject(new ApiRequestError({ status: 503, code: 'not_ready' })),
+    });
+    expectError(await post(notReady.app), 503, 'not_ready');
+  });
+
+  it('POST confirmaciones/{id}/resumen: 201 la primera vez, 200 si ya lo tenía, 404 sin la confirmación y 400 fuera de su contrato (PR 3b1 de ADR-0033)', async () => {
+    const url = `/api/v1/investigacion/confirmaciones/${CONFIRMATION.confirmationId}/resumen`;
+    const created = appWith();
+    const first = await created.app.inject({
+      method: 'POST',
+      url,
+      headers: JSON_BODY,
+      payload: CONFIRMATION.summary,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual(CONFIRMATION_SUMMARY_REGISTRATION);
+    expect(created.calls[1]).toEqual({
+      summarizeConfirmation: {
+        principal: PRINCIPAL,
+        confirmationId: CONFIRMATION.confirmationId,
+        summary: CONFIRMATION.summary,
+        requestId: expect.any(String) as string,
+      },
+    });
+    const again = appWith({
+      summarizeConfirmation: () =>
+        Promise.resolve({
+          created: false,
+          registration: { ...CONFIRMATION_SUMMARY_REGISTRATION, statistics: 'inconsistent' },
+        }),
+    });
+    const second = await again.app.inject({
+      method: 'POST',
+      url: url.replace(':', '%3A'),
+      headers: JSON_BODY,
+      payload: CONFIRMATION.summary,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({
+      ...CONFIRMATION_SUMMARY_REGISTRATION,
+      statistics: 'inconsistent',
+    });
+    expectError(
+      await created.app.inject({
+        method: 'POST',
+        url: `/api/v1/investigacion/confirmaciones/sha256:${'0'.repeat(64)}/resumen`,
+        headers: JSON_BODY,
+        payload: CONFIRMATION.summary,
+      }),
+      404,
+      'not_found',
+    );
+    for (const [path, payload] of [
+      [url, { ...CONFIRMATION.summary, extra: 1 }],
+      // Más de 12 horas: lo comprueba el esquema runtime.
+      [url, { ...CONFIRMATION.summary, finished_at_utc: '2027-01-05T22:00:00.001Z' }],
+      ['/api/v1/investigacion/confirmaciones/sha256:abc/resumen', CONFIRMATION.summary],
+    ] as const) {
+      expectError(
+        await created.app.inject({ method: 'POST', url: path, headers: JSON_BODY, payload }),
+        400,
+        'invalid_request',
+      );
+    }
+    expect(
+      created.calls.filter((call) => 'summarizeConfirmation' in (call as object)),
+    ).toHaveLength(2);
+  });
+
+  it('el resumen de una confirmación rechazado lleva su motivo (confirmation_rejected)', async () => {
+    for (const reason of [
+      'already_summarized',
+      'summary_mismatch',
+      'definition_missing',
+      'definition_invalid',
+      'version_mismatch',
+    ] as const) {
+      const { app } = appWith({
+        summarizeConfirmation: () => Promise.reject(new ResearchConfirmationRejectedError(reason)),
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/investigacion/confirmaciones/${CONFIRMATION.confirmationId}/resumen`,
+        headers: JSON_BODY,
+        payload: CONFIRMATION.summary,
+      });
+      expectError(response, 422, 'confirmation_rejected');
+      expect(response.json()).toEqual({
+        error: { code: 'confirmation_rejected', request_id: expect.any(String) as string, reason },
+      });
+    }
   });
 
   it('POST backtests: 201 la primera vez y 200 si ya lo tenía, sin Origin ni CSRF (PR 5a de ADR-0024)', async () => {

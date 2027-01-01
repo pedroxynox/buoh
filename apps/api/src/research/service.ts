@@ -5,11 +5,15 @@ import {
   backtestResultSchema,
   backtestSpecSchema,
   canonicalJson,
+  deriveResearchConfirmationId,
   deriveResearchDatasetSetId,
   deriveResearchFreezeId,
   deriveResearchSearchId,
   deriveStrategyPreRegistrationId,
   RESEARCH_DOCUMENT_MAX_BYTES,
+  researchConfirmationRegistrationSchema,
+  researchConfirmationSpecSchema,
+  researchConfirmationSummaryMismatches,
   researchDatasetSetSchema,
   researchDocumentSha256,
   researchSearchSchema,
@@ -23,6 +27,10 @@ import {
   type ResearchBacktestRegistration,
   type ResearchCandidateFreeze,
   type ResearchCandidateFreezeRegistration,
+  type ResearchConfirmationRegistration,
+  type ResearchConfirmationSpec,
+  type ResearchConfirmationSummary,
+  type ResearchConfirmationSummaryRegistration,
   type ResearchDatasetCoverage,
   type ResearchDatasetQuery,
   type ResearchDatasetSelection,
@@ -47,6 +55,22 @@ import type { ApiKeys } from '../config.js';
 import { ApiRequestError, NOT_READY_FAILURE } from '../errors.js';
 import { withTransaction } from '../postgres/transaction.js';
 import { checkResearchBacktest, readDocument, ResearchBacktestRejectedError } from './backtests.js';
+import {
+  findResearchConfirmation,
+  findResearchConfirmationSummary,
+  findSearchConfirmation,
+  insertResearchConfirmation,
+  insertResearchConfirmationSummary,
+  type ResearchConfirmationRow,
+  type ResearchConfirmationSummaryRow,
+} from './confirmation-store.js';
+import {
+  checkConfirmationLists,
+  checkConfirmationVersions,
+  confirmationRejection,
+  confirmationStatisticsOutcome,
+  ResearchConfirmationRejectedError,
+} from './confirmations.js';
 import {
   researchDatasetCoverageOf,
   researchDatasetsOf,
@@ -205,6 +229,44 @@ export interface ResearchService {
   }): Promise<{
     readonly created: boolean;
     readonly registration: ResearchSearchSummaryRegistration;
+  } | null>;
+  /**
+   * Registra la confirmación en ticks de una búsqueda del oro en velas de la cuenta, antes de medir
+   * (ADR-0033 §3; PR 3b1 de su §9): con el conjunto de datasets de su serie de ticks, que la API
+   * elige con las reglas de una búsqueda, y su entrada `research_confirmation_registered`, después de
+   * sus comprobaciones (`confirmationRejection` y `checkConfirmationLists`); o devuelve la ya
+   * registrada con la misma especificación, sin otra entrada. `null` si la cuenta no tiene la
+   * búsqueda. Lanza `ResearchConfirmationRejectedError` (`already_confirmed` si la búsqueda tiene
+   * otra), `ResearchSearchRejectedError` si los datasets no dan su serie de ticks, `ApiRequestError`
+   * con `limit_reached` tras 20 búsquedas y confirmaciones en el día UTC, o `not_ready` sin la
+   * credencial de lectura o sin el token `api-investigacion`, o `StorageUnavailableError` si R2 no
+   * responde.
+   */
+  confirm(input: {
+    readonly principal: ResearchPrincipal;
+    readonly spec: ResearchConfirmationSpec;
+    readonly requestId: string;
+  }): Promise<{
+    readonly created: boolean;
+    readonly registration: ResearchConfirmationRegistration;
+  } | null>;
+  /**
+   * Registra el resumen de una confirmación de la cuenta (ADR-0033 §4; PR 3b1 de su §9), con cómo
+   * quedaron sus estadísticos (`confirmationStatisticsOutcome`) y su entrada
+   * `research_confirmation_summarized`, después de comprobar que es el de su confirmación y que cada
+   * fila lleva la versión en ticks de su finalista (`checkConfirmationVersions`); o devuelve el ya
+   * registrado, si es el mismo, sin otra entrada. `null` si la cuenta no tiene la confirmación. Lanza
+   * `ResearchConfirmationRejectedError` (`already_summarized` si tiene otro), `ApiRequestError` con
+   * `not_ready` sin el token `api-investigacion`, o `StorageUnavailableError` si R2 no responde.
+   */
+  summarizeConfirmation(input: {
+    readonly principal: ResearchPrincipal;
+    readonly confirmationId: string;
+    readonly summary: ResearchConfirmationSummary;
+    readonly requestId: string;
+  }): Promise<{
+    readonly created: boolean;
+    readonly registration: ResearchConfirmationSummaryRegistration;
   } | null>;
   /**
    * Registra la repetición de una finalista de una búsqueda de la cuenta (ADR-0024 §10), con su
@@ -398,6 +460,56 @@ function sameBacktest(
     throw new ResearchBacktestRejectedError('already_registered');
   }
   return backtestRegistrationOf(row);
+}
+
+/**
+ * La confirmación guardada, como la devuelve la ruta, validada con sus contratos: su JCS tiene que
+ * ser el guardado, y su búsqueda, la de su especificación.
+ */
+function confirmationOf(row: ResearchConfirmationRow): {
+  readonly spec: ResearchConfirmationSpec;
+  readonly registration: ResearchConfirmationRegistration;
+} {
+  const spec = researchConfirmationSpecSchema.safeParse(parseStored(row.specJcs));
+  const registration = researchConfirmationRegistrationSchema.safeParse({
+    confirmation_id: row.confirmationId,
+    search_id: row.searchId,
+    registered_at_utc: row.registeredAtUtc,
+    dataset_set_id: row.datasetSetId,
+    dataset_set: parseStored(row.setJcs),
+    datasets: storedManifestsSchema.parse(parseStored(row.manifestsJcs)),
+  });
+  if (
+    !spec.success ||
+    !registration.success ||
+    canonicalJson(spec.data) !== row.specJcs ||
+    canonicalJson(registration.data.dataset_set) !== row.setJcs ||
+    deriveResearchConfirmationId(spec.data) !== row.confirmationId ||
+    spec.data.search_id !== row.searchId
+  ) {
+    throw new ResearchSearchIntegrityError();
+  }
+  return { spec: spec.data, registration: registration.data };
+}
+
+/**
+ * El resumen ya registrado de la confirmación: el mismo devuelve su registro, y otro es
+ * `already_summarized`, porque cada confirmación tiene uno solo.
+ */
+function sameConfirmationSummary(
+  row: ResearchConfirmationSummaryRow,
+  confirmationId: string,
+  summaryJcs: string,
+): ResearchConfirmationSummaryRegistration {
+  if (row.summaryJcs !== summaryJcs) {
+    throw new ResearchConfirmationRejectedError('already_summarized');
+  }
+  return {
+    confirmation_id: confirmationId,
+    summary_id: row.summaryId,
+    summarized_at_utc: row.summarizedAtUtc,
+    statistics: row.statistics,
+  };
 }
 
 const dayStartOf = (now: number): string => `${iso(now).slice(0, 10)}T00:00:00.000Z`;
@@ -903,6 +1015,229 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         deps.onSummarized?.();
       }
       return result;
+    },
+
+    async confirm({ principal, spec, requestId }) {
+      const reader = requireReader();
+      const confirmationId = deriveResearchConfirmationId(spec);
+      const existing = await findResearchConfirmation(
+        deps.pool,
+        principal.accountId,
+        confirmationId,
+      );
+      if (existing !== null) {
+        return { created: false, registration: confirmationOf(existing).registration };
+      }
+      const searchRow = await findResearchSearch(deps.pool, principal.accountId, spec.search_id);
+      if (searchRow === null) {
+        return null;
+      }
+      if ((await findSearchConfirmation(deps.pool, principal.accountId, spec.search_id)) !== null) {
+        throw new ResearchConfirmationRejectedError('already_confirmed');
+      }
+      const summaryRow = await findResearchSearchSummary(
+        deps.pool,
+        principal.accountId,
+        spec.search_id,
+      );
+      if (summaryRow === null) {
+        throw new ResearchConfirmationRejectedError('search_not_summarized');
+      }
+      const search = searchOf(searchRow);
+      const summary = summaryOf(summaryRow);
+      const rejection = confirmationRejection(spec, search.search_id, search.spec, summary);
+      if (rejection !== null) {
+        throw new ResearchConfirmationRejectedError(rejection);
+      }
+      const limitReached = async (now: number): Promise<never> => {
+        await reject('limit_reached', principal, now);
+        throw new ApiRequestError({ status: 429, code: 'limit_reached' });
+      };
+      const before = deps.clock();
+      if (
+        (await countResearchSearchesSince(deps.pool, principal.accountId, dayStartOf(before))) >=
+        RESEARCH_SEARCHES_PER_DAY
+      ) {
+        await limitReached(before);
+      }
+      if (deps.objects === null) {
+        throw new ApiRequestError(NOT_READY_FAILURE);
+      }
+      await checkConfirmationLists(summary, deps.objects);
+      // La serie de ticks, con las reglas de una búsqueda sobre ticks (ADR-0023 §6; ADR-0024 §4).
+      const selection = selectResearchDatasets(
+        { market: { data: 'ticks' }, period: spec.period, series: [spec.series] },
+        await readResearchDatasets(reader, deps.environment),
+      );
+      const set = researchDatasetSetSchema.parse(selection.set);
+      const datasetSetId = deriveResearchDatasetSetId(set);
+      const result = await withTransaction<
+        | {
+            readonly kind: 'registered';
+            readonly created: boolean;
+            readonly row: ResearchConfirmationRow;
+          }
+        | { readonly kind: 'taken' }
+        | { readonly kind: 'limit'; readonly now: number }
+      >(deps.pool, async (client) => {
+        await lockAccountResearch(client, principal.accountId);
+        const raced = await findResearchConfirmation(client, principal.accountId, confirmationId);
+        if (raced !== null) {
+          return { kind: 'registered', created: false, row: raced };
+        }
+        if ((await findSearchConfirmation(client, principal.accountId, spec.search_id)) !== null) {
+          return { kind: 'taken' };
+        }
+        const now = deps.clock();
+        if (
+          (await countResearchSearchesSince(client, principal.accountId, dayStartOf(now))) >=
+          RESEARCH_SEARCHES_PER_DAY
+        ) {
+          return { kind: 'limit', now };
+        }
+        const nowUtc = iso(now);
+        const row: ResearchConfirmationRow = {
+          confirmationId,
+          searchId: spec.search_id,
+          specJcs: canonicalJson(spec),
+          datasetSetId,
+          setJcs: canonicalJson(set),
+          manifestsJcs: canonicalJson(selection.manifests),
+          registeredAtUtc: nowUtc,
+        };
+        await insertResearchDatasetSet(client, { datasetSetId, setJcs: row.setJcs });
+        await insertResearchConfirmation(client, {
+          ...row,
+          accountId: principal.accountId,
+          credentialId: principal.credentialId,
+        });
+        await insertAuditEvent(client, {
+          ...event(
+            {
+              account_id: principal.accountId,
+              actor: 'research_engine',
+              action: 'research_confirmation_registered',
+              reason: 'registered',
+              objects: auditObjects(
+                { kind: 'account', id: principal.accountId },
+                { kind: 'research_confirmation', id: confirmationId },
+                { kind: 'research_dataset_set', id: datasetSetId },
+                { kind: 'research_search', id: spec.search_id },
+              ),
+              request_id: requestId,
+            },
+            nowUtc,
+          ),
+          schema_version: '1.6.0',
+        });
+        return { kind: 'registered', created: true, row };
+      });
+      switch (result.kind) {
+        case 'registered':
+          return {
+            created: result.created,
+            registration: confirmationOf(result.row).registration,
+          };
+        case 'taken':
+          throw new ResearchConfirmationRejectedError('already_confirmed');
+        case 'limit':
+          return limitReached(result.now);
+      }
+    },
+
+    async summarizeConfirmation({ principal, confirmationId, summary, requestId }) {
+      const row = await findResearchConfirmation(deps.pool, principal.accountId, confirmationId);
+      if (row === null) {
+        return null;
+      }
+      const summaryJcs = canonicalJson(summary);
+      const summaryId = `sha256:${researchDocumentSha256(summary)}`;
+      const existing = await findResearchConfirmationSummary(
+        deps.pool,
+        principal.accountId,
+        confirmationId,
+      );
+      if (existing !== null) {
+        return {
+          created: false,
+          registration: sameConfirmationSummary(existing, confirmationId, summaryJcs),
+        };
+      }
+      const { spec } = confirmationOf(row);
+      if (researchConfirmationSummaryMismatches(spec, summary).length > 0) {
+        throw new ResearchConfirmationRejectedError('summary_mismatch');
+      }
+      if (deps.objects === null) {
+        throw new ApiRequestError(NOT_READY_FAILURE);
+      }
+      // La búsqueda y su resumen existen: la base no guarda una confirmación sin ellos.
+      const searchRow = await findResearchSearch(deps.pool, principal.accountId, row.searchId);
+      const searchSummaryRow = await findResearchSearchSummary(
+        deps.pool,
+        principal.accountId,
+        row.searchId,
+      );
+      if (searchRow === null || searchSummaryRow === null) {
+        throw new ResearchSearchIntegrityError();
+      }
+      await checkConfirmationVersions(
+        summary,
+        searchOf(searchRow).spec,
+        summaryOf(searchSummaryRow),
+        deps.objects,
+      );
+      const statistics = confirmationStatisticsOutcome(summary);
+      return withTransaction(deps.pool, async (client) => {
+        await lockAccountResearch(client, principal.accountId);
+        const raced = await findResearchConfirmationSummary(
+          client,
+          principal.accountId,
+          confirmationId,
+        );
+        if (raced !== null) {
+          return {
+            created: false,
+            registration: sameConfirmationSummary(raced, confirmationId, summaryJcs),
+          };
+        }
+        const nowUtc = iso(deps.clock());
+        await insertResearchConfirmationSummary(client, {
+          accountId: principal.accountId,
+          confirmationId,
+          credentialId: principal.credentialId,
+          summaryId,
+          summaryJcs,
+          statistics,
+          summarizedAtUtc: nowUtc,
+        });
+        await insertAuditEvent(client, {
+          ...event(
+            {
+              account_id: principal.accountId,
+              actor: 'research_engine',
+              action: 'research_confirmation_summarized',
+              reason: summary.outcome,
+              objects: auditObjects(
+                { kind: 'account', id: principal.accountId },
+                { kind: 'research_confirmation', id: confirmationId },
+                { kind: 'research_confirmation_summary', id: summaryId },
+              ),
+              request_id: requestId,
+            },
+            nowUtc,
+          ),
+          schema_version: '1.6.0',
+        });
+        return {
+          created: true,
+          registration: {
+            confirmation_id: confirmationId,
+            summary_id: summaryId,
+            summarized_at_utc: nowUtc,
+            statistics,
+          },
+        };
+      });
     },
 
     async registerBacktest({ principal, backtest, requestId }) {

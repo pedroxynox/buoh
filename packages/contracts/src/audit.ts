@@ -21,9 +21,10 @@ import { compareUtc, isSortedUnique, utcTimestampMsSchema, uuidV7Schema } from '
  * Fase 2, §9); la 1.0.0 trae las de F2.3; la 1.1.0, las del motor de investigación (ADR-0023 §5); y
  * la 1.2.0, las de F2.7, el registro de las repeticiones de las finalistas (ADR-0024 §10); la
  * 1.3.0, las siete de F2.8 (ADR-0025 §12); la 1.4.0, las tres de F2.9, la pausa, la reanudación y
- * la retirada de una versión en `shadow` por el propietario (ADR-0026 §4); y la 1.5.0, la de F2.10,
- * la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13). Lo de cada versión vale en las
- * siguientes. Otra versión se rechaza.
+ * la retirada de una versión en `shadow` por el propietario (ADR-0026 §4); la 1.5.0, la de F2.10,
+ * la pausa por deriva (ADR-0025 §9 y §12; PR 7b de ADR-0026 §13); y la 1.6.0, las dos de la
+ * confirmación en ticks de una búsqueda en velas (ADR-0033 §3 y §4; PR 3b1 de su §9). Lo de cada
+ * versión vale en las siguientes. Otra versión se rechaza.
  */
 export const AUDIT_EVENT_SCHEMA_VERSIONS = [
   '1.0.0',
@@ -32,6 +33,7 @@ export const AUDIT_EVENT_SCHEMA_VERSIONS = [
   '1.3.0',
   '1.4.0',
   '1.5.0',
+  '1.6.0',
 ] as const;
 
 /**
@@ -61,13 +63,17 @@ const UUID_OBJECT_KINDS = [
  * resumen; y, desde la 1.2.0 (ADR-0024 §10), el backtest, cuyo identificador es el de su
  * `BacktestSpec`, su resultado y la versión de la estrategia (`deriveStrategyVersionId`); y, desde la
  * 1.3.0 (ADR-0025 §12), el informe de evidencia, la congelación, los estadísticos de una búsqueda,
- * el resultado fuera de muestra, el registro previo, la réplica y la huella de las reglas.
+ * el resultado fuera de muestra, el registro previo, la réplica y la huella de las reglas; y, desde
+ * la 1.6.0 (ADR-0033 §3 y §4), la confirmación, cuyo identificador es el de su especificación
+ * (`deriveResearchConfirmationId`), y su resumen.
  */
 const HASH_OBJECT_KINDS = [
   'evidence_report',
   'research_backtest',
   'research_backtest_result',
   'research_candidate_freeze',
+  'research_confirmation',
+  'research_confirmation_summary',
   'research_dataset_set',
   'research_search',
   'research_search_statistics',
@@ -97,6 +103,12 @@ const V1_3_OBJECT_KINDS: readonly string[] = [
   'strategy_rules',
 ];
 
+/** Las clases de objeto que solo existen desde la 1.6.0. */
+const V1_6_OBJECT_KINDS: readonly string[] = [
+  'research_confirmation',
+  'research_confirmation_summary',
+];
+
 /** Las clases de los objetos que afecta una entrada. */
 export const auditObjectKindSchema = z.enum([...UUID_OBJECT_KINDS, ...HASH_OBJECT_KINDS]);
 
@@ -113,8 +125,9 @@ export const auditObjectSchema = z.union([
 ]);
 
 /**
- * Las acciones de la versión 1.5.0: las de F2.3 (ADR-0019 §5), las del motor, las de la evaluación
- * de F2.8 (ADR-0025 §12), las de F2.9 (ADR-0026 §4) y la de F2.10 (ADR-0025 §12), en orden.
+ * Las acciones de la versión 1.6.0: las de F2.3 (ADR-0019 §5), las del motor, las de la evaluación
+ * de F2.8 (ADR-0025 §12), las de F2.9 (ADR-0026 §4), la de F2.10 (ADR-0025 §12) y las de la
+ * confirmación (ADR-0033 §3 y §4), en orden.
  */
 export const AUDIT_ACTIONS = [
   'account_enrolled',
@@ -127,6 +140,8 @@ export const AUDIT_ACTIONS = [
   'oos_test_completed',
   'research_backtest_registered',
   'research_candidate_frozen',
+  'research_confirmation_registered',
+  'research_confirmation_summarized',
   'research_credential_created',
   'research_credential_revoked',
   'research_family_computed',
@@ -175,8 +190,17 @@ const V1_4_ACTIONS: readonly string[] = ['strategy_paused', 'strategy_resumed', 
 const V1_5_ACTIONS: readonly string[] = ['strategy_drift_detected'];
 
 /**
- * Las acciones cuyos objetos se comprueban uno por uno: las del motor, las de la evaluación y las de
- * F2.9 y F2.10.
+ * Las de la confirmación en ticks de una búsqueda en velas (ADR-0033 §3 y §4), que solo existen desde
+ * la 1.6.0.
+ */
+const V1_6_ACTIONS: readonly string[] = [
+  'research_confirmation_registered',
+  'research_confirmation_summarized',
+];
+
+/**
+ * Las acciones cuyos objetos se comprueban uno por uno: las del motor, también las de la
+ * confirmación, las de la evaluación y las de F2.9 y F2.10.
  */
 const CHECKED_ACTIONS: readonly string[] = [
   ...RESEARCH_ACTIONS,
@@ -387,6 +411,38 @@ const researchSearchSummarizedSchema = z.strictObject({
   account_id: uuidV7Schema,
   actor: z.literal('research_engine'),
   action: z.literal('research_search_summarized'),
+  reason: z.enum(['completed', 'interrupted']),
+  objects,
+  request_id: requestId,
+});
+
+/**
+ * El motor registró la confirmación en ticks de una búsqueda del oro en velas, antes de medir, con
+ * el conjunto de datasets de su serie de ticks (ADR-0033 §3).
+ */
+const researchConfirmationRegisteredSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_confirmation_registered'),
+  reason: z.literal('registered'),
+  objects,
+  request_id: requestId,
+});
+
+/**
+ * El motor registró el resumen de una confirmación, terminada o interrumpida a las 12 horas
+ * (ADR-0033 §4).
+ */
+const researchConfirmationSummarizedSchema = z.strictObject({
+  schema_version: schemaVersion,
+  audit_event_id: uuidV7Schema,
+  occurred_at_utc: utcTimestampMsSchema,
+  account_id: uuidV7Schema,
+  actor: z.literal('research_engine'),
+  action: z.literal('research_confirmation_summarized'),
   reason: z.enum(['completed', 'interrupted']),
   objects,
   request_id: requestId,
@@ -613,6 +669,8 @@ export const auditEventStructuralSchema = z
     oosTestCompletedSchema,
     researchBacktestRegisteredSchema,
     researchCandidateFrozenSchema,
+    researchConfirmationRegisteredSchema,
+    researchConfirmationSummarizedSchema,
     researchCredentialCreatedSchema,
     researchCredentialRevokedSchema,
     researchFamilyComputedSchema,
@@ -674,6 +732,12 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
     research_search: 1,
     strategy_version: 1,
   },
+  research_confirmation_registered: {
+    research_confirmation: 1,
+    research_dataset_set: 1,
+    research_search: 1,
+  },
+  research_confirmation_summarized: { research_confirmation: 1, research_confirmation_summary: 1 },
   research_credential_created: { research_credential: 1 },
   research_credential_replaced: { research_credential: 2 },
   research_credential_revoked: { research_credential: 1 },
@@ -692,9 +756,10 @@ const RESEARCH_OBJECTS: Readonly<Record<string, Readonly<Record<string, number>>
  * - en `login_failures`, un nombre que no existe no tiene cuenta; una credencial deshabilitada sí la
  *   tiene; y la ventana no empieza después de la entrada;
  * - las acciones, los autores y las clases de objeto del motor, desde la versión 1.1.0, las de
- *   F2.7, desde la 1.2.0, las de F2.8, desde la 1.3.0, las de F2.9, desde la 1.4.0, y la de F2.10,
- *   solo en la 1.5.0, y esas clases, solo en sus acciones; cada acción del motor, de la evaluación,
- *   de F2.9 y de F2.10, con la cuenta y exactamente sus objetos
+ *   F2.7, desde la 1.2.0, las de F2.8, desde la 1.3.0, las de F2.9, desde la 1.4.0, la de F2.10,
+ *   desde la 1.5.0, y las de la confirmación, solo en la 1.6.0, y esas clases, solo en sus acciones;
+ *   cada acción del motor, de la evaluación, de F2.9 y de F2.10, con la cuenta y exactamente sus
+ *   objetos
  *   (`RESEARCH_OBJECTS`), y en `research_requests_rejected`, sin cuenta ni objetos solo con
  *   `unknown_credential`, y la ventana como la de `login_failures`;
  * - en `research_family_computed` y `strategy_reviewed`, el código solo con `failed`, y en
@@ -759,23 +824,20 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
   const fromV1_3 =
     V1_3_ACTIONS.includes(event.action) ||
     event.objects.some((object) => V1_3_OBJECT_KINDS.includes(object.kind));
-  if (
-    fromV1_3 &&
-    event.schema_version !== '1.3.0' &&
-    event.schema_version !== '1.4.0' &&
-    event.schema_version !== '1.5.0'
-  ) {
+  if (fromV1_3 && before(event.schema_version, '1.3.0')) {
     issue('schema_version', 'Lo de F2.8 solo existe desde la versión 1.3.0.');
   }
-  if (
-    V1_4_ACTIONS.includes(event.action) &&
-    event.schema_version !== '1.4.0' &&
-    event.schema_version !== '1.5.0'
-  ) {
+  if (V1_4_ACTIONS.includes(event.action) && before(event.schema_version, '1.4.0')) {
     issue('schema_version', 'Lo de F2.9 solo existe desde la versión 1.4.0.');
   }
-  if (V1_5_ACTIONS.includes(event.action) && event.schema_version !== '1.5.0') {
+  if (V1_5_ACTIONS.includes(event.action) && before(event.schema_version, '1.5.0')) {
     issue('schema_version', 'Lo de F2.10 solo existe desde la versión 1.5.0.');
+  }
+  const fromV1_6 =
+    V1_6_ACTIONS.includes(event.action) ||
+    event.objects.some((object) => V1_6_OBJECT_KINDS.includes(object.kind));
+  if (fromV1_6 && before(event.schema_version, '1.6.0')) {
+    issue('schema_version', 'Lo de la confirmación solo existe desde la versión 1.6.0.');
   }
   if (
     (event.action === 'research_family_computed' || event.action === 'strategy_reviewed') &&
@@ -795,6 +857,16 @@ export const auditEventSchema = auditEventStructuralSchema.superRefine((event, c
     issue('objects', 'Solo una acción del motor o de la evaluación nombra sus objetos.');
   }
 });
+
+/** Si la versión `version` es anterior a `minimum`, en el orden de `AUDIT_EVENT_SCHEMA_VERSIONS`. */
+function before(
+  version: (typeof AUDIT_EVENT_SCHEMA_VERSIONS)[number],
+  minimum: (typeof AUDIT_EVENT_SCHEMA_VERSIONS)[number],
+): boolean {
+  return (
+    AUDIT_EVENT_SCHEMA_VERSIONS.indexOf(version) < AUDIT_EVENT_SCHEMA_VERSIONS.indexOf(minimum)
+  );
+}
 
 /** Los objetos de una acción del motor: la cuenta y exactamente los de `RESEARCH_OBJECTS`. */
 function checkResearchObjects(

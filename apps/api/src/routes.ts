@@ -35,6 +35,11 @@ import {
   researchBacktestSchema,
   researchCandidateFreezeRegistrationSchema,
   researchCandidateFreezeSchema,
+  researchConfirmationParamsSchema,
+  researchConfirmationRegistrationSchema,
+  researchConfirmationSpecSchema,
+  researchConfirmationSummaryRegistrationSchema,
+  researchConfirmationSummarySchema,
   researchDatasetCoverageSchema,
   researchDatasetQuerySchema,
   researchDatasetSelectionSchema,
@@ -78,6 +83,9 @@ import {
   type ResearchDatasetQuery,
   type ResearchSearchParams,
   type ResearchSearchSpec,
+  type ResearchConfirmationParams,
+  type ResearchConfirmationSpec,
+  type ResearchConfirmationSummary,
   type ResearchSearchSummary,
   type LinkSecretRequest,
   type LinkUseRequest,
@@ -116,6 +124,7 @@ import {
 } from './errors.js';
 import type { Readiness } from './readiness.js';
 import { ResearchBacktestRejectedError } from './research/backtests.js';
+import { ResearchConfirmationRejectedError } from './research/confirmations.js';
 import { ResearchSearchRejectedError } from './research/datasets.js';
 import { ResearchFreezeRejectedError } from './research/freezes.js';
 import type { ResearchLaboratory } from './research/laboratory.js';
@@ -762,7 +771,7 @@ const INVESTIGACION_BUSQUEDAS = {
     413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
     415: 'El cuerpo no es application/json (invalid_request).',
     422: 'Los datasets publicados y verificados no dan la serie de la búsqueda, con su motivo (search_rejected).',
-    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 búsquedas del día UTC (limit_reached).`,
+    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 búsquedas del día UTC, contando las confirmaciones (limit_reached).`,
     503: RESEARCH_NOT_READY,
   },
 } as const satisfies ApiRouteSpec;
@@ -810,6 +819,61 @@ const INVESTIGACION_RESUMEN = {
     413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
     415: 'El cuerpo no es application/json (invalid_request).',
     422: 'El resumen no es el de su búsqueda, la búsqueda ya tiene otro, o sus listas no están en buoh-investigacion como dice, con su motivo (summary_rejected).',
+    429: RESEARCH_RATE_LIMITED,
+    503: 'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const INVESTIGACION_CONFIRMACIONES = {
+  method: 'POST',
+  url: '/api/v1/investigacion/confirmaciones',
+  operationId: 'postInvestigacionConfirmaciones',
+  summary:
+    'Registra la confirmación en ticks de una búsqueda del oro en velas de la cuenta de la credencial, antes de medir: comprueba su búsqueda, su resumen, sus finalistas y la copia de sus listas en permanente/ de buoh-investigacion, y devuelve el conjunto de datasets de su serie de ticks; la misma especificación devuelve la ya registrada (ADR-0033 §3).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  body: researchConfirmationSpecSchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: {
+    200: researchConfirmationRegistrationSchema,
+    201: researchConfirmationRegistrationSchema,
+  },
+  errors: {
+    400: 'La petición no cumple su contrato: el cuerpo no es un ResearchConfirmationSpec válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda (not_found).',
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'La API no registra la confirmación, con su motivo (confirmation_rejected): la búsqueda ya tiene otra o no tiene su resumen, la confirmación no es de su búsqueda del oro en velas, la búsqueda no podría congelar por su PBO o sus controles, los números no son sus finalistas, o sus listas no están en permanente/ como dice su resumen. O los datasets publicados y verificados no dan su serie de ticks, con el motivo de una búsqueda (search_rejected).',
+    429: `${RESEARCH_RATE_LIMITED} O la cuenta ya registró sus 20 búsquedas del día UTC, contando las confirmaciones (limit_reached).`,
+    503: 'Faltan las migraciones de la API, la credencial de lectura de los datos o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
+const INVESTIGACION_CONFIRMACION_RESUMEN = {
+  method: 'POST',
+  url: '/api/v1/investigacion/confirmaciones/:id/resumen',
+  operationId: 'postInvestigacionConfirmacionResumen',
+  summary:
+    'Registra el resumen de una confirmación de la cuenta de la credencial, después de comprobar que es el suyo y que cada finalista lleva su versión en ticks, guardada en permanente/estrategias/ de buoh-investigacion, y dice si sus estadísticos son los de sus filas; el mismo resumen devuelve el ya registrado (ADR-0033 §4).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  params: researchConfirmationParamsSchema,
+  body: researchConfirmationSummarySchema,
+  bodyLimit: RESEARCH_BODY_LIMIT,
+  responses: {
+    200: researchConfirmationSummaryRegistrationSchema,
+    201: researchConfirmationSummaryRegistrationSchema,
+  },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o el resumen no es un ResearchConfirmationSummary válido (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa confirmación (not_found).',
+    413: 'El cuerpo pasa del límite de 64 KiB (invalid_request).',
+    415: 'El cuerpo no es application/json (invalid_request).',
+    422: 'La API no registra el resumen, con su motivo (confirmation_rejected): la confirmación ya tiene otro, no es el de su confirmación, o la versión en ticks de una finalista no está en permanente/estrategias/ o no es la de esa finalista.',
     429: RESEARCH_RATE_LIMITED,
     503: 'Faltan las migraciones de la API o el token api-investigacion de R2 (not_ready), o no responden PostgreSQL (postgres_unavailable) o R2 (storage_unavailable).',
   },
@@ -963,6 +1027,8 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
   INVESTIGACION_RESUMEN,
+  INVESTIGACION_CONFIRMACIONES,
+  INVESTIGACION_CONFIRMACION_RESUMEN,
   INVESTIGACION_BACKTESTS,
   INVESTIGACION_FAMILIA,
   INVESTIGACION_CONGELACIONES,
@@ -1742,6 +1808,67 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
             throw new ApiRequestError({
               status: 422,
               code: 'summary_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      ...INVESTIGACION_CONFIRMACIONES,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        try {
+          const result = await research().confirm({
+            principal: researchPrincipal(request),
+            spec: request.body as ResearchConfirmationSpec,
+            requestId: request.id,
+          });
+          if (result === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: result.created ? 201 : 200, body: result.registration };
+        } catch (error) {
+          if (error instanceof ResearchConfirmationRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'confirmation_rejected',
+              reason: error.reason,
+            });
+          }
+          if (error instanceof ResearchSearchRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'search_rejected',
+              reason: error.reason,
+            });
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      ...INVESTIGACION_CONFIRMACION_RESUMEN,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        const { id } = request.params as ResearchConfirmationParams;
+        try {
+          const result = await research().summarizeConfirmation({
+            principal: researchPrincipal(request),
+            confirmationId: id,
+            summary: request.body as ResearchConfirmationSummary,
+            requestId: request.id,
+          });
+          if (result === null) {
+            throw new ApiRequestError({ status: 404, code: 'not_found' });
+          }
+          return { status: result.created ? 201 : 200, body: result.registration };
+        } catch (error) {
+          if (error instanceof ResearchConfirmationRejectedError) {
+            throw new ApiRequestError({
+              status: 422,
+              code: 'confirmation_rejected',
               reason: error.reason,
             });
           }

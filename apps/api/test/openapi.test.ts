@@ -310,6 +310,10 @@ describe('buildOpenApiDocument', () => {
       'ResearchBacktestRegistration',
       'ResearchCandidateFreeze',
       'ResearchCandidateFreezeRegistration',
+      'ResearchConfirmationRegistration',
+      'ResearchConfirmationSpec',
+      'ResearchConfirmationSummary',
+      'ResearchConfirmationSummaryRegistration',
       'ResearchDatasetCoverage',
       'ResearchDatasetQuery',
       'ResearchDatasetSelection',
@@ -375,6 +379,12 @@ describe('buildOpenApiDocument', () => {
       }),
     ).toBe(true);
     expect(error({ error: { code: 'backtest_rejected', request_id: requestId } })).toBe(false);
+    expect(
+      error({
+        error: { code: 'confirmation_rejected', request_id: requestId, reason: 'version_mismatch' },
+      }),
+    ).toBe(true);
+    expect(error({ error: { code: 'confirmation_rejected', request_id: requestId } })).toBe(false);
     expect(error({ error: { code: 'limit_reached', request_id: requestId } })).toBe(true);
     const use = validatorFor('LinkUseRequest');
     expect(use({ token: 'A'.repeat(43), password: 'x', code: '123456' })).toBe(true);

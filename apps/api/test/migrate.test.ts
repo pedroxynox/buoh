@@ -33,6 +33,7 @@ const MIGRATION_NAMES = [
   '0011_revisiones.sql',
   '0012_pruebas.sql',
   '0013_deriva.sql',
+  '0014_confirmaciones.sql',
 ];
 
 interface Recorded {
