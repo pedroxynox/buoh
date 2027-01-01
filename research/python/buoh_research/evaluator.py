@@ -1527,7 +1527,8 @@ class _Evaluator:
             place_at_or_before_expiry=place,
             costs=PositionCosts(
                 kind="commission" if _is_multiplier(self.definition) else "payout",
-                quoted=quote.amount,
+                # El lexema de Deriv puede llevar ceros finales: la posición da el canónico.
+                quoted=format_fixed(parse_fixed(quote.amount)),
                 applied=applied,
                 basis=quote.basis,
                 quote=quote.ref,

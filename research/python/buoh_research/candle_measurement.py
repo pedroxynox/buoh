@@ -104,6 +104,13 @@ class MeasurementError(Exception):
         self.code: Final = code
 
 
+class MeasurementNotReadyError(Exception):
+    """Ninguna de las búsquedas que mide tiene todavía definiciones de finalistas en
+    `permanente/estrategias/`, como una cuya repetición no subió ninguna: no es un fallo, y el
+    ciclo la vuelve a intentar entre las búsquedas siguientes (ADR-0023 §14, precisión del PR de
+    las cotizaciones con ceros finales)."""
+
+
 # ---------------------------------------------------------------------------------------------
 # Las velas de cada serie
 
@@ -594,7 +601,7 @@ def run_measurement(
     # Las velas no dependen de las reglas: cualquier finalista sirve de plantilla.
     templates = next((items for items in definitions.values() if items), None)
     if templates is None:
-        raise MeasurementError("internal")
+        raise MeasurementNotReadyError
     candles: dict[tuple[str, str, int, int], CandleSeries] = {}
 
     def series_of(

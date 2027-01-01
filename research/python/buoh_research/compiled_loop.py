@@ -43,7 +43,7 @@ from numpy.typing import NDArray
 from buoh_research import evaluator as ev
 from buoh_research import host as hs
 from buoh_research import position_kernels as kernels
-from buoh_research.amounts import MAX_SAFE_INTEGER, fixed_product, parse_fixed
+from buoh_research.amounts import MAX_SAFE_INTEGER, fixed_product, format_fixed, parse_fixed
 from buoh_research.indicators import decimal_to_binary64
 from buoh_research.jit import compiled, compiled_inline
 from buoh_research.rules import RuleSeries
@@ -3260,7 +3260,7 @@ def _position(
         won=None if won < 0 else won == 1,
         costs=ev.PositionCosts(
             kind="commission" if ev._is_multiplier(definition) else "payout",
-            quoted=quote.amount,
+            quoted=format_fixed(parse_fixed(quote.amount)),
             applied=ev._applied_cost(definition, quote.amount, series.execution.cost_scale),
             basis=quote.basis,
             quote=quote.ref,

@@ -872,11 +872,13 @@ class Engine:
     def measure(self) -> bool:
         """Entre dos búsquedas, la medición de ADR-0033 §7, una vez: en cuanto el registro tiene
         una búsqueda del oro en velas de la versión 1.1.0 o posterior con su resumen y sin
-        repetición en curso, y no hay una medición escrita (`buoh_research.candle_measurement`).
+        repetición en curso, con definiciones de finalistas, y no hay una medición escrita
+        (`buoh_research.candle_measurement`).
         Este proceso la intenta una sola vez: un fallo cuenta su código en el estado, no detiene el
-        ciclo y no se repite hasta que el motor vuelve a arrancar, como con otra versión. Con otra
-        versión lista, no empieza, y si queda lista mientras mide, para (`_pulse`): la medición la
-        hace la nueva. Dice si la escribió."""
+        ciclo y no se repite hasta que el motor vuelve a arrancar, como con otra versión. Sin
+        definiciones de finalistas con las que medir no es un fallo: la vuelve a intentar después.
+        Con otra versión lista, no empieza, y si queda lista mientras mide, para (`_pulse`): la
+        medición la hace la nueva. Dice si la escribió."""
         if self._measurement_tried or not self._journal_ready or self._newer_ready():
             # Con otra versión lista, mide la nueva: esta no la retiene horas (ADR-0023 §9).
             return False
@@ -908,6 +910,10 @@ class Engine:
                 ),
             )
         except _MeasurementStoppedError:
+            return False
+        except cm.MeasurementNotReadyError:
+            # Sin definiciones con las que medir, no es un fallo: vuelve a intentarlo después.
+            self._measurement_tried = False
             return False
         except cm.MeasurementError as error:
             self._error(error.code)

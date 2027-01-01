@@ -112,6 +112,29 @@ describe('runBacktests (ADR-0024 §1 y §10)', { timeout: 60_000 }, () => {
     ]);
   });
 
+  it('una cotización con ceros finales, como la manda Deriv, da posiciones con su importe canónico (precisión del PR de las cotizaciones con ceros finales)', async () => {
+    // Deriv manda `"commission":0.40` o `"payout":17.40`, y la cotización guarda ese lexema.
+    const { datasets, reader, series } = scenario({ commission: '0.40' });
+    const definition = definitionWith();
+    const store = new MemoryResultStore();
+    const [output] = await runBacktests({
+      backtests: [{ definition, spec: specOf(definition, series) }],
+      datasets,
+      environment: ENVIRONMENT,
+      reader,
+      store,
+    });
+    const result = must(output?.result);
+    expect(result.error_code).toBeNull();
+    const positions = rowsOf(store, result, 'positions') as {
+      costs: { quoted: string; applied: string };
+    }[];
+    expect(positions.length).toBeGreaterThanOrEqual(5);
+    expect(positions.every((row) => backtestPositionSchema.safeParse(row).success)).toBe(true);
+    expect(new Set(positions.map((row) => row.costs.quoted))).toEqual(new Set(['0.4']));
+    expect(new Set(positions.map((row) => row.costs.applied))).toEqual(new Set(['0.4']));
+  });
+
   it('las horas en que podía decidir son las de su ventana, aunque sus indicadores empiecen antes (ADR-0025 §9)', async () => {
     // La base de tiempo de la deriva cuenta solo la ventana del backtest (ADR-0025 §9; PR 7b de
     // ADR-0026 §13), no el arranque de sus indicadores. Con un tick cada segundo, R_100 abierto todo
