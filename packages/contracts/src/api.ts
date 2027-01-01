@@ -101,6 +101,10 @@ import {
  *   ventanas, ya está registrado de otra forma, o su `BacktestSpec` o su resultado no están en
  *   `permanente/` como dice, con su motivo (`RESEARCH_BACKTEST_REJECTIONS`).
  *
+ * El de la confirmación en ticks de una búsqueda en velas (ADR-0033 §3 y §4; PR 3b1 de su §9):
+ * - `confirmation_rejected`: la API no registra la confirmación o su resumen, con su motivo
+ *   (`RESEARCH_CONFIRMATION_REJECTIONS`).
+ *
  * Los de la evaluación de F2.8 (ADR-0025 §5 y §11):
  * - `freeze_rejected`: la API no registra la congelación, con su motivo
  *   (`RESEARCH_FREEZE_REJECTIONS`);
@@ -133,6 +137,7 @@ export const API_ERROR_CODES = [
   'freeze_rejected',
   'decision_rejected',
   'action_rejected',
+  'confirmation_rejected',
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(API_ERROR_CODES);
@@ -298,6 +303,60 @@ const backtestRejectedErrorSchema = z.strictObject({
   reason: researchBacktestRejectionSchema,
 });
 
+/**
+ * Por qué la API no registra una confirmación o su resumen (ADR-0033 §3 y §4; PR 3b1 de su §9). Al
+ * registrar la confirmación, en el orden en que se comprueban:
+ * - `already_confirmed`: la búsqueda en velas ya tiene otra confirmación; cada una tiene una sola;
+ * - `search_not_summarized`: la búsqueda no tiene su resumen, que nombra sus finalistas;
+ * - `confirmation_mismatch`: la confirmación no es de su búsqueda, la búsqueda no es del oro sobre
+ *   `deriv_candles` de la versión 1.1.0 del motor o posterior, o no tiene su período, sus ventanas,
+ *   sus supuestos de ejecución o la serie de ticks de su serie del mercado
+ *   (`researchConfirmationMismatches`);
+ * - `not_confirmable`: la PBO de la búsqueda pasa de 0,5, o uno de sus controles no se calculó;
+ * - `finalists_mismatch`: los números no son todas las finalistas del resumen, en su orden;
+ * - `list_mismatch`: el SHA-256 de un manifiesto no es el del resumen, o el manifiesto de la copia es
+ *   de otra búsqueda, de otra serie o tiene otro número de filas;
+ * - `list_missing`, `list_invalid` y `part_missing`: la copia de una lista no está en `permanente/`
+ *   como dice, como en `RESEARCH_SUMMARY_REJECTIONS`.
+ *
+ * Los datasets que no dan la serie de ticks se rechazan después, con `search_rejected` y su motivo,
+ * como al registrar una búsqueda. Al registrar el resumen:
+ * - `already_summarized`: la confirmación ya tiene otro resumen; cada una tiene uno solo;
+ * - `summary_mismatch`: el resumen es de otra confirmación, no tiene sus finalistas en su orden o es
+ *   de otra versión del motor (`researchConfirmationSummaryMismatches`);
+ * - `definition_missing`: la versión en ticks de una finalista no está en `permanente/estrategias/`,
+ *   por el SHA-256 de su JCS, que es su huella;
+ * - `definition_invalid`: esa definición pasa de 1 MiB, su SHA-256 no es su nombre, o no es una
+ *   `StrategyDefinition` válida en JCS;
+ * - `version_mismatch`: esa definición no es la versión en ticks de la finalista de ese número
+ *   (`deriveCandleVersion` no da su huella).
+ */
+export const RESEARCH_CONFIRMATION_REJECTIONS = [
+  'already_confirmed',
+  'already_summarized',
+  'confirmation_mismatch',
+  'definition_invalid',
+  'definition_missing',
+  'finalists_mismatch',
+  'list_invalid',
+  'list_mismatch',
+  'list_missing',
+  'not_confirmable',
+  'part_missing',
+  'search_not_summarized',
+  'summary_mismatch',
+  'version_mismatch',
+] as const;
+
+export const researchConfirmationRejectionSchema = z.enum(RESEARCH_CONFIRMATION_REJECTIONS);
+
+/** La API no registra la confirmación o su resumen, con su motivo (ADR-0033 §3 y §4). */
+const confirmationRejectedErrorSchema = z.strictObject({
+  code: z.literal('confirmation_rejected'),
+  request_id: requestIdSchema,
+  reason: researchConfirmationRejectionSchema,
+});
+
 /** La API no registra la congelación, con su motivo (ADR-0025 §5). */
 const freezeRejectedErrorSchema = z.strictObject({
   code: z.literal('freeze_rejected'),
@@ -344,7 +403,7 @@ const actionRejectedErrorSchema = z.strictObject({
  * El cuerpo de toda respuesta de error: el código y el identificador de la petición, nunca el
  * mensaje de un error interno ni su traza. `rate_limited` lleva además los segundos que faltan;
  * `password_rejected`, `search_rejected`, `summary_rejected`, `backtest_rejected`,
- * `freeze_rejected`, `decision_rejected` y `action_rejected`, su motivo.
+ * `freeze_rejected`, `decision_rejected`, `action_rejected` y `confirmation_rejected`, su motivo.
  */
 export const apiErrorSchema = z
   .strictObject({
@@ -358,6 +417,7 @@ export const apiErrorSchema = z
       freezeRejectedErrorSchema,
       decisionRejectedErrorSchema,
       actionRejectedErrorSchema,
+      confirmationRejectedErrorSchema,
     ]),
   })
   .meta({ id: 'ApiError', title: 'ApiError' });
@@ -1648,6 +1708,51 @@ export const researchSearchSummaryRegistrationSchema = z
   })
   .meta({ id: 'ResearchSearchSummaryRegistration', title: 'ResearchSearchSummaryRegistration' });
 
+/**
+ * La forma de `ResearchConfirmationRegistration`, para su JSON Schema, que leerá `research/python`
+ * desde el PR 4 de ADR-0033 §9: la de `ResearchSearchRegistration`, con la confirmación.
+ */
+export const researchConfirmationRegistrationStructuralSchema = z
+  .strictObject({ confirmation_id: researchIdSchema, ...researchSearchRegistrationShape })
+  .meta({ id: 'ResearchConfirmationRegistration', title: 'ResearchConfirmationRegistration' });
+
+/**
+ * La respuesta de `POST /api/v1/investigacion/confirmaciones` (ADR-0033 §3; PR 3b1 de su §9), cuyo
+ * cuerpo es un `ResearchConfirmationSpec`: la confirmación registrada, por su identidad
+ * (`deriveResearchConfirmationId`), su búsqueda en velas, su hora y el conjunto de datasets de su
+ * serie de ticks, que la API compone una sola vez con las reglas de una búsqueda, con los
+ * manifiestos de sus datasets. 201 la primera vez; 200, con lo mismo, si ya estaba registrada.
+ */
+export const researchConfirmationRegistrationSchema =
+  researchConfirmationRegistrationStructuralSchema.superRefine(checkRegistration);
+
+/**
+ * Los parámetros de ruta de `POST /api/v1/investigacion/confirmaciones/{id}/resumen`: la identidad
+ * de la confirmación.
+ */
+export const researchConfirmationParamsSchema = z.strictObject({ id: researchIdSchema });
+
+/**
+ * La respuesta de `POST /api/v1/investigacion/confirmaciones/{id}/resumen` (ADR-0033 §4; PR 3b1 de
+ * su §9), cuyo cuerpo es un `ResearchConfirmationSummary`: la confirmación, la identidad de su
+ * resumen (`sha256:` y `researchDocumentSha256`, la de su objeto en la auditoría), la hora en que la
+ * API lo registró y cómo quedaron sus estadísticos: `consistent`, iguales a los que la API recalculó
+ * desde sus filas (`researchConfirmationStatistics`), o `inconsistent`, distintos, que deja la
+ * confirmación inconsistente sin rechazar el resumen. 201 la primera vez; 200, con lo mismo, si ya
+ * tenía ese resumen.
+ */
+export const researchConfirmationSummaryRegistrationSchema = z
+  .strictObject({
+    confirmation_id: researchIdSchema,
+    summary_id: researchIdSchema,
+    summarized_at_utc: utcTimestampMsSchema,
+    statistics: z.enum(['consistent', 'inconsistent']),
+  })
+  .meta({
+    id: 'ResearchConfirmationSummaryRegistration',
+    title: 'ResearchConfirmationSummaryRegistration',
+  });
+
 /** Las cuatro variantes de la validación de una finalista (ADR-0024 §6). */
 export const RESEARCH_BACKTEST_VARIANTS = [
   'cost_scale_1.5',
@@ -2580,6 +2685,14 @@ export type ResearchBacktestRegistration = z.infer<typeof researchBacktestRegist
 export type ResearchBacktestVariant = (typeof RESEARCH_BACKTEST_VARIANTS)[number];
 export type ResearchSearchSummaryRegistration = z.infer<
   typeof researchSearchSummaryRegistrationSchema
+>;
+export type ResearchConfirmationRejection = z.infer<typeof researchConfirmationRejectionSchema>;
+export type ResearchConfirmationRegistration = z.infer<
+  typeof researchConfirmationRegistrationStructuralSchema
+>;
+export type ResearchConfirmationParams = z.infer<typeof researchConfirmationParamsSchema>;
+export type ResearchConfirmationSummaryRegistration = z.infer<
+  typeof researchConfirmationSummaryRegistrationSchema
 >;
 export type StrategyLifecycleState = (typeof STRATEGY_LIFECYCLE_STATES)[number];
 export type StrategyLifecycleActor = (typeof STRATEGY_LIFECYCLE_ACTORS)[number];

@@ -64,7 +64,7 @@ const withText = (label: string, text: string | null): string =>
 
 /**
  * Una frase en español para cada acción y su motivo (ADR-0019 §5; ADR-0023 §5; ADR-0024 §10;
- * ADR-0025 §9 y §12; ADR-0026 §4 y §7).
+ * ADR-0025 §9 y §12; ADR-0026 §4 y §7; ADR-0033 §3 y §4).
  */
 export function eventLabel(event: AuditEvent): string {
   switch (event.action) {
@@ -127,6 +127,12 @@ export function eventLabel(event: AuditEvent): string {
       return event.reason === 'failed'
         ? 'Repetición fallida de una finalista registrada'
         : 'Repetición de una finalista registrada';
+    case 'research_confirmation_registered':
+      return 'Confirmación en ticks de una búsqueda en velas registrada';
+    case 'research_confirmation_summarized':
+      return event.reason === 'interrupted'
+        ? 'Resumen de una confirmación en ticks interrumpida a las 12 horas'
+        : 'Resumen de una confirmación en ticks terminada';
     case 'research_credential_created':
       return event.reason === 'replaced'
         ? 'Credencial del motor creada; la anterior quedó anulada'

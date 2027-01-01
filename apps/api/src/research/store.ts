@@ -212,15 +212,20 @@ export async function listResearchSearches(
   }));
 }
 
-/** Cuántas búsquedas registró la cuenta desde `fromUtc`, incluida. */
+/**
+ * Cuántas búsquedas registró la cuenta desde `fromUtc`, incluida, contando también cada
+ * confirmación (ADR-0033 §3; migración `0014_confirmaciones.sql`).
+ */
 export async function countResearchSearchesSince(
   client: Queryable,
   accountId: string,
   fromUtc: string,
 ): Promise<number> {
   const { rows } = await client.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM buoh_api.research_searches
-      WHERE account_id = $1 AND registered_at_utc >= $2`,
+    `SELECT ((SELECT count(*) FROM buoh_api.research_searches
+               WHERE account_id = $1 AND registered_at_utc >= $2)
+           + (SELECT count(*) FROM buoh_api.research_confirmations
+               WHERE account_id = $1 AND registered_at_utc >= $2))::int AS count`,
     [accountId, fromUtc],
   );
   return rows[0]?.count ?? 0;

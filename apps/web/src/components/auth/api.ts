@@ -613,13 +613,15 @@ const FAILURE_MESSAGES: Readonly<
   invalid_request: 'Los datos no son válidos. Revísalos e inténtalo de nuevo.',
   not_found: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   internal: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
-  // Solo las rutas del motor de investigación, que la web no llama, dan estos cinco (ADR-0023 §5;
-  // ADR-0024 §10; ADR-0025 §5). Las del Laboratorio sobre el motor, que sí llama, no los dan.
+  // Solo las rutas del motor de investigación, que la web no llama, dan estos seis (ADR-0023 §5;
+  // ADR-0024 §10; ADR-0025 §5; ADR-0033 §3 y §4). Las del Laboratorio sobre el motor, que sí
+  // llama, no los dan.
   search_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   limit_reached: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   summary_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   backtest_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   freeze_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
+  confirmation_rejected: 'Ocurrió un error inesperado. Inténtalo de nuevo.',
   // La aprobación y el rechazo de una versión (ADR-0025 §11), que llama la web desde el PR 7; con
   // su motivo, el texto de `DECISION_REASONS`.
   decision_rejected:

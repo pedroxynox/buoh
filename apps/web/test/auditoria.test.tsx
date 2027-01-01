@@ -617,6 +617,27 @@ describe('las frases de las entradas del motor de investigación (ADR-0023 §5)'
       }),
     ).toBe('Resumen de una búsqueda terminada');
     expect(
+      eventLabel({
+        ...engine,
+        action: 'research_confirmation_registered',
+        reason: 'registered',
+        request_id: request,
+      }),
+    ).toBe('Confirmación en ticks de una búsqueda en velas registrada');
+    expect(
+      (['completed', 'interrupted'] as const).map((reason) =>
+        eventLabel({
+          ...engine,
+          action: 'research_confirmation_summarized',
+          reason,
+          request_id: request,
+        }),
+      ),
+    ).toEqual([
+      'Resumen de una confirmación en ticks terminada',
+      'Resumen de una confirmación en ticks interrumpida a las 12 horas',
+    ]);
+    expect(
       (['completed', 'failed'] as const).map((reason) =>
         eventLabel({
           ...engine,

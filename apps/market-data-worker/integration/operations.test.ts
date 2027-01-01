@@ -1117,6 +1117,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
           '0011_revisiones.sql',
           '0012_pruebas.sql',
           '0013_deriva.sql',
+          '0014_confirmaciones.sql',
         ],
         failures: [],
         passwords_set: [API_ROLE],
@@ -1143,6 +1144,8 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
         'credentials',
         'link_totp_secrets',
         'research_backtests',
+        'research_confirmation_summaries',
+        'research_confirmations',
         'research_credential_revocations',
         'research_credentials',
         'research_dataset_sets',
@@ -1240,7 +1243,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
       expect(await asApi(text), text).toBe('42501');
     }
     // En cada tabla de la API, también las de las cuentas (migración 0002) y las del motor de
-    // investigación (0005, 0006 y 0008), las del registro de estrategias (0007), las de la familia (0009), la de las congelaciones (0010), las de la revisión técnica (0011), las de la prueba fuera de muestra (0012) y las de la deriva (0013), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
+    // investigación (0005, 0006 y 0008), las del registro de estrategias (0007), las de la familia (0009), la de las congelaciones (0010), las de la revisión técnica (0011), las de la prueba fuera de muestra (0012), las de la deriva (0013) y las de la confirmación (0014), buoh_api lee e inserta, salvo en la de migraciones, que solo lee, y nunca
     // modifica, borra ni cambia la tabla; y buoh_lectura, con buoh_salud y buoh_agente, no la lee.
     const { rows: tables } = await ready(admin).query<{ name: string; first_column: string }>(
       `SELECT c.relname AS name, a.attname AS first_column
@@ -1250,7 +1253,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
         WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.relname`,
       [API_ROLE],
     );
-    expect(tables).toHaveLength(33);
+    expect(tables).toHaveLength(35);
     for (const { name, first_column: column } of tables) {
       const table = `buoh_api.${name}`;
       expect(await asApi(`SELECT count(*) FROM ${table}`), table).toBeNull();

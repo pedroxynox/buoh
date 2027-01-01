@@ -20,6 +20,8 @@ import {
   laboratorySearchSchema,
   laboratorySearchesSchema,
   researchDatasetSelectionSchema,
+  researchDatasetSetSchema,
+  researchDocumentSha256,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -47,6 +49,7 @@ import { loadPostgresConfig, type PostgresConfig } from '../src/postgres/config.
 import { migrate } from '../src/postgres/migrate.js';
 import { createPool, createReaderPool, SERVICE_POOL_TIMEOUTS } from '../src/postgres/pool.js';
 import { ResearchBacktestRejectedError } from '../src/research/backtests.js';
+import { ResearchConfirmationRejectedError } from '../src/research/confirmations.js';
 import { ResearchSearchRejectedError } from '../src/research/datasets.js';
 import { readResearchDatasets } from '../src/research/datasets-reader.js';
 import {
@@ -63,6 +66,11 @@ import {
   RESEARCH_SEARCHES_PER_DAY,
   type ResearchPrincipal,
 } from '../src/research/service.js';
+import {
+  confirmationFixture,
+  confirmationObjects,
+  type ConfirmationFixture,
+} from '../test/confirmation-fixture.js';
 
 /**
  * La credencial del motor de investigación, el registro de sus búsquedas y sus resúmenes (ADR-0023
@@ -2251,5 +2259,479 @@ describe('las carpetas de las notas contra el S3 local (PR 2 de ADR-0027 §9)', 
       (error: unknown) => error instanceof ObjectReadError && error.reason === 'too_large',
     );
     expect(await researchObjects.listFolders('notas-carpetas/2026-12-05T10/', 10)).toEqual([]);
+  });
+});
+
+/** La serie de una búsqueda en velas del oro guardada por su dueño, con un dataset de velas. */
+const CANDLE_DATASET = `sha256:${'c'.repeat(64)}`;
+const CANDLE_SET = {
+  schema_version: '1.0.0',
+  series: [{ sequence: 'lotes_velas', dataset_ids: [CANDLE_DATASET] }],
+};
+const CANDLE_MANIFESTS = [
+  {
+    dataset_id: CANDLE_DATASET,
+    sequence: 'lotes_velas',
+    log_number: 1,
+    first_segment: 0,
+    last_segment: 0,
+    manifest_key: `datasets/manifests/${CANDLE_DATASET}/0190/${'a'.repeat(64)}.json`,
+    manifest_document_sha256: 'a'.repeat(64),
+    manifest_object_bytes_sha256: 'b'.repeat(64),
+  },
+];
+
+describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4; PR 3b1 de su §9)', () => {
+  let principal: ResearchPrincipal;
+
+  beforeAll(async () => {
+    const { command, research } = services();
+    const { token } = await command.createCredential({ username: 'pedro' });
+    principal = await research.authenticate({
+      authorization: `Bearer ${token}`,
+      address: '192.0.2.10',
+    });
+  });
+
+  /**
+   * Una búsqueda del oro en velas con el período de las de ticks de estas pruebas. Su dueño la guarda
+   * en PostgreSQL, con su resumen salvo con `summarized` en `false`, porque los datasets de velas de
+   * las pruebas no cubren su período; y guarda en el S3 local la copia de sus listas en permanente/
+   * y la versión en ticks de cada finalista en permanente/estrategias/, salvo con `objects` en
+   * `false`.
+   */
+  const storedCandleSearch = async (
+    seed: string,
+    options: {
+      readonly summarized?: boolean;
+      readonly objects?: boolean;
+      readonly toUtc?: string;
+    } = {},
+  ): Promise<ConfirmationFixture> => {
+    const toUtc = options.toUtc ?? '2026-01-10T00:00:00.000Z';
+    const fixture = confirmationFixture({
+      seed,
+      period: { from_utc: '2026-01-02T00:00:00.000Z', to_utc: toUtc },
+      train: { from_utc: '2026-01-03T00:00:00.000Z', to_utc: '2026-01-07T00:00:00.000Z' },
+      validation: { from_utc: '2026-01-07T00:00:00.000Z', to_utc: toUtc },
+    });
+    const setJcs = canonicalJson(CANDLE_SET);
+    const setId = deriveResearchDatasetSetId(researchDatasetSetSchema.parse(CANDLE_SET));
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_dataset_sets (dataset_set_id, set_jcs) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [setId, setJcs],
+    );
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_searches
+         (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+          registered_at_utc)
+       VALUES ($1, $2, $3, $4, $5, $6, '2026-11-20T00:00:00.000Z')`,
+      [
+        principal.accountId,
+        fixture.searchId,
+        principal.credentialId,
+        canonicalJson(fixture.search),
+        setId,
+        canonicalJson(CANDLE_MANIFESTS),
+      ],
+    );
+    if (options.summarized !== false) {
+      await ready(admin).query(
+        `INSERT INTO buoh_api.research_search_summaries
+           (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+         VALUES ($1, $2, $3, $4, $5, '2026-11-21T00:00:00.000Z')`,
+        [
+          principal.accountId,
+          fixture.searchId,
+          principal.credentialId,
+          `sha256:${researchDocumentSha256(fixture.searchSummary)}`,
+          canonicalJson(fixture.searchSummary),
+        ],
+      );
+    }
+    if (options.objects !== false) {
+      const stored = confirmationObjects(fixture);
+      for (const [key, text] of stored.bytes) {
+        if (!key.startsWith('temporal/')) {
+          await researchObjects.putIfAbsent(
+            key,
+            new TextEncoder().encode(text),
+            'application/json',
+          );
+        }
+      }
+      for (const [key, size] of stored.sizes) {
+        if (!key.startsWith('temporal/')) {
+          await researchObjects.putIfAbsent(key, randomBytes(size), 'application/gzip');
+        }
+      }
+    }
+    return fixture;
+  };
+  const reason = (promise: Promise<unknown>) =>
+    promise.then(
+      () => 'aceptado',
+      (error: unknown) =>
+        error instanceof ResearchConfirmationRejectedError ||
+        error instanceof ResearchSearchRejectedError
+          ? error.reason
+          : error instanceof ApiRequestError
+            ? error.failure.code
+            : (error as Error).name,
+    );
+  const REQUEST = '00000000-0000-4000-8000-000000000801';
+
+  it('registra la confirmación una vez, con el conjunto de su serie de ticks y su entrada 1.6.0; la misma devuelve la registrada, y otra de su búsqueda es already_confirmed', async () => {
+    const fixture = await storedCandleSearch('801');
+    const clock = testClock(Date.parse('2026-12-10T08:00:00.000Z'));
+    const { research } = services(clock);
+    const before = (await researchAudit()).length;
+    const selection = await research.selectDatasets({
+      query: {
+        market: { symbol: 'frxXAUUSD', data: 'ticks' },
+        period: fixture.spec.period,
+        series: [fixture.spec.series],
+      },
+    });
+    const registration = {
+      confirmation_id: fixture.confirmationId,
+      search_id: fixture.searchId,
+      registered_at_utc: '2026-12-10T08:00:00.000Z',
+      ...selection,
+    };
+    expect(await research.confirm({ principal, spec: fixture.spec, requestId: REQUEST })).toEqual({
+      created: true,
+      registration,
+    });
+    // La serie de ticks del oro, con su historia, las cotizaciones y los horarios.
+    expect(selection.dataset_set.series.map((item) => item.sequence)).toEqual(
+      fixture.spec.series.sequences,
+    );
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    expect(audit.at(-1)).toEqual({
+      schema_version: '1.6.0',
+      audit_event_id: expect.any(String) as string,
+      occurred_at_utc: '2026-12-10T08:00:00.000Z',
+      account_id: principal.accountId,
+      actor: 'research_engine',
+      action: 'research_confirmation_registered',
+      reason: 'registered',
+      objects: [
+        { kind: 'account', id: principal.accountId },
+        { kind: 'research_confirmation', id: fixture.confirmationId },
+        { kind: 'research_dataset_set', id: selection.dataset_set_id },
+        { kind: 'research_search', id: fixture.searchId },
+      ],
+      request_id: REQUEST,
+    });
+    const { rows } = await ready(admin).query<Record<string, string>>(
+      `SELECT search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs
+         FROM buoh_api.research_confirmations WHERE confirmation_id = $1`,
+      [fixture.confirmationId],
+    );
+    expect(rows).toEqual([
+      {
+        search_id: fixture.searchId,
+        credential_id: principal.credentialId,
+        spec_jcs: canonicalJson(fixture.spec),
+        dataset_set_id: selection.dataset_set_id,
+        manifests_jcs: canonicalJson(selection.datasets),
+      },
+    ]);
+    // La misma, más tarde y sin el token: la registrada, sin otra entrada ni leer R2.
+    clock.advance(60_000);
+    expect(
+      await services(clock, 'test', ready(api), null).research.confirm({
+        principal,
+        spec: fixture.spec,
+        requestId: REQUEST,
+      }),
+    ).toEqual({ created: false, registration });
+    // Otra de la misma búsqueda, con otro commit del motor: la búsqueda ya tiene una.
+    expect(
+      await reason(
+        research.confirm({
+          principal,
+          spec: { ...fixture.spec, engine_commit: 'f'.repeat(40) },
+          requestId: REQUEST,
+        }),
+      ),
+    ).toBe('already_confirmed');
+    expect(await researchAudit()).toHaveLength(before + 1);
+  });
+
+  it('sin la búsqueda en la cuenta, null; sin su resumen, sin su copia en permanente/, sin el token o sin los ticks del período, se rechaza sin registrar nada', async () => {
+    const { research } = services(testClock(Date.parse('2026-12-11T08:00:00.000Z')));
+    const before = (await researchAudit()).length;
+    const confirm = (spec: ConfirmationFixture['spec'], objects = true) =>
+      services(
+        testClock(Date.parse('2026-12-11T08:00:00.000Z')),
+        'test',
+        ready(api),
+        objects ? researchObjects : null,
+      ).research.confirm({
+        principal,
+        spec,
+        requestId: REQUEST,
+      });
+    const unknown = confirmationFixture({ seed: '802' });
+    expect(
+      await research.confirm({ principal, spec: unknown.spec, requestId: REQUEST }),
+    ).toBeNull();
+    const unsummarized = await storedCandleSearch('803', { summarized: false });
+    expect(await reason(confirm(unsummarized.spec))).toBe('search_not_summarized');
+    const unstored = await storedCandleSearch('804', { objects: false });
+    expect(await reason(confirm(unstored.spec))).toBe('list_missing');
+    expect(await reason(confirm(unstored.spec, false))).toBe('not_ready');
+    const mismatched = await storedCandleSearch('805');
+    expect(
+      await reason(
+        confirm({ ...mismatched.spec, execution: { ...mismatched.spec.execution, latency_ms: 0 } }),
+      ),
+    ).toBe('confirmation_mismatch');
+    // Los ticks de las pruebas llegan al 2026-01-12: una búsqueda hasta el 20 no está cubierta.
+    const uncovered = await storedCandleSearch('806', { toUtc: '2026-01-20T00:00:00.000Z' });
+    expect(await reason(confirm(uncovered.spec))).toBe('datasets_not_covered');
+    expect(await researchAudit()).toHaveLength(before);
+    const { rows } = await ready(admin).query(
+      'SELECT 1 FROM buoh_api.research_confirmations WHERE search_id = ANY($1)',
+      [[unsummarized.searchId, unstored.searchId, mismatched.searchId, uncovered.searchId]],
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it('registra el resumen una vez, con sus estadísticos comprobados y su entrada 1.6.0; el mismo devuelve el registrado y otro es already_summarized', async () => {
+    const fixture = await storedCandleSearch('811');
+    const clock = testClock(Date.parse('2026-12-12T08:00:00.000Z'));
+    const { research } = services(clock);
+    await research.confirm({ principal, spec: fixture.spec, requestId: REQUEST });
+    clock.advance(3_600_000);
+    const before = (await researchAudit()).length;
+    const summaryId = `sha256:${researchDocumentSha256(fixture.summary)}`;
+    const registration = {
+      confirmation_id: fixture.confirmationId,
+      summary_id: summaryId,
+      summarized_at_utc: '2026-12-12T09:00:00.000Z',
+      statistics: 'consistent',
+    };
+    const summarize = (summary: ConfirmationFixture['summary'], objects = true) =>
+      services(
+        clock,
+        'test',
+        ready(api),
+        objects ? researchObjects : null,
+      ).research.summarizeConfirmation({
+        principal,
+        confirmationId: fixture.confirmationId,
+        summary,
+        requestId: REQUEST,
+      });
+    expect(await summarize(fixture.summary)).toEqual({ created: true, registration });
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    expect(audit.at(-1)).toMatchObject({
+      schema_version: '1.6.0',
+      occurred_at_utc: '2026-12-12T09:00:00.000Z',
+      account_id: principal.accountId,
+      actor: 'research_engine',
+      action: 'research_confirmation_summarized',
+      reason: 'completed',
+      objects: [
+        { kind: 'account', id: principal.accountId },
+        { kind: 'research_confirmation', id: fixture.confirmationId },
+        { kind: 'research_confirmation_summary', id: summaryId },
+      ],
+      request_id: REQUEST,
+    });
+    clock.advance(60_000);
+    expect(await summarize(fixture.summary, false)).toEqual({ created: false, registration });
+    expect(await reason(summarize({ ...fixture.summary, outcome: 'interrupted' }))).toBe(
+      'already_summarized',
+    );
+    expect(await researchAudit()).toHaveLength(before + 1);
+    const { rows } = await ready(admin).query<Record<string, string>>(
+      `SELECT credential_id, summary_jcs, statistics
+         FROM buoh_api.research_confirmation_summaries WHERE confirmation_id = $1`,
+      [fixture.confirmationId],
+    );
+    expect(rows).toEqual([
+      {
+        credential_id: principal.credentialId,
+        summary_jcs: canonicalJson(fixture.summary),
+        statistics: 'consistent',
+      },
+    ]);
+  });
+
+  it('unos estadísticos que no son los de sus filas dejan la confirmación inconsistente; sin la confirmación, null; otra versión o sin la definición, se rechaza', async () => {
+    const fixture = await storedCandleSearch('812');
+    const clock = testClock(Date.parse('2026-12-13T08:00:00.000Z'));
+    const { research } = services(clock);
+    await research.confirm({ principal, spec: fixture.spec, requestId: REQUEST });
+    const summarize = (
+      summary: ConfirmationFixture['summary'],
+      confirmationId = fixture.confirmationId,
+    ) => research.summarizeConfirmation({ principal, confirmationId, summary, requestId: REQUEST });
+    expect(await summarize(fixture.summary, `sha256:${'0'.repeat(64)}`)).toBeNull();
+    const before = (await researchAudit()).length;
+    expect(
+      await reason(
+        summarize({
+          ...fixture.summary,
+          environment: { ...fixture.summary.environment, engine_version: '1.2.0' },
+        }),
+      ),
+    ).toBe('summary_mismatch');
+    const swapped = structuredClone(fixture.summary);
+    const [a, b] = swapped.finalists;
+    if (a !== undefined && b !== undefined) {
+      [a.strategy_version_id, b.strategy_version_id] = [
+        b.strategy_version_id,
+        a.strategy_version_id,
+      ];
+    }
+    expect(await reason(summarize(swapped))).toBe('version_mismatch');
+    const unknown = structuredClone(fixture.summary);
+    const first = unknown.finalists[0];
+    if (first !== undefined) first.strategy_version_id = `sha256:${'0'.repeat(64)}`;
+    expect(await reason(summarize(unknown))).toBe('definition_missing');
+    expect(await researchAudit()).toHaveLength(before);
+    const inconsistent = structuredClone(fixture.summary);
+    inconsistent.statistics.validation.sum_micros = '1';
+    const result = await summarize(inconsistent);
+    expect(result?.registration.statistics).toBe('inconsistent');
+    expect(await researchAudit()).toHaveLength(before + 1);
+  });
+
+  it('la base no deja una confirmación sin el resumen de su búsqueda, de otra búsqueda que la de su JCS, ni dos de una búsqueda', async () => {
+    const { rows } = await ready(admin).query<Record<string, unknown>>(
+      'SELECT * FROM buoh_api.research_confirmations ORDER BY registered_at_utc LIMIT 1',
+    );
+    const row = rows[0] ?? {};
+    const insert = (changes: Record<string, unknown>) => {
+      const values = { ...row, ...changes };
+      const columns = Object.keys(values);
+      return ready(api)
+        .query(
+          `INSERT INTO buoh_api.research_confirmations (${columns.join(', ')})
+           VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+          Object.values(values),
+        )
+        .then(
+          () => null,
+          (error: unknown) => String((error as { code?: unknown }).code),
+        );
+    };
+    const specJcs = (searchId: string) =>
+      canonicalJson({
+        ...(JSON.parse(String(row['spec_jcs'])) as Record<string, string>),
+        search_id: searchId,
+      });
+    const unsummarized = await storedCandleSearch('813', { summarized: false, objects: false });
+    const other = specJcs(unsummarized.searchId);
+    expect(
+      await insert({
+        search_id: unsummarized.searchId,
+        spec_jcs: other,
+        confirmation_id: `sha256:${sha256(other)}`,
+      }),
+    ).toBe('23503');
+    // Su especificación nombra otra búsqueda que su columna.
+    const summarized = await storedCandleSearch('814', { objects: false });
+    expect(
+      await insert({
+        search_id: summarized.searchId,
+        spec_jcs: other,
+        confirmation_id: `sha256:${sha256(other)}`,
+      }),
+    ).toBe('23514');
+    // Con otra identidad que la de su JCS, o una segunda de la misma búsqueda.
+    expect(await insert({ confirmation_id: `sha256:${'0'.repeat(64)}` })).toBe('23514');
+    const second = specJcs(String(row['search_id'])).replace(
+      '"engine_commit":"',
+      '"engine_commit":"0',
+    );
+    expect(await insert({ spec_jcs: second, confirmation_id: `sha256:${sha256(second)}` })).toBe(
+      '23505',
+    );
+    expect(await insert({ account_id: await accountId('lara') })).toBe('23503');
+  });
+  it('sus dos tablas son append-only: con el rol de la API, 42501; como su dueño, 23001 (ADR-0019 §7)', async () => {
+    const state = (pool: Pool, text: string) =>
+      pool.query(text).then(
+        () => null,
+        (error: unknown) => String((error as { code?: unknown }).code),
+      );
+    for (const [table, column] of [
+      ['research_confirmations', 'registered_at_utc'],
+      ['research_confirmation_summaries', 'summarized_at_utc'],
+    ] as const) {
+      const { rows } = await ready(admin).query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM buoh_api.${table}`,
+      );
+      expect(rows[0]?.n, table).toBeGreaterThan(0);
+      for (const text of [
+        `UPDATE buoh_api.${table} SET ${column} = ${column}`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table}`,
+        `ALTER TABLE buoh_api.${table} ADD COLUMN intrusa int`,
+        `DROP TABLE buoh_api.${table}`,
+      ]) {
+        expect(await state(ready(api), text), text).toBe('42501');
+      }
+      for (const text of [
+        `UPDATE buoh_api.${table} SET ${column} = ${column}`,
+        `DELETE FROM buoh_api.${table}`,
+        `TRUNCATE buoh_api.${table} CASCADE`,
+      ]) {
+        expect(await state(ready(admin), text), text).toBe('23001');
+      }
+    }
+  });
+
+  // El último: el tope cuenta las filas desde el principio del día, y las de días posteriores a los
+  // de las demás pruebas las llenarían.
+  it('cada confirmación cuenta en las 20 búsquedas del día UTC, y con 20 ya registradas es limit_reached', async () => {
+    // Búsquedas escritas por su dueño: el tope cuenta las filas de la cuenta de cada día.
+    const fill = (day: string, count: number) =>
+      ready(admin).query(
+        `INSERT INTO buoh_api.research_searches
+           (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+            registered_at_utc)
+         SELECT $1, 'sha256:' || encode(sha256(convert_to($4 || n, 'UTF8')), 'hex'), $2, $4 || n,
+                $3, '[]', $5
+           FROM generate_series(1, $6::int) AS n`,
+        [
+          principal.accountId,
+          principal.credentialId,
+          deriveResearchDatasetSetId(researchDatasetSetSchema.parse(CANDLE_SET)),
+          `tope ${day} `,
+          `${day}T01:00:00.000Z`,
+          count,
+        ],
+      );
+    const confirmAt = (iso: string, spec: ConfirmationFixture['spec']) =>
+      services(testClock(Date.parse(iso))).research.confirm({
+        principal,
+        spec,
+        requestId: REQUEST,
+      });
+    const full = await storedCandleSearch('807');
+    await fill('2026-12-20', RESEARCH_SEARCHES_PER_DAY);
+    expect(await reason(confirmAt('2026-12-20T23:59:59.999Z', full.spec))).toBe('limit_reached');
+    expect(await reason(confirmAt('2026-12-21T00:00:00.000Z', full.spec))).toBe('aceptado');
+    // Con esa confirmación y 19 búsquedas del 2026-12-21, la búsqueda siguiente ya no cabe.
+    await fill('2026-12-21', RESEARCH_SEARCHES_PER_DAY - 1);
+    expect(
+      await reason(
+        services(testClock(Date.parse('2026-12-21T12:00:00.000Z'))).research.register({
+          principal,
+          spec: specOf(808),
+          requestId: REQUEST,
+        }),
+      ),
+    ).toBe('limit_reached');
   });
 });

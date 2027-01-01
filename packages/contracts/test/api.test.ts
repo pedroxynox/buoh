@@ -47,6 +47,10 @@ import {
   RESEARCH_BACKTEST_PARITIES,
   RESEARCH_BACKTEST_REJECTIONS,
   RESEARCH_BACKTEST_VARIANTS,
+  RESEARCH_CONFIRMATION_REJECTIONS,
+  researchConfirmationParamsSchema,
+  researchConfirmationRegistrationSchema,
+  researchConfirmationSummaryRegistrationSchema,
   researchBacktestRegistrationSchema,
   researchBacktestSchema,
   researchDatasetCoverageSchema,
@@ -128,7 +132,7 @@ describe('ApiError', () => {
     }
   });
 
-  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b, el de R2, los del motor, los de la evaluación y el de las acciones del propietario, en ese orden', () => {
+  it('cierra la lista de códigos: los del esqueleto, los del PR 4a, los del PR 4b, el de R2, los del motor, los de la evaluación, el de las acciones del propietario y el de la confirmación, en ese orden', () => {
     expect(API_ERROR_CODES).toEqual([
       'invalid_request',
       'not_found',
@@ -151,6 +155,7 @@ describe('ApiError', () => {
       'freeze_rejected',
       'decision_rejected',
       'action_rejected',
+      'confirmation_rejected',
     ]);
     expect(apiErrorCodeSchema.options).toEqual(API_ERROR_CODES);
     for (const code of ['forbidden', 'logged_out', 'INTERNAL', 'invalid-credentials', '']) {
@@ -1550,6 +1555,87 @@ describe('los mensajes del motor de investigación', () => {
     ]) {
       expect(accepts(researchBacktestRegistrationSchema, value), JSON.stringify(value)).toBe(false);
     }
+  });
+
+  it('confirmation_rejected lleva siempre uno de sus motivos (PR 3b1 de ADR-0033)', () => {
+    expect(RESEARCH_CONFIRMATION_REJECTIONS).toEqual([
+      'already_confirmed',
+      'already_summarized',
+      'confirmation_mismatch',
+      'definition_invalid',
+      'definition_missing',
+      'finalists_mismatch',
+      'list_invalid',
+      'list_mismatch',
+      'list_missing',
+      'not_confirmable',
+      'part_missing',
+      'search_not_summarized',
+      'summary_mismatch',
+      'version_mismatch',
+    ]);
+    for (const reason of RESEARCH_CONFIRMATION_REJECTIONS) {
+      expect(
+        accepts(apiErrorSchema, {
+          error: { code: 'confirmation_rejected', request_id: REQUEST_ID, reason },
+        }),
+        reason,
+      ).toBe(true);
+    }
+    for (const error of [
+      { code: 'confirmation_rejected', request_id: REQUEST_ID },
+      { code: 'confirmation_rejected', request_id: REQUEST_ID, reason: 'datasets_not_covered' },
+      { code: 'confirmation_rejected', request_id: REQUEST_ID, reason: 'already_registered' },
+      { code: 'summary_rejected', request_id: REQUEST_ID, reason: 'version_mismatch' },
+    ]) {
+      expect(accepts(apiErrorSchema, { error }), JSON.stringify(error)).toBe(false);
+    }
+  });
+
+  it('el registro de una confirmación es el de una búsqueda con la confirmación, y el de su resumen dice cómo quedaron sus estadísticos (PR 3b1 de ADR-0033)', () => {
+    const confirmation = {
+      ...registration,
+      confirmation_id: `sha256:${'c'.repeat(64)}`,
+    };
+    expect(researchConfirmationRegistrationSchema.parse(confirmation)).toEqual(confirmation);
+    for (const value of [
+      { ...confirmation, confirmation_id: 'c'.repeat(64) },
+      { ...confirmation, datasets: [...confirmation.datasets].reverse() },
+      { ...confirmation, dataset_set_id: `sha256:${'0'.repeat(64)}` },
+      registration,
+    ]) {
+      expect(accepts(researchConfirmationRegistrationSchema, value), JSON.stringify(value)).toBe(
+        false,
+      );
+    }
+    const summary = {
+      confirmation_id: confirmation.confirmation_id,
+      summary_id: `sha256:${'e'.repeat(64)}`,
+      summarized_at_utc: '2027-01-05T14:31:00.000Z',
+      statistics: 'consistent',
+    };
+    expect(researchConfirmationSummaryRegistrationSchema.parse(summary)).toEqual(summary);
+    expect(
+      accepts(researchConfirmationSummaryRegistrationSchema, {
+        ...summary,
+        statistics: 'inconsistent',
+      }),
+    ).toBe(true);
+    for (const value of [
+      { ...summary, statistics: 'pending' },
+      { ...summary, summary_id: 'e'.repeat(64) },
+      { ...summary, search_id: confirmation.search_id },
+      { confirmation_id: summary.confirmation_id, summary_id: summary.summary_id },
+    ]) {
+      expect(
+        accepts(researchConfirmationSummaryRegistrationSchema, value),
+        JSON.stringify(value),
+      ).toBe(false);
+    }
+    expect(researchConfirmationParamsSchema.parse({ id: summary.confirmation_id })).toEqual({
+      id: summary.confirmation_id,
+    });
+    expect(accepts(researchConfirmationParamsSchema, { id: 'c'.repeat(64) })).toBe(false);
   });
 
   it('el registro de un resumen lleva la búsqueda, la identidad del resumen y su hora (PR 3c)', () => {
