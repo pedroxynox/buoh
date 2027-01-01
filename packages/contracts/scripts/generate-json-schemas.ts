@@ -18,6 +18,10 @@ import {
 } from '../src/api.js';
 import { auditEventStructuralSchema } from '../src/audit.js';
 import {
+  researchConfirmationSpecStructuralSchema,
+  researchConfirmationSummaryStructuralSchema,
+} from '../src/research-confirmation.js';
+import {
   backtestDecisionStructuralSchema,
   backtestPositionStructuralSchema,
   backtestResultStructuralSchema,
@@ -108,6 +112,8 @@ const schemas = [
   ['research-candidate-freeze.schema.json', researchCandidateFreezeStructuralSchema],
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
   ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
+  ['research-confirmation-spec.schema.json', researchConfirmationSpecStructuralSchema],
+  ['research-confirmation-summary.schema.json', researchConfirmationSummaryStructuralSchema],
   ['research-dataset-coverage.schema.json', researchDatasetCoverageSchema],
   ['research-dataset-query.schema.json', researchDatasetQueryStructuralSchema],
   ['research-dataset-selection.schema.json', researchDatasetSelectionStructuralSchema],

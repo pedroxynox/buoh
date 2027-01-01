@@ -841,7 +841,7 @@ const packagesSchema = z
   .max(64);
 
 /** Dónde y con qué corrió el motor: fuera de la comparación, como en `F2-BACKTEST-001`. */
-const engineEnvironmentSchema = z.strictObject({
+export const researchEngineEnvironmentSchema = z.strictObject({
   python_version: z.string().regex(/^3\.[0-9]{1,3}\.[0-9]{1,3}$/u),
   engine_version: semverSchema,
   cpu_model: printableSchema(256),
@@ -875,7 +875,7 @@ export const researchSearchSummaryStructuralSchema = z
       .max(1000),
     /** La probabilidad de sobreajuste de la búsqueda (ADR-0025 §4), o `null` si no se calculó. */
     pbo: unitFractionSchema.nullable(),
-    environment: engineEnvironmentSchema,
+    environment: researchEngineEnvironmentSchema,
   })
   .meta({ id: 'ResearchSearchSummary', title: 'ResearchSearchSummary' });
 

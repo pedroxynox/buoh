@@ -5,8 +5,8 @@
 `market`, `data` de `deriv_candles` a `ticks` y el perfil de calidad de la secuencia en vivo del
 oro, el que declaran las búsquedas del oro en ticks (`TICK_PROFILES`). Todo lo demás queda igual,
 también el origen, que sigue siendo la búsqueda en velas con el número de la finalista. La fijan
-los vectores compartidos de `test-vectors/research-tick-version/v1`, que repetirá la conversión en
-TypeScript del PR 3.
+los vectores compartidos de `test-vectors/research-tick-version/v1`, que comprueba también la
+conversión en TypeScript de `packages/contracts`, desde el PR 3a.
 
 `tick_sequences` da las secuencias de la serie de ticks del oro que corresponde a una serie en
 velas: las mismas de los lotes, con los ticks en vivo y su historia en lugar de las velas y su

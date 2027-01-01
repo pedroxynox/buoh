@@ -405,6 +405,22 @@ export {
   type ResearchWeeklyReport,
 } from './research.js';
 export {
+  deriveCandleVersion,
+  deriveResearchConfirmationId,
+  deriveTickVersion,
+  RESEARCH_CONFIRMATION_SCHEMA_VERSION,
+  researchConfirmationMismatches,
+  researchConfirmationSpecSchema,
+  researchConfirmationStatistics,
+  researchConfirmationSummaryMismatches,
+  researchConfirmationSummarySchema,
+  TICK_VERSION_PROFILES,
+  TickVersionError,
+  tickSequences,
+  type ResearchConfirmationSpec,
+  type ResearchConfirmationSummary,
+} from './research-confirmation.js';
+export {
   RESEARCH_VIEW_JOB_DOCUMENT_MAX_BYTES,
   RESEARCH_VIEW_JOB_ERRORS,
   RESEARCH_VIEW_JOB_MAX_DATASETS,

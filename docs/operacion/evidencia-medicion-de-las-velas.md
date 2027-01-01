@@ -22,7 +22,7 @@ La medición cuenta las dos búsquedas del oro en velas de la 1.1.0 con su resum
 | `oro-velas-1m-sube-baja-hasta-2026-12-28` (`sha256:d7233f3e…`) | 50 | 0 |
 | `oro-velas-1m-multiplicadores-hasta-2026-12-28` (`sha256:2eca4790…`) | 50 | 29 |
 
-- **Sube/baja, sin finalistas medidas.** Su repetición no subió ninguna definición: todos sus encargos terminaron con `internal`. La causa, en la lectura del agente, es el importe de Deriv con ceros finales ([ADR-0024](../arquitectura/adr/0024-semantica-del-backtest.md) §12, precisión del PR de las cotizaciones con ceros finales).
+- **Sube/baja, sin finalistas medidas.** Su repetición no subió ninguna definición: todos sus encargos terminaron con `internal`. La causa es el importe de Deriv con ceros finales, como confirmó el 2027-01-01 el registro de `buoh-backtest` ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «La causa de los `internal` de la repetición, confirmada») ([ADR-0024](../arquitectura/adr/0024-semantica-del-backtest.md) §12, precisión del PR de las cotizaciones con ceros finales).
 - **Multiplicadores, 29 de 50.** La repetición de la de multiplicadores corrió con la versión anterior a ese arreglo y subió 29. Las otras 21 no se miden.
 - **Las velas.** Son las de la búsqueda medida más reciente, la de multiplicadores.
 - **La decisión «A».** El propietario aceptó el 2026-12-31 que la medición contara solo finalistas de 1 minuto ([decisiones vigentes](../gobierno/decisiones-vigentes.md), «Las búsquedas del oro en velas de 1 minuto»). Las 29 son de velas de 1 minuto, 4 de `MULTUP` y 25 de `MULTDOWN`.
