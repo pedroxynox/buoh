@@ -46,6 +46,7 @@ import { batchHostInput } from '../src/index.js';
 import {
   BatchFeed,
   LogCapture,
+  PostgresReplaySource,
   PostgresSignalStore,
   ShadowLock,
   shadowLockKey,
@@ -532,6 +533,33 @@ describe('el servicio sobre PostgreSQL y R2 (ADR-0026 §5 y §6)', () => {
     }
     expect(await count('engine_status')).toBeGreaterThan(0);
     expect(alerts).toEqual([]);
+  });
+
+  it('decisions:replay lee lo registrado con el rol del motor, solo con SELECT: las filas, su período y el estado de la activación (PR 8)', async () => {
+    const source = new PostgresReplaySource(ready(engine), SCHEMA);
+    const rows = await chain(versionId);
+    const last = rows.at(-1);
+    expect(await source.versionsIn(at(-60), at(1000))).toEqual([versionId]);
+    expect(await source.versionsIn(at(-7200), at(-3600))).toEqual([]);
+    expect(await source.versionsIn(String(last?.instant_utc), String(last?.instant_utc))).toEqual([
+      versionId,
+    ]);
+    const recorded = await source.recorded(versionId);
+    expect(recorded.rows).toEqual(rows);
+    // El estado guardado con la activación, en su misma transacción: su contexto y sus cursores.
+    expect(recorded.activation?.context).toEqual({
+      definition: strategy,
+      evidence: EVIDENCE,
+      source_schema_sha256: profile.source_schema_sha256,
+    });
+    expect([...(recorded.activation?.batches.keys() ?? [])]).toEqual([]);
+    // Los registros de los lotes de esta prueba no salen de un log: no guardan su posición.
+    const batchRows = rows.filter((row) => 'input' in row && row.input === 'batch_record');
+    expect(batchRows.length).toBeGreaterThan(0);
+    expect([...recorded.batchEvents.entries()]).toEqual(
+      batchRows.map((row) => [row.chain_number, null]),
+    );
+    expect((await source.recorded(`sha256:${'0'.repeat(64)}`)).activation).toBeNull();
   });
 
   it('tras una caída sigue desde su estado: las filas salen iguales y guarda la falta del motor', async () => {

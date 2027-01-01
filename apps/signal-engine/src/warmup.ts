@@ -229,8 +229,8 @@ export class WarmupReader {
       'lotes_cotizaciones',
       'lotes_horarios',
     ]);
-    const records: Keyed[] = [];
-    const quotes: Keyed[] = [];
+    const records: ShadowBatchRecord[] = [];
+    const quotes: ShadowBatchRecord[] = [];
     for (const sequence of SHADOW_BATCH_SEQUENCES) {
       const cursor = point.batches.get(sequence) ?? null;
       if (cursor === null) {
@@ -243,34 +243,21 @@ export class WarmupReader {
         indicatorsFromMs - BATCH_MARGIN_MS,
         cursor,
       )) {
-        (sequence === 'lotes_horarios' ? records : quotes).push(keyed(record));
+        (sequence === 'lotes_horarios' ? records : quotes).push(record);
       }
     }
-    records.sort(compareKeys);
-    quotes.sort(compareKeys);
-    const prelude = prepareHost(
-      definition,
-      [...records, ...quotes].map((item) => item.input),
-    );
     const first = await this.firstLog(
       datasets,
       symbol,
       indicatorsFromMs,
       point.position.log_number,
     );
-    let recordsUntilMs: number | null = null;
-    for (const item of [...records, ...quotes]) {
-      recordsUntilMs = Math.max(recordsUntilMs ?? 0, Date.parse(item.key[0]));
-    }
-    return {
-      recordsUntilMs,
-      items: mergeHostInputsAsync([
-        this.view(datasets, symbol, first, point.position),
-        asyncOf(records.map((item) => item.input)),
-        asyncOf(quotes.map((item) => item.input)),
-      ]),
-      prelude,
-    };
+    return assembleWarmup(
+      definition,
+      records,
+      quotes,
+      this.view(datasets, symbol, first, point.position),
+    );
   }
 
   /** Los registros de una secuencia de los lotes recibidos desde `fromMs` hasta su cursor. */
@@ -438,28 +425,8 @@ export class WarmupReader {
   }
 
   /** El perfil de un log que ya no está, del manifiesto de su primer dataset, con su comprobación. */
-  private async datasetProfile(dataset: PublishedDataset): Promise<PipelineProfile> {
-    const reader = this.#deps.datasets;
-    const manifest = await readDatasetManifest(reader, dataset);
-    const core = manifest.manifest_core;
-    const quality = await readDocument(reader, manifest, 'quality_profile');
-    const schema = await readDocument(reader, manifest, 'source_schema');
-    let profile: PipelineProfile;
-    try {
-      profile = createPipelineProfile({
-        connector_version: core.connector_version,
-        quality_profile_bytes: quality,
-        source_schema_bytes: schema,
-        source_schema_release: core.source_schema_release,
-      });
-    } catch {
-      throw new WarmupError(
-        'dataset_profile_mismatch',
-        `El perfil del dataset ${dataset.dataset_id} no se puede aplicar.`,
-      );
-    }
-    checkProfile(dataset, profile);
-    return profile;
+  private datasetProfile(dataset: PublishedDataset): Promise<PipelineProfile> {
+    return datasetLogProfile(this.#deps.datasets, dataset);
   }
 
   /** La vista de los logs del símbolo, desde el segmento 0 de `firstLog` hasta `end`. */
@@ -642,4 +609,65 @@ function checkProfile(dataset: PublishedDataset, profile: PipelineProfile): void
       `El dataset ${dataset.dataset_id} no tiene el perfil de su log.`,
     );
   }
+}
+
+/**
+ * El perfil de un log del manifiesto de un dataset suyo, con su comprobación: el de un log que ya no
+ * está, en el arranque, y el de cada log en la réplica (`decisions:replay`), que solo lee datasets.
+ */
+export async function datasetLogProfile(
+  reader: ObjectReader,
+  dataset: PublishedDataset,
+): Promise<PipelineProfile> {
+  const manifest = await readDatasetManifest(reader, dataset);
+  const core = manifest.manifest_core;
+  const quality = await readDocument(reader, manifest, 'quality_profile');
+  const schema = await readDocument(reader, manifest, 'source_schema');
+  let profile: PipelineProfile;
+  try {
+    profile = createPipelineProfile({
+      connector_version: core.connector_version,
+      quality_profile_bytes: quality,
+      source_schema_bytes: schema,
+      source_schema_release: core.source_schema_release,
+    });
+  } catch {
+    throw new WarmupError(
+      'dataset_profile_mismatch',
+      `El perfil del dataset ${dataset.dataset_id} no se puede aplicar.`,
+    );
+  }
+  checkProfile(dataset, profile);
+  return profile;
+}
+
+/**
+ * El arranque con sus registros de los lotes y su vista, como en el backtest: los horarios y las
+ * cotizaciones, cada uno en su orden; lo que se aplica hacia atrás, de los dos; y su última recepción.
+ */
+export function assembleWarmup(
+  definition: StrategyDefinition,
+  schedules: readonly ShadowBatchRecord[],
+  quotes: readonly ShadowBatchRecord[],
+  view: AsyncIterable<HostInput>,
+): Warmup {
+  const records = schedules.map(keyed).sort(compareKeys);
+  const quoted = quotes.map(keyed).sort(compareKeys);
+  const prelude = prepareHost(
+    definition,
+    [...records, ...quoted].map((item) => item.input),
+  );
+  let recordsUntilMs: number | null = null;
+  for (const item of [...records, ...quoted]) {
+    recordsUntilMs = Math.max(recordsUntilMs ?? 0, Date.parse(item.key[0]));
+  }
+  return {
+    items: mergeHostInputsAsync([
+      view,
+      asyncOf(records.map((item) => item.input)),
+      asyncOf(quoted.map((item) => item.input)),
+    ]),
+    prelude,
+    recordsUntilMs,
+  };
 }
