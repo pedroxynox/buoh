@@ -96,9 +96,14 @@ function rechain(rows: readonly ShadowChainRow[]): ShadowChainRow[] {
  * en su segmento 1. La versión se activa a los 60 s, con los cursores de los lotes después de sus
  * segmentos 0, así que la cotización de los 20 s llega después, como una entrada de la cadena. Con
  * `sameSegment`, esa cotización llega a los 70 s, en el segmento 0 de las cotizaciones, después del
- * cursor. Con segmentos de 30 eventos, la activación va en el último de su segmento.
+ * cursor. Con segmentos de 30 eventos, la activación va en el último de su segmento. Con
+ * `lateSecond`, la cotización tardía llega en ese segundo, y con `retireSecond`, la versión se retira.
  */
-async function scenario(sameSegment = false, segment = SEGMENT) {
+async function scenario(
+  sameSegment = false,
+  segment = SEGMENT,
+  options: { readonly lateSecond?: number; readonly retireSecond?: number } = {},
+) {
   const reader = new MemoryReader();
   const log = new Log('019b76da-a800-7000-8000-0', 'R_100');
   log.opened(A, null, at(-WEEK - 60));
@@ -112,7 +117,7 @@ async function scenario(sameSegment = false, segment = SEGMENT) {
     quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' }),
     rejectionFrame({ multiplier: 400, receivedSecond: T0 - 1700, symbol: 'R_100' }),
   ];
-  const lateSecond = sameSegment ? 70 : 20;
+  const lateSecond = options.lateSecond ?? (sameSegment ? 70 : 20);
   const lateQuote = quoteFrame({
     commission: '0.36',
     receivedSecond: T0 + lateSecond,
@@ -211,7 +216,25 @@ async function scenario(sameSegment = false, segment = SEGMENT) {
   feeder.feed(beforeLate);
   engine.applyBatch(must(late), (T0 + lateSecond) * 1000 + 50);
   written.take(engine);
-  feeder.feed(rest.slice(beforeLate.length));
+  const after = rest.slice(beforeLate.length);
+  const retireSecond = options.retireSecond;
+  if (retireSecond === undefined) {
+    feeder.feed(after);
+  } else {
+    const beforeRetirement = after.filter((event) => instantOf(event) < (T0 + retireSecond) * 1000);
+    feeder.feed(beforeRetirement);
+    engine.applyAction(
+      id,
+      {
+        api_recorded_at_utc: at(retireSecond),
+        kind: 'retirement',
+        lifecycle_event_id: '019b76da-a800-7000-8000-0000000a0002',
+      },
+      (T0 + retireSecond) * 1000 + 50,
+    );
+    written.take(engine);
+    feeder.feed(after.slice(beforeRetirement.length));
+  }
 
   const rows = written.of(id);
   const batchRow = must(rows.find((row) => 'input' in row && row.input === 'batch_record'));
@@ -430,27 +453,70 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
   });
 
   it('tras una fila distinta, también las que esperan su dataset cuentan como distintas', async () => {
-    const input = await scenario();
+    const input = await scenario(false, SEGMENT, { lateSecond: 90 });
+    const number = input.batchRow.chain_number;
     const rows = input.recorded.rows;
-    const index = rows.findIndex((row, at_) => at_ > 1 && 'decision' in row);
-    expect(index).toBeGreaterThan(0);
+    // Una fila entre la activación y la cotización tardía, un milisegundo antes.
+    const index = 1;
+    expect(number).toBeGreaterThan(index);
     const changed = rechain(
       rows.map((row, at_) =>
         at_ === index
-          ? ({ ...row, instant_utc: rows[index - 1]?.instant_utc } as ShadowChainRow)
+          ? {
+              ...row,
+              instant_utc: new Date(Date.parse(row.instant_utc) - 1).toISOString(),
+            }
           : row,
       ),
     );
-    // Sin los últimos segmentos del log, lo del final esperaría su dataset.
+    // Sin el dataset de la cotización tardía, lo de después de ella esperaría su dataset.
     const report = await replay(input, { ...input.recorded, rows: changed }, [
-      ...input.live.slice(0, -TAIL),
-      ...input.batch,
+      ...input.live,
+      ...input.batch.slice(0, 2),
     ]);
     expect(must(report.versions[0]).rows).toEqual({
       matched: index,
       mismatched: upTo(rows).length - index,
       pending: 0,
     });
+  });
+
+  it('una retirada reproducida cubre el período; detrás de un registro sin publicar, no', async () => {
+    const input = await scenario(false, SEGMENT, { retireSecond: 700 });
+    const last = must(input.recorded.rows.at(-1));
+    expect(last).toMatchObject({ input: 'retirement' });
+    // Los datasets llegan más allá de la retirada, pero no hasta el final del período.
+    const retired = await replay(input, input.recorded, [
+      ...input.live.slice(0, -TAIL),
+      ...input.batch,
+    ]);
+    expect(retired.status).toBe('matched');
+    expect(retired.versions[0]).toMatchObject({
+      covers_period: true,
+      rows: { matched: input.recorded.rows.length, mismatched: 0, pending: 0 },
+    });
+    const behind = await replay(input, input.recorded, [
+      ...input.live.slice(0, -TAIL),
+      ...input.batch.slice(0, 2),
+    ]);
+    expect(behind.versions[0]).toMatchObject({ covers_period: false, status: 'matched' });
+    expect(behind.covers_period).toBe(false);
+  });
+
+  it('un hueco en los datasets de un log vencido después de la activación para la réplica ahí', async () => {
+    const input = await scenario();
+    const report = await replay(input, input.recorded, [
+      ...input.live.slice(0, 10),
+      ...input.live.slice(11),
+      ...input.batch,
+    ]);
+    const version = must(report.versions[0]);
+    expect(report.status).toBe('matched');
+    expect(version.status).toBe('matched');
+    expect(version.covers_period).toBe(false);
+    expect(version.rows.mismatched).toBe(0);
+    expect(version.rows.matched).toBeGreaterThan(input.batchRow.chain_number);
+    expect(version.rows.pending).toBeGreaterThan(0);
   });
 
   it('lo que todavía no está publicado espera su dataset, y un dato tardío no cambia lo anterior', async () => {

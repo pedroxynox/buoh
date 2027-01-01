@@ -881,15 +881,18 @@ export async function replayVersion(
           }
         }
       } catch (error) {
-        // Después de la activación, lo que no se puede leer deja de reproducirse: lo anterior vale,
-        // y lo que sigue espera su dataset o queda sin reproducir (`covers_period`).
-        if (!(error instanceof WarmupError)) {
+        // Después de la activación, un hueco en los datasets de un log vencido para la réplica ahí:
+        // lo anterior vale, y lo que sigue queda sin reproducir (`covers_period`). Un dataset de
+        // otro perfil, o un log que no se deriva, deja la versión en `unavailable`.
+        if (!(error instanceof WarmupError) || error.code !== 'warmup_unavailable') {
           throw error;
         }
       }
     }
     const lastRow = recorded.rows.at(-1);
+    // La retirada cuenta si se volvió a aplicar: sin nada cortado por un registro sin publicar.
     retired =
+      pendingFrom === null &&
       engine.replayStatus(id)?.remaining === 0 &&
       lastRow !== undefined &&
       'input' in lastRow &&
