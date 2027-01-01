@@ -2658,6 +2658,75 @@ describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4
     );
     expect(await insert({ account_id: await accountId('lara') })).toBe('23503');
   });
+  it('a la vez: dos confirmaciones iguales y otra de la misma búsqueda registran una, y tres resúmenes, uno, sin un error', async () => {
+    const fixture = await storedCandleSearch('815');
+    const clock = testClock(Date.parse('2026-12-14T08:00:00.000Z'));
+    const before = (await researchAudit()).length;
+    // Cada una con su servicio, como tres peticiones en paralelo, que se cruzan en la transacción.
+    const confirm = (spec: ConfirmationFixture['spec']) =>
+      services(clock).research.confirm({ principal, spec, requestId: REQUEST });
+    const other = { ...fixture.spec, engine_commit: 'e'.repeat(40) };
+    const confirmed = await Promise.allSettled([
+      confirm(fixture.spec),
+      confirm(fixture.spec),
+      confirm(other),
+    ]);
+    const registered = await ready(admin).query<{ confirmation_id: string }>(
+      'SELECT confirmation_id FROM buoh_api.research_confirmations WHERE search_id = $1',
+      [fixture.searchId],
+    );
+    expect(registered.rows).toHaveLength(1);
+    const winner = registered.rows[0]?.confirmation_id;
+    const outcome = (result: PromiseSettledResult<unknown>) =>
+      result.status === 'fulfilled'
+        ? (result.value as { created: boolean }).created
+          ? 'created'
+          : 'existing'
+        : result.reason instanceof ResearchConfirmationRejectedError
+          ? result.reason.reason
+          : String(result.reason);
+    // La que gana se registra una vez; la misma la devuelve, y la otra es already_confirmed.
+    const expected =
+      winner === fixture.confirmationId
+        ? [['created', 'existing'], ['already_confirmed']]
+        : [['already_confirmed', 'already_confirmed'], ['created']];
+    expect([
+      confirmed.slice(0, 2).map(outcome).sort(),
+      [outcome(confirmed[2] as PromiseSettledResult<unknown>)],
+    ]).toEqual(expected);
+    expect(await researchAudit()).toHaveLength(before + 1);
+    // El resumen de la que ganó, sea cual sea.
+    const confirmationId = winner ?? fixture.confirmationId;
+    const own = { ...fixture.summary, confirmation_id: confirmationId };
+    const summarize = (summary: ConfirmationFixture['summary']) =>
+      services(clock).research.summarizeConfirmation({
+        principal,
+        confirmationId,
+        summary,
+        requestId: REQUEST,
+      });
+    const summarized = await Promise.allSettled([
+      summarize(own),
+      summarize(own),
+      summarize({ ...own, outcome: 'interrupted' }),
+    ]);
+    const stored = await ready(admin).query<{ summary_jcs: string }>(
+      'SELECT summary_jcs FROM buoh_api.research_confirmation_summaries WHERE confirmation_id = $1',
+      [confirmationId],
+    );
+    expect(stored.rows).toHaveLength(1);
+    const same = stored.rows[0]?.summary_jcs === canonicalJson(own);
+    expect([
+      summarized.slice(0, 2).map(outcome).sort(),
+      [outcome(summarized[2] as PromiseSettledResult<unknown>)],
+    ]).toEqual(
+      same
+        ? [['created', 'existing'], ['already_summarized']]
+        : [['already_summarized', 'already_summarized'], ['created']],
+    );
+    expect(await researchAudit()).toHaveLength(before + 2);
+  });
+
   it('sus dos tablas son append-only: con el rol de la API, 42501; como su dueño, 23001 (ADR-0019 §7)', async () => {
     const state = (pool: Pool, text: string) =>
       pool.query(text).then(

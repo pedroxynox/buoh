@@ -56,10 +56,12 @@ export const CONFIRMATION_DEFINITION_PREFIX = 'permanente/estrategias/';
  * 1. la confirmación es de su búsqueda, del oro sobre `deriv_candles` de la versión 1.1.0 del motor
  *    o posterior, con su período, sus ventanas, sus supuestos de ejecución y la serie de ticks de su
  *    serie del mercado (`confirmation_mismatch`, `researchConfirmationMismatches`);
- * 2. la búsqueda podría congelar salvo por su mercado y sus filtros: su PBO, si la calculó, hasta
- *    0,5, y todos sus controles calculados, como `_eligible` de `research/python/buoh_research/freeze.py`
- *    (`not_confirmable`). Que la versión del motor no esté detenida por sus controles solo lo sabe el
- *    motor (ADR-0023 §14, «Los controles que fallan»);
+ * 2. la búsqueda podría congelar salvo por su mercado y sus filtros, en las dos condiciones de
+ *    `_eligible` de `research/python/buoh_research/freeze.py` que son de su resumen: su PBO, si la
+ *    calculó, hasta 0,5, y todos sus controles calculados (`not_confirmable`). Las otras dos, los
+ *    estadísticos de su familia listos y nada que detenga la versión del motor, como sus controles
+ *    que fallan (ADR-0023 §14), las comprueba el motor antes de pedirla (ADR-0033 §9, precisión
+ *    del PR 3b1);
  * 3. los números son todas las finalistas del resumen, en su orden (`finalists_mismatch`);
  * 4. las listas son las del resumen, por el SHA-256 de su manifiesto y en el orden de sus series
  *    (`list_mismatch`).
