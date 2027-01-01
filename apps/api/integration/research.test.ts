@@ -2803,4 +2803,37 @@ describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4
       ),
     ).toBe('limit_reached');
   });
+  it('dos confirmaciones a la vez con 19 búsquedas en el día: la transacción deja pasar una, y la otra es limit_reached', async () => {
+    const first = await storedCandleSearch('816');
+    const second = await storedCandleSearch('817');
+    await ready(admin).query(
+      `INSERT INTO buoh_api.research_searches
+         (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+          registered_at_utc)
+       SELECT $1, 'sha256:' || encode(sha256(convert_to('carrera ' || n, 'UTF8')), 'hex'), $2,
+              'carrera ' || n, $3, '[]', '2026-12-22T01:00:00.000Z'
+         FROM generate_series(1, $4::int) AS n`,
+      [
+        principal.accountId,
+        principal.credentialId,
+        deriveResearchDatasetSetId(researchDatasetSetSchema.parse(CANDLE_SET)),
+        RESEARCH_SEARCHES_PER_DAY - 1,
+      ],
+    );
+    const clock = testClock(Date.parse('2026-12-22T12:00:00.000Z'));
+    // Las dos pasan el tope antes de la transacción, con 19; dentro, la segunda ve ya 20.
+    const results = await Promise.all(
+      [first, second].map((fixture) =>
+        reason(
+          services(clock).research.confirm({ principal, spec: fixture.spec, requestId: REQUEST }),
+        ),
+      ),
+    );
+    expect([...results].sort()).toEqual(['aceptado', 'limit_reached']);
+    const { rows } = await ready(admin).query(
+      'SELECT 1 FROM buoh_api.research_confirmations WHERE search_id = ANY($1)',
+      [[first.searchId, second.searchId]],
+    );
+    expect(rows).toHaveLength(1);
+  });
 });
