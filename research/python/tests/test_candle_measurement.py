@@ -680,9 +680,11 @@ def test_un_dataset_que_no_se_comprueba_detiene_la_medicion(
 
 
 def test_sin_finalistas_no_hay_medicion(tmp_path: Path) -> None:
+    """Sin ninguna definición de finalista, no es un fallo: la medición espera (ADR-0023 §14,
+    precisión del PR de las cotizaciones con ceros finales)."""
     bucket = Bucket()
     context = _context(bucket, Api(), (None, None), [], tmp_path)  # type: ignore[arg-type]
-    with pytest.raises(cm.MeasurementError):
+    with pytest.raises(cm.MeasurementNotReadyError):
         cm.run_measurement([_entry()], context)
     assert not cm.written(bucket, RETRYING)
 

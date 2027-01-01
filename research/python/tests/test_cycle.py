@@ -1489,6 +1489,25 @@ def test_una_medicion_que_falla_cuenta_su_codigo_no_detiene_el_ciclo_y_no_se_rep
     assert len(harness.api.registered) == 1
 
 
+def test_sin_definiciones_de_finalistas_no_es_un_fallo_y_vuelve_a_intentarla(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Una búsqueda cuya repetición no subió ninguna definición no deja con qué medir: el ciclo no
+    cuenta un fallo y la vuelve a intentar entre las búsquedas siguientes (ADR-0023 §14, precisión
+    del PR de las cotizaciones con ceros finales)."""
+    measured = Measured(cm.MeasurementNotReadyError())
+    monkeypatch.setattr(cm, "run_measurement", measured)
+    engine = harness.engine(_agenda("primera"))
+    engine.journal.searches["sha256:" + "c" * 64] = _candle_search()
+    assert not engine.measure()
+    assert not engine.measure()
+    assert len(measured.calls) == 2
+    assert _codes(harness, engine) == []
+    measured.failure = None
+    assert engine.measure()
+    assert len(measured.calls) == 3
+
+
 def test_con_otra_version_lista_no_mide_y_la_medicion_queda_para_la_nueva(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
