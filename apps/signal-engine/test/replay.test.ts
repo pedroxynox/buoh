@@ -564,6 +564,37 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     );
   });
 
+  it('un dataset de otro perfil después de la activación deja la versión sin poder armarse', async () => {
+    const input = await scenario();
+    const catalog = await catalogOf(input.reader, [...input.live, ...input.batch]);
+    const other = must(input.live[10]).dataset_id;
+    const report = await replayDecisions(
+      { fromUtc: at(-WEEK - 60), toUtc: TO },
+      {
+        capture: NO_CAPTURE,
+        catalog: {
+          published: async (sequences) =>
+            (await catalog.published(sequences)).map((item) =>
+              item.dataset_id === other
+                ? { ...item, quality_profile_sha256: 'f'.repeat(64) }
+                : item,
+            ),
+        },
+        datasets: input.reader,
+        now: () => NOW,
+        source: {
+          recorded: () => Promise.resolve(input.recorded),
+          versionsIn: () => Promise.resolve([input.id]),
+        },
+      },
+    );
+    expect(report.status).toBe('mismatched');
+    expect(report.versions[0]).toMatchObject({
+      reason: 'dataset_profile_mismatch',
+      status: 'unavailable',
+    });
+  });
+
   it('sin la activación guardada o con otra definición, la versión no se puede armar', async () => {
     const input = await scenario();
     const missing = await replay(input, { ...input.recorded, activation: null });

@@ -883,7 +883,7 @@ export async function replayVersion(
       } catch (error) {
         // Después de la activación, un hueco en los datasets de un log vencido para la réplica ahí:
         // lo anterior vale, y lo que sigue queda sin reproducir (`covers_period`). Un dataset de
-        // otro perfil, o un log que no se deriva, deja la versión en `unavailable`.
+        // otro perfil deja la versión en `unavailable`.
         if (!(error instanceof WarmupError) || error.code !== 'warmup_unavailable') {
           throw error;
         }
