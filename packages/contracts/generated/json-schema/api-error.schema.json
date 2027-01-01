@@ -170,6 +170,7 @@
                   "type": "string",
                   "enum": [
                     "already_registered",
+                    "confirmation_not_summarized",
                     "execution_mismatch",
                     "not_a_finalist",
                     "parity_invalid",

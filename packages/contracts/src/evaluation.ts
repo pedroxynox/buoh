@@ -198,6 +198,10 @@ const familyStatisticsSchema = z.strictObject({
 });
 
 const familySearchSchema = z.strictObject({
+  /**
+   * La búsqueda o, en la serie del mercado de la familia de ticks del oro, desde el PR 3b2 de
+   * ADR-0033 §9, una confirmación, por su identidad (ADR-0033 §5).
+   */
   search_id: prefixedSha256Schema,
   state: z.enum(FAMILY_SEARCH_STATES),
   /** Las que registró en su especificación para esta serie. */
@@ -222,6 +226,72 @@ const familySeriesSchema = z.strictObject({
 });
 
 const STATISTICS_STATES: ReadonlySet<string> = new Set(['asserted', 'consistent']);
+
+type FamilyPart = Pick<z.infer<typeof familySeriesSchema>, 'searches' | 'train' | 'validation'>;
+
+/**
+ * Comprueba las búsquedas de una serie de una familia y lo que suman (ADR-0025 §3), con los mensajes
+ * en `path`, y dice si alguna espera sus estadísticos (`pending`) o es inconsistente o falló
+ * (`blocked`).
+ */
+function checkFamilyPart(
+  part: FamilyPart,
+  issue: Issue,
+  path: (...rest: (number | string)[]) => (number | string)[],
+): { readonly pending: boolean; readonly blocked: boolean } {
+  let pending = false;
+  let blocked = false;
+  let nVal = 0;
+  let nTrain = 0;
+  const sums = { train: [0n, 0n], validation: [0n, 0n] };
+  part.searches.forEach((search, searchIndex) => {
+    const statistics = search.statistics;
+    if (STATISTICS_STATES.has(search.state) !== (statistics !== null)) {
+      issue(
+        'Solo una búsqueda consistent o asserted lleva sus estadísticos.',
+        path('searches', searchIndex, 'statistics'),
+      );
+    }
+    pending ||= search.state === 'pending';
+    blocked ||= search.state === 'inconsistent' || search.state === 'failed';
+    if (statistics === null) {
+      nVal += search.validation_finalists;
+      return;
+    }
+    checkStatistics(statistics.train, path('searches', searchIndex, 'statistics', 'train'), issue);
+    checkStatistics(
+      statistics.validation,
+      path('searches', searchIndex, 'statistics', 'validation'),
+      issue,
+    );
+    nVal += Math.max(search.validation_finalists, statistics.validation.count);
+    nTrain += statistics.train.count;
+    for (const window of ['train', 'validation'] as const) {
+      sums[window][0] = (sums[window][0] ?? 0n) + BigInt(statistics[window].sum_micros);
+      sums[window][1] = (sums[window][1] ?? 0n) + BigInt(statistics[window].sum_squares_micros);
+    }
+  });
+  const measured = part.searches.reduce(
+    (total, search) => total + (search.statistics?.validation.count ?? 0),
+    0,
+  );
+  if (part.validation.n !== nVal || part.validation.statistics.count !== measured) {
+    issue('N_val es la suma de su familia.', path('validation'));
+  }
+  if (part.train.n !== nTrain || part.train.statistics.count !== nTrain) {
+    issue('N_train es la suma de su familia.', path('train'));
+  }
+  for (const window of ['train', 'validation'] as const) {
+    const total = part[window].statistics;
+    if (
+      BigInt(total.sum_micros) !== sums[window][0] ||
+      BigInt(total.sum_squares_micros) !== sums[window][1]
+    ) {
+      issue('Las sumas son las de su familia.', path(window, 'statistics'));
+    }
+  }
+  return { pending, blocked };
+}
 
 /**
  * `ResearchFamilyStats` 1.0.0, la respuesta de `GET /api/v1/investigacion/familias/{busqueda}`
@@ -273,59 +343,9 @@ export const researchFamilyStatsSchema = researchFamilyStatsStructuralSchema.sup
       if (!ids.includes(value.search_id)) {
         issue('La familia incluye la búsqueda consultada.', path('searches'));
       }
-      let nVal = 0;
-      let nTrain = 0;
-      const sums = { train: [0n, 0n], validation: [0n, 0n] };
-      series.searches.forEach((search, searchIndex) => {
-        const statistics = search.statistics;
-        if (STATISTICS_STATES.has(search.state) !== (statistics !== null)) {
-          issue(
-            'Solo una búsqueda consistent o asserted lleva sus estadísticos.',
-            path('searches', searchIndex, 'statistics'),
-          );
-        }
-        pending ||= search.state === 'pending';
-        blocked ||= search.state === 'inconsistent' || search.state === 'failed';
-        if (statistics === null) {
-          nVal += search.validation_finalists;
-          return;
-        }
-        checkStatistics(
-          statistics.train,
-          path('searches', searchIndex, 'statistics', 'train'),
-          issue,
-        );
-        checkStatistics(
-          statistics.validation,
-          path('searches', searchIndex, 'statistics', 'validation'),
-          issue,
-        );
-        nVal += Math.max(search.validation_finalists, statistics.validation.count);
-        nTrain += statistics.train.count;
-        for (const window of ['train', 'validation'] as const) {
-          sums[window][0] = (sums[window][0] ?? 0n) + BigInt(statistics[window].sum_micros);
-          sums[window][1] = (sums[window][1] ?? 0n) + BigInt(statistics[window].sum_squares_micros);
-        }
-      });
-      const measured = series.searches.reduce(
-        (total, search) => total + (search.statistics?.validation.count ?? 0),
-        0,
-      );
-      if (series.validation.n !== nVal || series.validation.statistics.count !== measured) {
-        issue('N_val es la suma de su familia.', path('validation'));
-      }
-      if (series.train.n !== nTrain || series.train.statistics.count !== nTrain) {
-        issue('N_train es la suma de su familia.', path('train'));
-      }
-      for (const window of ['train', 'validation'] as const) {
-        const total = series[window].statistics;
-        if (
-          BigInt(total.sum_micros) !== sums[window][0] ||
-          BigInt(total.sum_squares_micros) !== sums[window][1]
-        ) {
-          issue('Las sumas son las de su familia.', path(window, 'statistics'));
-        }
-      }
+      const states = checkFamilyPart(series, issue, path);
+      pending ||= states.pending;
+      blocked ||= states.blocked;
     });
     if (value.pending !== pending) {
       issue('pending es que alguna búsqueda espera sus estadísticos.', ['pending']);
@@ -339,6 +359,87 @@ export const researchFamilyStatsSchema = researchFamilyStatsStructuralSchema.sup
 
 /** Los parámetros de ruta de `GET /api/v1/investigacion/familias/{busqueda}`. */
 export const researchFamilyParamsSchema = z.strictObject({ busqueda: prefixedSha256Schema });
+
+const familyPartSchema = z.strictObject({
+  /** Las de la familia, por `search_id`, que es la identidad de la búsqueda o de la confirmación. */
+  searches: z.array(familySearchSchema).min(1).max(FAMILY_SEARCHES_MAX),
+  validation: familyCountSchema,
+  train: familyCountSchema,
+});
+
+/**
+ * `ResearchConfirmationFamily` 1.0.0, la respuesta de `GET /api/v1/investigacion/familias/{id}` con
+ * la identidad de una confirmación (ADR-0033 §5; PR 3b2 de su §9): la familia de la serie del
+ * mercado de su búsqueda en velas (`candles`, sobre `deriv_candles`), la de la confirmación en la
+ * familia de ticks del oro (`ticks`, con las búsquedas del oro en ticks y las confirmaciones con la
+ * validación solapada, también la consultada) y su unión (`union`), que suma las dos: son de clases
+ * de datos distintas, así que ninguna búsqueda cuenta dos veces. `V_val` es la mayor de las
+ * varianzas de `union`, `candles` y `ticks`, que salen de sus sumas con la biblioteca de ADR-0025
+ * §8. `pending` y `blocked` son los de las dos familias.
+ */
+export const researchConfirmationFamilyStructuralSchema = z
+  .strictObject({
+    schema_version: z.literal(EVALUATION_SCHEMA_VERSION),
+    confirmation_id: prefixedSha256Schema,
+    search_id: prefixedSha256Schema,
+    symbol: z.literal('frxXAUUSD'),
+    candles: familyPartSchema,
+    ticks: familyPartSchema,
+    union: z.strictObject({ validation: familyCountSchema, train: familyCountSchema }),
+    pending: z.boolean(),
+    blocked: z.boolean(),
+  })
+  .meta({ id: 'ResearchConfirmationFamily', title: 'ResearchConfirmationFamily' });
+
+export type ResearchConfirmationFamily = z.infer<typeof researchConfirmationFamilyStructuralSchema>;
+
+export const researchConfirmationFamilySchema =
+  researchConfirmationFamilyStructuralSchema.superRefine((value, context) => {
+    const issue = issuer(context);
+    let pending = false;
+    let blocked = false;
+    const ids = { candles: value.search_id, ticks: value.confirmation_id } as const;
+    for (const name of ['candles', 'ticks'] as const) {
+      const part = value[name];
+      const path = (...rest: (number | string)[]) => [name, ...rest];
+      const own = part.searches.map((item) => item.search_id);
+      if (!isSortedUnique(own)) {
+        issue('searches va por search_id, sin repetirlo.', path('searches'));
+      }
+      if (!own.includes(ids[name])) {
+        issue('La familia incluye la búsqueda o la confirmación consultada.', path('searches'));
+      }
+      const states = checkFamilyPart(part, issue, path);
+      pending ||= states.pending;
+      blocked ||= states.blocked;
+    }
+    const ticks = new Set(value.ticks.searches.map((item) => item.search_id));
+    if (value.candles.searches.some((item) => ticks.has(item.search_id))) {
+      issue('Ninguna búsqueda está en las dos familias.', ['ticks', 'searches']);
+    }
+    for (const window of ['train', 'validation'] as const) {
+      const union = value.union[window];
+      const candles = value.candles[window];
+      const ticksPart = value.ticks[window];
+      if (
+        union.n !== candles.n + ticksPart.n ||
+        union.statistics.count !== candles.statistics.count + ticksPart.statistics.count ||
+        BigInt(union.statistics.sum_micros) !==
+          BigInt(candles.statistics.sum_micros) + BigInt(ticksPart.statistics.sum_micros) ||
+        BigInt(union.statistics.sum_squares_micros) !==
+          BigInt(candles.statistics.sum_squares_micros) +
+            BigInt(ticksPart.statistics.sum_squares_micros)
+      ) {
+        issue('La unión suma las dos familias.', ['union', window]);
+      }
+    }
+    if (value.pending !== pending) {
+      issue('pending es que alguna búsqueda espera sus estadísticos.', ['pending']);
+    }
+    if (value.blocked !== blocked) {
+      issue('blocked es que alguna búsqueda es inconsistente o falló.', ['blocked']);
+    }
+  }, WHEN_VALID);
 
 /**
  * La identidad de los estadísticos de una búsqueda que calcula la API, la de su objeto en la

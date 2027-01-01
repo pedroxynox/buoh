@@ -255,12 +255,18 @@ const summaryRejectedErrorSchema = z.strictObject({
 });
 
 /**
- * Por qué la API no registra la repetición de una finalista (ADR-0024 §10; PR 5a de su §12):
- * - `already_registered`: ese backtest ya está registrado, con otra búsqueda, otro resultado u otra
- *   paridad; cada uno se registra una sola vez;
+ * Por qué la API no registra la repetición de una finalista (ADR-0024 §10; PR 5a de su §12) o, desde
+ * el PR 3b2 de ADR-0033 §9, la de la versión en ticks de una finalista que cita su confirmación
+ * (ADR-0033 §4), donde la búsqueda es su confirmación: su conjunto de datasets, sus ventanas, su
+ * ejecución y las versiones en ticks de las filas de su resumen:
+ * - `already_registered`: ese backtest ya está registrado, con otra búsqueda, otra confirmación,
+ *   otro resultado u otra paridad; cada uno se registra una sola vez;
+ * - `confirmation_not_summarized`: la confirmación no tiene su resumen, que nombra las versiones en
+ *   ticks de sus finalistas;
  * - `execution_mismatch`: sus supuestos de ejecución no son los de la búsqueda ni los de una de sus
  *   cuatro variantes, o una variante no es de la ventana de validación (ADR-0024 §6);
- * - `not_a_finalist`: su versión de la estrategia no es una finalista del resumen de la búsqueda;
+ * - `not_a_finalist`: su versión de la estrategia no es una finalista del resumen de la búsqueda
+ *   o, con una confirmación, la versión en ticks de una fila del resumen de la confirmación;
  * - `parity_invalid`: la paridad no es `match` o `mismatch` en un backtest terminado sin variante,
  *   o no es `not_compared` en una variante o en un backtest fallido;
  * - `part_missing`: una parte del resultado no está en `permanente/`, o tiene otro tamaño que el de
@@ -280,6 +286,7 @@ const summaryRejectedErrorSchema = z.strictObject({
  */
 export const RESEARCH_BACKTEST_REJECTIONS = [
   'already_registered',
+  'confirmation_not_summarized',
   'execution_mismatch',
   'not_a_finalist',
   'parity_invalid',
@@ -1772,11 +1779,14 @@ export const RESEARCH_BACKTEST_PARITIES = ['match', 'mismatch', 'not_compared'] 
  * su §12): la búsqueda; el backtest, por su identidad (`deriveBacktestId`), cuyo `BacktestSpec` está
  * en JCS en `permanente/` de `buoh-investigacion` con el SHA-256 de esa identidad como nombre; el
  * SHA-256 de su `BacktestResult`, que es su nombre en `permanente/`; y su paridad. Así el cuerpo no
- * crece con la serie, que puede tener 10 000 datasets.
+ * crece con la serie, que puede tener 10 000 datasets. Desde el PR 3b2 de ADR-0033 §9, la repetición
+ * de la versión en ticks de una finalista cita también la confirmación de su búsqueda en velas
+ * (`confirmation_id`, ADR-0033 §4); sin ella, es la de una finalista de la búsqueda, como antes.
  */
 export const researchBacktestSchema = z
   .strictObject({
     search_id: researchIdSchema,
+    confirmation_id: researchIdSchema.optional(),
     backtest_id: researchIdSchema,
     result_sha256: sha256HexSchema,
     parity: z.enum(RESEARCH_BACKTEST_PARITIES),
@@ -1787,11 +1797,13 @@ export const researchBacktestSchema = z
  * La respuesta de `POST /api/v1/investigacion/backtests`: lo registrado, con la ventana de la
  * búsqueda en que está el backtest, su variante (`null` sin variante), su estado, el de su
  * resultado, y la hora en que la API lo registró. 201 la primera vez; 200, con lo mismo, si ya
- * estaba registrado igual.
+ * estaba registrado igual. Lleva `confirmation_id` solo si lo lleva el cuerpo, así que la respuesta
+ * a una repetición sin confirmación no cambia con el PR 3b2 de ADR-0033 §9.
  */
 export const researchBacktestRegistrationSchema = z
   .strictObject({
     search_id: researchIdSchema,
+    confirmation_id: researchIdSchema.optional(),
     backtest_id: researchIdSchema,
     result_sha256: sha256HexSchema,
     window: z.enum(['train', 'validation']),

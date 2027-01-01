@@ -329,10 +329,15 @@ export async function insertResearchSearchSummary(
   );
 }
 
-/** Una repetición registrada de una cuenta (migración `0008_repeticiones.sql`). */
+/**
+ * Una repetición registrada de una cuenta (migración `0008_repeticiones.sql`), con la confirmación
+ * que cita la de una versión en ticks desde la migración `0015_repeticiones_de_confirmaciones.sql`
+ * (ADR-0033 §4), y `null` la de una finalista de su búsqueda.
+ */
 export interface ResearchBacktestRow {
   readonly backtestId: string;
   readonly searchId: string;
+  readonly confirmationId: string | null;
   readonly strategyVersionId: string;
   readonly window: 'train' | 'validation';
   readonly variant: ResearchBacktestVariant | null;
@@ -347,6 +352,7 @@ export interface ResearchBacktestRow {
 interface ResearchBacktestColumns {
   backtest_id: string;
   search_id: string;
+  confirmation_id: string | null;
   strategy_version_id: string;
   window_role: ResearchBacktestRow['window'];
   variant: ResearchBacktestVariant | null;
@@ -358,13 +364,15 @@ interface ResearchBacktestColumns {
   registered_at_utc: string;
 }
 
-const RESEARCH_BACKTEST_COLUMNS = `backtest_id, search_id, strategy_version_id, window_role, variant,
-            result_sha256, result_logical_sha256, status, error_code, parity, registered_at_utc`;
+const RESEARCH_BACKTEST_COLUMNS = `backtest_id, search_id, confirmation_id, strategy_version_id,
+            window_role, variant, result_sha256, result_logical_sha256, status, error_code, parity,
+            registered_at_utc`;
 
 function researchBacktestOf(row: ResearchBacktestColumns): ResearchBacktestRow {
   return {
     backtestId: row.backtest_id,
     searchId: row.search_id,
+    confirmationId: row.confirmation_id,
     strategyVersionId: row.strategy_version_id,
     window: row.window_role,
     variant: row.variant,
@@ -401,8 +409,9 @@ export interface ResearchSearchBacktestsPage {
 
 /**
  * Una página de las repeticiones de una búsqueda de la cuenta para la sección Laboratorio (ADR-0032
- * §5): `limit` como mucho, después de saltar `offset`, de la más nueva a la más vieja por su hora de
- * registro y, con la misma hora, por su identidad. En la misma consulta, para que cuadren, si la
+ * §5), sin las de su confirmación, que la sección todavía no muestra (ADR-0033 §9, PR 3d): `limit`
+ * como mucho, después de saltar `offset`, de la más nueva a la más vieja por su hora de registro y,
+ * con la misma hora, por su identidad. En la misma consulta, para que cuadren, si la
  * búsqueda es de la cuenta y cuántas repeticiones tiene. Sin un índice por búsqueda (ADR-0028 §12 no
  * admite migraciones antes del día 8): recorre las repeticiones de la cuenta, unas 300 por búsqueda.
  */
@@ -422,11 +431,12 @@ export async function pageResearchSearchBacktests(
        FROM (SELECT EXISTS (SELECT 1 FROM buoh_api.research_searches
                              WHERE account_id = $1 AND search_id = $2) AS found,
                     (SELECT count(*)::int FROM buoh_api.research_backtests
-                      WHERE account_id = $1 AND search_id = $2) AS count) c
+                      WHERE account_id = $1 AND search_id = $2
+                        AND confirmation_id IS NULL) AS count) c
        LEFT JOIN LATERAL (
          SELECT ${RESEARCH_BACKTEST_COLUMNS}
            FROM buoh_api.research_backtests
-          WHERE account_id = $1 AND search_id = $2
+          WHERE account_id = $1 AND search_id = $2 AND confirmation_id IS NULL
           ORDER BY registered_at_utc DESC, backtest_id DESC
           LIMIT $3 OFFSET $4) p ON true
       ORDER BY p.registered_at_utc DESC, p.backtest_id DESC`,
@@ -444,8 +454,9 @@ export async function pageResearchSearchBacktests(
 
 /**
  * Las repeticiones sobre validación, sin variante, de una búsqueda de la cuenta, las de sus
- * finalistas (ADR-0027 §6, «Las 5 finalistas»), de la más nueva a la más vieja por su hora de
- * registro y, con la misma hora, por su identidad, `limit` como mucho. Sin un índice por búsqueda:
+ * finalistas (ADR-0027 §6, «Las 5 finalistas»), sin las de su confirmación, de la más nueva a la
+ * más vieja por su hora de registro y, con la misma hora, por su identidad, `limit` como mucho. Sin
+ * un índice por búsqueda:
  * recorre las repeticiones de la cuenta, unas 300 por búsqueda.
  */
 export async function listResearchSearchValidations(
@@ -458,6 +469,7 @@ export async function listResearchSearchValidations(
     `SELECT ${RESEARCH_BACKTEST_COLUMNS}
        FROM buoh_api.research_backtests
       WHERE account_id = $1 AND search_id = $2 AND window_role = 'validation' AND variant IS NULL
+        AND confirmation_id IS NULL
       ORDER BY registered_at_utc DESC, backtest_id DESC
       LIMIT $3`,
     [accountId, searchId, limit],
@@ -488,14 +500,15 @@ export async function insertResearchBacktest(
 ): Promise<void> {
   await client.query(
     `INSERT INTO buoh_api.research_backtests
-       (account_id, backtest_id, search_id, credential_id, strategy_version_id, window_role,
-        variant, result_sha256, result_logical_sha256, status, error_code, parity,
+       (account_id, backtest_id, search_id, confirmation_id, credential_id, strategy_version_id,
+        window_role, variant, result_sha256, result_logical_sha256, status, error_code, parity,
         registered_at_utc)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       backtest.accountId,
       backtest.backtestId,
       backtest.searchId,
+      backtest.confirmationId,
       backtest.credentialId,
       backtest.strategyVersionId,
       backtest.window,
