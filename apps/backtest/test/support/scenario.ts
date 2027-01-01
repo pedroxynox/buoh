@@ -80,6 +80,8 @@ export function scenario(
      * `pip_size` con exponente (precisión del PR del catálogo de los horarios en ADR-0012 §7).
      */
     readonly schedules?: { readonly catalog?: boolean; readonly profile_version?: 'v1' | 'v2' };
+    /** La comisión de la cotización, con el lexema que mandaría Deriv, como `0.40`. */
+    readonly commission?: string;
   } = {},
 ): Scenario {
   const reader = new MemoryReader();
@@ -110,7 +112,11 @@ export function scenario(
   const quotes = publishRecords(reader, {
     segments: [
       [
-        quoteFrame({ commission: '0.36', receivedSecond: T0 - 1800, symbol: 'R_100' }),
+        quoteFrame({
+          commission: options.commission ?? '0.36',
+          receivedSecond: T0 - 1800,
+          symbol: 'R_100',
+        }),
         rejectionFrame({ multiplier: 400, receivedSecond: T0 - 1700, symbol: 'R_100' }),
       ],
     ],

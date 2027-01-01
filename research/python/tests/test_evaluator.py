@@ -13,6 +13,7 @@ from typing import Any, Final
 import pytest
 
 from buoh_research import evaluator as ev
+from buoh_research.amounts import format_fixed, parse_fixed
 from tests.vectors import check_manifest, read_json
 
 DIRECTORY: Final = "strategy-evaluator/v1"
@@ -498,3 +499,39 @@ def test_una_salud_degradada_con_el_mercado_abierto_detiene_en_la_gracia_de_la_r
         [],
         [("detener", "connection_lost", 20_000)],
     ]
+
+
+def _with_trailing_zero(amount: str) -> str:
+    return f"{amount}0" if "." in amount else f"{amount}.0"
+
+
+def test_una_cotizacion_con_ceros_finales_da_la_posicion_con_su_importe_canonico() -> None:
+    """Deriv manda el importe con su lexema, como `17.40`, y la cotización lo guarda así: la
+    posición lo da como decimal canónico, como `evaluator.ts` (ADR-0024 §12, precisión del PR de
+    las cotizaciones con ceros finales). Con los ceros, las decisiones son las mismas."""
+    checked = 0
+    for vector in [*TICK_CASES, *CANDLE_CASES]:
+        quotes = [raw for raw in vector["events"] if raw["kind"] == "quote"]
+        if not quotes:
+            continue
+        changed = {
+            **vector,
+            "events": [
+                {**raw, "amount": _with_trailing_zero(raw["amount"])}
+                if raw["kind"] == "quote"
+                else raw
+                for raw in vector["events"]
+            ],
+        }
+        before = run(vector)
+        after = run(changed)
+        assert [[project(vector["definition"], d) for d in s.decisions] for s in after] == [
+            [project(vector["definition"], d) for d in s.decisions] for s in before
+        ]
+        amounts = {format_fixed(parse_fixed(raw["amount"])) for raw in quotes}
+        for step in after:
+            for decision in step.decisions:
+                if decision.position is not None:
+                    assert decision.position.costs.quoted in amounts
+                    checked += 1
+    assert checked > 0

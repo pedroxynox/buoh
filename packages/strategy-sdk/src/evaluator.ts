@@ -1534,7 +1534,10 @@ function startPosition(
         basis: entry.quote.basis,
         kind: 'multiplier' in definition.contract ? 'commission' : 'payout',
         quote: entry.quote.ref,
-        quoted: entry.quote.amount,
+        // Deriv manda el importe con su lexema, que puede llevar ceros finales (`17.40`): la posición
+        // lo da como decimal canónico, como pide `BacktestPosition` (ADR-0024 §12, precisión del PR de
+        // las cotizaciones con ceros finales).
+        quoted: formatFixed(parseFixed(entry.quote.amount)),
       },
       entryPlace: entry.place,
       estimated: entry.estimated,
