@@ -341,6 +341,11 @@ describe('ResearchConfirmationSpec', () => {
       }),
     ).toEqual(['market']);
     expect(
+      check((value) => {
+        value.market.quality_profile_id = 'deriv_options-publication-v2-frxXAUUSD';
+      }),
+    ).toEqual(['market']);
+    expect(
       rejected(researchConfirmationSpecSchema, {
         ...fixtures.spec,
         market: { ...fixtures.spec.market, data: 'deriv_candles' },
@@ -473,6 +478,11 @@ describe('researchConfirmationMismatches', () => {
     ).toEqual(['La confirmación no tiene el período y las ventanas de su búsqueda.']);
     expect(
       mismatches((value) => {
+        value.period.from_utc = '2025-12-25T00:00:00.000Z';
+      }),
+    ).toEqual(['La confirmación no tiene el período y las ventanas de su búsqueda.']);
+    expect(
+      mismatches((value) => {
         value.execution.latency_ms = 500;
       }),
     ).toEqual(['La confirmación no tiene los supuestos de ejecución de su búsqueda.']);
@@ -569,6 +579,21 @@ describe('ResearchConfirmationSummary', () => {
         value.environment.packages.reverse();
       }),
     ).toEqual(['environment.packages']);
+    // Una sola finalista medida: n·Σx² = (Σx)², en el borde, es válido.
+    const single = summary((value) => {
+      value.outcome = 'interrupted';
+      value.finalists = [
+        at(value.finalists, 0),
+        { ...at(value.finalists, 1), train: null, validation: null },
+      ];
+      value.statistics = researchConfirmationStatistics(value);
+    });
+    expect(single.statistics.train).toEqual({
+      count: 1,
+      sum_micros: '1250000',
+      sum_squares_micros: '1562500000000',
+    });
+    expect(researchConfirmationSummarySchema.safeParse(single).success).toBe(true);
   });
 
   it('unos estadísticos que no son los de sus filas no lo rechazan: la API lo marca', () => {

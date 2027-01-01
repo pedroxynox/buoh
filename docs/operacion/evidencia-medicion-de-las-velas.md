@@ -68,6 +68,6 @@ Se mantienen el 98,7 % de las entradas, no menos de la mitad, así que según §
 ## Límites
 
 - **Una sola búsqueda.** La medición mide una búsqueda de multiplicadores en velas de 1 minuto. No mide sube/baja, cuya repetición no subió ninguna definición, ni las temporalidades de 5 y 15 minutos en las decisiones. Las velas sí se comparan en las tres temporalidades.
-- **29 de 50 finalistas.** Las 21 que no se midieron son las que la repetición no subió. Que falten no depende de sus velas: los encargos fallaron al guardar la posición, por el importe de Deriv con ceros finales, la causa que confirmó el registro de `buoh-backtest`.
+- **29 de 50 finalistas.** Las 21 que no se midieron son las que la repetición no subió. Que falten no depende de sus velas, en la lectura del agente: los encargos fallaron al guardar la posición, por el importe de Deriv con ceros finales.
 - **Se hace una vez.** La medición no se repite: el motor no mide otra vez con una medición escrita (ADR-0023 §14, precisión del PR 1b de ADR-0033).
 - **Lo que no dice.** No dice nada sobre si alguna finalista gana fuera del entrenamiento. Eso lo decide la confirmación en ticks, con su registro previo (ADR-0033 §1 a §6).

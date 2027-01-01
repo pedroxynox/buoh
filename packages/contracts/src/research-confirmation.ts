@@ -315,10 +315,11 @@ function atLeast(version: string, minimum: string): boolean {
 
 /**
  * Las reglas entre una confirmación y la especificación de su búsqueda en velas (ADR-0033 §1 y §3):
- * la misma búsqueda, del oro sobre `deriv_candles` y de la versión 1.1.0 del motor o posterior; el mismo período, las mismas ventanas y los
- * mismos supuestos de ejecución; y la serie de ticks de su serie del mercado (`tickSequences`).
- * Devuelve los mensajes de lo que no cumple, en orden. Lo que depende del resumen de la búsqueda (sus
- * finalistas, sus listas, la PBO y los controles) lo comprueba la API con él.
+ * la misma búsqueda, del oro sobre `deriv_candles` y de la versión 1.1.0 del motor o posterior; el
+ * mismo período, las mismas ventanas y los mismos supuestos de ejecución; y la serie de ticks de su
+ * serie del mercado (`tickSequences`). Devuelve los mensajes de lo que no cumple, en orden. Lo que
+ * depende del resumen de la búsqueda (sus finalistas, sus listas, la PBO y los controles) lo
+ * comprueba la API con él.
  */
 export function researchConfirmationMismatches(
   search: ResearchSearchSpec,
