@@ -140,6 +140,14 @@ export interface VersionReplay {
   /** Las acciones de la API del período, que se comprueban con lo que guardó el motor. */
   readonly api_actions: number;
   readonly divergence: Divergence | null;
+  /**
+   * Hasta dónde se reprodujo: el instante del último evento de la vista que aplicó, o `null`. Sin
+   * una fila distinta, `covers_period` dice si llegó después de `--to` o si la versión se retiró y
+   * su retirada salió igual: si no, el final del período todavía no se reprodujo, porque sus
+   * datasets no están publicados.
+   */
+  readonly reproduced_until_utc: string | null;
+  readonly covers_period: boolean;
 }
 
 export interface DecisionsReplayReport {
@@ -149,6 +157,8 @@ export interface DecisionsReplayReport {
   readonly versions: readonly VersionReplay[];
   readonly decisions: Counts;
   readonly rows: Counts;
+  /** Si cada versión llega al final del período (`VersionReplay.covers_period`). */
+  readonly covers_period: boolean;
   /** Las acciones de la API se comprueban con las filas del motor: la réplica no lee `buoh_api`. */
   readonly api_actions_checked_with: 'engine_rows';
 }
@@ -637,12 +647,19 @@ export async function replayVersion(
     api_actions: inPeriod.filter(isApiAction).length,
     strategy_version_id: id,
   };
+  let lastInstantMs = Number.NEGATIVE_INFINITY;
+  let retired = false;
   const finish = (
     status: VersionReplay['status'],
     reason: ReplayReason | null,
     classified: Classified,
   ): VersionReplay => ({
     ...base,
+    covers_period:
+      (status === 'matched' || status === 'mismatched') && (lastInstantMs > toMs || retired),
+    reproduced_until_utc: Number.isFinite(lastInstantMs)
+      ? new Date(lastInstantMs).toISOString()
+      : null,
     decisions: counted(recorded.rows, fromMs, toMs, classified, (row) => 'decision' in row),
     divergence: classified.divergence,
     reason,
@@ -669,7 +686,7 @@ export async function replayVersion(
   }
   const symbol = context.definition.market.symbol;
   const activationAt: LogPosition = activationRow.log_position;
-  // Se comparan todas las filas registradas, también las posteriores al período: así una fila del
+  // Se comparan las filas registradas hasta la primera posterior al período: así una fila del
   // período que falta en lo registrado sale distinta, aunque sea la última.
   let compared = [...recorded.rows];
 
@@ -721,7 +738,6 @@ export async function replayVersion(
   const engine = new ShadowEngine();
   engine.follow(symbol);
   let lastApplied: LogPosition | null = null;
-  let lastInstantMs = Number.NEGATIVE_INFINITY;
   // Tras la activación: si lo registrado se acabó, una fila nueva del período no la guardó el motor.
   let checking = false;
   let notRecorded: ShadowChainRow | null = null;
@@ -857,13 +873,27 @@ export async function replayVersion(
       return lastInstantMs > toMs && next !== undefined && Date.parse(next.instant_utc) > toMs;
     };
     if (!done()) {
-      for await (const item of log.stream(symbol, activationAt.log_number, null, activationAt)) {
-        apply(item);
-        if (done()) {
-          break;
+      try {
+        for await (const item of log.stream(symbol, activationAt.log_number, null, activationAt)) {
+          apply(item);
+          if (done()) {
+            break;
+          }
+        }
+      } catch (error) {
+        // Después de la activación, lo que no se puede leer deja de reproducirse: lo anterior vale,
+        // y lo que sigue espera su dataset o queda sin reproducir (`covers_period`).
+        if (!(error instanceof WarmupError)) {
+          throw error;
         }
       }
     }
+    const lastRow = recorded.rows.at(-1);
+    retired =
+      engine.replayStatus(id)?.remaining === 0 &&
+      lastRow !== undefined &&
+      'input' in lastRow &&
+      lastRow.input === 'retirement';
     const status = engine.replayStatus(id);
     const divergence = status?.divergence ?? null;
     const extra = notRecorded as ShadowChainRow | null;
@@ -974,6 +1004,7 @@ export async function replayDecisions(
     api_actions_checked_with: 'engine_rows',
     decisions: sum(versions.map((item) => item.decisions)),
     from_utc: period.fromUtc,
+    covers_period: versions.every((item) => item.covers_period),
     rows: sum(versions.map((item) => item.rows)),
     status: versions.every((item) => item.status === 'matched' || item.status === 'pending')
       ? 'matched'

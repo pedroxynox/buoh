@@ -304,8 +304,15 @@ Si te saltas el punto 2 y el actualizador viejo arma la versión antes del punto
      -p User=buoh-senales -p Group=buoh-senales \
      -p WorkingDirectory=/var/lib/buoh-produccion/actual \
      -p MemoryMax=512M -p MemorySwapMax=0 -p RuntimeMaxSec=2h -p UMask=0077 \
+     -p KillSignal=SIGTERM -p TimeoutStopSec=60 \
      -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes \
-     -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" -p CapabilityBoundingSet= \
+     -p PrivateDevices=yes -p ProtectKernelTunables=yes -p ProtectKernelModules=yes \
+     -p ProtectKernelLogs=yes -p ProtectControlGroups=yes -p ProtectClock=yes \
+     -p ProtectHostname=yes -p ProtectProc=invisible -p RestrictNamespaces=yes \
+     -p RestrictRealtime=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p RemoveIPC=yes \
+     -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" -p SystemCallArchitectures=native \
+     -p SystemCallFilter=@system-service -p SystemCallErrorNumber=EPERM \
+     -p CapabilityBoundingSet= -p AmbientCapabilities= \
      -E BUOH_DEPLOYMENT_ENVIRONMENT=production \
      -E BUOH_POSTGRES_HOST=127.0.0.1 -E BUOH_POSTGRES_PORT=5432 -E BUOH_POSTGRES_DB=buoh \
      -E BUOH_POSTGRES_USER=buoh_senales -E BUOH_POSTGRES_SSLMODE=require \
@@ -320,8 +327,8 @@ Si te saltas el punto 2 y el actualizador viejo arma la versión antes del punto
      apps/signal-engine/dist/cli/replica.js --from <UTC> --to <UTC> --json
    ```
 
-2. **Lo que se mira.** Su línea JSON, la última de la unidad, con `journalctl -u buoh-replica -o cat -n 1`, que solo lleva identificadores, números, hashes y códigos. De cada versión, `status`, las filas y las decisiones del período que coinciden (`matched`), las que no (`mismatched`) y las que esperan su dataset (`pending`), que se publica cada 6 horas, y, si una no coincide, `divergence`, con su número, sus dos hashes y su motivo. Las acciones de la API se comprueban con las filas del motor (`api_actions_checked_with`). Sale con 0 si ninguna fila es distinta y ninguna versión queda `unavailable`, también con filas o versiones enteras que esperan su dataset; con 1 si alguna fila es distinta, si una versión queda `unavailable` (`reason`) o si falla PostgreSQL o R2 (`UNEXPECTED`, con solo el nombre del error); y con 2 por un error de uso o de configuración.
-3. **Una fila distinta** es un hallazgo: el agente se la presenta al propietario con su número, su motivo y el período. Una fila que espera su dataset todavía no se reprodujo: la evidencia de F2.10 y la ventana de F2.11 (ADR-0026 §11, punto 6) piden una réplica con todas sus filas en `matched`, ninguna en `pending`.
+2. **Lo que se mira.** Su línea JSON, la última que escribió el proceso, con `journalctl _SYSTEMD_UNIT=buoh-replica.service -o cat -n 1`, que solo lleva identificadores, números, hashes y códigos. De cada versión, `status`, las filas y las decisiones del período que coinciden (`matched`), las que no (`mismatched`) y las que esperan su dataset (`pending`), que se publica cada 6 horas, y, si una no coincide, `divergence`, con su número, sus dos hashes y su motivo; y hasta dónde se reprodujo (`reproduced_until_utc`) y si llegó al final del período (`covers_period`). Las acciones de la API se comprueban con las filas del motor (`api_actions_checked_with`). Sale con 0 si ninguna fila es distinta y ninguna versión queda `unavailable`, también con filas o versiones enteras que esperan su dataset; con 1 si alguna fila es distinta, si una versión queda `unavailable` (`reason`) o si falla PostgreSQL o R2 (`UNEXPECTED`, con solo el nombre del error); y con 2 por un error de uso o de configuración.
+3. **Una fila distinta** es un hallazgo: el agente se la presenta al propietario con su número, su motivo y el período. Una fila que espera su dataset todavía no se reprodujo: la evidencia de F2.10 y la ventana de F2.11 (ADR-0026 §11, punto 6) piden una réplica con todas sus filas en `matched`, ninguna en `pending`, y `covers_period` en `true`: si los datasets terminan antes de `--to`, el final del período no se reprodujo, aunque no quede ninguna fila por comparar.
 
 En local, desde la raíz, `pnpm run decisions:replay -- --from <UTC> --to <UTC> --json` lo compila antes y deja en stdout solo la línea JSON, con la configuración de `infra/.env.example`.
 

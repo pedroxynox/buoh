@@ -64,6 +64,16 @@ function segments(events: readonly SourceEvent[], size = SEGMENT): SourceEvent[]
 const instantOf = (event: SourceEvent): number =>
   Date.parse(event.kind === 'raw_source_frame' ? event.received_at_utc : event.occurred_at_utc);
 
+/** El final del período de las pruebas: el log sigue hasta los 1100 s. */
+const TO = at(1000);
+
+/** Los últimos segmentos del log que se quitan para que el final del período espere: unos 320 s. */
+const TAIL = 8;
+
+/** Las filas hasta el final del período. */
+const upTo = (rows: readonly ShadowChainRow[]): ShadowChainRow[] =>
+  rows.filter((row) => row.instant_utc <= TO);
+
 /** Vuelve a numerar y encadenar las filas desde la primera, con el hash de cada una. */
 function rechain(rows: readonly ShadowChainRow[]): ShadowChainRow[] {
   const out: ShadowChainRow[] = [];
@@ -81,7 +91,7 @@ function rechain(rows: readonly ShadowChainRow[]): ShadowChainRow[] {
 
 /**
  * Un log de R_100 que empieza una semana antes, con su conexión, y después ticks con un silencio de
- * 15 s, en segmentos de 40 eventos publicados uno a uno; los horarios en `lotes_horarios`; y, en
+ * 15 s, hasta los 1100 s, en segmentos de 40 eventos publicados uno a uno; los horarios en `lotes_horarios`; y, en
  * `lotes_cotizaciones`, una cotización y un rechazo en su segmento 0 y otra cotización, a los 20 s,
  * en su segmento 1. La versión se activa a los 60 s, con los cursores de los lotes después de sus
  * segmentos 0, así que la cotización de los 20 s llega después, como una entrada de la cadena. Con
@@ -93,7 +103,7 @@ async function scenario(sameSegment = false, segment = SEGMENT) {
   const log = new Log('019b76da-a800-7000-8000-0', 'R_100');
   log.opened(A, null, at(-WEEK - 60));
   ticks(log, A, 1, 200);
-  ticks(log, A, 216, 600);
+  ticks(log, A, 216, 1100);
   const live = segments(log.events, segment).map((events, index) =>
     publishLive(reader, [events], { first_segment: index, log_number: 1 }, PROFILE),
   );
@@ -225,7 +235,7 @@ async function replay(
   input: Scenario,
   recorded: RecordedVersion = input.recorded,
   datasets: readonly SeriesDataset[] = [...input.live, ...input.batch],
-  period = { fromUtc: at(-WEEK - 60), toUtc: at(1000) },
+  period = { fromUtc: at(-WEEK - 60), toUtc: TO },
 ) {
   return replayDecisions(period, {
     capture: NO_CAPTURE,
@@ -250,10 +260,12 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     expect(report.status).toBe('matched');
     expect(report.api_actions_checked_with).toBe('engine_rows');
     const [version] = report.versions;
+    expect(report.covers_period).toBe(true);
     expect(version).toMatchObject({
-      decisions: { matched: decisions.length, mismatched: 0, pending: 0 },
+      covers_period: true,
+      decisions: { matched: upTo(decisions).length, mismatched: 0, pending: 0 },
       divergence: null,
-      rows: { matched: rows.length, mismatched: 0, pending: 0 },
+      rows: { matched: upTo(rows).length, mismatched: 0, pending: 0 },
       status: 'matched',
       strategy_version_id: input.id,
     });
@@ -264,7 +276,7 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     const report = await replay(input);
     expect(report.status).toBe('matched');
     expect(must(report.versions[0]).rows).toEqual({
-      matched: input.recorded.rows.length,
+      matched: upTo(input.recorded.rows).length,
       mismatched: 0,
       pending: 0,
     });
@@ -284,7 +296,7 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     const report = await replay(input, input.recorded, [...input.live, must(input.batch[0])]);
     expect(report.status).toBe('matched');
     expect(report.versions[0]).toMatchObject({
-      rows: { matched: 0, mismatched: 0, pending: input.recorded.rows.length },
+      rows: { matched: 0, mismatched: 0, pending: upTo(input.recorded.rows).length },
       status: 'pending',
     });
   });
@@ -304,7 +316,10 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     });
     expect(cut.status).toBe('mismatched');
     expect(must(cut.versions[0]).divergence?.chain_number).toBe(index);
-    const last = await replay(input, { ...input.recorded, rows: rows.slice(0, -1) });
+    const last = await replay(input, { ...input.recorded, rows: rows.slice(0, -1) }, undefined, {
+      fromUtc: at(-WEEK - 60),
+      toUtc: at(1200),
+    });
     expect(last.status).toBe('mismatched');
     expect(must(last.versions[0]).divergence).toMatchObject({
       chain_number: rows.length - 1,
@@ -379,7 +394,7 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     expect(version.divergence?.chain_number).toBe(index);
     expect(version.divergence?.recorded_row_sha256).toBe(must(changed[index]).row_sha256);
     expect(version.rows.matched).toBe(index);
-    expect(version.rows.mismatched).toBe(changed.length - index);
+    expect(version.rows.mismatched).toBe(upTo(changed).length - index);
   });
 
   it('detecta un registro de los lotes que no está en el dataset de su segmento', async () => {
@@ -414,6 +429,30 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     });
   });
 
+  it('tras una fila distinta, también las que esperan su dataset cuentan como distintas', async () => {
+    const input = await scenario();
+    const rows = input.recorded.rows;
+    const index = rows.findIndex((row, at_) => at_ > 1 && 'decision' in row);
+    expect(index).toBeGreaterThan(0);
+    const changed = rechain(
+      rows.map((row, at_) =>
+        at_ === index
+          ? ({ ...row, instant_utc: rows[index - 1]?.instant_utc } as ShadowChainRow)
+          : row,
+      ),
+    );
+    // Sin los últimos segmentos del log, lo del final esperaría su dataset.
+    const report = await replay(input, { ...input.recorded, rows: changed }, [
+      ...input.live.slice(0, -TAIL),
+      ...input.batch,
+    ]);
+    expect(must(report.versions[0]).rows).toEqual({
+      matched: index,
+      mismatched: upTo(rows).length - index,
+      pending: 0,
+    });
+  });
+
   it('lo que todavía no está publicado espera su dataset, y un dato tardío no cambia lo anterior', async () => {
     const input = await scenario();
     const number = input.batchRow.chain_number;
@@ -427,11 +466,11 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     expect(version.rows).toEqual({
       matched: number,
       mismatched: 0,
-      pending: input.recorded.rows.length - number,
+      pending: upTo(input.recorded.rows).length - number,
     });
     // Sin los últimos segmentos del log: lo de después de los publicados espera su dataset.
     const withoutTail = await replay(input, input.recorded, [
-      ...input.live.slice(0, -3),
+      ...input.live.slice(0, -TAIL),
       ...input.batch,
     ]);
     const tail = must(withoutTail.versions[0]);
@@ -439,6 +478,24 @@ describe('decisions:replay (PR 8 de ADR-0026 §13)', { timeout: 60_000 }, () => 
     expect(tail.rows.mismatched).toBe(0);
     expect(tail.rows.pending).toBeGreaterThan(0);
     expect(tail.rows.matched).toBeGreaterThan(number);
+    expect(tail.covers_period).toBe(false);
+    // Lo mismo si el motor dejó de escribir donde acaban los datasets: nada queda por comparar, pero
+    // el final del período no se reprodujo.
+    const matchedRows = tail.rows.matched;
+    const stopped = await replay(
+      input,
+      { ...input.recorded, rows: input.recorded.rows.slice(0, matchedRows) },
+      [...input.live.slice(0, -TAIL), ...input.batch],
+    );
+    expect(stopped.status).toBe('matched');
+    expect(stopped.covers_period).toBe(false);
+    expect(stopped.versions[0]).toMatchObject({
+      covers_period: false,
+      rows: { matched: matchedRows, mismatched: 0, pending: 0 },
+    });
+    expect(Date.parse(String(stopped.versions[0]?.reproduced_until_utc))).toBeLessThan(
+      Date.parse(at(1000)),
+    );
   });
 
   it('sin la activación guardada o con otra definición, la versión no se puede armar', async () => {
