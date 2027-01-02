@@ -3,6 +3,7 @@ import {
   canonicalJson,
   deriveBacktestId,
   deriveBacktestResultLogicalSha256,
+  researchConfirmationSpecSchema,
   researchSearchSpecSchema,
   sha256Hex,
   type BacktestResult,
@@ -43,6 +44,11 @@ export const OUT_OF_SAMPLE_DATA_WAIT_MS = 7 * DAY_MS;
 export interface OutOfSampleInput extends ReviewInput {
   /** La especificación de su búsqueda, en JCS (`research_searches`). */
   readonly searchSpecJcs: string;
+  /**
+   * La confirmación de su búsqueda en velas, en JCS (`research_confirmations`), o `null` si no
+   * tiene (ADR-0033 §3; PR 3c2 de su §9): su identidad y su especificación.
+   */
+  readonly confirmation: { readonly confirmationId: string; readonly specJcs: string } | null;
   /** Su réplica, en JCS (`strategy_reviews`), de una revisión `passed`. */
   readonly replicaJcs: string;
   /** Los `BacktestResult` de su réplica, en JCS (`strategy_replica_results`). */
@@ -54,7 +60,10 @@ type ReplicaWindow = WindowInput & { readonly dailyCents: readonly number[] };
 
 /** Una versión lista para su prueba, con lo que usa de su réplica. */
 export interface OutOfSampleReady extends ReviewReady {
-  /** Las secuencias de la serie del mercado de su búsqueda. */
+  /**
+   * Las secuencias de la serie del mercado de su búsqueda o, en una confirmada, las de la serie de
+   * ticks de su confirmación (ADR-0033 §6; PR 3c2 de su §9).
+   */
   readonly marketSequences: readonly string[];
   readonly train: ReplicaWindow;
   readonly validation: ReplicaWindow;
@@ -102,7 +111,21 @@ export function checkOutOfSampleInput(input: OutOfSampleInput): OutOfSampleReady
     throw new TypeError('Una revisión que pasó tiene su congelación y su registro previo.');
   }
   const spec = researchSearchSpecSchema.safeParse(parseJson(input.searchSpecJcs));
-  const market = spec.success ? spec.data.series[0] : undefined;
+  // En una confirmada, la prueba es en ticks, con la serie de su confirmación (ADR-0033 §6).
+  const confirmationId = ready.freeze.confirmation_id;
+  const confirmation =
+    confirmationId === undefined || input.confirmation?.confirmationId !== confirmationId
+      ? null
+      : researchConfirmationSpecSchema.safeParse(parseJson(input.confirmation.specJcs));
+  if (confirmationId !== undefined && confirmation?.success !== true) {
+    throw new TypeError('Una versión confirmada tiene su confirmación registrada.');
+  }
+  const market =
+    confirmation?.success === true
+      ? confirmation.data.series
+      : spec.success
+        ? spec.data.series[0]
+        : undefined;
   const replica = parseJson(input.replicaJcs) as StoredReplica | undefined;
   const series = replica?.series ?? null;
   if (
