@@ -12,6 +12,9 @@ import {
   type ResearchBacktest,
   type ResearchBacktestRejection,
   type ResearchBacktestVariant,
+  type ResearchConfirmationSpec,
+  type ResearchConfirmationSummary,
+  type ResearchDatasetSet,
   type ResearchSearch,
   type ResearchSearchSummary,
 } from '@buoh/contracts';
@@ -98,23 +101,68 @@ function inOrder(ids: readonly string[], set: readonly string[]): boolean {
   return true;
 }
 
-/** Cada secuencia de la serie, del conjunto de la búsqueda, con sus datasets en su orden. */
-function seriesOfSet(spec: BacktestSpec, search: ResearchSearch): boolean {
-  const set = new Map(search.dataset_set.series.map((item) => [item.sequence, item.dataset_ids]));
+/**
+ * Lo que cita una repetición y con lo que la API la compara (ADR-0024 §10): el conjunto de datasets,
+ * el período, las ventanas y la latencia de su búsqueda y las versiones de sus finalistas; o, la de
+ * una versión en ticks (ADR-0033 §4), los de su confirmación, que son los de su búsqueda en velas con
+ * la serie de ticks del oro, y las versiones en ticks de las filas de su resumen.
+ */
+export interface BacktestScope {
+  readonly datasetSet: ResearchDatasetSet;
+  readonly periodFromUtc: string;
+  readonly windows: ResearchSearch['spec']['windows'];
+  readonly latencyMs: number;
+  readonly strategyVersionIds: ReadonlySet<string>;
+}
+
+/** Lo que cita la repetición de una finalista de una búsqueda con su resumen. */
+export function searchScope(search: ResearchSearch, summary: ResearchSearchSummary): BacktestScope {
+  return {
+    datasetSet: search.dataset_set,
+    periodFromUtc: search.spec.period.from_utc,
+    windows: search.spec.windows,
+    latencyMs: search.spec.execution.latency_ms,
+    strategyVersionIds: new Set(summary.finalists.map((item) => item.strategy_version_id)),
+  };
+}
+
+/**
+ * Lo que cita la repetición de la versión en ticks de una finalista (ADR-0033 §4): el conjunto de
+ * datasets de la confirmación, su período, sus ventanas y su latencia, y las versiones en ticks de
+ * las filas de su resumen. La API comprobó al registrarlo que cada una es la versión en ticks de la
+ * finalista de su número (`checkConfirmationVersions`), así que una que no está ahí no es la versión
+ * en ticks de ninguna finalista de la búsqueda en velas.
+ */
+export function confirmationScope(
+  spec: ResearchConfirmationSpec,
+  datasetSet: ResearchDatasetSet,
+  summary: ResearchConfirmationSummary,
+): BacktestScope {
+  return {
+    datasetSet,
+    periodFromUtc: spec.period.from_utc,
+    windows: spec.windows,
+    latencyMs: spec.execution.latency_ms,
+    strategyVersionIds: new Set(summary.finalists.map((item) => item.strategy_version_id)),
+  };
+}
+
+/** Cada secuencia de la serie, del conjunto de lo que cita, con sus datasets en su orden. */
+function seriesOfSet(spec: BacktestSpec, scope: BacktestScope): boolean {
+  const set = new Map(scope.datasetSet.series.map((item) => [item.sequence, item.dataset_ids]));
   return spec.series.every((item) => {
     const ids = set.get(item.sequence);
     return ids !== undefined && inOrder(item.dataset_ids, ids);
   });
 }
 
-/** La ventana de la búsqueda que contiene la del backtest, con sus indicadores dentro de la serie. */
-function windowOf(spec: BacktestSpec, search: ResearchSearch): 'train' | 'validation' | null {
-  const { period, windows } = search.spec;
-  if (spec.indicators_from_utc < period.from_utc) {
+/** La ventana de lo que cita que contiene la del backtest, con sus indicadores dentro de la serie. */
+function windowOf(spec: BacktestSpec, scope: BacktestScope): 'train' | 'validation' | null {
+  if (spec.indicators_from_utc < scope.periodFromUtc) {
     return null;
   }
   for (const name of ['train', 'validation'] as const) {
-    const window = windows[name];
+    const window = scope.windows[name];
     if (spec.window_from_utc >= window.from_utc && spec.window_to_utc <= window.to_utc) {
       return name;
     }
@@ -131,11 +179,10 @@ function windowOf(spec: BacktestSpec, search: ResearchSearch): 'train' | 'valida
  */
 function variantOf(
   spec: BacktestSpec,
-  search: ResearchSearch,
+  scope: BacktestScope,
 ): ResearchBacktestVariant | null | undefined {
   const { latency_ms: latency, cost_scale: costScale } = spec.execution;
-  const base = search.spec.execution.latency_ms;
-  if (latency === base) {
+  if (latency === scope.latencyMs) {
     return costScale === '1' ? null : costScale === '1.5' ? 'cost_scale_1.5' : 'cost_scale_2';
   }
   if (costScale !== '1') {
@@ -149,12 +196,13 @@ function variantOf(
  * con `ResearchBacktestRejectedError` en lo primero que no cumple:
  * 1. su `BacktestSpec` está en `permanente/`, con su techo de 1 MiB y el SHA-256 de su JCS, que es
  *    su identidad, como nombre (`spec_missing` o `spec_invalid`);
- * 2. su versión de la estrategia es una finalista del resumen (`not_a_finalist`);
- * 3. cada secuencia de su serie es del conjunto de datasets de la búsqueda, con datasets de esa
+ * 2. su versión de la estrategia es una finalista del resumen o, con una confirmación, la versión
+ *    en ticks de una fila del resumen de la confirmación (`not_a_finalist`);
+ * 3. cada secuencia de su serie es del conjunto de datasets de lo que cita, con datasets de esa
  *    secuencia en su orden (`series_mismatch`);
  * 4. su ventana está dentro de la de entrenamiento o de la de validación, y sus indicadores, dentro
- *    de la serie de la búsqueda (`window_mismatch`);
- * 5. sus supuestos de ejecución son los de la búsqueda o, en la validación, los de una variante
+ *    de la serie de lo que cita (`window_mismatch`);
+ * 5. sus supuestos de ejecución son los de lo que cita o, en la validación, los de una variante
  *    (`execution_mismatch`);
  * 6. su `BacktestResult` está en `permanente/`, con su techo de 1 MiB, su SHA-256 como nombre y su
  *    contrato en JCS (`result_missing` o `result_invalid`), y es de ese backtest y del VPS
@@ -169,8 +217,7 @@ function variantOf(
  */
 export async function checkResearchBacktest(
   body: ResearchBacktest,
-  search: ResearchSearch,
-  summary: ResearchSearchSummary,
+  scope: BacktestScope,
   objects: ResearchObjects,
 ): Promise<CheckedBacktest> {
   const reject = (reason: ResearchBacktestRejection): never => {
@@ -184,14 +231,14 @@ export async function checkResearchBacktest(
     'spec_missing',
     'spec_invalid',
   );
-  if (!summary.finalists.some((item) => item.strategy_version_id === spec.strategy_version_id)) {
+  if (!scope.strategyVersionIds.has(spec.strategy_version_id)) {
     reject('not_a_finalist');
   }
-  if (!seriesOfSet(spec, search)) {
+  if (!seriesOfSet(spec, scope)) {
     reject('series_mismatch');
   }
-  const window = windowOf(spec, search) ?? reject('window_mismatch');
-  const variant = variantOf(spec, search);
+  const window = windowOf(spec, scope) ?? reject('window_mismatch');
+  const variant = variantOf(spec, scope);
   if (variant === undefined || (variant !== null && window !== 'validation')) {
     reject('execution_mismatch');
   }

@@ -14,6 +14,7 @@ import {
   researchConfirmationRegistrationSchema,
   researchConfirmationSpecSchema,
   researchConfirmationSummaryMismatches,
+  researchConfirmationSummarySchema,
   researchDatasetSetSchema,
   researchDocumentSha256,
   researchSearchSchema,
@@ -29,6 +30,7 @@ import {
   type ResearchCandidateFreezeRegistration,
   type ResearchConfirmationRegistration,
   type ResearchConfirmationSpec,
+  type ResearchConfirmationFamily,
   type ResearchConfirmationSummary,
   type ResearchConfirmationSummaryRegistration,
   type ResearchDatasetCoverage,
@@ -54,7 +56,14 @@ import { insertAuditEvent } from '../audit.js';
 import type { ApiKeys } from '../config.js';
 import { ApiRequestError, NOT_READY_FAILURE } from '../errors.js';
 import { withTransaction } from '../postgres/transaction.js';
-import { checkResearchBacktest, readDocument, ResearchBacktestRejectedError } from './backtests.js';
+import {
+  checkResearchBacktest,
+  confirmationScope,
+  readDocument,
+  ResearchBacktestRejectedError,
+  searchScope,
+  type BacktestScope,
+} from './backtests.js';
 import {
   findResearchConfirmation,
   findResearchConfirmationSummary,
@@ -77,7 +86,7 @@ import {
   selectResearchDatasets,
 } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
-import { readFamily } from './family.js';
+import { readConfirmationFamily, readFamily } from './family.js';
 import {
   AUDITED_FREEZE_REJECTIONS,
   composePreRegistration,
@@ -272,9 +281,12 @@ export interface ResearchService {
    * Registra la repetición de una finalista de una búsqueda de la cuenta (ADR-0024 §10), con su
    * entrada `research_backtest_registered`, después de comprobarla con su `BacktestSpec` y su
    * resultado en `permanente/` (`checkResearchBacktest`); o devuelve la ya registrada, si es igual,
-   * sin otra entrada. `null` si la cuenta no tiene la búsqueda. Lanza
+   * sin otra entrada. Desde el PR 3b2 de ADR-0033 §9, la de la versión en ticks de una finalista
+   * que cita la confirmación de su búsqueda en velas (ADR-0033 §4) se compara con la confirmación
+   * y su resumen, y su entrada nombra la búsqueda en velas, que tiene como mucho una confirmación.
+   * `null` si la cuenta no tiene la búsqueda o, si la cita, esa confirmación de esa búsqueda. Lanza
    * `ResearchBacktestRejectedError` (`already_registered` si está registrada de otra forma,
-   * `search_not_summarized` sin el resumen), `ApiRequestError` con `limit_reached` tras 500 en el
+   * `search_not_summarized` o `confirmation_not_summarized` sin el resumen), `ApiRequestError` con `limit_reached` tras 500 en el
    * día UTC o `not_ready` sin el token `api-investigacion`, o `StorageUnavailableError` si R2 no
    * responde.
    */
@@ -287,13 +299,14 @@ export interface ResearchService {
     readonly registration: ResearchBacktestRegistration;
   } | null>;
   /**
-   * La familia de una búsqueda de la cuenta (ADR-0025 §3), o `null` si la cuenta no la tiene. Lee
-   * solo PostgreSQL.
+   * La familia de una búsqueda de la cuenta (ADR-0025 §3) o, desde el PR 3b2 de ADR-0033 §9, con la
+   * identidad de una confirmación, la familia unida de sus finalistas (ADR-0033 §5); `null` si la
+   * cuenta no tiene ni esa búsqueda ni esa confirmación. Lee solo PostgreSQL.
    */
   family(input: {
     readonly principal: ResearchPrincipal;
     readonly searchId: string;
-  }): Promise<ResearchFamilyStats | null>;
+  }): Promise<ResearchFamilyStats | ResearchConfirmationFamily | null>;
   /**
    * Registra la congelación de una finalista de una búsqueda de la cuenta (ADR-0025 §5): su versión
    * en `draft`, su registro previo con su ventana fuera de muestra (§7) y su entrada
@@ -434,6 +447,8 @@ function summaryOf(row: ResearchSummaryRow): ResearchSearchSummary {
 function backtestRegistrationOf(row: ResearchBacktestRow): ResearchBacktestRegistration {
   return {
     search_id: row.searchId,
+    // Solo la de una confirmación (ADR-0033 §4): la respuesta a las demás no cambia.
+    ...(row.confirmationId === null ? {} : { confirmation_id: row.confirmationId }),
     backtest_id: row.backtestId,
     result_sha256: row.resultSha256,
     window: row.window,
@@ -445,8 +460,9 @@ function backtestRegistrationOf(row: ResearchBacktestRow): ResearchBacktestRegis
 }
 
 /**
- * La repetición ya registrada: la misma búsqueda, el mismo resultado y la misma paridad devuelven
- * su registro, y lo demás es `already_registered`, porque cada backtest se registra una sola vez.
+ * La repetición ya registrada: la misma búsqueda, la misma confirmación o ninguna, el mismo
+ * resultado y la misma paridad devuelven su registro, y lo demás es `already_registered`, porque
+ * cada backtest se registra una sola vez.
  */
 function sameBacktest(
   row: ResearchBacktestRow,
@@ -454,12 +470,22 @@ function sameBacktest(
 ): ResearchBacktestRegistration {
   if (
     row.searchId !== backtest.search_id ||
+    row.confirmationId !== (backtest.confirmation_id ?? null) ||
     row.resultSha256 !== backtest.result_sha256 ||
     row.parity !== backtest.parity
   ) {
     throw new ResearchBacktestRejectedError('already_registered');
   }
   return backtestRegistrationOf(row);
+}
+
+/** El resumen guardado de una confirmación, validado: su JCS tiene que ser el guardado. */
+function confirmationSummaryOf(row: ResearchConfirmationSummaryRow): ResearchConfirmationSummary {
+  const parsed = researchConfirmationSummarySchema.safeParse(parseStored(row.summaryJcs));
+  if (!parsed.success || canonicalJson(parsed.data) !== row.summaryJcs) {
+    throw new ResearchSearchIntegrityError();
+  }
+  return parsed.data;
 }
 
 /**
@@ -1249,6 +1275,22 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
       if (searchRow === null) {
         return null;
       }
+      // La de una versión en ticks cita la confirmación de su búsqueda en velas (ADR-0033 §4): una
+      // que la cuenta no tiene, o que es de otra búsqueda, no existe para esa búsqueda.
+      const confirmationRow =
+        backtest.confirmation_id === undefined
+          ? null
+          : await findResearchConfirmation(
+              deps.pool,
+              principal.accountId,
+              backtest.confirmation_id,
+            );
+      if (
+        backtest.confirmation_id !== undefined &&
+        confirmationRow?.searchId !== backtest.search_id
+      ) {
+        return null;
+      }
       const existing = await findResearchBacktest(
         deps.pool,
         principal.accountId,
@@ -1257,13 +1299,32 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
       if (existing !== null) {
         return { created: false, registration: sameBacktest(existing, backtest) };
       }
-      const summaryRow = await findResearchSearchSummary(
-        deps.pool,
-        principal.accountId,
-        backtest.search_id,
-      );
-      if (summaryRow === null) {
-        throw new ResearchBacktestRejectedError('search_not_summarized');
+      let scope: BacktestScope;
+      if (confirmationRow === null) {
+        const summaryRow = await findResearchSearchSummary(
+          deps.pool,
+          principal.accountId,
+          backtest.search_id,
+        );
+        if (summaryRow === null) {
+          throw new ResearchBacktestRejectedError('search_not_summarized');
+        }
+        scope = searchScope(searchOf(searchRow), summaryOf(summaryRow));
+      } else {
+        const summaryRow = await findResearchConfirmationSummary(
+          deps.pool,
+          principal.accountId,
+          confirmationRow.confirmationId,
+        );
+        if (summaryRow === null) {
+          throw new ResearchBacktestRejectedError('confirmation_not_summarized');
+        }
+        const { spec, registration } = confirmationOf(confirmationRow);
+        scope = confirmationScope(
+          spec,
+          registration.dataset_set,
+          confirmationSummaryOf(summaryRow),
+        );
       }
       const limitReached = async (now: number): Promise<never> => {
         await reject('limit_reached', principal, now);
@@ -1279,12 +1340,7 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
       if (deps.objects === null) {
         throw new ApiRequestError(NOT_READY_FAILURE);
       }
-      const checked = await checkResearchBacktest(
-        backtest,
-        searchOf(searchRow),
-        summaryOf(summaryRow),
-        deps.objects,
-      );
+      const checked = await checkResearchBacktest(backtest, scope, deps.objects);
       const result = await withTransaction<{
         readonly created: boolean;
         readonly registration: ResearchBacktestRegistration | null;
@@ -1306,6 +1362,7 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
         const row: ResearchBacktestRow = {
           backtestId: backtest.backtest_id,
           searchId: backtest.search_id,
+          confirmationId: backtest.confirmation_id ?? null,
           strategyVersionId: checked.strategyVersionId,
           window: checked.window,
           variant: checked.variant,
@@ -1350,7 +1407,10 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
     },
 
     async family({ principal, searchId }) {
-      return readFamily(deps.pool, principal.accountId, searchId);
+      return (
+        (await readFamily(deps.pool, principal.accountId, searchId)) ??
+        readConfirmationFamily(deps.pool, principal.accountId, searchId)
+      );
     },
 
     async freeze({ principal, freeze, requestId }) {

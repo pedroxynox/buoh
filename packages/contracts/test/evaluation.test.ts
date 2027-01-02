@@ -15,6 +15,7 @@ import {
   outOfSampleDays,
   researchCandidateFreezeRegistrationSchema,
   researchCandidateFreezeSchema,
+  researchConfirmationFamilySchema,
   researchFamilyStatsSchema,
   strategyDecisionRequestSchema,
   strategyDecisionSchema,
@@ -184,6 +185,166 @@ describe('ResearchFamilyStats (ADR-0025 §3)', () => {
     const r100 = family() as { series: Json[] };
     r100.series.push({ ...at(r100.series, 1), role: 'r_100' });
     expect(paths(researchFamilyStatsSchema, r100)).toEqual(['series.2.role']);
+  });
+});
+
+// --- ResearchConfirmationFamily ---
+
+const CONFIRMATION = hash('c');
+
+/**
+ * La familia unida de una confirmación (ADR-0033 §5): en velas, su búsqueda, recalculada; en ticks,
+ * una búsqueda del oro en curso y la confirmación, consistente. Las cifras, a mano.
+ */
+function confirmationFamily(): Json {
+  return {
+    schema_version: '1.0.0',
+    confirmation_id: CONFIRMATION,
+    search_id: SEARCH,
+    symbol: 'frxXAUUSD',
+    candles: {
+      searches: [
+        {
+          search_id: SEARCH,
+          state: 'consistent',
+          validation_finalists: 50,
+          statistics: { train: stats(2000, '100', '8000'), validation: stats(60, '-10', '700') },
+        },
+      ],
+      // El mayor de 50 registradas y 60 medidas.
+      validation: { n: 60, statistics: stats(60, '-10', '700') },
+      train: { n: 2000, statistics: stats(2000, '100', '8000') },
+    },
+    ticks: {
+      searches: [
+        { search_id: OTHER_SEARCH, state: 'running', validation_finalists: 40, statistics: null },
+        {
+          search_id: CONFIRMATION,
+          state: 'consistent',
+          validation_finalists: 30,
+          statistics: { train: stats(900, '50', '4000'), validation: stats(25, '5', '90') },
+        },
+      ],
+      // 40 (en curso) + el mayor de 30 registradas y 25 medidas.
+      validation: { n: 70, statistics: stats(25, '5', '90') },
+      train: { n: 900, statistics: stats(900, '50', '4000') },
+    },
+    union: {
+      validation: { n: 130, statistics: stats(85, '-5', '790') },
+      train: { n: 2900, statistics: stats(2900, '150', '12000') },
+    },
+    pending: false,
+    blocked: false,
+  };
+}
+
+describe('ResearchConfirmationFamily (ADR-0033 §5)', () => {
+  interface Part {
+    searches: Json[];
+    validation: { n: number };
+  }
+  interface Family {
+    candles: Part;
+    ticks: Part;
+    union: Record<string, { n: number; statistics: Record<string, unknown> }>;
+    pending: boolean;
+    blocked: boolean;
+  }
+  const copy = () => confirmationFamily() as unknown as Family;
+
+  it('acepta la unión de la familia en velas y la de ticks', () => {
+    expect(paths(researchConfirmationFamilySchema, confirmationFamily())).toEqual([]);
+  });
+
+  it('la unión suma las dos familias, en N y en sus sumas', () => {
+    const n = copy();
+    (n.union['validation'] as { n: number }).n = 129;
+    expect(paths(researchConfirmationFamilySchema, n)).toEqual(['union.validation']);
+    const sums = copy();
+    (sums.union['train'] as { statistics: Record<string, unknown> }).statistics['sum_micros'] =
+      '149';
+    expect(paths(researchConfirmationFamilySchema, sums)).toEqual(['union.train']);
+    const count = copy();
+    (count.union['validation'] as { statistics: Record<string, unknown> }).statistics['count'] = 84;
+    expect(paths(researchConfirmationFamilySchema, count)).toEqual(['union.validation']);
+    const squares = copy();
+    (squares.union['validation'] as { statistics: Record<string, unknown> }).statistics[
+      'sum_squares_micros'
+    ] = '791';
+    expect(paths(researchConfirmationFamilySchema, squares)).toEqual(['union.validation']);
+    const ticks = copy();
+    ticks.ticks.validation.n = 65;
+    expect(paths(researchConfirmationFamilySchema, ticks)).toEqual([
+      'ticks.validation',
+      'union.validation',
+    ]);
+  });
+
+  it('cada familia incluye la consultada, en orden, y ninguna búsqueda está en las dos', () => {
+    const missing = copy();
+    missing.ticks.searches = missing.ticks.searches.filter(
+      (item) => item['search_id'] !== CONFIRMATION,
+    );
+    expect(paths(researchConfirmationFamilySchema, missing)).toContain('ticks.searches');
+    const order = copy();
+    order.ticks.searches.reverse();
+    expect(paths(researchConfirmationFamilySchema, order)).toEqual(['ticks.searches']);
+    const both = copy();
+    both.candles.searches.unshift({ ...at(both.ticks.searches, 0) });
+    // En velas, la búsqueda en curso de ticks: cuenta 40 más y repite una identidad.
+    both.candles.validation.n = 100;
+    (both.union['validation'] as { n: number }).n = 170;
+    expect(paths(researchConfirmationFamilySchema, both)).toEqual(['ticks.searches']);
+  });
+
+  it('la búsqueda en velas tiene su resumen, y la confirmación, solo sus tres estados', () => {
+    const running = copy();
+    const search = at(running.candles.searches, 0);
+    running.candles.searches[0] = { ...search, state: 'running', statistics: null };
+    expect(paths(researchConfirmationFamilySchema, running)).toContain('candles.searches.0.state');
+    for (const state of ['pending', 'asserted', 'failed']) {
+      const other = copy();
+      const own = at(other.ticks.searches, 1);
+      other.ticks.searches[1] = {
+        ...own,
+        state,
+        statistics: state === 'asserted' ? own['statistics'] : null,
+      };
+      expect(paths(researchConfirmationFamilySchema, other), state).toContain(
+        'ticks.searches.1.state',
+      );
+    }
+    // Una búsqueda del oro en ticks de la familia sí puede esperar en la cola.
+    const queued = copy();
+    queued.ticks.searches[0] = { ...at(queued.ticks.searches, 0), state: 'pending' };
+    queued.pending = true;
+    expect(paths(researchConfirmationFamilySchema, queued)).toEqual([]);
+  });
+
+  it('marca pending y blocked con una búsqueda de cualquiera de las dos familias', () => {
+    const pending = copy();
+    pending.ticks.searches[0] = { ...at(pending.ticks.searches, 0), state: 'pending' };
+    expect(paths(researchConfirmationFamilySchema, pending)).toEqual(['pending']);
+    pending.pending = true;
+    expect(paths(researchConfirmationFamilySchema, pending)).toEqual([]);
+    for (const state of ['inconsistent', 'failed']) {
+      const blocked = copy();
+      const search = at(blocked.candles.searches, 0);
+      blocked.candles.searches[0] = { ...search, state, statistics: null };
+      // Sin estadísticos, cuenta sus 50 registradas, y la unión, 50 + 70.
+      blocked.candles.validation = { n: 50, statistics: stats(0, '0', '0') } as never;
+      (blocked.candles as unknown as { train: unknown }).train = {
+        n: 0,
+        statistics: stats(0, '0', '0'),
+      };
+      blocked.union = {
+        validation: { n: 120, statistics: stats(25, '5', '90') },
+        train: { n: 900, statistics: stats(900, '50', '4000') },
+      };
+      expect(paths(researchConfirmationFamilySchema, blocked), state).toEqual(['blocked']);
+      blocked.blocked = true;
+      expect(paths(researchConfirmationFamilySchema, blocked), state).toEqual([]);
+    }
   });
 });
 
@@ -866,6 +1027,7 @@ describe('el JSON Schema de los contratos de la evaluación', () => {
   it('acepta lo que acepta el runtime y rechaza un campo de más', () => {
     const cases: readonly [string, Json][] = [
       ['research-family-stats', family()],
+      ['research-confirmation-family', confirmationFamily()],
       ['research-candidate-freeze', freeze()],
       ['strategy-pre-registration', preRegistration()],
       ['evidence-report', report()],

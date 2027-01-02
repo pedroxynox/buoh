@@ -20,8 +20,14 @@ import { ObjectReadError } from '@buoh/market-data-worker/lectura';
 import { describe, expect, it } from 'vitest';
 
 import { StorageUnavailableError } from '../src/errors.js';
-import { checkResearchBacktest, ResearchBacktestRejectedError } from '../src/research/backtests.js';
+import {
+  checkResearchBacktest,
+  confirmationScope,
+  ResearchBacktestRejectedError,
+  searchScope,
+} from '../src/research/backtests.js';
 import type { ResearchObjects } from '../src/research/summaries.js';
+import { confirmationFixture } from './confirmation-fixture.js';
 import { useDeterminismGuards } from './support.js';
 
 // La repetición de una finalista (ADR-0024 §10; PR 5a de su §12) con un almacenamiento en memoria:
@@ -138,7 +144,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 const check = (store: ReturnType<typeof stored>, body = store.body) =>
-  checkResearchBacktest(body, SEARCH, SUMMARY, store.objects);
+  checkResearchBacktest(body, searchScope(SEARCH, SUMMARY), store.objects);
 
 const validation = (changes: Partial<BacktestSpec> = {}): BacktestSpec =>
   backtestSpecSchema.parse({
@@ -208,13 +214,17 @@ describe('la repetición de una finalista en permanente/ (ADR-0024 §10)', () =>
       const spec = validation({ execution: { latency_ms: latency, cost_scale: '1' } });
       const compared = stored(spec);
       await expect(
-        checkResearchBacktest(compared.body, search, SUMMARY, compared.objects),
+        checkResearchBacktest(compared.body, searchScope(search, SUMMARY), compared.objects),
         String(latency),
       ).resolves.toMatchObject({ window: 'validation', variant: null });
       const notCompared = stored(spec, { parity: 'not_compared' });
       expect(
         await rejection(
-          checkResearchBacktest(notCompared.body, search, SUMMARY, notCompared.objects),
+          checkResearchBacktest(
+            notCompared.body,
+            searchScope(search, SUMMARY),
+            notCompared.objects,
+          ),
         ),
         String(latency),
       ).toBe('parity_invalid');
@@ -224,7 +234,7 @@ describe('la repetición de una finalista en permanente/ (ADR-0024 §10)', () =>
         { parity: 'not_compared' },
       );
       await expect(
-        checkResearchBacktest(other.body, search, SUMMARY, other.objects),
+        checkResearchBacktest(other.body, searchScope(search, SUMMARY), other.objects),
         String(latency),
       ).resolves.toMatchObject({ variant: latency === 0 ? 'latency_2000' : 'latency_0' });
     }
@@ -390,12 +400,115 @@ describe('la repetición de una finalista en permanente/ (ADR-0024 §10)', () =>
         [method]: () =>
           Promise.reject(Object.assign(new Error('https://endpoint/x'), { name: 'TimeoutError' })),
       };
-      const error = await checkResearchBacktest(store.body, SEARCH, SUMMARY, failing).then(
+      const error = await checkResearchBacktest(
+        store.body,
+        searchScope(SEARCH, SUMMARY),
+        failing,
+      ).then(
         () => null,
         (caught: unknown) => caught,
       );
       expect(error, method).toBeInstanceOf(StorageUnavailableError);
       expect((error as StorageUnavailableError).reason, method).toBe('TimeoutError');
     }
+  });
+});
+
+describe('la repetición de la versión en ticks de una finalista, con su confirmación (ADR-0033 §4)', () => {
+  const confirmed = confirmationFixture();
+  /** El conjunto de datasets de la confirmación: un dataset por secuencia de su serie de ticks. */
+  const set = {
+    schema_version: '1.0.0' as const,
+    series: [...confirmed.spec.series.sequences].sort().map((sequence, index) => ({
+      sequence,
+      dataset_ids: [`sha256:${(index + 1).toString(16).repeat(64)}`],
+    })),
+  };
+  const scope = confirmationScope(confirmed.spec, set, confirmed.summary);
+  const tickVersion = confirmed.summary.finalists[0]?.strategy_version_id ?? '';
+  /** Un backtest de la versión en ticks en el entrenamiento, con la ejecución de la confirmación. */
+  const tickSpec = (changes: Partial<BacktestSpec> = {}) =>
+    backtestSpecSchema.parse({
+      ...BACKTEST.spec,
+      strategy_version_id: tickVersion,
+      series: set.series,
+      indicators_from_utc: confirmed.spec.period.from_utc,
+      window_from_utc: confirmed.spec.windows.train.from_utc,
+      window_to_utc: confirmed.spec.windows.train.to_utc,
+      execution: { ...BACKTEST.spec.execution, latency_ms: confirmed.spec.execution.latency_ms },
+      ...changes,
+    });
+  const confirmationCheck = (spec: BacktestSpec, target = scope) => {
+    const store = stored(spec);
+    return rejection(
+      checkResearchBacktest(
+        { ...store.body, search_id: confirmed.searchId, confirmation_id: confirmed.confirmationId },
+        target,
+        store.objects,
+      ),
+    );
+  };
+
+  it('acepta la versión en ticks de una fila del resumen, con la serie y las ventanas de la confirmación', async () => {
+    const store = stored(tickSpec());
+    const checked = await checkResearchBacktest(store.body, scope, store.objects);
+    expect(checked).toMatchObject({
+      strategyVersionId: tickVersion,
+      window: 'train',
+      variant: null,
+      status: 'completed',
+    });
+    const validation = tickSpec({
+      window_from_utc: confirmed.spec.windows.validation.from_utc,
+      window_to_utc: confirmed.spec.windows.validation.to_utc,
+      execution: { ...BACKTEST.spec.execution, latency_ms: 2000 },
+    });
+    const variant = stored(validation, { parity: 'not_compared' });
+    await expect(
+      checkResearchBacktest(variant.body, scope, variant.objects),
+    ).resolves.toMatchObject({ window: 'validation' });
+  });
+
+  it('rechaza la finalista en velas con la confirmación, y la versión en ticks con la búsqueda', async () => {
+    const candle = confirmed.searchSummary.finalists[0]?.strategy_version_id ?? '';
+    expect(await confirmationCheck(tickSpec({ strategy_version_id: candle }))).toBe(
+      'not_a_finalist',
+    );
+    const searchOnly = searchScope(
+      { spec: confirmed.search, dataset_set: set } as ResearchSearch,
+      confirmed.searchSummary,
+    );
+    expect(await confirmationCheck(tickSpec(), searchOnly)).toBe('not_a_finalist');
+  });
+
+  it('rechaza una serie, una ventana o una ejecución que no son las de la confirmación', async () => {
+    const rest = set.series.slice(1);
+    const other = { sequence: 'lotes_velas', dataset_ids: [`sha256:${'e'.repeat(64)}`] };
+    expect(
+      await confirmationCheck(
+        tickSpec({ series: [...rest, other].sort((a, b) => (a.sequence < b.sequence ? -1 : 1)) }),
+      ),
+    ).toBe('series_mismatch');
+    expect(
+      await confirmationCheck(tickSpec({ indicators_from_utc: '2025-12-25T00:00:00.000Z' })),
+    ).toBe('window_mismatch');
+    expect(
+      await confirmationCheck(
+        tickSpec({
+          window_from_utc: confirmed.spec.windows.train.from_utc,
+          window_to_utc: confirmed.spec.windows.validation.to_utc,
+        }),
+      ),
+    ).toBe('window_mismatch');
+    expect(
+      await confirmationCheck(
+        tickSpec({
+          execution: {
+            ...BACKTEST.spec.execution,
+            latency_ms: confirmed.spec.execution.latency_ms + 1,
+          },
+        }),
+      ),
+    ).toBe('execution_mismatch');
   });
 });

@@ -38,6 +38,7 @@ import {
   evidenceReportStructuralSchema,
   researchCandidateFreezeRegistrationSchema,
   researchCandidateFreezeStructuralSchema,
+  researchConfirmationFamilyStructuralSchema,
   researchFamilyStatsStructuralSchema,
   strategyPreRegistrationStructuralSchema,
 } from '../src/evaluation.js';
@@ -114,6 +115,7 @@ const schemas = [
   ['research-candidate-freeze.schema.json', researchCandidateFreezeStructuralSchema],
   ['research-candidate-list.schema.json', researchCandidateListStructuralSchema],
   ['research-candidate-row.schema.json', researchCandidateRowStructuralSchema],
+  ['research-confirmation-family.schema.json', researchConfirmationFamilyStructuralSchema],
   [
     'research-confirmation-registration.schema.json',
     researchConfirmationRegistrationStructuralSchema,

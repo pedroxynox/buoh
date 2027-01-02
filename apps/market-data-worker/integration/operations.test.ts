@@ -1118,6 +1118,7 @@ describe('buoh-operaciones (ADR-0018 §11)', () => {
           '0012_pruebas.sql',
           '0013_deriva.sql',
           '0014_confirmaciones.sql',
+          '0015_repeticiones_de_confirmaciones.sql',
         ],
         failures: [],
         passwords_set: [API_ROLE],

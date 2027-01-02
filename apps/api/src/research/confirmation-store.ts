@@ -2,8 +2,8 @@ import type { Queryable } from '../accounts/store.js';
 
 /**
  * Las consultas de las confirmaciones en ticks de las búsquedas del oro en velas y de sus resúmenes,
- * sobre las tablas de la migración `0014_confirmaciones.sql` (ADR-0033 §3 y §4; PR 3b1 de su §9).
- * Solo leen e insertan.
+ * sobre las tablas de la migración `0014_confirmaciones.sql` (ADR-0033 §3 y §4; PR 3b1 de su §9),
+ * y las de su familia (§5; PR 3b2). Solo leen e insertan.
  */
 
 /** Una confirmación registrada de una cuenta, con sus documentos en JCS. */
@@ -169,4 +169,49 @@ export async function insertResearchConfirmationSummary(
       summary.summarizedAtUtc,
     ],
   );
+}
+
+/**
+ * Una confirmación candidata a la familia de ticks del oro (ADR-0033 §5): su especificación en JCS y,
+ * si tiene su resumen, su JCS y cómo quedaron sus estadísticos.
+ */
+export interface FamilyConfirmationRow {
+  readonly confirmationId: string;
+  readonly specJcs: string;
+  readonly summaryJcs: string | null;
+  readonly statistics: 'consistent' | 'inconsistent' | null;
+}
+
+/**
+ * Las confirmaciones de la cuenta cuya ventana de validación se solapa con `[fromUtc, toUtc)`, por
+ * su identidad, como las búsquedas de `listFamilyCandidates`: todas son del oro en ticks. Las horas
+ * son UTC con milisegundos en el mismo formato, así que se comparan como texto, en el orden de sus
+ * bytes (`COLLATE "C"`).
+ */
+export async function listFamilyConfirmations(
+  client: Queryable,
+  input: { readonly accountId: string; readonly fromUtc: string; readonly toUtc: string },
+): Promise<readonly FamilyConfirmationRow[]> {
+  const { rows } = await client.query<{
+    confirmation_id: string;
+    spec_jcs: string;
+    summary_jcs: string | null;
+    statistics: 'consistent' | 'inconsistent' | null;
+  }>(
+    `SELECT c.confirmation_id, c.spec_jcs, m.summary_jcs, m.statistics
+       FROM buoh_api.research_confirmations c
+       LEFT JOIN buoh_api.research_confirmation_summaries m
+         ON m.account_id = c.account_id AND m.confirmation_id = c.confirmation_id
+      WHERE c.account_id = $1
+        AND (c.spec_jcs::jsonb #>> '{windows,validation,from_utc}') COLLATE "C" < $3 COLLATE "C"
+        AND (c.spec_jcs::jsonb #>> '{windows,validation,to_utc}') COLLATE "C" > $2 COLLATE "C"
+      ORDER BY c.confirmation_id COLLATE "C"`,
+    [input.accountId, input.fromUtc, input.toUtc],
+  );
+  return rows.map((row) => ({
+    confirmationId: row.confirmation_id,
+    specJcs: row.spec_jcs,
+    summaryJcs: row.summary_jcs,
+    statistics: row.statistics,
+  }));
 }

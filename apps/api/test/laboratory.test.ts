@@ -207,6 +207,7 @@ function memoryBucket() {
 interface BacktestRow {
   backtest_id: string;
   search_id: string;
+  confirmation_id: string | null;
   strategy_version_id: string;
   window_role: 'train' | 'validation';
   variant: string | null;
@@ -362,6 +363,7 @@ const SEARCH: SearchRow = {
 const BACKTEST_ROW: BacktestRow = {
   backtest_id: `sha256:${SPEC_SHA256}`,
   search_id: FIXTURE.search_id,
+  confirmation_id: null,
   strategy_version_id: BACKTEST.spec.strategy_version_id,
   window_role: 'validation',
   variant: null,
@@ -1676,6 +1678,17 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}:
       404,
       'not_found',
     );
+  });
+
+  it('la repetición de una confirmación no sale en el detalle hasta el PR 3d de ADR-0033, sin leer R2', async () => {
+    const bucket = memoryBucket();
+    putBacktests(bucket);
+    const confirmed = { ...BACKTEST_ROW, confirmation_id: `sha256:${'c'.repeat(64)}` };
+    const pool = fakePool({ backtests: [confirmed] });
+    const { app } = appWith({ bucket, pool });
+    const response = await app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE });
+    expect(response.statusCode).toBe(404);
+    expect(bucket.reads).toEqual([]);
   });
 
   it('una repetición da su fila, su BacktestSpec y su resultado de permanente/, cada uno con su techo', async () => {

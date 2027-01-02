@@ -19,9 +19,11 @@ import {
   laboratoryReportsSchema,
   laboratorySearchSchema,
   laboratorySearchesSchema,
+  researchConfirmationFamilySchema,
   researchDatasetSelectionSchema,
   researchDatasetSetSchema,
   researchDocumentSha256,
+  researchFamilyStatsSchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -29,6 +31,7 @@ import {
   type BacktestResult,
   type BacktestSpec,
   type LinkSecret,
+  type ResearchBacktest,
   type ResearchCandidateList,
   type ResearchSearchSpec,
   type ResearchSearchSummary,
@@ -59,7 +62,12 @@ import {
 } from '../src/research/laboratory.js';
 import { ResearchSummaryRejectedError, type ResearchObjects } from '../src/research/summaries.js';
 import { createResearchRejectionBuffer } from '../src/research/rejections.js';
-import { insertResearchBacktest } from '../src/research/store.js';
+import { listFamilyConfirmations } from '../src/research/confirmation-store.js';
+import {
+  insertResearchBacktest,
+  listResearchSearchValidations,
+  pageResearchSearchBacktests,
+} from '../src/research/store.js';
 import {
   createResearchCommandService,
   createResearchService,
@@ -1706,6 +1714,7 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
           credentialId: principal.credentialId,
           backtestId: row.backtestId,
           searchId,
+          confirmationId: null,
           strategyVersionId: `sha256:${hex(`versión ${row.backtestId}`)}`,
           window: 'train',
           variant: null,
@@ -2758,6 +2767,330 @@ describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4
         expect(await state(ready(admin), text), text).toBe('23001');
       }
     }
+  });
+
+  /**
+   * Una búsqueda en velas con su confirmación registrada el día de `clock` y, salvo con `summarized`
+   * en `false`, con su resumen, consistente (PR 3b2 de ADR-0033 §9).
+   */
+  const confirmedSearch = async (
+    seed: string,
+    clock: ReturnType<typeof testClock>,
+    summarized = true,
+  ) => {
+    const fixture = await storedCandleSearch(seed);
+    const { research } = services(clock);
+    const confirmed = await research.confirm({ principal, spec: fixture.spec, requestId: REQUEST });
+    if (confirmed === null) {
+      throw new TypeError('La búsqueda en velas está registrada.');
+    }
+    if (summarized) {
+      await research.summarizeConfirmation({
+        principal,
+        confirmationId: fixture.confirmationId,
+        summary: fixture.summary,
+        requestId: REQUEST,
+      });
+    }
+    return { fixture, registration: confirmed.registration };
+  };
+
+  /**
+   * La repetición de la versión en ticks de la primera finalista en el entrenamiento, con la serie
+   * de ticks de su confirmación: su `BacktestSpec`, su resultado y sus partes en `permanente/`.
+   */
+  const storedTickBacktest = async (confirmed: Awaited<ReturnType<typeof confirmedSearch>>) => {
+    const { fixture, registration } = confirmed;
+    const spec = backtestSpecSchema.parse({
+      ...BACKTEST_EXAMPLE.spec,
+      strategy_version_id: fixture.summary.finalists[0]?.strategy_version_id,
+      series: registration.dataset_set.series,
+      indicators_from_utc: fixture.spec.period.from_utc,
+      window_from_utc: fixture.spec.windows.train.from_utc,
+      window_to_utc: fixture.spec.windows.train.to_utc,
+      execution: { latency_ms: fixture.spec.execution.latency_ms, cost_scale: '1' },
+    });
+    const backtestId = deriveBacktestId(spec);
+    const result = backtestResultSchema.parse({
+      ...BACKTEST_EXAMPLE.result,
+      backtest_id: backtestId,
+    });
+    const encoder = new TextEncoder();
+    const specText = canonicalJson(spec);
+    const resultText = canonicalJson(result);
+    await researchObjects.putIfAbsent(
+      `permanente/${sha256Hex(specText)}`,
+      encoder.encode(specText),
+      'application/json',
+    );
+    await researchObjects.putIfAbsent(
+      `permanente/${sha256Hex(resultText)}`,
+      encoder.encode(resultText),
+      'application/json',
+    );
+    for (const part of result.parts) {
+      await researchObjects.putIfAbsent(
+        `permanente/${part.object_sha256}`,
+        randomBytes(part.object_bytes),
+        'application/gzip',
+      );
+    }
+    return {
+      search_id: fixture.searchId,
+      confirmation_id: fixture.confirmationId,
+      backtest_id: backtestId,
+      result_sha256: sha256Hex(resultText),
+      parity: 'match' as const,
+    };
+  };
+
+  const backtestReason = (promise: Promise<unknown>) =>
+    promise.then(
+      (value) => (value === null ? 'null' : 'aceptado'),
+      (error: unknown) =>
+        error instanceof ResearchBacktestRejectedError
+          ? error.reason
+          : error instanceof ApiRequestError
+            ? error.failure.code
+            : (error as Error).name,
+    );
+
+  it('registra la repetición de una versión en ticks con su confirmación, una vez, sin que el Laboratorio la cuente en su búsqueda', async () => {
+    const clock = testClock(Date.parse('2026-12-16T08:00:00.000Z'));
+    const { research } = services(clock);
+    const unsummarized = await confirmedSearch('851', clock, false);
+    const early = await storedTickBacktest(unsummarized);
+    const register = (backtest: ResearchBacktest) =>
+      backtestReason(research.registerBacktest({ principal, backtest, requestId: REQUEST }));
+    // Sin el resumen de la confirmación, que nombra las versiones en ticks.
+    expect(await register(early)).toBe('confirmation_not_summarized');
+    const confirmed = await confirmedSearch('852', clock);
+    const body = await storedTickBacktest(confirmed);
+    // Otra confirmación, o la de otra búsqueda: no existe para esa búsqueda.
+    expect(await register({ ...body, confirmation_id: `sha256:${'9'.repeat(64)}` })).toBe('null');
+    expect(await register({ ...body, confirmation_id: unsummarized.fixture.confirmationId })).toBe(
+      'null',
+    );
+    // Sin la confirmación, la versión en ticks no es una finalista de la búsqueda en velas.
+    const withoutConfirmation = {
+      search_id: body.search_id,
+      backtest_id: body.backtest_id,
+      result_sha256: body.result_sha256,
+      parity: body.parity,
+    };
+    expect(await register(withoutConfirmation)).toBe('not_a_finalist');
+    // Un minuto después de las confirmaciones, para que su entrada sea la última.
+    clock.advance(60_000);
+    const before = (await researchAudit()).length;
+    const registration = {
+      search_id: body.search_id,
+      confirmation_id: body.confirmation_id,
+      backtest_id: body.backtest_id,
+      result_sha256: body.result_sha256,
+      window: 'train',
+      variant: null,
+      status: 'completed',
+      parity: 'match',
+      registered_at_utc: '2026-12-16T08:01:00.000Z',
+    };
+    expect(
+      await research.registerBacktest({ principal, backtest: body, requestId: REQUEST }),
+    ).toEqual({
+      created: true,
+      registration,
+    });
+    const audit = await researchAudit();
+    expect(audit).toHaveLength(before + 1);
+    expect(audit.at(-1)).toMatchObject({
+      schema_version: '1.2.0',
+      action: 'research_backtest_registered',
+      reason: 'completed',
+      objects: [
+        { kind: 'account', id: principal.accountId },
+        { kind: 'research_backtest', id: body.backtest_id },
+        { kind: 'research_backtest_result', id: `sha256:${body.result_sha256}` },
+        { kind: 'research_search', id: body.search_id },
+        {
+          kind: 'strategy_version',
+          id: confirmed.fixture.summary.finalists[0]?.strategy_version_id,
+        },
+      ],
+    });
+    const { rows } = await ready(admin).query(
+      `SELECT search_id, confirmation_id, strategy_version_id, window_role
+         FROM buoh_api.research_backtests WHERE backtest_id = $1`,
+      [body.backtest_id],
+    );
+    expect(rows).toEqual([
+      {
+        search_id: body.search_id,
+        confirmation_id: body.confirmation_id,
+        strategy_version_id: confirmed.fixture.summary.finalists[0]?.strategy_version_id,
+        window_role: 'train',
+      },
+    ]);
+    // La misma, más tarde y sin el token: la registrada. Sin la confirmación, already_registered.
+    clock.advance(60_000);
+    expect(
+      await services(clock, 'test', ready(api), null).research.registerBacktest({
+        principal,
+        backtest: body,
+        requestId: REQUEST,
+      }),
+    ).toEqual({ created: false, registration });
+    expect(await register(withoutConfirmation)).toBe('already_registered');
+    expect(await researchAudit()).toHaveLength(before + 1);
+    // La sección Laboratorio no la cuenta entre las repeticiones de la búsqueda en velas.
+    expect(
+      await pageResearchSearchBacktests(ready(api), principal.accountId, body.search_id, 10, 0),
+    ).toEqual({ found: true, count: 0, rows: [] });
+    expect(
+      await listResearchSearchValidations(ready(api), principal.accountId, body.search_id, 10),
+    ).toEqual([]);
+  });
+
+  it('la base no deja una repetición con la confirmación de otra búsqueda ni con una confirmación sin resumen', async () => {
+    const clock = testClock(Date.parse('2026-12-17T08:00:00.000Z'));
+    const unsummarized = await confirmedSearch('861', clock, false);
+    const summarized = await confirmedSearch('862', clock);
+    const insert = (searchId: string, confirmationId: string, digit: string) =>
+      ready(admin)
+        .query(
+          `INSERT INTO buoh_api.research_backtests
+             (account_id, backtest_id, search_id, confirmation_id, credential_id,
+              strategy_version_id, window_role, variant, result_sha256, result_logical_sha256,
+              status, error_code, parity, registered_at_utc)
+           VALUES ($1, $2, $3, $4, $5, $6, 'train', NULL, $7, $7, 'completed', NULL, 'match',
+                   '2026-12-17T08:00:00.000Z')`,
+          [
+            principal.accountId,
+            `sha256:${digit.repeat(64)}`,
+            searchId,
+            confirmationId,
+            principal.credentialId,
+            `sha256:${digit.repeat(64)}`,
+            digit.repeat(64),
+          ],
+        )
+        .then(
+          () => 'aceptado',
+          (error: unknown) => (error as { code?: string }).code,
+        );
+    expect(
+      await insert(unsummarized.fixture.searchId, unsummarized.fixture.confirmationId, '7'),
+    ).toBe('23503');
+    expect(
+      await insert(unsummarized.fixture.searchId, summarized.fixture.confirmationId, '8'),
+    ).toBe('23503');
+    expect(await insert(summarized.fixture.searchId, summarized.fixture.confirmationId, '9')).toBe(
+      'aceptado',
+    );
+  });
+
+  it('la familia de ticks del oro suma las confirmaciones con la validación solapada, y con la identidad de una confirmación da la familia unida', async () => {
+    const clock = testClock(Date.parse('2026-12-18T08:00:00.000Z'));
+    const { research } = services(clock);
+    const confirmed = await confirmedSearch('871', clock);
+    const open = await confirmedSearch('872', clock, false);
+    const { registration: tick } = await research.register({
+      principal,
+      spec: specOf(871),
+      requestId: REQUEST,
+    });
+    const family = await research.family({ principal, searchId: tick.search_id });
+    const parsed = researchFamilyStatsSchema.parse(family);
+    const [market, shuffled, r100] = parsed.series;
+    expect(market?.searches).toContainEqual({
+      search_id: confirmed.fixture.confirmationId,
+      state: 'consistent',
+      validation_finalists: 3,
+      statistics: confirmed.fixture.summary.statistics,
+    });
+    expect(market?.searches).toContainEqual({
+      search_id: open.fixture.confirmationId,
+      state: 'running',
+      validation_finalists: 3,
+      statistics: null,
+    });
+    for (const series of [shuffled, r100]) {
+      expect(series?.searches.map((item) => item.search_id)).not.toContain(
+        confirmed.fixture.confirmationId,
+      );
+    }
+    const union = researchConfirmationFamilySchema.parse(
+      await research.family({ principal, searchId: confirmed.fixture.confirmationId }),
+    );
+    expect(union.search_id).toBe(confirmed.fixture.searchId);
+    expect(union.candles.searches.map((item) => item.search_id)).toContain(
+      confirmed.fixture.searchId,
+    );
+    const ticks = union.ticks.searches.map((item) => item.search_id);
+    expect(ticks).toContain(tick.search_id);
+    expect(ticks).toContain(confirmed.fixture.confirmationId);
+    expect(ticks).toContain(open.fixture.confirmationId);
+    // La serie del mercado de la familia de la búsqueda en ticks es la familia de ticks de la
+    // confirmación: las dos tienen la misma validación.
+    expect(union.ticks).toEqual({
+      searches: market?.searches,
+      validation: market?.validation,
+      train: market?.train,
+    });
+    expect(await research.family({ principal, searchId: `sha256:${'8'.repeat(64)}` })).toBeNull();
+  });
+
+  it('las confirmaciones de la familia son las de validación solapada, con los extremos abiertos', async () => {
+    const clock = testClock(Date.parse('2026-12-19T08:00:00.000Z'));
+    const { fixture } = await confirmedSearch('881', clock);
+    // Su validación va del 2026-01-07 al 2026-01-10.
+    const ids = async (fromUtc: string, toUtc: string) =>
+      (
+        await listFamilyConfirmations(ready(api), {
+          accountId: principal.accountId,
+          fromUtc,
+          toUtc,
+        })
+      ).map((row) => row.confirmationId);
+    expect(await ids('2026-01-09T00:00:00.000Z', '2026-01-11T00:00:00.000Z')).toContain(
+      fixture.confirmationId,
+    );
+    expect(await ids('2026-01-06T00:00:00.000Z', '2026-01-07T00:00:00.001Z')).toContain(
+      fixture.confirmationId,
+    );
+    expect(await ids('2026-01-10T00:00:00.000Z', '2026-01-12T00:00:00.000Z')).not.toContain(
+      fixture.confirmationId,
+    );
+    expect(await ids('2026-01-01T00:00:00.000Z', '2026-01-07T00:00:00.000Z')).not.toContain(
+      fixture.confirmationId,
+    );
+  });
+
+  it('otra cuenta no ve la confirmación: ni en su familia, ni como familia unida, ni en una repetición', async () => {
+    const clock = testClock(Date.parse('2026-12-19T09:00:00.000Z'));
+    const { research } = services(clock);
+    const confirmed = await confirmedSearch('891', clock);
+    const body = await storedTickBacktest(confirmed);
+    const stranger: ResearchPrincipal = { ...principal, accountId: nextUuid() };
+    expect(
+      await listFamilyConfirmations(ready(api), {
+        accountId: stranger.accountId,
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+      }),
+    ).toEqual([]);
+    expect(
+      await research.family({ principal: stranger, searchId: confirmed.fixture.confirmationId }),
+    ).toBeNull();
+    expect(
+      await research.registerBacktest({ principal: stranger, backtest: body, requestId: REQUEST }),
+    ).toBeNull();
+    // La cuenta de la confirmación sí la tiene.
+    expect(
+      await listFamilyConfirmations(ready(api), {
+        accountId: principal.accountId,
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+      }),
+    ).toContainEqual(expect.objectContaining({ confirmationId: confirmed.fixture.confirmationId }));
   });
 
   // El último: el tope cuenta las filas desde el principio del día, y las de días posteriores a los
