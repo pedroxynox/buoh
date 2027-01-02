@@ -494,6 +494,14 @@ describe('el camino de las fases (ADR-0027 §1, punto 2)', () => {
       'replay:done',
       'confirmation:current',
     ]);
+    // Tras un reinicio, la nota puede empezar en la confirmación: la repetición no empezó en esa nota.
+    const restarted = structuredClone(FIXTURE_SEARCH);
+    restarted.phases = [{ phase: 'confirmation', role: null, started_at_utc: at }];
+    expect(
+      phasePath(restarted)
+        .slice(11)
+        .map((step) => `${step.phase}:${step.state}`),
+    ).toEqual(['summary:pending', 'confirmation:current']);
     expect(PHASE_NAMES.confirmation).toBe('Confirmación en ticks');
   });
 

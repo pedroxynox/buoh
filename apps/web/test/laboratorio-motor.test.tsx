@@ -332,6 +332,11 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     });
     expect(laboratoryEngineSchema.safeParse(confirming).success).toBe(true);
     expect(readLaboratoryEngine(confirming)).toEqual(confirming);
+    const tooLong = edit(confirming, (copy) => {
+      const search = ((copy.latest as Json).note as Json).search as Json;
+      (search.phases as Json[]).push(phase('confirmation', null, '2026-11-23T03:00:00.000Z'));
+    });
+    expect(readLaboratoryEngine(tooLong)).toBeNull();
   });
 
   it('rechaza lo que rechaza el esquema: claves de más, formatos, topes, repetidos, orden y too_many_objects', () => {

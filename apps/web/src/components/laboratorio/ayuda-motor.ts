@@ -40,7 +40,7 @@ const PHASE_HELP: Readonly<Record<keyof typeof PHASE_NAMES, string>> = {
   replay:
     'buoh vuelve a correr cada finalista con su propio evaluador para comprobar que da lo mismo que el motor.',
   confirmation:
-    'En una búsqueda del oro en velas que puede congelar, sus finalistas se miden y se repiten en ticks, no en velas; solo se congela lo que pasa aquí.',
+    'En una búsqueda del oro en velas que puede congelar, el motor mide otra vez sus finalistas en ticks, y buoh repite en ticks las que pueden congelarse.',
 };
 
 const CONTROL_HELP: Readonly<Record<Exclude<keyof typeof ROLE_NAMES, 'market'>, string>> = {

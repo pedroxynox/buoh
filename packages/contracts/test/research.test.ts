@@ -28,6 +28,7 @@ import {
   type ResearchSearchSpec,
   type ResearchSearchSummary,
 } from '../src/index.js';
+import { researchEngineNoteStructuralSchema } from '../src/research.js';
 import { RESEARCH_ENGINE_ERRORS } from '../src/research.js';
 
 // Los contratos del motor de investigación (ADR-0023 §5, §6 y §10; ADR-0025 §2 y §3; contratos de
@@ -781,10 +782,12 @@ describe('ResearchEngineNote', () => {
     expect(researchEngineNoteSchema.safeParse(search({ phases: longest, series })).success).toBe(
       true,
     );
+    // El tope es también el del JSON Schema, sin las reglas de orden, que ya rechazan una fase repetida.
+    const tooLong = search({ phases: [...longest, at(longest, 17)], series });
+    expect(researchEngineNoteStructuralSchema.safeParse(tooLong).success).toBe(false);
     expect(
-      researchEngineNoteSchema.safeParse(search({ phases: [...longest, at(longest, 17)], series }))
-        .success,
-    ).toBe(false);
+      researchEngineNoteStructuralSchema.safeParse(search({ phases: longest, series })).success,
+    ).toBe(true);
   });
 
   it('da las fases en el orden del motor, cada una de su serie', () => {
