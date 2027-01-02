@@ -803,11 +803,17 @@ describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
     const other = confirmed();
     other.confirmation = { ...other.confirmation, search_id: hash('e') };
     expect(paths(evidenceReportSchema, other)).toEqual(['confirmation']);
-    const limitations = confirmed();
-    limitations.limitations = limitations.limitations.filter(
-      (item) => item !== 'shuffled_control_only',
-    );
-    expect(paths(evidenceReportSchema, limitations)).toEqual(['limitations']);
+    const otherId = confirmed();
+    otherId.confirmation = { ...otherId.confirmation, confirmation_id: hash('e') };
+    expect(paths(evidenceReportSchema, otherId)).toEqual(['confirmation']);
+    for (const name of ['shuffled_control_only', 'confirmed_in_ticks']) {
+      const limitations = confirmed();
+      limitations.limitations = limitations.limitations.filter((item) => item !== name);
+      expect(paths(evidenceReportSchema, limitations)).toEqual(['limitations']);
+    }
+    const order = confirmed();
+    order.limitations = [...order.limitations].reverse();
+    expect(paths(evidenceReportSchema, order)).toEqual(['limitations']);
     // Sin confirmación en el registro previo, el informe no lleva una.
     expect(
       paths(evidenceReportSchema, { ...report(), confirmation: confirmed().confirmation }),

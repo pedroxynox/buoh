@@ -4,7 +4,7 @@
       "name": "confirmada-sin-datos",
       "description": "La versión en ticks de la finalista 9, confirmada, sin datos fuera de muestra: el informe lleva su confirmación con la validación en velas, las dos limitaciones de una confirmada, y el Sharpe deflactado con N de la unión y la varianza de la familia en velas en validación y de la de ticks en entrenamiento.",
       "input": {
-        "composed_at_utc": "2027-02-10T12:05:00.000Z",
+        "composed_at_utc": "2027-02-09T12:05:00.000Z",
         "freeze": {
           "schema_version": "1.0.0",
           "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
@@ -788,7 +788,7 @@
           "schema_version": "1.0.0",
           "evaluation_id": "01934f3a-7b2c-7d4e-8f60-000000000001",
           "version_id": "sha256:999a94aebbe506f6d6d1a91c4424119acdc19b7d7eeeea2e61c8de98e81ef288",
-          "composed_at_utc": "2027-02-10T12:05:00.000Z",
+          "composed_at_utc": "2027-02-09T12:05:00.000Z",
           "outcome": "not_validated",
           "code": "data_unavailable",
           "train": {
@@ -1183,14 +1183,14 @@
             }
           }
         },
-        "report_id": "sha256:77ee8dd48b1e93e11d038ebb981ce2d37d2b25b5fee2b308eca580842f45b0cc"
+        "report_id": "sha256:538140edba1ace7facc7760599934cb47011cb7ad96492065fda162cefd1d9a9"
       }
     },
     {
       "name": "confirmada-demostracion-sin-datos",
       "description": "Una de demostración confirmada, sin vecinas y con una búsqueda en velas afirmada, sin datos: suma demonstration_no_edge, no_neighbors y statistics_asserted a las de una confirmada.",
       "input": {
-        "composed_at_utc": "2027-02-10T12:05:00.000Z",
+        "composed_at_utc": "2027-03-10T12:05:00.000Z",
         "freeze": {
           "schema_version": "1.0.0",
           "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
@@ -1956,7 +1956,7 @@
           "schema_version": "1.0.0",
           "evaluation_id": "01934f3a-7b2c-7d4e-8f60-000000000001",
           "version_id": "sha256:999a94aebbe506f6d6d1a91c4424119acdc19b7d7eeeea2e61c8de98e81ef288",
-          "composed_at_utc": "2027-02-10T12:05:00.000Z",
+          "composed_at_utc": "2027-03-10T12:05:00.000Z",
           "outcome": "not_validated",
           "code": "data_unavailable",
           "train": {
@@ -2336,7 +2336,7 @@
             }
           }
         },
-        "report_id": "sha256:f3aa99cbd91eeccf625f21785c5b67c3d61afb60522d9805970458946c2879cd"
+        "report_id": "sha256:129b1282e5c71d2fec3d6dbc7af62c29acfb77277899ebc9ff05a99944ba3d1f"
       }
     }
   ]

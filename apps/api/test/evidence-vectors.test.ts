@@ -158,6 +158,14 @@ describe('vectores del informe de una versión confirmada en ticks (ADR-0033 §6
     expect(() =>
       composeEvidenceReport(input(vector.input.freeze, plain.input.pre_registration)),
     ).toThrow(TypeError);
+    // Las dos citan una, pero no la misma.
+    const other = {
+      ...(vector.input.freeze as Record<string, unknown>),
+      confirmation_id: `sha256:${'e'.repeat(64)}`,
+    };
+    expect(() => composeEvidenceReport(input(other, vector.input.pre_registration))).toThrow(
+      TypeError,
+    );
   });
 });
 

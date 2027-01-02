@@ -100,7 +100,8 @@ interface StoredReplica {
 /**
  * Comprueba lo registrado de una versión que pasó su revisión técnica y lo reúne: la congelación, la
  * definición y el registro previo, como la revisión (`checkRegistered`); la especificación de su
- * búsqueda, con la serie del mercado; y su réplica, con cada backtest terminado, su
+ * búsqueda, con la serie del mercado o, en una confirmada, la de ticks de su confirmación (ADR-0033
+ * §6; PR 3c2 de su §9); y su réplica, con cada backtest terminado, su
  * `BacktestResult` de la API, sus filtros con sus tramos y sus series. Lanza un `TypeError` si algo
  * no está: una revisión `passed` lo tiene siempre, salvo una del PR 5a, cuya réplica 1.0.0 no guarda
  * las series.

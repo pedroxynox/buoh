@@ -324,6 +324,17 @@ describe('lo que comprueba el padre antes de la prueba (ADR-0025 §7)', () => {
     ).toThrow(TypeError);
   });
 
+  it('una versión sin confirmación sigue con la serie de su búsqueda, aunque la búsqueda tenga una', () => {
+    const input = registered();
+    const { spec } = confirmationFixture();
+    const search = JSON.parse(input.searchSpecJcs) as { series: { sequences: string[] }[] };
+    const ready = checkOutOfSampleInput({
+      ...input,
+      confirmation: { confirmationId: `sha256:${'c'.repeat(64)}`, specJcs: canonicalJson(spec) },
+    });
+    expect(ready.marketSequences).toEqual(search.series[0]?.sequences);
+  });
+
   it('una réplica del PR 5a, sin sus series, no se puede probar', () => {
     expect(() => checkOutOfSampleInput(registered('1.0.0'))).toThrow(TypeError);
   });

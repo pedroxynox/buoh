@@ -257,9 +257,9 @@ export interface EvidenceInput {
 
 /**
  * El Sharpe deflactado del informe (ADR-0025 §4 y §11), con `N` y los estadísticos de la familia
- * fijados al congelar; en una confirmada, los de `deflationFamily` (ADR-0033 §5; PR 3c2 de su §9). Con menos de 2 mediciones `V` no está definida: el informe la muestra en 0, y
- * `SR₀` con ella, pero el deflactado solo se calcula con `N` de 1, como en los filtros, donde no hay
- * selección.
+ * fijados al congelar; en una confirmada, los de `deflationFamily` (ADR-0033 §5; PR 3c2 de su §9).
+ * Con menos de 2 mediciones `V` no está definida: el informe la muestra en 0, y `SR₀` con ella,
+ * pero el deflactado solo se calcula con `N` de 1, como en los filtros, donde no hay selección.
  */
 function deflatedOf(
   dailyCents: readonly number[],
@@ -390,7 +390,7 @@ export function composeEvidenceReport(input: EvidenceInput): {
   // Una versión que sale de una búsqueda en velas confirmada en ticks (ADR-0033 §6).
   const confirmed = pre.confirmation !== undefined;
   if (
-    confirmed !== (freeze.confirmation_id !== undefined) ||
+    (pre.confirmation?.confirmation_id ?? null) !== (freeze.confirmation_id ?? null) ||
     (confirmed && freeze.candle_validation === undefined)
   ) {
     throw new TypeError('La congelación y el registro previo citan la misma confirmación.');
