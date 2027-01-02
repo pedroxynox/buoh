@@ -152,6 +152,11 @@ Cada PR en su sesión de Kiro, desde `main`, uno detrás de otro, en el paso 7 d
    - **Lo que fija el registro previo**: el conjunto de datasets de la confirmación; en `family`, la unión de las dos familias; y en `confirmation`, cada una ([contratos de dominio](../contratos-de-dominio.md), «La congelación», en «Las búsquedas en velas confirmadas en ticks»).
    - **Cómo se usa la unión**: el Sharpe deflactado de la validación, en la revisión técnica desde el 3c1 y en el informe desde el 3c2, usa `N_val` de la unión y, como `V_val`, la mayor de las varianzas de la unión y de cada familia sola, como dice §5. §5 no fija `V_train`: como regla técnica del agente, el informe usa en entrenamiento la misma regla, con `N_train` de la unión, para que ningún umbral baje del de una familia sola.
 
+   El 3c2 precisa, sin cambiar ninguna decisión:
+   - **La validación en velas** que muestra el informe (§6) es la medición de la finalista en la validación de su búsqueda en velas, su métrica principal y sus operaciones, como en su fila de la lista. La API no la lee de la lista, que tendría que recorrer entera: la trae la congelación (`candle_validation`), solo en una confirmada, como lo demás que afirma el VPS, y no puede impedirla ni justificarla. El PR 4 la envía.
+   - **El informe** lleva la confirmación, su búsqueda en velas y esa validación, y suma dos limitaciones: que sale de una búsqueda en velas confirmada en ticks, con las dos familias y su validación en velas, que no es evidencia (`confirmed_in_ticks`), y que su búsqueda solo tiene el control de la serie barajada (`shuffled_control_only`, §5).
+   - **La web** suma solo los textos de esas dos limitaciones, sin los que no compila. Su comprobación del informe no conoce todavía la confirmación, así que la tarjeta no dibuja un informe así hasta el 3d, que lo muestra con la validación en velas marcada «no es evidencia»; antes del PR 4 no existe ninguno.
+
 ### Relación con ADR anteriores
 
 - ADR-0022 §2 sigue: una estrategia sobre `deriv_candles` no va a `shadow`. Lo que puede ir es su versión en ticks (§2), que es una estrategia sobre ticks.
