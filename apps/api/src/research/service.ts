@@ -223,6 +223,15 @@ export interface ResearchService {
     readonly searchId: string;
   }): Promise<ResearchSearch | null>;
   /**
+   * El resumen registrado de una búsqueda de la cuenta, como lo registró la API, o `null` si la
+   * cuenta no tiene la búsqueda o la búsqueda no tiene su resumen: con él confirma el motor una
+   * búsqueda resumida antes, que ya no lo guarda (ADR-0033 §1; precisión del PR 4a de su §9).
+   */
+  summary(input: {
+    readonly principal: ResearchPrincipal;
+    readonly searchId: string;
+  }): Promise<ResearchSearchSummary | null>;
+  /**
    * Registra el resumen de una búsqueda de la cuenta (ADR-0023 §6), con su entrada
    * `research_search_summarized`, después de comprobar que es el de su búsqueda y sus listas en
    * `buoh-investigacion` (`checkSummaryLists`); o devuelve el ya registrado, si es el mismo, sin
@@ -980,6 +989,11 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
     async search({ principal, searchId }) {
       const row = await findResearchSearch(deps.pool, principal.accountId, searchId);
       return row === null ? null : searchOf(row);
+    },
+
+    async summary({ principal, searchId }) {
+      const row = await findResearchSearchSummary(deps.pool, principal.accountId, searchId);
+      return row === null ? null : summaryOf(row);
     },
 
     async summarize({ principal, searchId, summary, requestId }) {

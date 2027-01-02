@@ -833,6 +833,26 @@ const INVESTIGACION_BUSQUEDA = {
   },
 } as const satisfies ApiRouteSpec;
 
+const INVESTIGACION_RESUMEN_REGISTRADO = {
+  method: 'GET',
+  url: '/api/v1/investigacion/busquedas/:id/resumen',
+  operationId: 'getInvestigacionResumen',
+  summary:
+    'El resumen registrado de una búsqueda de la cuenta de la credencial, como lo registró la API, para que el motor confirme en ticks una búsqueda resumida antes (ADR-0033 §1).',
+  auth: 'research',
+  querystring: NO_QUERY,
+  params: researchSearchParamsSchema,
+  responses: { 200: researchSearchSummarySchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: RESEARCH_UNAUTHENTICATED,
+    403: RESEARCH_ORIGIN,
+    404: 'La cuenta de la credencial no tiene esa búsqueda, o la búsqueda no tiene su resumen (not_found).',
+    429: RESEARCH_RATE_LIMITED,
+    503: 'Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).',
+  },
+} as const satisfies ApiRouteSpec;
+
 const INVESTIGACION_RESUMEN = {
   method: 'POST',
   url: '/api/v1/investigacion/busquedas/:id/resumen',
@@ -1065,6 +1085,7 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   INVESTIGACION_DATASETS_SELECCION,
   INVESTIGACION_BUSQUEDAS,
   INVESTIGACION_BUSQUEDA,
+  INVESTIGACION_RESUMEN_REGISTRADO,
   INVESTIGACION_RESUMEN,
   INVESTIGACION_CONFIRMACIONES,
   INVESTIGACION_CONFIRMACION_RESUMEN,
@@ -1853,6 +1874,21 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }
         return { status: 200, body: search };
+      },
+    },
+    {
+      ...INVESTIGACION_RESUMEN_REGISTRADO,
+      authenticate: authenticateResearch,
+      handler: async (request) => {
+        const { id } = request.params as ResearchSearchParams;
+        const summary = await research().summary({
+          principal: researchPrincipal(request),
+          searchId: id,
+        });
+        if (summary === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: summary };
       },
     },
     {

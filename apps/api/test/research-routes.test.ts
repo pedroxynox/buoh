@@ -240,6 +240,10 @@ function fakeResearch(
       calls.push({ search: input.searchId });
       return Promise.resolve(input.searchId === SEARCH_ID ? { ...REGISTRATION, spec: SPEC } : null);
     },
+    summary: (input) => {
+      calls.push({ summary: input.searchId });
+      return Promise.resolve(input.searchId === SEARCH_ID ? SUMMARY : null);
+    },
     summarize: (input) => {
       calls.push({ summarize: input });
       return (
@@ -691,6 +695,44 @@ describe('las rutas del motor de investigación', () => {
         'invalid_request',
       );
     }
+  });
+
+  it('GET busquedas/{id}/resumen da el resumen registrado; sin la búsqueda o sin su resumen, 404 (PR 4a de ADR-0033)', async () => {
+    const { app, calls } = appWith();
+    const found = await app.inject({
+      method: 'GET',
+      url: `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`,
+      headers: BEARER,
+    });
+    expect(found.statusCode).toBe(200);
+    expect(found.json()).toEqual(SUMMARY);
+    expect(calls).toContainEqual({ summary: SEARCH_ID });
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/investigacion/busquedas/sha256:${'0'.repeat(64)}/resumen`,
+        headers: BEARER,
+      }),
+      404,
+      'not_found',
+    );
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: '/api/v1/investigacion/busquedas/sha256:abc/resumen',
+        headers: BEARER,
+      }),
+      400,
+      'invalid_request',
+    );
+    expectError(
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/investigacion/busquedas/${SEARCH_ID}/resumen`,
+      }),
+      401,
+      'unauthenticated',
+    );
   });
 
   it('POST busquedas/{id}/resumen: 201 la primera vez y 200 si ya lo tenía, sin Origin ni CSRF (PR 3c)', async () => {

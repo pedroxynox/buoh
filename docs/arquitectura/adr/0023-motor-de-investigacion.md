@@ -116,6 +116,7 @@ Si el VPS se apaga, no se para nada más: la captura, la API y el motor `shadow`
 | `POST /api/v1/investigacion/datasets/seleccion` | da los datasets que registraría una búsqueda con esas series, ese mercado y ese período, sin registrar nada; llega con el PR 1a de [ADR-0033](0033-busquedas-en-velas-hasta-shadow.md) §9, para la medición de ADR-0033 §7 |
 | `GET /api/v1/investigacion/busquedas/{id}` | devuelve una búsqueda registrada, para seguir tras un reinicio |
 | `POST /api/v1/investigacion/busquedas/{id}/resumen` | registra el resumen de una búsqueda (§6) |
+| `GET /api/v1/investigacion/busquedas/{id}/resumen` | devuelve el resumen registrado de una búsqueda, con el que el motor confirma en ticks una búsqueda del oro en velas resumida antes; llega con el PR 4a de [ADR-0033](0033-busquedas-en-velas-hasta-shadow.md) §9 |
 | `POST /api/v1/investigacion/congelaciones` | registra la congelación de una candidata (§6); llega con F2.8 |
 | `GET /api/v1/investigacion/familias/{id}` | da los estadísticos de la familia de una búsqueda y de las de sus controles, y si alguno está pendiente (precisión de [ADR-0025](0025-protocolo-estadistico.md) §3); llega con F2.8 |
 

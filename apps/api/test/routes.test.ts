@@ -143,6 +143,7 @@ describe('la tabla de rutas', () => {
       'POST /api/v1/investigacion/datasets/seleccion',
       'POST /api/v1/investigacion/busquedas',
       'GET /api/v1/investigacion/busquedas/:id',
+      'GET /api/v1/investigacion/busquedas/:id/resumen',
       'POST /api/v1/investigacion/busquedas/:id/resumen',
       'POST /api/v1/investigacion/confirmaciones',
       'POST /api/v1/investigacion/confirmaciones/:id/resumen',
