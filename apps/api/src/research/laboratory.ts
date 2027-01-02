@@ -19,13 +19,17 @@ import {
   type DeploymentEnvironment,
   type LaboratoryBacktest,
   type LaboratoryBacktestEntry,
+  type LaboratoryConfirmationBacktests,
   type LaboratorySearchBacktests,
+  type LaboratorySearchConfirmation,
   type LaboratoryEngine,
   type LaboratoryReport,
   type LaboratoryReports,
   type LaboratorySearch,
   type LaboratorySearches,
   type LaboratorySearchFinalists,
+  type ResearchConfirmationSpec,
+  type ResearchConfirmationSummary,
   type ResearchEngineNote,
   type ResearchEngineStatus,
   type ResearchSearchSpec,
@@ -44,6 +48,7 @@ import type { ZodType } from 'zod';
 import type { AuthenticatedSession } from '../accounts/sessions.js';
 import { ApiRequestError, NOT_READY_FAILURE, StorageUnavailableError } from '../errors.js';
 import { errorName, type ApiLog } from '../log.js';
+import { findResearchConfirmationSummary, findSearchConfirmation } from './confirmation-store.js';
 import { laboratoryDatasetsOf } from './datasets.js';
 import { readResearchDatasets } from './datasets-reader.js';
 import { createLaboratoryFinalistsReader, LABORATORY_FINALIST_BACKTESTS_MAX } from './finalists.js';
@@ -148,6 +153,23 @@ export interface ResearchLaboratory {
     searchId: string,
     page: number,
   ): Promise<LaboratorySearchBacktests | null>;
+  /**
+   * La confirmación en ticks de una búsqueda de la cuenta, o `null` si no tiene la búsqueda
+   * (`GET /api/v1/laboratorio/busquedas/{id}/confirmacion`; PR 3d2 de ADR-0033 §9).
+   */
+  searchConfirmation(
+    session: AuthenticatedSession,
+    searchId: string,
+  ): Promise<LaboratorySearchConfirmation | null>;
+  /**
+   * Una página de las repeticiones de la confirmación en ticks de una búsqueda de la cuenta, o
+   * `null` si no tiene la búsqueda (`GET /api/v1/laboratorio/busquedas/{id}/confirmacion/repeticiones`).
+   */
+  confirmationBacktests(
+    session: AuthenticatedSession,
+    searchId: string,
+    page: number,
+  ): Promise<LaboratoryConfirmationBacktests | null>;
   /** Una repetición de la cuenta, o `null` (`GET /api/v1/laboratorio/backtests/{id}`). */
   backtest(session: AuthenticatedSession, backtestId: string): Promise<LaboratoryBacktest | null>;
   /**
@@ -277,6 +299,7 @@ function backtestEntryOf(row: ResearchBacktestRow): LaboratoryBacktestEntry {
   return {
     backtest_id: row.backtestId,
     search_id: row.searchId,
+    confirmation_id: row.confirmationId,
     strategy_version_id: row.strategyVersionId,
     window: row.window,
     variant: row.variant,
@@ -583,12 +606,69 @@ export function createResearchLaboratory(deps: {
       };
     },
 
+    async searchConfirmation(session, searchId) {
+      if ((await findResearchSearch(deps.pool, session.accountId, searchId)) === null) {
+        return null;
+      }
+      const confirmation = await findSearchConfirmation(deps.pool, session.accountId, searchId);
+      if (confirmation === null) {
+        return { search_id: searchId, confirmation: null };
+      }
+      const summary = await findResearchConfirmationSummary(
+        deps.pool,
+        session.accountId,
+        confirmation.confirmationId,
+      );
+      // Los dos documentos los validó la API al registrarlos (ADR-0033 §3 y §4); el contrato de la
+      // ruta los vuelve a validar al responder.
+      return {
+        search_id: searchId,
+        confirmation: {
+          confirmation_id: confirmation.confirmationId,
+          registered_at_utc: confirmation.registeredAtUtc,
+          spec: JSON.parse(confirmation.specJcs) as ResearchConfirmationSpec,
+          summary:
+            summary === null
+              ? null
+              : {
+                  summary_id: summary.summaryId,
+                  summarized_at_utc: summary.summarizedAtUtc,
+                  statistics: summary.statistics,
+                  summary: JSON.parse(summary.summaryJcs) as ResearchConfirmationSummary,
+                },
+        },
+      };
+    },
+
+    async confirmationBacktests(session, searchId, page) {
+      const { found, count, rows } = await pageResearchSearchBacktests(
+        deps.pool,
+        session.accountId,
+        searchId,
+        LABORATORY_BACKTESTS_PAGE_SIZE,
+        (page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
+        true,
+      );
+      if (!found) {
+        return null;
+      }
+      // Una repetición cita la confirmación de su búsqueda, que tiene una como mucho y no se borra:
+      // si hay repeticiones, la confirmación existe.
+      const confirmation = await findSearchConfirmation(deps.pool, session.accountId, searchId);
+      return {
+        search_id: searchId,
+        confirmation_id: confirmation?.confirmationId ?? null,
+        page,
+        page_count: laboratoryBacktestsPageCount(count),
+        backtest_count: count,
+        backtests: rows.map(backtestEntryOf),
+      };
+    },
+
     async backtest(session, backtestId) {
       const store = objects();
       const row = await findResearchBacktest(deps.pool, session.accountId, backtestId);
-      // La de una confirmación no es de su búsqueda en velas: la sección no la muestra hasta el PR
-      // 3d de ADR-0033 §9.
-      if (row?.confirmationId !== null) {
+      if (row === null) {
         return null;
       }
       // El BacktestSpec se llama como la identidad del backtest, sin `sha256:` (PR 5a de ADR-0024

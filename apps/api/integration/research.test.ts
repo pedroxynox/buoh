@@ -1662,6 +1662,7 @@ describe('las repeticiones contra PostgreSQL y el S3 local (ADR-0024 §10; PR 5a
       backtest: {
         backtest_id: first?.body.backtest_id,
         search_id: first?.body.search_id,
+        confirmation_id: null,
         strategy_version_id: first?.spec.strategy_version_id,
         window: 'train',
         variant: null,
@@ -2940,10 +2941,23 @@ describe('las confirmaciones contra PostgreSQL y el S3 local (ADR-0033 §3 y §4
     ).toEqual({ created: false, registration });
     expect(await register(withoutConfirmation)).toBe('already_registered');
     expect(await researchAudit()).toHaveLength(before + 1);
-    // La sección Laboratorio no la cuenta entre las repeticiones de la búsqueda en velas.
+    // La sección Laboratorio no la cuenta entre las repeticiones de la búsqueda en velas: va en la
+    // página de su confirmación (PR 3d2 de ADR-0033 §9).
     expect(
       await pageResearchSearchBacktests(ready(api), principal.accountId, body.search_id, 10, 0),
     ).toEqual({ found: true, count: 0, rows: [] });
+    const confirmationPage = await pageResearchSearchBacktests(
+      ready(api),
+      principal.accountId,
+      body.search_id,
+      10,
+      0,
+      true,
+    );
+    expect(confirmationPage).toMatchObject({ found: true, count: 1 });
+    expect(confirmationPage.rows.map((row) => [row.backtestId, row.confirmationId])).toEqual([
+      [body.backtest_id, body.confirmation_id],
+    ]);
     expect(
       await listResearchSearchValidations(ready(api), principal.accountId, body.search_id, 10),
     ).toEqual([]);

@@ -25,6 +25,7 @@ import type {
   LaboratoryReport,
   LaboratoryReports,
   LaboratorySearch,
+  LaboratorySearchConfirmation,
   LaboratorySearches,
 } from '@buoh/contracts';
 
@@ -583,6 +584,13 @@ function isSummary(value: unknown): value is Summary {
         matches(SHA256_ID, item.strategy_version_id),
     ) &&
     isNullOr(value.pbo, (pbo) => matches(UNIT_FRACTION, pbo)) &&
+    isEnvironment(environment)
+  );
+}
+
+/** El entorno de un resumen (`researchEngineEnvironmentSchema`). */
+function isEnvironment(environment: unknown): boolean {
+  return (
     isStrict(environment, ['python_version', 'engine_version', 'cpu_model', 'packages']) &&
     matches(PYTHON_VERSION, environment.python_version) &&
     matches(SEMVER, environment.engine_version) &&
@@ -596,6 +604,115 @@ function isSummary(value: unknown): value is Summary {
         matches(PACKAGE_NAME, item.name) &&
         matches(PACKAGE_VERSION, item.version),
     )
+  );
+}
+
+type Confirmation = NonNullable<LaboratorySearchConfirmation['confirmation']>;
+
+const CONFIRMATION_SPEC_KEYS = [
+  'schema_version',
+  'search_id',
+  'candidate_numbers',
+  'market',
+  'period',
+  'windows',
+  'series',
+  'validation_finalists',
+  'lists',
+  'execution',
+  'versions',
+  'engine_commit',
+] as const satisfies readonly (keyof Confirmation['spec'])[];
+
+/** `ResearchConfirmationSpec` 1.0.0 (ADR-0033 §3), solo su forma. */
+function isConfirmationSpec(value: unknown): boolean {
+  if (!isStrict(value, CONFIRMATION_SPEC_KEYS)) {
+    return false;
+  }
+  const { market, series, lists, execution, versions } = value;
+  return (
+    value.schema_version === '1.0.0' &&
+    matches(SHA256_ID, value.search_id) &&
+    isListOf(value.candidate_numbers, 1, 1000, isCount) &&
+    isMarket(market) &&
+    (market as Record<string, unknown>).symbol === 'frxXAUUSD' &&
+    (market as Record<string, unknown>).data === 'ticks' &&
+    isInterval(value.period) &&
+    isWindows(value.windows) &&
+    isStrict(series, ['symbol', 'sequences']) &&
+    series.symbol === 'frxXAUUSD' &&
+    isListOf(series.sequences, 1, 8, (item) => matches(SEQUENCE, item)) &&
+    isInteger(value.validation_finalists, 1, 1000) &&
+    isStrict(lists, ['location', 'manifests']) &&
+    lists.location === 'permanente' &&
+    isListOf(
+      lists.manifests,
+      2,
+      2,
+      (item) =>
+        isStrict(item, ['role', 'manifest_sha256']) &&
+        (item.role === 'market' || item.role === 'shuffled') &&
+        matches(SHA256_HEX, item.manifest_sha256),
+    ) &&
+    isStrict(execution, ['latency_ms', 'cost_scale', 'before_first_quote']) &&
+    isInteger(execution.latency_ms, 0, 5000) &&
+    execution.cost_scale === '1' &&
+    execution.before_first_quote === 'first_quote_backwards' &&
+    isStrict(versions, ['engine', 'evaluator']) &&
+    matches(SEMVER, versions.engine) &&
+    matches(SEMVER, versions.evaluator) &&
+    matches(COMMIT, value.engine_commit)
+  );
+}
+
+/** Una medición de una finalista en millonésimas, con sus operaciones. */
+function isMeasurement(value: unknown, train: boolean): boolean {
+  const keys = train
+    ? ['metric_micros', 'trade_count', 'decisions_fingerprint']
+    : ['metric_micros', 'trade_count'];
+  return (
+    isStrict(value, keys) &&
+    isInteger(value.metric_micros, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER) &&
+    isCount(value.trade_count) &&
+    (!train || matches(SHA256_HEX, value.decisions_fingerprint))
+  );
+}
+
+const CONFIRMATION_SUMMARY_KEYS = [
+  'schema_version',
+  'confirmation_id',
+  'outcome',
+  'started_at_utc',
+  'finished_at_utc',
+  'finalists',
+  'statistics',
+  'environment',
+] as const satisfies readonly (keyof NonNullable<Confirmation['summary']>['summary'])[];
+
+/** `ResearchConfirmationSummary` 1.0.0 (ADR-0033 §4), solo su forma. */
+function isConfirmationSummary(value: unknown): boolean {
+  return (
+    isStrict(value, CONFIRMATION_SUMMARY_KEYS) &&
+    value.schema_version === '1.0.0' &&
+    matches(SHA256_ID, value.confirmation_id) &&
+    (value.outcome === 'completed' || value.outcome === 'interrupted') &&
+    isUtc(value.started_at_utc) &&
+    isUtc(value.finished_at_utc) &&
+    isListOf(
+      value.finalists,
+      1,
+      1000,
+      (item) =>
+        isStrict(item, ['candidate_number', 'strategy_version_id', 'train', 'validation']) &&
+        isCount(item.candidate_number) &&
+        matches(SHA256_ID, item.strategy_version_id) &&
+        isNullOr(item.train, (train) => isMeasurement(train, true)) &&
+        isNullOr(item.validation, (validation) => isMeasurement(validation, false)),
+    ) &&
+    isStrict(value.statistics, ['train', 'validation']) &&
+    isStatistics(value.statistics.train) &&
+    isStatistics(value.statistics.validation) &&
+    isEnvironment(value.environment)
   );
 }
 
@@ -1183,6 +1300,44 @@ export function readLaboratorySearch(value: unknown, searchId: string): Laborato
       isSummary(summary.summary) &&
       summary.summary.search_id === searchId);
   return valid ? (value as unknown as LaboratorySearch) : null;
+}
+
+/**
+ * La confirmación en ticks de una búsqueda como `LaboratorySearchConfirmation` si cumple el
+ * contrato, salvo sus SHA-256 y las reglas entre los campos de sus dos documentos, es la de la
+ * búsqueda pedida y su resumen es de ella, o `null` (ADR-0033 §3 y §4; PR 3d2 de su §9).
+ */
+export function readLaboratorySearchConfirmation(
+  value: unknown,
+  searchId: string,
+): LaboratorySearchConfirmation | null {
+  if (!isStrict(value, ['search_id', 'confirmation']) || value.search_id !== searchId) {
+    return null;
+  }
+  const { confirmation } = value;
+  if (confirmation === null) {
+    return value as unknown as LaboratorySearchConfirmation;
+  }
+  if (
+    !isStrict(confirmation, ['confirmation_id', 'registered_at_utc', 'spec', 'summary']) ||
+    !matches(SHA256_ID, confirmation.confirmation_id) ||
+    !isUtc(confirmation.registered_at_utc) ||
+    !isConfirmationSpec(confirmation.spec) ||
+    (confirmation.spec as Record<string, unknown>).search_id !== searchId
+  ) {
+    return null;
+  }
+  const { summary } = confirmation;
+  const valid =
+    summary === null ||
+    (isStrict(summary, ['summary_id', 'summarized_at_utc', 'statistics', 'summary']) &&
+      matches(SHA256_ID, summary.summary_id) &&
+      isUtc(summary.summarized_at_utc) &&
+      (summary.statistics === 'consistent' || summary.statistics === 'inconsistent') &&
+      isConfirmationSummary(summary.summary) &&
+      (summary.summary as Record<string, unknown>).confirmation_id ===
+        confirmation.confirmation_id);
+  return valid ? (value as unknown as LaboratorySearchConfirmation) : null;
 }
 
 /** La lista de informes como `LaboratoryReports` si cumple el contrato, o `null`. */

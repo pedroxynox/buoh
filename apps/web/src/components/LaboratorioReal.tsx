@@ -37,7 +37,8 @@ import {
   type SearchState,
 } from './laboratorio/Busquedas';
 import { type FinalistsState } from './laboratorio/Finalistas';
-import { RepeticionesView } from './laboratorio/Repeticiones';
+import { type ConfirmationState } from './laboratorio/Confirmacion';
+import { confirmable, RepeticionesView } from './laboratorio/Repeticiones';
 import { loadPageOrLast } from './Paginas';
 import { InformesView, InformeView, type ReportState } from './laboratorio/Informes';
 import {
@@ -168,6 +169,12 @@ const loadBacktestsPage = (key: string) => {
   const [searchId = '', page = '1'] = key.split(' ');
   return loadPageOrLast(api.laboratorySearchBacktests, searchId, Number(page));
 };
+const loadConfirmation = (id: string) => api.laboratorySearchConfirmation(id);
+/** Una página de las repeticiones de la confirmación por su clave, o la última si pasa de ella. */
+const loadConfirmationPage = (key: string) => {
+  const [searchId = '', page = '1'] = key.split(' ');
+  return loadPageOrLast(api.laboratoryConfirmationBacktests, searchId, Number(page));
+};
 const loadBacktest = (id: string) => api.laboratoryBacktest(id);
 const loadReports = () => api.laboratoryReports();
 const loadReport = (id: string) => api.laboratoryReport(id);
@@ -186,7 +193,8 @@ const loadShadowReport = (id: string) => api.strategyShadowReport(id);
  * versión, su detalle, y guarda la hora de cada lectura. El detalle de una búsqueda y el de una
  * repetición se abren en la ventana flotante. Al abrir la fila de una búsqueda con resumen pide sus
  * 5 finalistas con menor caída (ADR-0027 §6, PR 5b de su §9) y la página 1 de sus repeticiones, de
- * 10 en 10, y el botón de cada finalista abre su repetición. El panel del motor está en su propia sección, Motor, y el
+ * 10 en 10, y el botón de cada finalista abre su repetición. En una búsqueda del oro en velas pide
+ * también su confirmación en ticks y la página 1 de sus repeticiones en ticks (PR 3d2 de ADR-0033 §9). El panel del motor está en su propia sección, Motor, y el
  * glosario en `/laboratorio/glosario/` (ADR-0032 §4 y §6), pero la página sigue pidiendo la nota
  * del motor cada 30 segundos con la página a la vista (`store-motor.ts`), sin mostrarla, para
  * marcar la búsqueda en curso y volver a pedir las búsquedas y los informes cuando cambia (ADR-0032
@@ -232,6 +240,21 @@ export function LaboratorioReal() {
     loadBacktestsPage,
     'No se pudieron cargar las repeticiones.',
   );
+  // La confirmación en ticks de la fila abierta y su página, si es del oro en velas (PR 3d2 de
+  // ADR-0033 §9).
+  const [confirmation, selectConfirmation, , clearConfirmation] = useSelected(
+    loadConfirmation,
+    'No se pudo cargar la confirmación.',
+  );
+  const [confirmationPage, selectConfirmationPage, , clearConfirmationPage] = useSelected(
+    loadConfirmationPage,
+    'No se pudieron cargar las repeticiones en ticks.',
+  );
+  const [shownConfirmationPage, setShownConfirmationPage] =
+    useState<LaboratorySearchBacktests | null>(null);
+  if (confirmationPage.kind === 'ready' && shownConfirmationPage !== confirmationPage.data) {
+    setShownConfirmationPage(confirmationPage.data);
+  }
   // La fila abierta, una a la vez: abrirla pide sus finalistas y su página 1; cerrarla las olvida.
   const [openSearchId, setOpenSearchId] = useState<string | null>(null);
   // La última página que llegó, que sigue a la vista mientras llega otra de la misma búsqueda. Se
@@ -240,9 +263,13 @@ export function LaboratorioReal() {
   if (backtestsPage.kind === 'ready' && shownPage !== backtestsPage.data) {
     setShownPage(backtestsPage.data);
   }
+  const searchList = searches.kind === 'ready' ? searches.data.searches : null;
   const toggleSearch = useCallback(
     (id: string) => {
       setShownPage(null);
+      setShownConfirmationPage(null);
+      clearConfirmation();
+      clearConfirmationPage();
       if (openSearchId === id) {
         setOpenSearchId(null);
         clearFinalists();
@@ -251,9 +278,33 @@ export function LaboratorioReal() {
         setOpenSearchId(id);
         selectFinalists(id);
         selectBacktestsPage(pageKey(id, 1));
+        const entry = searchList?.find((item) => item.search_id === id);
+        if (entry !== undefined && confirmable(entry)) {
+          selectConfirmation(id);
+          selectConfirmationPage(pageKey(id, 1));
+        }
       }
     },
-    [openSearchId, selectFinalists, selectBacktestsPage, clearFinalists, clearBacktestsPage],
+    [
+      openSearchId,
+      searchList,
+      selectFinalists,
+      selectBacktestsPage,
+      selectConfirmation,
+      selectConfirmationPage,
+      clearFinalists,
+      clearBacktestsPage,
+      clearConfirmation,
+      clearConfirmationPage,
+    ],
+  );
+  const chooseConfirmationPage = useCallback(
+    (page: number) => {
+      if (openSearchId !== null) {
+        selectConfirmationPage(pageKey(openSearchId, page));
+      }
+    },
+    [openSearchId, selectConfirmationPage],
   );
   const choosePage = useCallback(
     (page: number) => {
@@ -411,6 +462,20 @@ export function LaboratorioReal() {
       : backtestsPage.kind === 'loading'
         ? { kind: 'loading', page: pageOf(backtestsPage.id), ...previousPage }
         : backtestsPage;
+  const confirmationState: ConfirmationState =
+    confirmation.kind === 'loading' || confirmation.kind === 'error'
+      ? { ...confirmation, searchId: confirmation.id }
+      : confirmation;
+  const previousConfirmationPage =
+    shownConfirmationPage !== null && shownConfirmationPage.search_id === openSearchId
+      ? { previous: shownConfirmationPage }
+      : {};
+  const confirmationPageState: BacktestsPageState =
+    confirmationPage.kind === 'error'
+      ? { ...confirmationPage, page: pageOf(confirmationPage.id), ...previousConfirmationPage }
+      : confirmationPage.kind === 'loading'
+        ? { kind: 'loading', page: pageOf(confirmationPage.id), ...previousConfirmationPage }
+        : confirmationPage;
   const reportState: ReportState =
     report.kind === 'loading' || report.kind === 'error'
       ? { ...report, reportId: report.id }
@@ -493,6 +558,9 @@ export function LaboratorioReal() {
         selectedBacktestId={backtestId}
         onOpenBacktest={selectBacktest}
         onPage={choosePage}
+        confirmation={confirmationState}
+        confirmationBacktests={confirmationPageState}
+        onConfirmationPage={chooseConfirmationPage}
       />
       <Ventana
         open={backtestId !== null}

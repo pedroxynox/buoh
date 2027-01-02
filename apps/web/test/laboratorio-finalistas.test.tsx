@@ -101,6 +101,7 @@ function finalist(n: number, drawdown = '1.000000', net = 450, trades = 40) {
     backtest: {
       backtest_id: backtestId,
       search_id: SEARCH_ID,
+      confirmation_id: null,
       strategy_version_id: version,
       window: 'validation',
       variant: null,

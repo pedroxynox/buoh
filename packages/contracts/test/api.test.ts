@@ -71,6 +71,9 @@ import {
   laboratoryBacktestSchema,
   laboratorySearchBacktestsQuerySchema,
   laboratorySearchBacktestsSchema,
+  laboratoryConfirmationBacktestsSchema,
+  laboratorySearchConfirmationSchema,
+  deriveResearchConfirmationId,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -2408,6 +2411,115 @@ describe('el Laboratorio del motor (PR 6a de ADR-0023 §14)', () => {
   });
 });
 
+describe('la confirmación en ticks en el Laboratorio (PR 3d2 de ADR-0033 §9)', () => {
+  const confirmationFixtures = JSON.parse(
+    readFileSync(
+      new URL('./fixtures/research-confirmation-contracts.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { spec: { search_id: string }; summary: { confirmation_id: string } };
+  const spec = confirmationFixtures.spec;
+  const SEARCH = spec.search_id;
+  const CONFIRMATION = deriveResearchConfirmationId(spec as never);
+  const summary = { ...confirmationFixtures.summary, confirmation_id: CONFIRMATION };
+  const body = {
+    search_id: SEARCH,
+    confirmation: {
+      confirmation_id: CONFIRMATION,
+      registered_at_utc: '2026-12-29T01:00:00.000Z',
+      spec,
+      summary: {
+        summary_id: `sha256:${researchDocumentSha256(summary)}`,
+        summarized_at_utc: '2026-12-29T12:00:00.000Z',
+        statistics: 'consistent',
+        summary,
+      },
+    },
+  };
+  const withConfirmation = (change: (copy: typeof body) => void) => {
+    const copy = structuredClone(body);
+    change(copy);
+    return copy;
+  };
+
+  it('LaboratorySearchConfirmation: la de la búsqueda, por su identidad, con su resumen por la suya, o null', () => {
+    expect(accepts(laboratorySearchConfirmationSchema, body)).toBe(true);
+    expect(
+      accepts(laboratorySearchConfirmationSchema, { search_id: SEARCH, confirmation: null }),
+    ).toBe(true);
+    const unsummarized = { ...body, confirmation: { ...body.confirmation, summary: null } };
+    expect(accepts(laboratorySearchConfirmationSchema, unsummarized)).toBe(true);
+    for (const broken of [
+      { ...body, search_id: `sha256:${'6'.repeat(64)}` },
+      withConfirmation((copy) => {
+        copy.confirmation.confirmation_id = `sha256:${'6'.repeat(64)}`;
+      }),
+      withConfirmation((copy) => {
+        copy.confirmation.summary.summary_id = `sha256:${'6'.repeat(64)}`;
+      }),
+      withConfirmation((copy) => {
+        copy.confirmation.summary.summary.confirmation_id = `sha256:${'6'.repeat(64)}`;
+      }),
+      withConfirmation((copy) => {
+        copy.confirmation.summary.statistics = 'unknown';
+      }),
+    ]) {
+      expect(accepts(laboratorySearchConfirmationSchema, broken)).toBe(false);
+    }
+  });
+
+  it('LaboratoryConfirmationBacktests: las de la confirmación, y sin confirmación, vacía', () => {
+    const entry = {
+      backtest_id: `sha256:${'1'.repeat(64)}`,
+      search_id: SEARCH,
+      confirmation_id: CONFIRMATION,
+      strategy_version_id: `sha256:${'2'.repeat(64)}`,
+      window: 'train',
+      variant: null,
+      status: 'completed',
+      error_code: null,
+      parity: 'match',
+      result_sha256: 'a'.repeat(64),
+      registered_at_utc: '2026-12-30T10:00:00.000Z',
+    };
+    const page = (backtests: readonly unknown[], confirmation: string | null = CONFIRMATION) => ({
+      search_id: SEARCH,
+      confirmation_id: confirmation,
+      page: 1,
+      page_count: 1,
+      backtest_count: backtests.length,
+      backtests,
+    });
+    expect(accepts(laboratoryConfirmationBacktestsSchema, page([entry]))).toBe(true);
+    expect(accepts(laboratoryConfirmationBacktestsSchema, page([], null))).toBe(true);
+    expect(accepts(laboratoryConfirmationBacktestsSchema, page([entry], null))).toBe(false);
+    expect(
+      accepts(laboratoryConfirmationBacktestsSchema, page([{ ...entry, confirmation_id: null }])),
+    ).toBe(false);
+    expect(
+      accepts(
+        laboratoryConfirmationBacktestsSchema,
+        page([{ ...entry, confirmation_id: `sha256:${'6'.repeat(64)}` }]),
+      ),
+    ).toBe(false);
+    // En la página de la búsqueda no van las de su confirmación.
+    const searchPage = {
+      search_id: SEARCH,
+      page: 1,
+      page_count: 1,
+      backtest_count: 1,
+      backtests: [entry],
+    };
+    expect(accepts(laboratorySearchBacktestsSchema, searchPage)).toBe(false);
+    expect(
+      accepts(laboratorySearchBacktestsSchema, {
+        ...searchPage,
+        backtests: [{ ...entry, confirmation_id: null }],
+      }),
+    ).toBe(true);
+  });
+});
+
 describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
   // Los SHA-256 de los JCS del BacktestSpec y de los dos resultados del ejemplo se calcularon fuera de
   // packages/contracts, con Python (`hashlib` y `json.dumps` con `sort_keys` y sin espacios).
@@ -2421,6 +2533,7 @@ describe('los backtests del Laboratorio (PR 6a de ADR-0024 §12)', () => {
   const entry = {
     backtest_id: BACKTEST_ID,
     search_id: `sha256:${'5'.repeat(64)}`,
+    confirmation_id: null,
     strategy_version_id: backtestFixtures.spec.strategy_version_id,
     window: 'validation',
     variant: null,
@@ -2644,6 +2757,7 @@ describe('las 5 finalistas de cada búsqueda (ADR-0027 §6; PR 5b de su §9)', (
       backtest: {
         backtest_id: backtestId,
         search_id: SEARCH_ID,
+        confirmation_id: null,
         strategy_version_id: version,
         window: 'validation',
         variant: null,

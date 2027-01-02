@@ -10,7 +10,9 @@ import {
   LABORATORY_REPORTS_MAX,
   LABORATORY_SEARCHES_MAX,
   laboratoryBacktestSchema,
+  laboratoryConfirmationBacktestsSchema,
   laboratorySearchBacktestsSchema,
+  laboratorySearchConfirmationSchema,
   laboratoryEngineSchema,
   laboratoryReportSchema,
   laboratoryReportsSchema,
@@ -46,6 +48,7 @@ import {
   type ResearchLaboratory,
 } from '../src/research/laboratory.js';
 import { createLaboratoryFinalistsReader } from '../src/research/finalists.js';
+import { confirmationFixture } from './confirmation-fixture.js';
 import { apiRoutes } from '../src/routes.js';
 import {
   EXPECTED_JSON_HEADERS,
@@ -219,6 +222,19 @@ interface BacktestRow {
   registered_at_utc: string;
 }
 
+interface ConfirmationRow {
+  confirmation_id: string;
+  search_id: string;
+  spec_jcs: string;
+  registered_at_utc: string;
+  summary: {
+    summary_id: string;
+    summary_jcs: string;
+    statistics: 'consistent' | 'inconsistent';
+    summarized_at_utc: string;
+  } | null;
+}
+
 interface SearchRow {
   search_id: string;
   spec_jcs: string;
@@ -236,6 +252,7 @@ function fakePool(data: {
   readonly credential?: boolean;
   readonly searches?: readonly SearchRow[];
   readonly backtests?: readonly BacktestRow[];
+  readonly confirmations?: readonly ConfirmationRow[];
   readonly failure?: Error;
 }) {
   const queries: string[] = [];
@@ -253,10 +270,12 @@ function fakePool(data: {
       const searches = own ? (data.searches ?? []) : [];
       if (text.includes('LEFT JOIN LATERAL')) {
         queries.push(
-          `repeticiones ${String(account)} ${String(values[1])} ${String(values[2])} ${String(values[3])}`,
+          `${values[4] === true ? 'repeticiones de la confirmación' : 'repeticiones'} ${String(account)} ${String(values[1])} ${String(values[2])} ${String(values[3])}`,
         );
         const rows = (own ? (data.backtests ?? []) : [])
-          .filter((row) => row.search_id === values[1])
+          .filter(
+            (row) => row.search_id === values[1] && (row.confirmation_id !== null) === values[4],
+          )
           .sort((a, b) =>
             a.registered_at_utc !== b.registered_at_utc
               ? a.registered_at_utc < b.registered_at_utc
@@ -275,6 +294,32 @@ function fakePool(data: {
               ? [{ found, count: rows.length, backtest_id: null }]
               : page.map((row) => ({ found, count: rows.length, ...row })),
         });
+      }
+      const confirmations = own ? (data.confirmations ?? []) : [];
+      if (text.includes('FROM buoh_api.research_confirmations c')) {
+        queries.push(`confirmation ${String(account)} ${String(values[1])}`);
+        const found = confirmations.find((row) => row.search_id === values[1]);
+        return Promise.resolve({
+          rows:
+            found === undefined
+              ? []
+              : [
+                  {
+                    confirmation_id: found.confirmation_id,
+                    search_id: found.search_id,
+                    spec_jcs: found.spec_jcs,
+                    dataset_set_id: `sha256:${'d'.repeat(64)}`,
+                    set_jcs: '{}',
+                    manifests_jcs: '[]',
+                    registered_at_utc: found.registered_at_utc,
+                  },
+                ],
+        });
+      }
+      if (text.includes('FROM buoh_api.research_confirmation_summaries')) {
+        queries.push(`confirmation summary ${String(account)} ${String(values[1])}`);
+        const found = confirmations.find((row) => row.confirmation_id === values[1]);
+        return Promise.resolve({ rows: found?.summary == null ? [] : [found.summary] });
       }
       if (text.includes('LEFT JOIN buoh_api.research_search_summaries')) {
         queries.push(`list ${String(account)} ${String(values[1])}`);
@@ -1562,6 +1607,7 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}:
     const entry = {
       backtest_id: BACKTEST_ROW.backtest_id,
       search_id: FIXTURE.search_id,
+      confirmation_id: null,
       strategy_version_id: BACKTEST.spec.strategy_version_id,
       window: 'validation',
       variant: null,
@@ -1680,15 +1726,17 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}:
     );
   });
 
-  it('la repetición de una confirmación no sale en el detalle hasta el PR 3d de ADR-0033, sin leer R2', async () => {
+  it('la repetición de una confirmación sale en el detalle, con su confirmación (PR 3d2 de ADR-0033 §9)', async () => {
     const bucket = memoryBucket();
     putBacktests(bucket);
     const confirmed = { ...BACKTEST_ROW, confirmation_id: `sha256:${'c'.repeat(64)}` };
     const pool = fakePool({ backtests: [confirmed] });
     const { app } = appWith({ bucket, pool });
     const response = await app.inject({ method: 'GET', url: BACKTEST_URL, headers: COOKIE });
-    expect(response.statusCode).toBe(404);
-    expect(bucket.reads).toEqual([]);
+    const detail = laboratoryBacktestSchema.parse(response.json());
+    expect(detail.backtest.confirmation_id).toBe(confirmed.confirmation_id);
+    expect(detail.spec).toEqual(BACKTEST.spec);
+    expect(detail.result).toEqual(BACKTEST.result);
   });
 
   it('una repetición da su fila, su BacktestSpec y su resultado de permanente/, cada uno con su techo', async () => {
@@ -1844,6 +1892,182 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/repeticiones y /backtests/{id}:
       500,
       'internal',
     );
+  });
+});
+
+describe('GET /api/v1/laboratorio/busquedas/{id}/confirmacion y sus repeticiones (PR 3d2 de ADR-0033 §9)', () => {
+  const fixture = confirmationFixture();
+  const CANDLE_SEARCH: SearchRow = {
+    search_id: fixture.searchId,
+    spec_jcs: canonicalJson(fixture.search),
+    registered_at_utc: '2026-12-28T00:00:00.000Z',
+    summary_id: `sha256:${researchDocumentSha256(fixture.searchSummary)}`,
+    summary_jcs: canonicalJson(fixture.searchSummary),
+    summarized_at_utc: '2026-12-29T00:00:00.000Z',
+  };
+  const SUMMARY = {
+    summary_id: `sha256:${researchDocumentSha256(fixture.summary)}`,
+    summary_jcs: canonicalJson(fixture.summary),
+    statistics: 'consistent' as const,
+    summarized_at_utc: '2026-12-29T12:00:00.000Z',
+  };
+  const CONFIRMATION: ConfirmationRow = {
+    confirmation_id: fixture.confirmationId,
+    search_id: fixture.searchId,
+    spec_jcs: canonicalJson(fixture.spec),
+    registered_at_utc: '2026-12-29T01:00:00.000Z',
+    summary: SUMMARY,
+  };
+  const CONFIRMACION = (searchId = fixture.searchId) => `${BUSQUEDAS}/${searchId}/confirmacion`;
+  const PAGINA = (page: number | string, searchId = fixture.searchId) =>
+    `${CONFIRMACION(searchId)}/repeticiones?page=${String(page)}`;
+  /** Las repeticiones de la búsqueda en velas: `count` de su confirmación y una de una finalista. */
+  const rowsOf = (count: number): BacktestRow[] => [
+    ...Array.from({ length: count }, (_, index) => ({
+      ...BACKTEST_ROW,
+      backtest_id: `sha256:${(index + 1).toString(16).padStart(64, '0')}`,
+      search_id: fixture.searchId,
+      confirmation_id: fixture.confirmationId,
+      registered_at_utc: new Date(
+        Date.parse('2026-12-30T10:00:00.000Z') - index * 1000,
+      ).toISOString(),
+    })),
+    { ...BACKTEST_ROW, search_id: fixture.searchId },
+  ];
+  const get = async (pool: ReturnType<typeof fakePool>, url: string) => {
+    const { app, bucket } = appWith({ pool });
+    const response = await app.inject({ method: 'GET', url, headers: COOKIE });
+    return { response, bucket };
+  };
+
+  it('da la confirmación con su especificación y su resumen con sus filas, como los registró la API, sin leer R2', async () => {
+    const pool = fakePool({ searches: [CANDLE_SEARCH], confirmations: [CONFIRMATION] });
+    const { response, bucket } = await get(pool, CONFIRMACION());
+    expect(response.statusCode).toBe(200);
+    expect(laboratorySearchConfirmationSchema.parse(response.json())).toEqual({
+      search_id: fixture.searchId,
+      confirmation: {
+        confirmation_id: fixture.confirmationId,
+        registered_at_utc: CONFIRMATION.registered_at_utc,
+        spec: fixture.spec,
+        summary: {
+          summary_id: SUMMARY.summary_id,
+          summarized_at_utc: SUMMARY.summarized_at_utc,
+          statistics: 'consistent',
+          summary: fixture.summary,
+        },
+      },
+    });
+    expect(pool.queries).toEqual([
+      `search ${ACCOUNT} ${fixture.searchId}`,
+      `confirmation ${ACCOUNT} ${fixture.searchId}`,
+      `confirmation summary ${ACCOUNT} ${fixture.confirmationId}`,
+    ]);
+    expect(bucket?.reads).toEqual([]);
+  });
+
+  it('sin resumen, summary es null; sin confirmación, confirmation es null; inconsistente, lo dice', async () => {
+    const unsummarized = fakePool({
+      searches: [CANDLE_SEARCH],
+      confirmations: [{ ...CONFIRMATION, summary: null }],
+    });
+    const body = laboratorySearchConfirmationSchema.parse(
+      (await get(unsummarized, CONFIRMACION())).response.json(),
+    );
+    expect(body.confirmation?.summary).toBeNull();
+    const none = fakePool({ searches: [CANDLE_SEARCH] });
+    expect((await get(none, CONFIRMACION())).response.json()).toEqual({
+      search_id: fixture.searchId,
+      confirmation: null,
+    });
+    expect(none.queries).toEqual([
+      `search ${ACCOUNT} ${fixture.searchId}`,
+      `confirmation ${ACCOUNT} ${fixture.searchId}`,
+    ]);
+    const inconsistent = fakePool({
+      searches: [CANDLE_SEARCH],
+      confirmations: [{ ...CONFIRMATION, summary: { ...SUMMARY, statistics: 'inconsistent' } }],
+    });
+    expect(
+      laboratorySearchConfirmationSchema.parse(
+        (await get(inconsistent, CONFIRMACION())).response.json(),
+      ).confirmation?.summary?.statistics,
+    ).toBe('inconsistent');
+  });
+
+  it('una búsqueda de otra cuenta, o que no existe, es not_found; un identificador mal formado, invalid_request', async () => {
+    for (const url of [
+      CONFIRMACION(`sha256:${'8'.repeat(64)}`),
+      PAGINA(1, `sha256:${'8'.repeat(64)}`),
+    ]) {
+      const pool = fakePool({ searches: [CANDLE_SEARCH], confirmations: [CONFIRMATION] });
+      expectError((await get(pool, url)).response, 404, 'not_found');
+    }
+    for (const url of [
+      CONFIRMACION('sha256:x'),
+      PAGINA(0),
+      PAGINA('x'),
+      `${CONFIRMACION()}?page=1`,
+    ]) {
+      const pool = fakePool({ searches: [CANDLE_SEARCH] });
+      expectError((await get(pool, url)).response, 400, 'invalid_request');
+      expect(pool.queries, url).toEqual([]);
+    }
+  });
+
+  it('una confirmación guardada que no es de su búsqueda es internal', async () => {
+    const other = { ...fixture.spec, search_id: `sha256:${'9'.repeat(64)}` };
+    const pool = fakePool({
+      searches: [CANDLE_SEARCH],
+      confirmations: [{ ...CONFIRMATION, spec_jcs: canonicalJson(other), summary: null }],
+    });
+    expectError((await get(pool, CONFIRMACION())).response, 500, 'internal');
+  });
+
+  it('las repeticiones de la confirmación, de 10 en 10, aparte de las de sus finalistas', async () => {
+    const pool = fakePool({
+      searches: [CANDLE_SEARCH],
+      backtests: rowsOf(12),
+      confirmations: [CONFIRMATION],
+    });
+    const first = laboratoryConfirmationBacktestsSchema.parse(
+      (await get(pool, PAGINA(1))).response.json(),
+    );
+    expect(first).toMatchObject({
+      search_id: fixture.searchId,
+      confirmation_id: fixture.confirmationId,
+      page: 1,
+      page_count: 2,
+      backtest_count: 12,
+    });
+    expect(first.backtests).toHaveLength(10);
+    expect(first.backtests[0]?.backtest_id).toBe(rowsOf(1)[0]?.backtest_id);
+    const second = laboratoryConfirmationBacktestsSchema.parse(
+      (await get(pool, PAGINA(2))).response.json(),
+    );
+    expect(second.backtests).toHaveLength(2);
+    expect(pool.queries.slice(-2)).toEqual([
+      `repeticiones de la confirmación ${ACCOUNT} ${fixture.searchId} ${String(LABORATORY_BACKTESTS_PAGE_SIZE)} 10`,
+      `confirmation ${ACCOUNT} ${fixture.searchId}`,
+    ]);
+    // Las de la búsqueda no llevan las de su confirmación.
+    const search = laboratorySearchBacktestsSchema.parse(
+      (await get(pool, REPETICIONES(1, fixture.searchId))).response.json(),
+    );
+    expect(search.backtest_count).toBe(1);
+    expect(search.backtests.map((item) => item.confirmation_id)).toEqual([null]);
+  });
+
+  it('sin confirmación, la página va vacía con confirmation_id null', async () => {
+    const pool = fakePool({ searches: [CANDLE_SEARCH], backtests: [BACKTEST_ROW] });
+    expect((await get(pool, PAGINA(1))).response.json()).toEqual({
+      search_id: fixture.searchId,
+      confirmation_id: null,
+      page: 1,
+      page_count: 1,
+      backtest_count: 0,
+      backtests: [],
+    });
   });
 });
 
@@ -2046,6 +2270,7 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/finalistas: las 5 con menor ca�
         backtest: {
           backtest_id: ok.backtestId,
           search_id: FIXTURE.search_id,
+          confirmation_id: null,
           strategy_version_id: ok.version,
           window: 'validation',
           variant: null,
@@ -2334,6 +2559,7 @@ describe('GET /api/v1/laboratorio/busquedas/{id}/finalistas: las 5 con menor ca�
       return {
         backtest_id: item.row.backtest_id,
         search_id: item.row.search_id,
+        confirmation_id: null,
         strategy_version_id: item.row.strategy_version_id,
         window: 'validation' as const,
         variant: null,

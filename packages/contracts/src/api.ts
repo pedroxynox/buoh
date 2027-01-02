@@ -30,6 +30,11 @@ import {
   researchWeeklyReportSchema,
 } from './research.js';
 import {
+  deriveResearchConfirmationId,
+  researchConfirmationSpecSchema,
+  researchConfirmationSummarySchema,
+} from './research-confirmation.js';
+import {
   conditionKeySchema,
   datasetIdSchema,
   decimalStringSchema,
@@ -2314,12 +2319,15 @@ export const LABORATORY_BACKTESTS_PAGE_MAX = 99_999;
  * su identidad, su búsqueda, la versión de la estrategia, la ventana de la búsqueda en que está, su
  * variante, su estado con su código si falló, su paridad, el nombre de su `BacktestResult` en
  * `permanente/` y la hora en que la API la registró. Sin el hash lógico del resultado, que solo
- * compara la réplica de F2.8.
+ * compara la réplica de F2.8. Desde el PR 3d2 de ADR-0033 §9, lleva también la confirmación que
+ * cita la repetición de la versión en ticks de una finalista (migración
+ * `0015_repeticiones_de_confirmaciones.sql`), y `null` la de una finalista de su búsqueda.
  */
 const laboratoryBacktestEntrySchema = z
   .strictObject({
     backtest_id: researchIdSchema,
     search_id: researchIdSchema,
+    confirmation_id: researchIdSchema.nullable(),
     strategy_version_id: strategyVersionIdSchema,
     window: z.enum(['train', 'validation']),
     variant: z.enum(RESEARCH_BACKTEST_VARIANTS).nullable(),
@@ -2376,58 +2384,173 @@ export function laboratoryBacktestsPageCount(count: number): number {
   return Math.max(1, Math.ceil(count / LABORATORY_BACKTESTS_PAGE_SIZE));
 }
 
+interface LaboratoryBacktestsPage {
+  readonly search_id: string;
+  readonly page: number;
+  readonly page_count: number;
+  readonly backtest_count: number;
+  readonly backtests: readonly z.infer<typeof laboratoryBacktestEntrySchema>[];
+}
+
+/**
+ * Las reglas de una página de repeticiones de una búsqueda: sus totales, cuántas le tocan, cada una
+ * una vez, de la búsqueda y de la más nueva a la más vieja, y cada una de `confirmationId`, la
+ * confirmación de la página, o de ninguna.
+ */
+function backtestsPageIssues(
+  value: LaboratoryBacktestsPage,
+  confirmationId: string | null,
+  context: z.core.$RefinementCtx,
+): void {
+  const issue = (message: string, path: (number | string)[]) => {
+    context.addIssue({ code: 'custom', message, path });
+  };
+  if (value.page_count !== laboratoryBacktestsPageCount(value.backtest_count)) {
+    issue('page_count son las páginas de backtest_count.', ['page_count']);
+  }
+  const expected =
+    value.page > value.page_count
+      ? 0
+      : Math.min(
+          LABORATORY_BACKTESTS_PAGE_SIZE,
+          value.backtest_count - (value.page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
+        );
+  if (value.backtests.length !== expected) {
+    issue('La página tiene las repeticiones que le tocan.', ['backtests']);
+  }
+  if (new Set(value.backtests.map((item) => item.backtest_id)).size !== value.backtests.length) {
+    issue('Cada backtest sale una vez.', ['backtests']);
+  }
+  value.backtests.forEach((item, index) => {
+    if (item.search_id !== value.search_id) {
+      issue('Cada backtest es de la búsqueda.', ['backtests', index, 'search_id']);
+    }
+    if (item.confirmation_id !== confirmationId) {
+      issue(
+        confirmationId === null
+          ? 'Las repeticiones de la confirmación van en su propia página.'
+          : 'Cada backtest es de la confirmación.',
+        ['backtests', index, 'confirmation_id'],
+      );
+    }
+    const newer = index === 0 ? undefined : value.backtests[index - 1];
+    if (
+      newer !== undefined &&
+      (newer.registered_at_utc < item.registered_at_utc ||
+        (newer.registered_at_utc === item.registered_at_utc &&
+          newer.backtest_id <= item.backtest_id))
+    ) {
+      issue('Los backtests van del más nuevo al más viejo.', ['backtests', index]);
+    }
+  });
+}
+
+const backtestsPageShape = {
+  search_id: researchIdSchema,
+  page: z.number().int().min(1).max(LABORATORY_BACKTESTS_PAGE_MAX),
+  page_count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  backtest_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  backtests: z.array(laboratoryBacktestEntrySchema).max(LABORATORY_BACKTESTS_PAGE_SIZE),
+};
+
 /**
  * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}/repeticiones` (ADR-0032 §5): una página de
  * las repeticiones de una búsqueda de la cuenta de la sesión, de la más nueva a la más vieja por su
  * hora de registro y, a igual hora, por su identidad, de mayor a menor, sin leer `permanente/`. Lleva
  * su número (`page`), cuántas páginas hay (`page_count`, una como mínimo) y cuántas repeticiones tiene
  * la búsqueda (`backtest_count`). Cada página tiene `LABORATORY_BACKTESTS_PAGE_SIZE`, salvo la última,
- * que tiene las que quedan, y una página después de la última va vacía, con los mismos totales.
+ * que tiene las que quedan, y una página después de la última va vacía, con los mismos totales. Son
+ * las de sus finalistas: las de su confirmación en ticks van en
+ * `GET /api/v1/laboratorio/busquedas/{id}/confirmacion/repeticiones` (PR 3d2 de ADR-0033 §9).
  */
 export const laboratorySearchBacktestsSchema = z
+  .strictObject(backtestsPageShape)
+  .superRefine((value, context) => {
+    backtestsPageIssues(value, null, context);
+  })
+  .meta({ id: 'LaboratorySearchBacktests', title: 'LaboratorySearchBacktests' });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}/confirmacion/repeticiones` (ADR-0033 §4;
+ * PR 3d2 de su §9): una página de las repeticiones de la confirmación en ticks de una búsqueda en
+ * velas de la cuenta de la sesión, las de las versiones en ticks de sus finalistas, con las reglas de
+ * las de la búsqueda. `confirmation_id` es su confirmación, o `null` si la búsqueda no tiene, y
+ * entonces la página va vacía.
+ */
+export const laboratoryConfirmationBacktestsSchema = z
+  .strictObject({ ...backtestsPageShape, confirmation_id: researchIdSchema.nullable() })
+  .superRefine((value, context) => {
+    backtestsPageIssues(value, value.confirmation_id, context);
+    if (value.confirmation_id === null && value.backtest_count !== 0) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Sin confirmación no hay repeticiones de ella.',
+        path: ['backtest_count'],
+      });
+    }
+  })
+  .meta({ id: 'LaboratoryConfirmationBacktests', title: 'LaboratoryConfirmationBacktests' });
+
+/**
+ * La respuesta de `GET /api/v1/laboratorio/busquedas/{id}/confirmacion` (ADR-0033 §3 y §4; PR 3d2 de
+ * su §9): la confirmación en ticks de una búsqueda en velas de la cuenta de la sesión, o `null` si no
+ * tiene, con su especificación, su identidad y la hora de su registro, y su resumen, si lo tiene, con
+ * su identidad, su hora y cómo quedaron sus estadísticos (`consistent` o `inconsistent`), como los
+ * registró la API, sin leer R2. Las filas de su resumen son las mediciones en ticks de sus
+ * finalistas.
+ */
+export const laboratorySearchConfirmationSchema = z
   .strictObject({
     search_id: researchIdSchema,
-    page: z.number().int().min(1).max(LABORATORY_BACKTESTS_PAGE_MAX),
-    page_count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-    backtest_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    backtests: z.array(laboratoryBacktestEntrySchema).max(LABORATORY_BACKTESTS_PAGE_SIZE),
+    confirmation: z
+      .strictObject({
+        confirmation_id: researchIdSchema,
+        registered_at_utc: utcTimestampMsSchema,
+        spec: researchConfirmationSpecSchema,
+        summary: z
+          .strictObject({
+            summary_id: researchIdSchema,
+            summarized_at_utc: utcTimestampMsSchema,
+            statistics: z.enum(['consistent', 'inconsistent']),
+            summary: researchConfirmationSummarySchema,
+          })
+          .nullable(),
+      })
+      .nullable(),
   })
   .superRefine((value, context) => {
     const issue = (message: string, path: (number | string)[]) => {
       context.addIssue({ code: 'custom', message, path });
     };
-    if (value.page_count !== laboratoryBacktestsPageCount(value.backtest_count)) {
-      issue('page_count son las páginas de backtest_count.', ['page_count']);
+    const { confirmation } = value;
+    if (confirmation === null) {
+      return;
     }
-    const expected =
-      value.page > value.page_count
-        ? 0
-        : Math.min(
-            LABORATORY_BACKTESTS_PAGE_SIZE,
-            value.backtest_count - (value.page - 1) * LABORATORY_BACKTESTS_PAGE_SIZE,
-          );
-    if (value.backtests.length !== expected) {
-      issue('La página tiene las repeticiones que le tocan.', ['backtests']);
+    if (confirmation.spec.search_id !== value.search_id) {
+      issue('La confirmación es de la búsqueda.', ['confirmation', 'spec', 'search_id']);
     }
-    if (new Set(value.backtests.map((item) => item.backtest_id)).size !== value.backtests.length) {
-      issue('Cada backtest sale una vez.', ['backtests']);
+    if (deriveResearchConfirmationId(confirmation.spec) !== confirmation.confirmation_id) {
+      issue('confirmation_id es la identidad de la especificación.', [
+        'confirmation',
+        'confirmation_id',
+      ]);
     }
-    value.backtests.forEach((item, index) => {
-      if (item.search_id !== value.search_id) {
-        issue('Cada backtest es de la búsqueda.', ['backtests', index, 'search_id']);
+    const { summary } = confirmation;
+    if (summary !== null) {
+      if (summary.summary.confirmation_id !== confirmation.confirmation_id) {
+        issue('El resumen es el de la confirmación.', [
+          'confirmation',
+          'summary',
+          'summary',
+          'confirmation_id',
+        ]);
       }
-      const newer = index === 0 ? undefined : value.backtests[index - 1];
-      if (
-        newer !== undefined &&
-        (newer.registered_at_utc < item.registered_at_utc ||
-          (newer.registered_at_utc === item.registered_at_utc &&
-            newer.backtest_id <= item.backtest_id))
-      ) {
-        issue('Los backtests van del más nuevo al más viejo.', ['backtests', index]);
+      if (`sha256:${researchDocumentSha256(summary.summary)}` !== summary.summary_id) {
+        issue('summary_id es la identidad del resumen.', ['confirmation', 'summary', 'summary_id']);
       }
-    });
-  })
-  .meta({ id: 'LaboratorySearchBacktests', title: 'LaboratorySearchBacktests' });
+    }
+  }, LABORATORY_RULES)
+  .meta({ id: 'LaboratorySearchConfirmation', title: 'LaboratorySearchConfirmation' });
 
 /**
  * La respuesta de `GET /api/v1/laboratorio/backtests/{id}`: una repetición de la cuenta de la sesión,
@@ -2725,6 +2848,8 @@ export type LaboratoryReportParams = z.infer<typeof laboratoryReportParamsSchema
 export type LaboratorySearchBacktestsQuery = z.infer<typeof laboratorySearchBacktestsQuerySchema>;
 export type LaboratorySearchBacktestsParams = z.infer<typeof laboratorySearchBacktestsParamsSchema>;
 export type LaboratorySearchBacktests = z.infer<typeof laboratorySearchBacktestsSchema>;
+export type LaboratoryConfirmationBacktests = z.infer<typeof laboratoryConfirmationBacktestsSchema>;
+export type LaboratorySearchConfirmation = z.infer<typeof laboratorySearchConfirmationSchema>;
 export type LaboratoryBacktestEntry = LaboratorySearchBacktests['backtests'][number];
 export type LaboratoryBacktest = z.infer<typeof laboratoryBacktestSchema>;
 export type LaboratoryBacktestParams = z.infer<typeof laboratoryBacktestParamsSchema>;

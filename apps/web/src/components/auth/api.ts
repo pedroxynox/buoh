@@ -21,7 +21,9 @@ import type {
   DataEvents,
   DataHealth,
   LaboratoryBacktest,
+  LaboratoryConfirmationBacktests,
   LaboratorySearchBacktests,
+  LaboratorySearchConfirmation,
   LaboratoryEngine,
   LaboratoryReport,
   LaboratoryReports,
@@ -57,6 +59,7 @@ import { readStrategyDecision, readStrategyEvidence } from '../laboratorio/respu
 import { readStrategyShadowReport } from '../laboratorio/respuesta-shadow';
 import {
   readLaboratoryBacktest,
+  readLaboratoryConfirmationBacktests,
   readLaboratorySearchBacktests,
   readLaboratorySearchFinalists,
 } from '../laboratorio/respuesta-backtests';
@@ -65,6 +68,7 @@ import {
   readLaboratoryReport,
   readLaboratoryReports,
   readLaboratorySearch,
+  readLaboratorySearchConfirmation,
   readLaboratorySearches,
 } from '../laboratorio/respuesta-motor';
 import { readDataCatalog, readDataChart } from '../mercados/respuesta';
@@ -532,6 +536,45 @@ export const api = {
       await request<unknown>(
         'GET',
         `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/repeticiones?page=${String(page)}`,
+      ),
+      searchId,
+      page,
+    );
+    if (backtests === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return backtests;
+  },
+  /**
+   * La confirmación en ticks de una búsqueda, o `null` dentro si no tiene (ADR-0033 §3 y §4; PR 3d2
+   * de su §9), sin el token CSRF. La identidad va codificada en la ruta. Una respuesta de otra
+   * búsqueda es `unexpected`.
+   */
+  laboratorySearchConfirmation: async (searchId: string): Promise<LaboratorySearchConfirmation> => {
+    const confirmation = readLaboratorySearchConfirmation(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/confirmacion`,
+      ),
+      searchId,
+    );
+    if (confirmation === null) {
+      throw new ApiCallError({ code: 'unexpected' });
+    }
+    return confirmation;
+  },
+  /**
+   * Una página de 10 repeticiones de la confirmación en ticks de una búsqueda (ADR-0033 §4; ADR-0032
+   * §5), sin el token CSRF. Una respuesta de otra búsqueda o de otra página es `unexpected`.
+   */
+  laboratoryConfirmationBacktests: async (
+    searchId: string,
+    page: number,
+  ): Promise<LaboratoryConfirmationBacktests> => {
+    const backtests = readLaboratoryConfirmationBacktests(
+      await request<unknown>(
+        'GET',
+        `/api/v1/laboratorio/busquedas/${encodeURIComponent(searchId)}/confirmacion/repeticiones?page=${String(page)}`,
       ),
       searchId,
       page,
