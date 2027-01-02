@@ -255,9 +255,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -521,7 +525,7 @@
           "origin": {
             "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
             "candidate_number": 9,
-            "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db"
+            "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c"
           },
           "hypothesis": "positive_out_of_sample_result_per_trade",
           "mechanism": "not_identified",
@@ -631,7 +635,7 @@
           "retirement": "owner_decision",
           "demonstration": false
         },
-        "pre_registration_id": "sha256:1862cf44136ac8a669d25bc9757ed593162eabade645b4dd9e292ebecb19e3d6",
+        "pre_registration_id": "sha256:6f56d59a6793ced843cd1b508d4f9b62ef6f5fc39411803da85aec5a80f26ab0",
         "deflation": {
           "validation": {
             "n": 76,
@@ -684,9 +688,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": true
+        "demonstration": true,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:52d368a7a4408aff1c0ac82e06bb70e3f15c67863447af442ed586c902d761da",
+      "freeze_id": "sha256:237f75dc0c46c8f426c50c04498d68c8f978341f1ac48cce72c1810ea397a105",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -950,7 +958,7 @@
           "origin": {
             "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
             "candidate_number": 9,
-            "freeze_id": "sha256:52d368a7a4408aff1c0ac82e06bb70e3f15c67863447af442ed586c902d761da"
+            "freeze_id": "sha256:237f75dc0c46c8f426c50c04498d68c8f978341f1ac48cce72c1810ea397a105"
           },
           "hypothesis": "positive_out_of_sample_result_per_trade",
           "mechanism": "not_identified",
@@ -1055,7 +1063,7 @@
           "retirement": "owner_decision",
           "demonstration": true
         },
-        "pre_registration_id": "sha256:69192cd610c4aabdc684906d895714cda23772819ca64545f0cdd29dabf53146",
+        "pre_registration_id": "sha256:f7e8c1a294f5f53a10c0dc6303aa6cf107354135a0a65b09d81af74f9778a6b2",
         "deflation": {
           "validation": {
             "n": 76,
@@ -1121,9 +1129,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -1402,9 +1414,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -1690,9 +1706,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -1989,9 +2009,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -2284,9 +2308,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -2583,9 +2611,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -2878,9 +2910,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:1f75cf7616634e513a56a81601331a4396a0557377acb931d17563f498cb0409",
+      "freeze_id": "sha256:92fc5bbf6307ea2ea42265b33aada79d6a6b02077c7dc596efc302d964a287e4",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -3177,9 +3213,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -3476,9 +3516,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5f609f88371cfc3a43d977dde984d5a2fa4e2d048f00883d91e763e0818a8f2e",
+      "freeze_id": "sha256:0b1d9a0054427b4e35e4426c0967f6b4248eb4d5d74b031b599f490b1d64a59a",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -3775,9 +3819,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -4074,9 +4122,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -4373,9 +4425,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -4678,9 +4734,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2027-01-06T12:00:00.000Z",
         "search": {
@@ -4966,9 +5026,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2026-12-27T23:59:59.999Z",
         "search": {
@@ -5265,9 +5329,13 @@
           "approved": 1
         },
         "mechanism": "not_identified",
-        "demonstration": false
+        "demonstration": false,
+        "candle_validation": {
+          "metric_micros": 184250,
+          "trade_count": 212
+        }
       },
-      "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db",
+      "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c",
       "context": {
         "now_utc": "2026-12-28T00:00:00.000Z",
         "search": {
@@ -5531,7 +5599,7 @@
           "origin": {
             "search_id": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
             "candidate_number": 9,
-            "freeze_id": "sha256:5ab96b9a7d6042f55869e157f12845d7d27df3cbcbc0a2bd3393d148c78642db"
+            "freeze_id": "sha256:314780aafae3680f6beb46e6ff186459fbb385b6124770e9c2f57c8ece5d099c"
           },
           "hypothesis": "positive_out_of_sample_result_per_trade",
           "mechanism": "not_identified",
@@ -5641,7 +5709,7 @@
           "retirement": "owner_decision",
           "demonstration": false
         },
-        "pre_registration_id": "sha256:b830dad8e5a2329df38886409491b8bf423a20e8d1af7ab0282c8649ec72be00",
+        "pre_registration_id": "sha256:6f7995dbc0f72b4c0a86f7abc9c5058fb9edd4032d86f8490927ccaa99936924",
         "deflation": {
           "validation": {
             "n": 76,

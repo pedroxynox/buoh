@@ -40,6 +40,7 @@ import {
   type OutOfSampleTrade,
 } from '../src/research/result-parts.js';
 import { listSymbolFreezes } from '../src/queue/oos-store.js';
+import { confirmationFixture } from './confirmation-fixture.js';
 import { useDeterminismGuards } from './support.js';
 
 // La prueba fuera de muestra sin PostgreSQL (ADR-0025 §7, §10 y §11; PR 5b de su §15): qué datasets
@@ -178,17 +179,26 @@ const freezeVectors = JSON.parse(
   }[];
 };
 
+const confirmedVectors = JSON.parse(
+  readFileSync(
+    new URL('../../../test-vectors/evaluation-freeze/v1/confirmed.json', import.meta.url),
+    'utf8',
+  ),
+) as typeof freezeVectors;
+
 const KEYS = ['train', 'validation', 'cost_scale_1.5', 'cost_scale_2', 'latency_0', 'latency_2000'];
 
 /** Lo registrado de una versión revisada, desde un caso aceptado de los vectores de la congelación. */
-function registered(replicaVersion = '1.1.0'): OutOfSampleInput {
-  const vector = must(
-    freezeVectors.cases.find((item) => item.name === 'r100-d-42-exacto-familia-recalculada'),
-  );
+function registered(
+  replicaVersion = '1.1.0',
+  file = freezeVectors,
+  name = 'r100-d-42-exacto-familia-recalculada',
+): OutOfSampleInput {
+  const vector = must(file.cases.find((item) => item.name === name));
   const pre = must(vector.expected.pre_registration);
   const freeze = researchCandidateFreezeSchema.parse({
     ...vector.freeze,
-    definition: freezeVectors.definitions[vector.freeze.definition],
+    definition: file.definitions[vector.freeze.definition],
   });
   const base = (fixture('backtest-contracts') as { result: BacktestResult }).result;
   const results = KEYS.map((key, index) =>
@@ -260,6 +270,7 @@ function registered(replicaVersion = '1.1.0'): OutOfSampleInput {
     preRegistrationId: must(vector.expected.pre_registration_id),
     preRegistrationJcs: canonicalJson(pre),
     searchSpecJcs: canonicalJson(spec),
+    confirmation: null,
     replicaJcs: JSON.stringify(replica),
     replicaResults: results,
   };
@@ -287,6 +298,27 @@ describe('lo que comprueba el padre antes de la prueba (ADR-0025 §7)', () => {
     expect(ready.subwindows).toHaveLength(3);
     // La espera a los datasets vence 7 días después del fin de la ventana.
     expect(OUT_OF_SAMPLE_DATA_WAIT_MS).toBe(7 * 86_400_000);
+  });
+
+  it('una versión confirmada se prueba con la serie de ticks de su confirmación (ADR-0033 §6)', () => {
+    const input = registered('1.1.0', confirmedVectors, 'confirmada-d-27');
+    const confirmationId = must(
+      (JSON.parse(input.freezeJcs) as { confirmation_id?: string }).confirmation_id,
+    );
+    const { spec } = confirmationFixture();
+    const ready = checkOutOfSampleInput({
+      ...input,
+      confirmation: { confirmationId, specJcs: canonicalJson(spec) },
+    });
+    expect(ready.marketSequences).toEqual(spec.series.sequences);
+    // Sin su confirmación, o con otra, no se prueba.
+    expect(() => checkOutOfSampleInput(input)).toThrow(TypeError);
+    expect(() =>
+      checkOutOfSampleInput({
+        ...input,
+        confirmation: { confirmationId: `sha256:${'e'.repeat(64)}`, specJcs: canonicalJson(spec) },
+      }),
+    ).toThrow(TypeError);
   });
 
   it('una réplica del PR 5a, sin sus series, no se puede probar', () => {
