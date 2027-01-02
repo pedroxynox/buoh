@@ -39,6 +39,8 @@ const PHASE_HELP: Readonly<Record<keyof typeof PHASE_NAMES, string>> = {
   summary: 'Escribe las listas de candidatas y registra en la API el resumen de la búsqueda.',
   replay:
     'buoh vuelve a correr cada finalista con su propio evaluador para comprobar que da lo mismo que el motor.',
+  confirmation:
+    'En una búsqueda del oro en velas que puede congelar, sus finalistas se miden y se repiten en ticks, no en velas; solo se congela lo que pasa aquí.',
 };
 
 const CONTROL_HELP: Readonly<Record<Exclude<keyof typeof ROLE_NAMES, 'market'>, string>> = {

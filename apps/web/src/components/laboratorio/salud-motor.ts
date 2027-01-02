@@ -260,7 +260,7 @@ export function engineProgress(search: NoteSearch): {
   const done = new Set<Role>();
   for (const phase of search.phases) {
     if (phase.role === null) {
-      if (phase.phase === 'summary' || phase.phase === 'replay') {
+      if (phase.phase === 'summary' || phase.phase === 'replay' || phase.phase === 'confirmation') {
         roles.forEach((role) => done.add(role));
       }
       continue;
@@ -352,15 +352,23 @@ export interface PathStep {
  * El camino de una búsqueda: el registro, los datos y el estudio; las etapas y la validación de cada
  * serie, en el orden de sus series; y el resumen y la repetición de las finalistas. La fase actual
  * es la última que empezó; las demás que empezaron están hechas, y las que no, pendientes.
+ *
+ * La nota no dice si una búsqueda se confirmará en ticks (ADR-0033 §1): la confirmación entra en el
+ * camino cuando empieza, en lugar de la repetición si la repetición no empezó, como en una búsqueda
+ * del oro en velas desde el PR 4 de ADR-0033 §9, o después de ella, como en una resumida antes de ese
+ * PR, que ya repitió en velas (ADR-0033 §8).
  */
 export function phasePath(search: NoteSearch): readonly PathStep[] {
+  const started = (phase: Phase) => search.phases.some((item) => item.phase === phase);
+  const confirming = started('confirmation');
   const expected: { phase: Phase; role: Role | null }[] = [
     { phase: 'registration', role: null },
     { phase: 'data', role: null },
     { phase: 'study', role: null },
     ...search.series.flatMap((item) => SERIES_STEPS.map((phase) => ({ phase, role: item.role }))),
     { phase: 'summary', role: null },
-    { phase: 'replay', role: null },
+    ...(confirming && !started('replay') ? [] : [{ phase: 'replay' as const, role: null }]),
+    ...(confirming ? [{ phase: 'confirmation' as const, role: null }] : []),
   ];
   const current = search.phases.at(-1);
   return expected.map((step) => {

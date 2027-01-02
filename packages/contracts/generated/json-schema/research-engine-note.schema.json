@@ -54,7 +54,7 @@
                 },
                 "phases": {
                   "minItems": 1,
-                  "maxItems": 17,
+                  "maxItems": 18,
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -70,7 +70,8 @@
                           "optuna",
                           "validation",
                           "summary",
-                          "replay"
+                          "replay",
+                          "confirmation"
                         ]
                       },
                       "role": {

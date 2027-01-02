@@ -723,6 +723,70 @@ describe('ResearchEngineNote', () => {
     ).toEqual(['excluded_datasets']);
   });
 
+  it('la confirmación en ticks va después del resumen, en lugar de la repetición o después de ella (ADR-0033 §8)', () => {
+    const summarized = [
+      ...phases,
+      phase('validation', 'market', '2026-11-24T11:00:00.000Z'),
+      phase('random', 'shuffled', '2026-11-24T11:10:00.000Z'),
+      phase('validation', 'shuffled', '2026-11-24T11:20:00.000Z'),
+      phase('summary', null, '2026-11-24T11:30:00.000Z'),
+    ];
+    const confirmation = phase('confirmation', null, '2026-11-24T11:50:00.000Z');
+    const replay = phase('replay', null, '2026-11-24T11:40:00.000Z');
+    // Una búsqueda del oro en velas desde el PR 4: la confirmación en lugar de la repetición.
+    expect(
+      researchEngineNoteSchema.safeParse(search({ phases: [...summarized, confirmation] })).success,
+    ).toBe(true);
+    // Una resumida antes del PR 4, que ya repitió en velas.
+    expect(
+      researchEngineNoteSchema.safeParse(search({ phases: [...summarized, replay, confirmation] }))
+        .success,
+    ).toBe(true);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({
+          phases: [
+            ...summarized,
+            { ...confirmation, started_at_utc: '2026-11-24T11:35:00.000Z' },
+            replay,
+          ],
+        }),
+      ),
+    ).toEqual(['search.phases.11']);
+    expect(
+      rejected(
+        researchEngineNoteSchema,
+        search({ phases: [...summarized, { ...confirmation, role: 'market' }] }),
+      ),
+    ).toEqual(['search.phases.10']);
+    // La lista más larga: las tres de la búsqueda, las cuatro de tres series, y las tres del final.
+    const longest = [
+      phase('registration', null, '2026-11-23T00:59:00.000Z'),
+      ...['data', 'study'].map((name) => phase(name, null, '2026-11-23T01:00:00.000Z')),
+      ...['market', 'shuffled', 'r_100'].flatMap((role) =>
+        ['random', 'evolutionary', 'optuna', 'validation'].map((name) =>
+          phase(name, role, '2026-11-23T02:00:00.000Z'),
+        ),
+      ),
+      ...['summary', 'replay', 'confirmation'].map((name) =>
+        phase(name, null, '2026-11-23T03:00:00.000Z'),
+      ),
+    ];
+    const series = [
+      ...(fixtures.note['search'] as { series: Json[] }).series,
+      { role: 'r_100', budget: 1, candidates_evaluated: 0 },
+    ];
+    expect(longest).toHaveLength(18);
+    expect(researchEngineNoteSchema.safeParse(search({ phases: longest, series })).success).toBe(
+      true,
+    );
+    expect(
+      researchEngineNoteSchema.safeParse(search({ phases: [...longest, at(longest, 17)], series }))
+        .success,
+    ).toBe(false);
+  });
+
   it('da las fases en el orden del motor, cada una de su serie', () => {
     const market = phases.slice(0, 3);
     const full = [
