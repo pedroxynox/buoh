@@ -321,9 +321,11 @@ class Engine:
         self._attempted: set[str] = set()
         # Si este proceso ya intentó la medición de ADR-0033 §7, o la encontró escrita.
         self._measurement_tried = False
-        # Las confirmaciones en ticks que este proceso ya intentó y no terminaron: vuelven cuando
-        # el motor vuelve a arrancar.
+        # Las confirmaciones en ticks que este proceso intentó sin llegar a registrarlas: vuelven
+        # cuando el motor vuelve a arrancar. Las registradas por este commit vuelven en cada
+        # vuelta, una vez por vuelta (`_confirm_round`), hasta su resumen.
         self._confirm_tried: set[str] = set()
+        self._confirm_round: set[str] = set()
         self._pulsed_ms = 0
         # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
         # `estado/`, pasaría por el más nuevo.
@@ -857,6 +859,7 @@ class Engine:
         nada, antes de que el registro quite las que no avanzaron en 8 días, como las de un motor
         que estuvo parado."""
         self._attempted = set()
+        self._confirm_round = set()
         ran = self.resume()
         self.tick(self.context.clock.now_ms())
         self.measure()
@@ -928,8 +931,9 @@ class Engine:
         el motor la tuviera (ADR-0033 §1). Sigue la que registró este commit, desde lo que guardó,
         y deja la de otro commit, que la API no deja registrar otra vez (`already_confirmed`):
         como una repetición, solo la sigue su versión (ADR-0023 §9). Con otra versión lista, no
-        empieza ninguna. Cada una se intenta una vez por proceso. Dice si registró el resumen de
-        alguna."""
+        empieza ninguna. Una sin registrar se intenta una vez por proceso; una registrada, una vez
+        por vuelta, hasta que registra su resumen, también pasado su tope de 12 horas, con lo que
+        midió. Dice si registró el resumen de alguna."""
         if not self._journal_ready or self.context.commit is None:
             return False
         done = False
@@ -939,16 +943,30 @@ class Engine:
                 saved.state != "registered" or saved.engine_commit != self.context.commit
             ):
                 continue
-            if saved is None and self._newer_ready():
+            if saved is None:
+                if self._newer_ready() or entry.search_id in self._confirm_tried:
+                    continue
+                self._confirm_tried.add(entry.search_id)
+            elif entry.search_id in self._confirm_round:
                 continue
-            if entry.search_id in self._confirm_tried:
-                continue
-            self._confirm_tried.add(entry.search_id)
+            self._confirm_round.add(entry.search_id)
             done = self._confirm(entry, saved) or done
         return done
 
+    def _keep(self, saved: cf.Saved) -> None:
+        """Guarda lo de una confirmación; un fallo del disco cuenta `checkpoint_failed`."""
+        try:
+            self.confirmations.save(saved)
+        except OSError:
+            self._error("checkpoint_failed")
+
     def _skip(self, search_id: str, code: str) -> None:
-        self.confirmations.save(cf.Saved(search_id=search_id, state="skipped", code=code))
+        self._keep(cf.Saved(search_id=search_id, state="skipped", code=code))
+
+    def _checked(self, verified: Sequence[Any], excluded: Sequence[Any]) -> None:
+        self.reporter.exclusions([item.ref.dataset_id for item in verified], tuple(excluded))
+        for _item in excluded:
+            self._error("dataset_excluded")
 
     def _confirm(self, entry: SearchEntry, saved: cf.Saved | None) -> bool:
         """La confirmación de la búsqueda de `entry`. Dice si registró su resumen."""
@@ -971,6 +989,7 @@ class Engine:
             responsible=self.context.responsible,
             engine_commit=self.context.commit,
             work_dir=self.context.work_dir,
+            on_checked=self._checked,
         )
         se.set_pulse(self._confirm_pulse)
         try:
@@ -988,6 +1007,9 @@ class Engine:
                 ):
                     self._skip(search_id, "not_confirmable")
                     return False
+                if self._newer_ready():
+                    # La familia pudo tardar: con otra versión lista, no la registra esta.
+                    return False
             now = self.context.clock.now_ms()
             self.reporter.confirming(
                 search_id,
@@ -1000,12 +1022,10 @@ class Engine:
                 },
             )
             self._publish(now, LONG_MS)
-            cf.run_confirmation(
-                search, summary, context, saved=saved, on_save=self.confirmations.save
-            )
+            cf.run_confirmation(search, summary, context, saved=saved, on_save=self._keep)
         except cf.ConfirmationError as error:
             if error.code == "dataset_excluded":
-                self._error("dataset_excluded")
+                # Ya contado, dataset a dataset (`_checked`).
                 return False
             if error.code != "lists_expired":
                 # Unas listas vencidas no son un fallo: una búsqueda así no se confirma (§1).
@@ -1015,7 +1035,13 @@ class Engine:
         except ApiRejectedError as error:
             # Ya contado. Un rechazo de la confirmación no cambia al repetirla; uno de sus datos,
             # como `datasets_not_covered`, vuelve al arrancar otra vez.
-            if error.error == "confirmation_rejected":
+            if error.error == "confirmation_rejected" and error.reason == "already_summarized":
+                # Lo registró antes de un corte, con otra hora de fin que la que guardó: la API ya
+                # tiene su resumen.
+                current = self.confirmations.load(search_id)
+                if current is not None:
+                    self._keep(replace(current, state="summarized"))
+            elif error.error == "confirmation_rejected":
                 self._skip(search_id, error.reason or "confirmation_rejected")
             return False
         except SeriesExclusionError as error:
@@ -1028,6 +1054,15 @@ class Engine:
             return False
         except StorageRejectedError:
             self._error("storage_rejected")
+            return False
+        except Exception as error:
+            # Ya contado si es un fallo de la API o de R2 que `retry` no arregló, y si no, es del
+            # motor o del disco. No detiene el ciclo: la búsqueda siguiente de la agenda corre, y
+            # la confirmación vuelve como dice `confirm`.
+            if isinstance(error, OSError):
+                self._error("checkpoint_failed")
+            elif error_code(error) is None:
+                self._error("internal")
             return False
         finally:
             se.set_pulse(self._search_pulse)

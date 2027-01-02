@@ -2352,6 +2352,7 @@ def measure_definitions(
     work_dir: Path | None = None,
     work_bytes: int = WORK_BYTES,
     stop: Callable[[], bool] | None = None,
+    on_measured: Callable[[int, Measurement], None] | None = None,
 ) -> tuple[Measurement | None, ...]:
     """Lo que mide cada definición de `definitions`, en su orden, en la ventana `window` de `spec`,
     como la mide la búsqueda (`_measure`): su métrica principal, sus operaciones, su caída, los
@@ -2365,7 +2366,8 @@ def measure_definitions(
     Las definiciones de un mismo grupo comparten sus arrays, que se arman una vez, en este proceso,
     y cada grupo se borra al terminar sus definiciones, así que guarda como mucho uno. `stop`, si se
     da, se pregunta antes y después de medir cada definición: en cuanto da `True`, esa y las que
-    faltan quedan en `None`, como las de una confirmación que llega a su tope. `work_dir` es el de
+    faltan quedan en `None`, como las de una confirmación que llega a su tope. `on_measured`, si se
+    da, recibe el índice y la medición de cada una en cuanto cuenta. `work_dir` es el de
     `run_search`, y se vacía entero al empezar (`_fresh_dir`); la carpeta de los grupos se borra al
     terminar. No corre a la vez que una búsqueda."""
     if window not in _FINALIST_WINDOWS:
@@ -2443,6 +2445,8 @@ def measure_definitions(
                 market_days=len(group.days),
                 fingerprint=fingerprint,
             )
+            if on_measured is not None:
+                on_measured(index, found[index])
     finally:
         _STATE.context = None
         _GROUPS.clear()

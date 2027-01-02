@@ -19,6 +19,7 @@ from buoh_research.api_client import ApiRejectedError
 from buoh_research.contracts import canonical_json, load_validator
 from buoh_research.datasets import ObjectCache, VerifiedDataset
 from buoh_research.journal import SearchEntry
+from buoh_research.series import SeriesError
 from buoh_research.view import instant_ms
 from tests.test_candle_measurement import RESPONSIBLE, SEARCH_ID, SPEC, SYMBOL, TICKS
 from tests.test_confirmation import FINALISTS, _stored, _summary
@@ -157,6 +158,8 @@ class Setup:
         self.series = series
         self.loads = 0
         self.current: Callable[[], str | None] = lambda: COMMIT
+        # Lo que lanza `view_loader` en lugar de dar la serie, como una vista que falla.
+        self.load_failure: Exception | None = None
 
     def engine(self, commit: str = COMMIT, *, entries: tuple[SearchEntry, ...] = ()) -> cy.Engine:
         def view_loader(
@@ -164,6 +167,8 @@ class Setup:
         ) -> dict[str, se.SeriesData]:
             assert spec["market"]["quality_profile_id"] == TICKS.id
             self.loads += 1
+            if self.load_failure is not None:
+                raise self.load_failure
             return {"market": self.series[1]}
 
         engine = cy.Engine(
@@ -323,7 +328,8 @@ def test_sigue_la_que_registro_este_commit_con_su_hora_y_lo_ya_medido(
         first.confirm()
     cut = saves[-1]
     assert cut.engine_commit == COMMIT and cut.started_ms is not None
-    assert cut.measured
+    # Se cortó con la primera medición contada: la guarda.
+    assert [value for pair in cut.measured.values() for value in pair if value] != []
     # Mientras tanto, la versión no cambia, aunque haya otra lista.
     setup.current = lambda: OTHER_COMMIT
     again = setup.engine()
@@ -441,3 +447,153 @@ def test_cada_vuelta_confirma_antes_de_empezar_la_busqueda_siguiente(
     with pytest.raises(ApiRejectedError):
         engine.run_round()
     assert order[:2] == ["confirm", "agenda"]
+
+
+@pytest.mark.usefixtures("verified")
+def test_un_fallo_despues_del_registro_vuelve_en_la_vuelta_siguiente(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    setup.load_failure = SeriesError("out_of_memory")
+    engine = setup.engine()
+    assert not engine.confirm()
+    saved = engine.confirmations.load(SEARCH_ID)
+    assert saved is not None and saved.state == "registered" and saved.started_ms is not None
+    assert "out_of_memory" in setup.parte()["errors"]
+    # En la misma vuelta no la repite; en la siguiente, sí, con la misma hora de inicio.
+    assert not engine.confirm()
+    assert setup.loads == 1
+    engine._confirm_round = set()
+    setup.load_failure = None
+    assert engine.confirm()
+    summary = setup.api.summaries[-1]
+    assert instant_ms(summary["started_at_utc"]) == saved.started_ms
+    assert summary["outcome"] == "completed"
+
+
+@pytest.mark.usefixtures("verified")
+def test_pasado_su_tope_registra_lo_que_midio_y_suelta_la_version(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    setup.load_failure = SeriesError("internal")
+    engine = setup.engine()
+    assert not engine.confirm()
+    setup.current = lambda: OTHER_COMMIT
+    engine = setup.engine()
+    assert not engine.version_changed()
+    saved = engine.confirmations.load(SEARCH_ID)
+    assert saved is not None and saved.started_ms is not None
+    setup.clock.now = saved.started_ms + cf.CONFIRMATION_MAX_MS + 1
+    assert engine.confirm()
+    summary = setup.api.summaries[-1]
+    assert summary["outcome"] == "interrupted"
+    assert all(row["train"] is None for row in summary["finalists"])
+    assert instant_ms(summary["finished_at_utc"]) == saved.started_ms + cf.CONFIRMATION_MAX_MS
+    assert engine.version_changed()
+
+
+@pytest.mark.usefixtures("verified")
+def test_tras_un_corte_despues_del_resumen_lo_rehace_igual(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    engine = setup.engine()
+    original = engine.confirmations.save
+
+    def save(saved: cf.Saved) -> None:
+        if saved.state == "summarized":
+            raise KeyboardInterrupt
+        original(saved)
+
+    engine.confirmations.save = save  # type: ignore[method-assign]
+    with pytest.raises(KeyboardInterrupt):
+        engine.confirm()
+    loads = setup.loads
+    again = setup.engine()
+    assert again.confirm()
+    # Sin volver a medir, el mismo resumen: la API devuelve el registrado.
+    assert setup.loads == loads
+    assert setup.api.summaries[0] == setup.api.summaries[1]
+    saved = again.confirmations.load(SEARCH_ID)
+    assert saved is not None and saved.state == "summarized"
+
+
+@pytest.mark.usefixtures("verified")
+def test_un_resumen_ya_registrado_queda_registrado(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+
+    def rejected(confirmation_id: str, summary: Any) -> tuple[dict[str, Any], bool]:
+        raise ApiRejectedError(422, "confirmation_rejected", reason="already_summarized")
+
+    setup.api.register_confirmation_summary = rejected  # type: ignore[method-assign]
+    engine = setup.engine()
+    assert not engine.confirm()
+    saved = engine.confirmations.load(SEARCH_ID)
+    assert saved is not None and saved.state == "summarized"
+
+
+@pytest.mark.usefixtures("verified")
+def test_un_fallo_que_no_se_espera_no_detiene_el_ciclo(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    setup.load_failure = ValueError("inesperado")
+    engine = setup.engine()
+    assert not engine.confirm()
+    assert "internal" in setup.parte()["errors"]
+    assert setup.parte()["search"] is None
+
+
+@pytest.mark.usefixtures("verified")
+def test_la_nota_de_la_confirmacion_cumple_su_contrato(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    engine = setup.engine()
+    written: list[bool] = []
+    notes = tmp_path / "estado" / nt.NOTES_DIR
+
+    def loader(*args: Any) -> Mapping[str, se.SeriesData]:
+        writer = nt.NoteWriter(notes, setup.bucket, Probe(), lambda: setup.clock.now)
+        written.append(writer.step())
+        return original(*args)
+
+    original = engine.context.view_loader
+    object.__setattr__(engine.context, "view_loader", loader)
+    assert engine.confirm()
+    assert written == [True]
+    keys = [key for key in setup.bucket.objects if key.startswith(nt.NOTE_PREFIX)]
+    note = json.loads(setup.bucket.objects[keys[-1]])
+    assert not load_validator("research-engine-note").errors(note)
+    assert nt.note_rule_errors(note) == []
+    assert [item["phase"] for item in note["search"]["phases"]] == [
+        "registration",
+        "summary",
+        "confirmation",
+    ]
+
+
+def test_despues_de_cada_busqueda_de_la_agenda_confirma_antes_de_la_siguiente(
+    tmp_path: Path, data: tuple[se.SeriesData, se.SeriesData]
+) -> None:
+    setup = Setup(tmp_path, data)
+    engine = setup.engine()
+    order: list[str] = []
+
+    def confirm() -> bool:
+        order.append("confirm")
+        return False
+
+    def run_entry(entry: Any, coverage: Any) -> bool:
+        order.append("entry")
+        return True
+
+    object.__setattr__(engine, "confirm", confirm)
+    object.__setattr__(engine, "run_entry", run_entry)
+    object.__setattr__(engine, "_entry_state", lambda entry, coverage: ("waiting", "queued", None))
+    setup.api.datasets = lambda: {}  # type: ignore[method-assign]
+    assert engine.run_round()
+    assert order == ["confirm", "entry", "confirm"]
