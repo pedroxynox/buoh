@@ -4263,6 +4263,8 @@
                     "enum": [
                       "already_frozen",
                       "backtest_invalid",
+                      "confirmation_interrupted",
+                      "confirmation_not_summarized",
                       "demonstration_pending",
                       "family_blocked",
                       "family_pending",
@@ -13928,6 +13930,10 @@
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$"
           },
+          "confirmation_id": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
           "candidate_number": {
             "type": "integer",
             "minimum": 0,
@@ -21645,6 +21651,197 @@
               "validation",
               "train",
               "source"
+            ],
+            "additionalProperties": false
+          },
+          "confirmation": {
+            "type": "object",
+            "properties": {
+              "confirmation_id": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "candles": {
+                "type": "object",
+                "properties": {
+                  "validation": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "statistics": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sum_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                          },
+                          "sum_squares_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "sum_micros",
+                          "sum_squares_micros"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "n",
+                      "statistics"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "train": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "statistics": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sum_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                          },
+                          "sum_squares_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "sum_micros",
+                          "sum_squares_micros"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "n",
+                      "statistics"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "validation",
+                  "train"
+                ],
+                "additionalProperties": false
+              },
+              "ticks": {
+                "type": "object",
+                "properties": {
+                  "validation": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "statistics": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sum_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                          },
+                          "sum_squares_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "sum_micros",
+                          "sum_squares_micros"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "n",
+                      "statistics"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "train": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "statistics": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sum_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|-?[1-9][0-9]{0,39})$"
+                          },
+                          "sum_squares_micros": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,39})$"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "sum_micros",
+                          "sum_squares_micros"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "n",
+                      "statistics"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "validation",
+                  "train"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "confirmation_id",
+              "candles",
+              "ticks"
             ],
             "additionalProperties": false
           },

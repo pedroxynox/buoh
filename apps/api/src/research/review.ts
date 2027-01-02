@@ -16,6 +16,7 @@ import {
 } from '@buoh/contracts';
 import { candidateFilters, fixed6 } from '@buoh/backtest/estadistica';
 
+import { deflationFamily } from './freezes.js';
 import { resultJcs, type ReplicaBacktestOutput } from './replica.js';
 
 /**
@@ -84,8 +85,8 @@ const jcs = (value: unknown): string => canonicalJson(value as JsonValue);
  *    versión; la de sus reglas ya la comprueba el contrato de la congelación
  *    (`definition_mismatch`);
  * 2. el registro previo cumple su contrato, en JCS, con su identidad, y es el de esa congelación y
- *    esa versión, con su búsqueda, su candidata, su estrategia y si es de demostración
- *    (`pre_registration_incomplete`).
+ *    esa versión, con su búsqueda, su candidata, su estrategia, si es de demostración y, desde el PR
+ *    3c1 de ADR-0033 §9, la confirmación que cita, o ninguna (`pre_registration_incomplete`).
  */
 export function checkRegistered(
   input: ReviewInput,
@@ -125,7 +126,9 @@ export function checkRegistered(
     origin.search_id !== freeze.data.search_id ||
     origin.candidate_number !== freeze.data.candidate_number ||
     preRegistration.universe.symbol !== definition.market.symbol ||
-    preRegistration.demonstration !== freeze.data.demonstration
+    preRegistration.demonstration !== freeze.data.demonstration ||
+    (preRegistration.confirmation?.confirmation_id ?? null) !==
+      (freeze.data.confirmation_id ?? null)
   ) {
     return { failed: 'pre_registration_incomplete' };
   }
@@ -243,15 +246,16 @@ const netCents = (output: ReplicaBacktestOutput | undefined): number | null =>
 
 /**
  * Los filtros de §4 con la réplica, como los calcula `buoh-backtest` en el VPS: la validación, sus
- * dos variantes, los estadísticos de la familia fijados en el registro previo (§3) y las vecinas de
- * la congelación, que afirma el VPS (§4). `null` si `N_val` no es positivo.
+ * dos variantes, los estadísticos de la familia fijados en el registro previo (§3), en una
+ * confirmada los de mayor varianza de su unión y de sus dos familias (`deflationFamily`, ADR-0033
+ * §5), y las vecinas de la congelación, que afirma el VPS (§4). `null` si `N_val` no es positivo.
  */
 function filtersOf(
   ready: ReviewReady,
   outputs: ReadonlyMap<string, ReplicaBacktestOutput>,
 ): ResearchCandidateFilters | null {
   const { freeze, preRegistration } = ready;
-  const family = preRegistration.family.validation;
+  const family = deflationFamily(preRegistration, 'validation');
   if (family.n < 1) {
     return null;
   }
