@@ -185,6 +185,34 @@ class StatusReporter:
         self._registering_ms = None
         self._seen(max(started_ms, now_ms))
 
+    def confirming(
+        self,
+        search_id: str,
+        started_ms: int,
+        summarized_ms: int,
+        now_ms: int,
+        *,
+        budgets: Sequence[tuple[str, int]] = (),
+        evaluated: Mapping[str, int] | None = None,
+    ) -> None:
+        """Empieza o sigue la confirmación en ticks de una búsqueda ya resumida (ADR-0033 §8; PR 4b
+        de su §9): la búsqueda, con su hora de inicio, su presupuesto y lo evaluado de cada serie,
+        y las fases que se saben de ella, su registro a su hora de inicio y su resumen a la de su
+        fin, y después la confirmación. Las de en medio no se saben, y no se escriben. Si es la
+        del parte anterior, como tras un reinicio, conserva sus fases."""
+        self.started(search_id, started_ms, now_ms, budgets=budgets)
+        search = self._search
+        assert search is not None
+        if not any(phase == "summary" for phase, _role, _at in search.phases):
+            search.phases = [
+                ("registration", None, started_ms),
+                ("summary", None, max(summarized_ms, started_ms)),
+            ]
+        if evaluated is not None:
+            search.evaluated_by_role = dict(evaluated)
+        search.stage = "summary"
+        self.phase("confirmation", None, now_ms)
+
     def phase(self, phase: str, role: str | None, now_ms: int) -> None:
         """Empieza una fase de la búsqueda en curso. Una que no va después de la última, como las
         que la búsqueda vuelve a recorrer al seguir de un punto de control, no cuenta."""

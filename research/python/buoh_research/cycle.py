@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 from buoh_research import candle_measurement as cm
+from buoh_research import confirmation as cf
 from buoh_research import freeze as fz
 from buoh_research import grammar as gr
 from buoh_research import search as se
@@ -106,6 +107,7 @@ from buoh_research.storage import (
     StorageUnavailableError,
 )
 from buoh_research.study import ClosesStore, study
+from buoh_research.tick_version import TICK_PROFILES
 from buoh_research.view import instant_ms
 
 #: Lo que espera el ciclo después de una vuelta sin búsquedas.
@@ -135,6 +137,14 @@ class CycleApi(Protocol):
     def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
 
     def dataset_selection(self, query: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+    def search_summary(self, search_id: str) -> Mapping[str, Any]: ...
+
+    def register_confirmation(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]: ...
+
+    def register_confirmation_summary(
+        self, confirmation_id: str, summary: Mapping[str, Any]
+    ) -> tuple[Mapping[str, Any], bool]: ...
 
 
 class CycleBucket(Protocol):
@@ -275,6 +285,7 @@ class Engine:
         self.checkpoints: Final = CheckpointStore(context.state_dir, context.bucket, self._error)
         self.journals: Final = JournalStore(context.state_dir, context.bucket, self._error)
         self.closes: Final = ClosesStore(context.state_dir)
+        self.confirmations: Final = cf.ConfirmationStore(context.state_dir)
         self.beacon: Final = (
             None if context.notes_dir is None else Beacon(context.notes_dir, context.clock.now_ms)
         )
@@ -310,6 +321,9 @@ class Engine:
         self._attempted: set[str] = set()
         # Si este proceso ya intentó la medición de ADR-0033 §7, o la encontró escrita.
         self._measurement_tried = False
+        # Las confirmaciones en ticks que este proceso ya intentó y no terminaron: vuelven cuando
+        # el motor vuelve a arrancar.
+        self._confirm_tried: set[str] = set()
         self._pulsed_ms = 0
         # Hasta leer el registro, el ciclo no lo guarda ni escribe informes: uno vacío, subido a
         # `estado/`, pasaría por el más nuevo.
@@ -783,11 +797,18 @@ class Engine:
         return current is not None and current != self.context.commit
 
     def _holding(self) -> bool:
-        """Si una búsqueda en curso de esta versión sigue dentro de su tope de 48 horas: hasta
-        entonces, la versión no cambia (ADR-0023 §9). Pasado el tope, se resume con su punto de
-        control al seguirla, o queda sin resumen."""
+        """Si una búsqueda en curso de esta versión sigue dentro de su tope de 48 horas, o una
+        confirmación en ticks que registró, dentro del de 12 horas de su medición: hasta entonces,
+        la versión no cambia (ADR-0023 §9; ADR-0033 §1). Pasado el tope, una búsqueda se resume con
+        su punto de control al seguirla, o queda sin resumen, y una confirmación registra lo que
+        midió."""
         now = self.context.clock.now_ms()
-        return any(now <= entry.started_ms + se.MAX_SEARCH_MS for entry in self._own_running())
+        return any(
+            now <= entry.started_ms + se.MAX_SEARCH_MS for entry in self._own_running()
+        ) or any(
+            saved.started_ms is None or now <= saved.started_ms + cf.CONFIRMATION_MAX_MS
+            for saved in self._own_confirmations()
+        )
 
     def version_changed(self) -> bool:
         """Si hay otra versión lista y ninguna búsqueda en curso de la que corre la retiene."""
@@ -839,6 +860,7 @@ class Engine:
         ran = self.resume()
         self.tick(self.context.clock.now_ms())
         self.measure()
+        self.confirm()
         coverage = retry(self.context.api.datasets, self.retrying)
         for entry in self.agenda.entries:
             self._agenda[entry.name] = self._entry_state(entry, coverage)
@@ -851,8 +873,167 @@ class Engine:
             if self.run_entry(entry, coverage):
                 ran = True
                 self.measure()
+                self.confirm()
             self.tick(self.context.clock.now_ms())
         return ran
+
+    # -- La confirmación en ticks (ADR-0033 §1 a §4; PR 4b de su §9)
+
+    def _confirmable_entries(self) -> list[SearchEntry]:
+        """Las búsquedas del registro que pueden confirmarse por lo que dice el registro: del oro
+        sobre `deriv_candles`, de la versión 1.1.0 del motor o posterior, con su resumen registrado
+        por este motor y sin repetición en curso, de la más antigua a la más nueva por la hora de
+        su resumen. Si cumplen §1 lo decide `confirmation.confirmable`, con su resumen."""
+        found = []
+        for entry in self.journal.searches.values():
+            version = tuple(int(part) for part in entry.engine_version.split("."))
+            if (
+                entry.data == "deriv_candles"
+                and entry.symbol in TICK_PROFILES
+                and version >= cf.FIRST_VERSION
+                and entry.status in {"completed", "interrupted"}
+                and entry.summary_sha256 is not None
+                and entry.finished_ms is not None
+                and not entry.replaying
+            ):
+                found.append(entry)
+        return sorted(found, key=lambda entry: (entry.finished_ms or 0, entry.search_id))
+
+    def _own_confirmations(self) -> list[cf.Saved]:
+        """Las confirmaciones registradas por este commit que todavía no tienen su resumen."""
+        out = []
+        for entry in self._confirmable_entries():
+            saved = self.confirmations.load(entry.search_id)
+            if (
+                saved is not None
+                and saved.state == "registered"
+                and saved.engine_commit == self.context.commit
+            ):
+                out.append(saved)
+        return out
+
+    def _confirm_pulse(self) -> None:
+        """Mientras mide en ticks, el estado de cada hora y el parte siguen saliendo, como mucho una
+        vez por minuto, y el aviso dice que el proceso principal sigue. Otra versión lista no la
+        para: la confirmación la retiene hasta su tope (`_holding`)."""
+        now = self.context.clock.now_ms()
+        if now - self._pulsed_ms >= 60_000:
+            self._pulsed_ms = now
+            self.tick(now)
+        self._beat(LONG_MS)
+
+    def confirm(self) -> bool:
+        """Entre dos búsquedas, la confirmación en ticks de cada búsqueda del registro que cumple
+        §1 y no tiene la suya, de la más antigua a la más nueva, también las resumidas antes de que
+        el motor la tuviera (ADR-0033 §1). Sigue la que registró este commit, desde lo que guardó,
+        y deja la de otro commit, que la API no deja registrar otra vez (`already_confirmed`):
+        como una repetición, solo la sigue su versión (ADR-0023 §9). Con otra versión lista, no
+        empieza ninguna. Cada una se intenta una vez por proceso. Dice si registró el resumen de
+        alguna."""
+        if not self._journal_ready or self.context.commit is None:
+            return False
+        done = False
+        for entry in self._confirmable_entries():
+            saved = self.confirmations.load(entry.search_id)
+            if saved is not None and (
+                saved.state != "registered" or saved.engine_commit != self.context.commit
+            ):
+                continue
+            if saved is None and self._newer_ready():
+                continue
+            if entry.search_id in self._confirm_tried:
+                continue
+            self._confirm_tried.add(entry.search_id)
+            done = self._confirm(entry, saved) or done
+        return done
+
+    def _skip(self, search_id: str, code: str) -> None:
+        self.confirmations.save(cf.Saved(search_id=search_id, state="skipped", code=code))
+
+    def _confirm(self, entry: SearchEntry, saved: cf.Saved | None) -> bool:
+        """La confirmación de la búsqueda de `entry`. Dice si registró su resumen."""
+        evaluation = self._evaluation()
+        summary_sha256 = entry.summary_sha256
+        if evaluation is None or summary_sha256 is None:
+            return False
+        api = self.context.api
+        search_id = entry.search_id
+        context = cf.ConfirmationContext(
+            api=api,
+            capture=self.context.capture,
+            objects=self.context.objects,
+            bucket=self.context.bucket,
+            view_loader=self.context.view_loader,
+            clock=self.context.clock,
+            retrying=self.retrying,
+            on_wait=self._waiting,
+            environment=self.context.environment,
+            responsible=self.context.responsible,
+            engine_commit=self.context.commit,
+            work_dir=self.context.work_dir,
+        )
+        se.set_pulse(self._confirm_pulse)
+        try:
+            search = retry(functools.partial(api.search, search_id), self.retrying)
+            spec = search["spec"]
+            summary = cf.load_summary(api, search_id, summary_sha256, self.retrying)
+            if saved is None:
+                family = evaluation.family(search_id)
+                if family is None:
+                    # Sin la familia, o pendiente pasadas sus 26 horas: vuelve al arrancar otra
+                    # vez.
+                    return False
+                if not cf.confirmable(
+                    spec, summary, family, evaluation.gate(spec["versions"]["engine"])
+                ):
+                    self._skip(search_id, "not_confirmable")
+                    return False
+            now = self.context.clock.now_ms()
+            self.reporter.confirming(
+                search_id,
+                entry.started_ms,
+                instant_ms(summary["finished_at_utc"]),
+                now,
+                budgets=series_budgets(spec),
+                evaluated={
+                    item["role"]: sum(item["evaluated"].values()) for item in summary["series"]
+                },
+            )
+            self._publish(now, LONG_MS)
+            cf.run_confirmation(
+                search, summary, context, saved=saved, on_save=self.confirmations.save
+            )
+        except cf.ConfirmationError as error:
+            if error.code == "dataset_excluded":
+                self._error("dataset_excluded")
+                return False
+            if error.code != "lists_expired":
+                # Unas listas vencidas no son un fallo: una búsqueda así no se confirma (§1).
+                self._error("internal")
+            self._skip(search_id, error.code)
+            return False
+        except ApiRejectedError as error:
+            # Ya contado. Un rechazo de la confirmación no cambia al repetirla; uno de sus datos,
+            # como `datasets_not_covered`, vuelve al arrancar otra vez.
+            if error.error == "confirmation_rejected":
+                self._skip(search_id, error.reason or "confirmation_rejected")
+            return False
+        except SeriesExclusionError as error:
+            self.reporter.datasets({item.dataset_id: item.code for item in error.exclusions})
+            for _item in error.exclusions:
+                self._error("dataset_excluded")
+            return False
+        except SeriesError as error:
+            self._error("out_of_memory" if error.code == "out_of_memory" else "internal")
+            return False
+        except StorageRejectedError:
+            self._error("storage_rejected")
+            return False
+        finally:
+            se.set_pulse(self._search_pulse)
+            self.reporter.finished(0)
+            self.tick(self.context.clock.now_ms())
+        return True
 
     # -- La medición de las velas (ADR-0033 §7; PR 1b de su §9)
 

@@ -244,6 +244,20 @@ class Api:
     def dataset_selection(self, query: Any) -> dict[str, Any]:
         raise ApiRejectedError(422, "search_rejected", reason="datasets_not_covered")
 
+    def search_summary(self, search_id: str) -> dict[str, Any]:
+        if search_id not in self.summaries:
+            raise ApiRejectedError(404, "not_found")
+        return self.summaries[search_id]
+
+    def register_confirmation(self, spec: Any) -> tuple[dict[str, Any], bool]:
+        # Las búsquedas de estas pruebas son de R_100 en ticks: no se confirman.
+        raise AssertionError("Una búsqueda en ticks no se confirma.")
+
+    def register_confirmation_summary(
+        self, confirmation_id: str, summary: Any
+    ) -> tuple[dict[str, Any], bool]:
+        raise AssertionError("Una búsqueda en ticks no se confirma.")
+
 
 class Probe:
     def __init__(self) -> None:
