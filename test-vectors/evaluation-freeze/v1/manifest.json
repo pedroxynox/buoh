@@ -1,6 +1,11 @@
 {
   "files": [
     {
+      "bytes": 226404,
+      "path": "confirmed.json",
+      "sha256": "6265e771b8908e29d5bf26426216b2936b97b8d2939158a55515c884e5ec8db9"
+    },
+    {
       "bytes": 462258,
       "path": "freeze.json",
       "sha256": "1a512453914cef725bf68983b0dfb1c714a7f4a31ba4bd15db0a88deb22fc960"

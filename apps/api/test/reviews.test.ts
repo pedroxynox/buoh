@@ -19,6 +19,7 @@ import {
   REPLICA_CHILD_LIMITS as BACKTEST_REPLICA_LIMITS,
   runBacktests,
 } from '@buoh/backtest/ejecutar';
+import { familyVariance, fixed6 } from '@buoh/backtest/estadistica';
 import { describe, expect, it } from 'vitest';
 
 import { at } from '../../backtest/test/support/datasets.js';
@@ -80,14 +81,21 @@ const vectors = JSON.parse(
   }[];
 };
 
+const confirmedVectors = JSON.parse(
+  readFileSync(
+    new URL('../../../test-vectors/evaluation-freeze/v1/confirmed.json', import.meta.url),
+    'utf8',
+  ),
+) as typeof vectors;
+
 /** Lo registrado de un caso aceptado de los vectores, como lo deja la congelación. */
-function inputOf(name: string): ReviewInput {
-  const vector = vectors.cases.find((item) => item.name === name);
+function inputOf(name: string, file = vectors): ReviewInput {
+  const vector = file.cases.find((item) => item.name === name);
   const preRegistration = vector?.expected.pre_registration;
   if (vector === undefined || preRegistration === undefined) {
     throw new TypeError(`Falta el caso ${name}.`);
   }
-  const definition = vectors.definitions[vector.freeze.definition];
+  const definition = file.definitions[vector.freeze.definition];
   const freeze = researchCandidateFreezeSchema.parse({ ...vector.freeze, definition });
   return {
     versionId: freeze.strategy_version_id,
@@ -164,6 +172,48 @@ describe('lo que la revisión comprueba antes de la réplica (ADR-0025 §6)', ()
       }
       expect(checkRegistered(changed)).toEqual({ failed: 'pre_registration_incomplete' });
     }
+  });
+
+  it('en una confirmada, el registro previo cita la misma confirmación que la congelación (ADR-0033 §6)', () => {
+    const input = inputOf('confirmada-d-27', confirmedVectors);
+    const ready = readyOf(input);
+    expect(ready.preRegistration.confirmation?.confirmation_id).toBe(ready.freeze.confirmation_id);
+    const pre = JSON.parse(input.preRegistrationJcs) as StrategyPreRegistration;
+    const without = { ...pre };
+    delete without.confirmation;
+    const other = {
+      ...pre,
+      confirmation: { ...must(pre.confirmation), confirmation_id: `sha256:${'e'.repeat(64)}` },
+    };
+    for (const changed of [without, other]) {
+      const text = canonicalJson(changed);
+      expect(
+        checkRegistered({
+          ...input,
+          preRegistrationJcs: text,
+          preRegistrationId: `sha256:${sha256Hex(text)}`,
+        }),
+      ).toEqual({ failed: 'pre_registration_incomplete' });
+    }
+    // Y al revés: una congelación sin confirmación con un registro previo que cita una.
+    const plain = inputOf('oro-latencia-2000-familia-afirmada');
+    const plainPre = JSON.parse(plain.preRegistrationJcs) as StrategyPreRegistration;
+    const zero = { n: 0, statistics: { count: 0, sum_micros: '0', sum_squares_micros: '0' } };
+    const cited = canonicalJson({
+      ...plainPre,
+      confirmation: {
+        confirmation_id: `sha256:${'e'.repeat(64)}`,
+        candles: { validation: plainPre.family.validation, train: plainPre.family.train },
+        ticks: { validation: zero, train: zero },
+      },
+    });
+    expect(
+      checkRegistered({
+        ...plain,
+        preRegistrationJcs: cited,
+        preRegistrationId: `sha256:${sha256Hex(cited)}`,
+      }),
+    ).toEqual({ failed: 'pre_registration_incomplete' });
   });
 
   it('corre cinco backtests con una búsqueda de 0 o de 2000 ms, y seis con otra latencia', () => {
@@ -471,6 +521,21 @@ describe('cómo sale la revisión con lo que da la réplica (ADR-0025 §4 y §6)
       `sha256:${sha256Hex(canonicalJson(review.replica as never))}`,
     );
     expect(new Set(review.results.map((item) => item.sha256)).size).toBe(review.results.length);
+  });
+
+  it('en una confirmada, deflacta con N de la unión y la mayor varianza de tres (ADR-0033 §5)', () => {
+    const confirmed = readyOf(inputOf('confirmada-d-27', confirmedVectors));
+    const outputs = handOutputs(confirmed);
+    const filters = reviewOf(confirmed, repetitionsOf(outputs, confirmed), outputs).replica
+      ?.filters;
+    const pre = confirmed.preRegistration;
+    // La de la familia en velas, que es mayor que la de la unión y la de ticks.
+    const candles = must(pre.confirmation).candles.validation.statistics;
+    expect(filters?.deflated_sharpe.n).toBe(pre.family.validation.n);
+    expect(filters?.deflated_sharpe.variance).toBe(fixed6(must(familyVariance(candles))));
+    expect(must(familyVariance(candles))).toBeGreaterThan(
+      must(familyVariance(pre.family.validation.statistics)),
+    );
   });
 
   it('las vecinas las afirma el VPS: sin ellas positivas, la revisión pasa igual', () => {

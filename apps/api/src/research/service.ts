@@ -311,7 +311,8 @@ export interface ResearchService {
    * Registra la congelación de una finalista de una búsqueda de la cuenta (ADR-0025 §5): su versión
    * en `draft`, su registro previo con su ventana fuera de muestra (§7) y su entrada
    * `research_candidate_frozen`, después de sus comprobaciones (`freezeRejection`); o devuelve la
-   * ya registrada, la misma congelación, sin otra entrada. `null` si la cuenta no tiene la búsqueda.
+   * ya registrada, la misma congelación, sin otra entrada. `null` si la cuenta no tiene la búsqueda
+   * o, desde el PR 3c1 de ADR-0033 §9, la confirmación que cita, de esa búsqueda.
    * Lanza `ResearchFreezeRejectedError`, con su entrada `research_freeze_rejected` en los cuatro
    * motivos de §12; `ApiRequestError` con `invalid_request` si la definición no es de la cuenta o su
    * `strategy_id` ya es de otra versión, `limit_reached` si pasa sus comprobaciones con 20 ya en la
@@ -1421,6 +1422,13 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
       if (searchRow === null) {
         return null;
       }
+      const confirmationRow =
+        freeze.confirmation_id === undefined
+          ? null
+          : await findResearchConfirmation(deps.pool, principal.accountId, freeze.confirmation_id);
+      if (freeze.confirmation_id !== undefined && confirmationRow?.searchId !== freeze.search_id) {
+        return null;
+      }
       const freezeId = deriveResearchFreezeId(freeze);
       const existing = await findResearchFreeze(deps.pool, principal.accountId, freezeId);
       if (existing !== null) {
@@ -1462,16 +1470,37 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
           principal.accountId,
           freeze.search_id,
         );
-        const family = await readFamily(client, principal.accountId, freeze.search_id);
+        // En una confirmada, la familia unida de su confirmación y cómo terminó su resumen (ADR-0033
+        // §5 y §6).
+        const family =
+          confirmationRow === null
+            ? await readFamily(client, principal.accountId, freeze.search_id)
+            : await readConfirmationFamily(
+                client,
+                principal.accountId,
+                confirmationRow.confirmationId,
+              );
         if (family === null) {
           throw new ResearchSearchIntegrityError();
         }
+        const confirmationSummary =
+          confirmationRow === null
+            ? null
+            : await findResearchConfirmationSummary(
+                client,
+                principal.accountId,
+                confirmationRow.confirmationId,
+              );
         const context: FreezeContext = {
           nowMs: now,
           search: {
             windows: search.spec.windows,
             latencyMs: search.spec.execution.latency_ms,
             datasetSetId: search.dataset_set_id,
+            profile: {
+              quality_profile_id: search.spec.market.quality_profile_id,
+              quality_profile_sha256: search.spec.market.quality_profile_sha256,
+            },
           },
           summary: summaryRow === null ? null : summaryOfSearch(summaryOf(summaryRow)),
           backtests: await findResearchBacktests(
@@ -1480,6 +1509,17 @@ export function createResearchService(deps: ResearchServiceDeps): ResearchServic
             Object.values(freeze.backtests),
           ),
           validation,
+          confirmation:
+            confirmationRow === null
+              ? null
+              : {
+                  confirmationId: confirmationRow.confirmationId,
+                  datasetSetId: confirmationRow.datasetSetId,
+                  outcome:
+                    confirmationSummary === null
+                      ? null
+                      : confirmationSummaryOf(confirmationSummary).outcome,
+                },
           family,
           frozen: await listRelatedFreezes(client, {
             accountId: principal.accountId,

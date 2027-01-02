@@ -473,6 +473,27 @@ describe('ResearchCandidateFreeze (ADR-0025 §5)', () => {
     expect(paths(researchCandidateFreezeSchema, self)).toEqual(['neighbors']);
   });
 
+  it('la de una confirmada cita su confirmación, es del oro y lleva solo la barajada (ADR-0033 §6)', () => {
+    // Sin el campo, la identidad no cambia: el motor instalado no lo envía.
+    const plain = researchCandidateFreezeSchema.parse(freeze(GOLD));
+    expect('confirmation_id' in plain).toBe(false);
+    const gold = freeze(GOLD) as { controls: Json[] };
+    gold.controls.pop();
+    const confirmed = { ...gold, confirmation_id: hash('c') };
+    expect(paths(researchCandidateFreezeSchema, confirmed)).toEqual([]);
+    expect(researchCandidateFreezeSchema.parse(confirmed).confirmation_id).toBe(hash('c'));
+    // Con el control de R_100, que una búsqueda en velas no tiene, no.
+    expect(
+      paths(researchCandidateFreezeSchema, { ...freeze(GOLD), confirmation_id: hash('c') }),
+    ).toEqual(['controls']);
+    expect(
+      paths(researchCandidateFreezeSchema, { ...freeze(), confirmation_id: hash('c') }),
+    ).toEqual(['confirmation_id']);
+    expect(paths(researchCandidateFreezeSchema, { ...confirmed, confirmation_id: 'c' })).toEqual([
+      'confirmation_id',
+    ]);
+  });
+
   it('su respuesta empieza la ventana al congelar y dura sus D días', () => {
     const registration = {
       search_id: SEARCH,
@@ -604,6 +625,48 @@ describe('StrategyPreRegistration (ADR-0025 §5 y §7)', () => {
     expect(
       paths(strategyPreRegistrationSchema, { ...preRegistration(), demonstration: true }),
     ).toEqual(['promotion']);
+  });
+
+  it('en una confirmada, fija sus dos familias, y la familia es su unión (ADR-0033 §5)', () => {
+    const confirmed = () => {
+      const value = preRegistration() as { universe: Json; family: Json };
+      value.universe['symbol'] = 'frxXAUUSD';
+      value.family = {
+        validation: { n: 130, statistics: stats(100, '20', '1200') },
+        train: { n: 3000, statistics: stats(3000, '-100', '17000') },
+        source: 'recomputed',
+      };
+      return {
+        ...value,
+        confirmation: {
+          confirmation_id: hash('c'),
+          candles: {
+            validation: { n: 53, statistics: stats(43, '30', '700') },
+            train: { n: 1000, statistics: stats(1000, '-200', '9000') },
+          },
+          ticks: {
+            validation: { n: 77, statistics: stats(57, '-10', '500') },
+            train: { n: 2000, statistics: stats(2000, '100', '8000') },
+          },
+        },
+      } as Json & { confirmation: { candles: Json; ticks: { validation: Json } } };
+    };
+    expect(paths(strategyPreRegistrationSchema, confirmed())).toEqual([]);
+    const n = confirmed();
+    n.confirmation.ticks.validation = { n: 78, statistics: stats(57, '-10', '500') };
+    expect(paths(strategyPreRegistrationSchema, n)).toEqual(['family.validation']);
+    const sums = confirmed();
+    sums.confirmation.ticks.validation = { n: 77, statistics: stats(57, '-11', '500') };
+    expect(paths(strategyPreRegistrationSchema, sums)).toEqual(['family.validation']);
+    const measured = confirmed();
+    measured.confirmation.ticks.validation = { n: 56, statistics: stats(57, '-10', '500') };
+    expect(paths(strategyPreRegistrationSchema, measured)).toEqual([
+      'confirmation.ticks.validation',
+      'family.validation',
+    ]);
+    const r100 = confirmed();
+    (r100 as unknown as { universe: Json }).universe['symbol'] = 'R_100';
+    expect(paths(strategyPreRegistrationSchema, r100)).toEqual(['confirmation']);
   });
 
   it('solo para ticks de un mercado en vivo, con la hipótesis y los criterios fijados', () => {

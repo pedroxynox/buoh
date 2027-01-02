@@ -13,6 +13,9 @@ import {
   deriveStrategyPreRegistrationId,
   deriveStrategyRulesId,
   deriveStrategyVersionId,
+  deriveTickVersion,
+  researchCandidateFreezeSchema,
+  researchConfirmationSummarySchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
   sha256Hex,
@@ -49,6 +52,7 @@ import {
 } from '../src/research/service.js';
 import type { ResearchObjects } from '../src/research/summaries.js';
 import { listStrategyVersions } from '../src/strategies/registry.js';
+import { confirmationFixture } from '../test/confirmation-fixture.js';
 import { freezeOf, GOLD_DEFINITION, R100_DEFINITION } from '../test/freeze-fixture.js';
 
 /**
@@ -392,6 +396,231 @@ async function prepare(
   return { spec, searchId, freeze };
 }
 
+interface PreparedConfirmation {
+  readonly searchId: string;
+  readonly confirmationId: string;
+  readonly tickSetId: string;
+  readonly freeze: ResearchCandidateFreeze;
+}
+
+/**
+ * Una búsqueda del oro en velas con su resumen y sus estadísticos `consistent`, y su confirmación en
+ * ticks (ADR-0033 §3 y §4), como las dejan sus registros: sus finalistas son las definiciones en
+ * velas de `confirmationFixture`, con su origen en esta búsqueda, y las filas del resumen de la
+ * confirmación, sus versiones en ticks. Salvo con `summary: false`, la confirmación tiene su resumen
+ * y las seis repeticiones de la versión en ticks de la finalista 3, con su confirmación, y la de la
+ * validación, en `permanente/`. Las ventanas son de 2024, para que ninguna otra búsqueda de la
+ * prueba entre en sus familias.
+ */
+async function prepareConfirmed(
+  owner: Account,
+  seed: number,
+  options: { readonly summary?: boolean; readonly outcome?: 'completed' | 'interrupted' } = {},
+): Promise<PreparedConfirmation> {
+  const fixture = confirmationFixture({
+    period: { from_utc: '2023-12-26T00:00:00.000Z', to_utc: '2024-12-28T00:00:00.000Z' },
+    train: { from_utc: '2024-01-02T00:00:00.000Z', to_utc: '2024-09-29T00:00:00.000Z' },
+    validation: { from_utc: '2024-09-29T00:00:00.000Z', to_utc: '2024-12-28T00:00:00.000Z' },
+    seed: String(seed),
+  });
+  const { search, searchId, spec, confirmationId } = fixture;
+  const db = ready(admin);
+  // Un conjunto de una secuencia con su manifiesto, como en `prepare`: la congelación no los lee.
+  const setOf = async (sequence: string) => {
+    const datasetId = `sha256:${sha256Hex(`${sequence} ${String(seed)}`)}`;
+    const setJcs = canonicalJson({
+      schema_version: '1.0.0',
+      series: [{ sequence, dataset_ids: [datasetId] }],
+    });
+    const setId = `sha256:${sha256Hex(setJcs)}`;
+    await db.query(
+      `INSERT INTO buoh_api.research_dataset_sets (dataset_set_id, set_jcs) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [setId, setJcs],
+    );
+    const manifestsJcs = canonicalJson([
+      {
+        dataset_id: datasetId,
+        sequence,
+        log_number: 1,
+        first_segment: 0,
+        last_segment: 0,
+        manifest_key: `manifests/${datasetId}/0190/${'a'.repeat(64)}.json`,
+        manifest_document_sha256: 'a'.repeat(64),
+        manifest_object_bytes_sha256: 'b'.repeat(64),
+      },
+    ]);
+    return { setId, manifestsJcs };
+  };
+  const candleSet = await setOf('lotes_velas');
+  const tickSet = await setOf('frxXAUUSD');
+  const tickSetId = tickSet.setId;
+  await db.query(
+    `INSERT INTO buoh_api.research_searches
+       (account_id, search_id, credential_id, spec_jcs, dataset_set_id, manifests_jcs,
+        registered_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6, '2024-12-29T10:00:00.000Z')`,
+    [
+      owner.accountId,
+      searchId,
+      owner.credentialId,
+      canonicalJson(search),
+      candleSet.setId,
+      candleSet.manifestsJcs,
+    ],
+  );
+  // Las finalistas, con su origen en la búsqueda, y sus versiones en ticks.
+  const candles = fixture.candles.map((definition, index) => ({
+    ...structuredClone(definition),
+    strategy_id: `b${searchId.slice(7, 23)}-${String(index)}`,
+    responsible: owner.accountId,
+    origin: {
+      kind: 'research_engine' as const,
+      search_id: searchId,
+      candidate_number: fixture.searchSummary.finalists[index]?.candidate_number ?? 0,
+    },
+  }));
+  const ticks = candles.map((definition) => deriveTickVersion(definition));
+  const searchSummary = researchSearchSummarySchema.parse({
+    ...fixture.searchSummary,
+    finalists: candles.map((definition) => ({
+      candidate_number: definition.origin.candidate_number,
+      strategy_version_id: deriveStrategyVersionId(definition),
+    })),
+  });
+  const summaryJcs = canonicalJson(searchSummary);
+  await db.query(
+    `INSERT INTO buoh_api.research_search_summaries
+       (account_id, search_id, credential_id, summary_id, summary_jcs, summarized_at_utc)
+     VALUES ($1, $2, $3, $4, $5, '2024-12-30T10:00:00.000Z')`,
+    [owner.accountId, searchId, owner.credentialId, `sha256:${sha256Hex(summaryJcs)}`, summaryJcs],
+  );
+  const statistics = {
+    search_id: searchId,
+    series: searchSummary.series.map((item) => ({
+      role: item.role,
+      symbol: item.symbol,
+      train: item.statistics.train,
+      validation: item.statistics.validation,
+    })),
+  };
+  await db.query(
+    `INSERT INTO buoh_api.research_search_statistics
+       (account_id, search_id, outcome, code, statistics_id, statistics_jcs, computed_at_utc)
+     VALUES ($1, $2, 'consistent', NULL, $3, $4, '2024-12-30T10:05:00.000Z')`,
+    [
+      owner.accountId,
+      searchId,
+      deriveResearchSearchStatisticsId(statistics),
+      canonicalJson(statistics),
+    ],
+  );
+  await db.query(
+    `INSERT INTO buoh_api.research_confirmations
+       (account_id, confirmation_id, search_id, credential_id, spec_jcs, dataset_set_id,
+        manifests_jcs, registered_at_utc)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, '2024-12-30T11:00:00.000Z')`,
+    [
+      owner.accountId,
+      confirmationId,
+      searchId,
+      owner.credentialId,
+      canonicalJson(spec),
+      tickSetId,
+      tickSet.manifestsJcs,
+    ],
+  );
+  const version = ticks[0];
+  if (version === undefined) {
+    throw new TypeError('Falta la finalista.');
+  }
+  const versionId = deriveStrategyVersionId(version);
+  const otherId = (key: string) =>
+    `sha256:${sha256Hex(`${confirmationId} ${key} ${String(seed)}`)}` as const;
+  const validationSpec = backtestSpecSchema.parse({
+    ...structuredClone(BACKTEST.spec),
+    strategy_version_id: versionId,
+    indicators_from_utc: search.period.from_utc,
+    window_from_utc: search.windows.validation.from_utc,
+    window_to_utc: search.windows.validation.to_utc,
+  });
+  const validationId = deriveBacktestId(validationSpec);
+  const backtests = {
+    train: otherId('train'),
+    validation: validationId,
+    'cost_scale_1.5': otherId('cost_scale_1.5'),
+    cost_scale_2: otherId('cost_scale_2'),
+    latency_0: otherId('latency_0'),
+    latency_2000: otherId('latency_2000'),
+  };
+  if (options.summary !== false) {
+    const summary = researchConfirmationSummarySchema.parse({
+      ...fixture.summary,
+      outcome: options.outcome ?? 'completed',
+      finalists: fixture.summary.finalists.map((row, index) => ({
+        ...row,
+        strategy_version_id: deriveStrategyVersionId(ticks[index] ?? version),
+      })),
+    });
+    const text = canonicalJson(summary);
+    await db.query(
+      `INSERT INTO buoh_api.research_confirmation_summaries
+         (account_id, confirmation_id, credential_id, summary_id, summary_jcs, statistics,
+          summarized_at_utc)
+       VALUES ($1, $2, $3, $4, $5, 'consistent', '2024-12-30T16:00:00.000Z')`,
+      [owner.accountId, confirmationId, owner.credentialId, `sha256:${sha256Hex(text)}`, text],
+    );
+    const result = backtestResultSchema.parse({
+      ...structuredClone(BACKTEST.result),
+      backtest_id: validationId,
+    });
+    const specText = canonicalJson(validationSpec);
+    const resultText = canonicalJson(result);
+    const encoder = new TextEncoder();
+    await objects.putIfAbsent(
+      `permanente/${sha256Hex(specText)}`,
+      encoder.encode(specText),
+      'application/json',
+    );
+    await objects.putIfAbsent(
+      `permanente/${sha256Hex(resultText)}`,
+      encoder.encode(resultText),
+      'application/json',
+    );
+    for (const [key, id] of Object.entries(backtests)) {
+      const variant = key === 'train' || key === 'validation' ? null : key;
+      await db.query(
+        `INSERT INTO buoh_api.research_backtests
+           (account_id, backtest_id, search_id, confirmation_id, credential_id,
+            strategy_version_id, window_role, variant, result_sha256, result_logical_sha256,
+            status, error_code, parity, registered_at_utc)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'completed', NULL, $11,
+                 '2024-12-31T10:00:00.000Z')`,
+        [
+          owner.accountId,
+          id,
+          searchId,
+          confirmationId,
+          owner.credentialId,
+          versionId,
+          key === 'train' ? 'train' : 'validation',
+          variant,
+          id === validationId ? sha256Hex(resultText) : sha256Hex(id),
+          sha256Hex(`lógico ${id}`),
+          variant === null ? 'match' : 'not_compared',
+        ],
+      );
+    }
+  }
+  const freeze = freezeOf(version, {
+    confirmation_id: confirmationId,
+    backtests,
+    pbo: searchSummary.pbo,
+    controls: [{ role: 'shuffled', result: 'not_approved' }],
+  });
+  return { searchId, confirmationId, tickSetId, freeze };
+}
+
 const reason = (promise: Promise<unknown>) =>
   promise.then(
     (value) => (value === null ? 'null' : 'aceptado'),
@@ -445,6 +674,7 @@ async function dropAll(server: Pool): Promise<void> {
 let pedro: Account;
 let lara: Account;
 let sara: Account;
+let nora: Account;
 let seeds = 100;
 const nextSeed = () => (seeds += 1);
 
@@ -467,6 +697,7 @@ beforeAll(async () => {
   pedro = await account('pedro');
   lara = await account('lara');
   sara = await account('sara');
+  nora = await account('nora');
 });
 
 afterAll(async () => {
@@ -769,6 +1000,118 @@ describe('la congelación contra PostgreSQL y el S3 local (ADR-0025 §5 y §7; P
         }),
       ),
     ).toBe('invalid_request');
+  });
+});
+
+describe('la congelación de una finalista confirmada en ticks (ADR-0033 §6; PR 3c1 de su §9)', () => {
+  it('registra la versión en ticks con la serie de su confirmación y las dos familias', async () => {
+    now = NOW;
+    const { searchId, confirmationId, tickSetId, freeze } = await prepareConfirmed(
+      nora,
+      nextSeed(),
+    );
+    const result = await service().freeze({
+      principal: nora,
+      freeze,
+      requestId: '00000000-0000-4000-8000-000000000451',
+    });
+    expect(result?.created).toBe(true);
+    expect(result?.registration).toMatchObject({
+      search_id: searchId,
+      candidate_number: 3,
+      version_id: freeze.strategy_version_id,
+      demonstration: false,
+    });
+    const { rows } = await ready(admin).query<{ pre_registration_jcs: string; freeze_jcs: string }>(
+      `SELECT pre_registration_jcs, freeze_jcs FROM buoh_api.research_freezes
+        WHERE freeze_id = $1`,
+      [deriveResearchFreezeId(freeze)],
+    );
+    expect(rows[0]?.freeze_jcs).toBe(canonicalJson(freeze));
+    const record = strategyPreRegistrationSchema.parse(
+      JSON.parse(rows[0]?.pre_registration_jcs ?? ''),
+    );
+    const family = await service().family({ principal: nora, searchId: confirmationId });
+    if (family === null || !('confirmation_id' in family)) {
+      throw new TypeError('Falta la familia unida.');
+    }
+    expect(record).toMatchObject({
+      origin: { search_id: searchId, candidate_number: 3 },
+      universe: { source: 'deriv_options', symbol: 'frxXAUUSD', data: 'ticks' },
+      dataset_set_id: tickSetId,
+      family: {
+        validation: family.union.validation,
+        train: family.union.train,
+        source: 'recomputed',
+      },
+      confirmation: {
+        confirmation_id: confirmationId,
+        candles: { validation: family.candles.validation, train: family.candles.train },
+        ticks: { validation: family.ticks.validation, train: family.ticks.train },
+      },
+    });
+    // La búsqueda en velas y la confirmación, cada una en su familia.
+    expect(family.candles.searches.map((item) => item.search_id)).toEqual([searchId]);
+    expect(family.ticks.searches.map((item) => item.search_id)).toEqual([confirmationId]);
+  });
+
+  it('sin la confirmación en la cuenta o de otra búsqueda, null; sin su resumen, rechazada', async () => {
+    now = NOW;
+    const first = await prepareConfirmed(nora, nextSeed());
+    const other = await prepareConfirmed(nora, nextSeed());
+    const request = '00000000-0000-4000-8000-000000000452';
+    expect(
+      await reason(service().freeze({ principal: lara, freeze: first.freeze, requestId: request })),
+    ).toBe('invalid_request');
+    expect(
+      await reason(
+        service().freeze({
+          principal: nora,
+          freeze: { ...first.freeze, confirmation_id: other.confirmationId },
+          requestId: request,
+        }),
+      ),
+    ).toBe('null');
+    expect(
+      await reason(
+        service().freeze({
+          principal: nora,
+          freeze: { ...first.freeze, confirmation_id: `sha256:${'e'.repeat(64)}` },
+          requestId: request,
+        }),
+      ),
+    ).toBe('null');
+    const unsummarized = await prepareConfirmed(nora, nextSeed(), { summary: false });
+    expect(
+      await reason(
+        service().freeze({ principal: nora, freeze: unsummarized.freeze, requestId: request }),
+      ),
+    ).toBe('confirmation_not_summarized');
+    const interrupted = await prepareConfirmed(nora, nextSeed(), { outcome: 'interrupted' });
+    expect(
+      await reason(
+        service().freeze({ principal: nora, freeze: interrupted.freeze, requestId: request }),
+      ),
+    ).toBe('confirmation_interrupted');
+    // La misma versión en ticks sin citar su confirmación, con el control de R_100 que pide el
+    // contrato a una del oro: no es una finalista de la búsqueda en velas.
+    const plain = { ...first.freeze } as Partial<ResearchCandidateFreeze>;
+    delete plain.confirmation_id;
+    expect(
+      await reason(
+        service().freeze({
+          principal: nora,
+          freeze: researchCandidateFreezeSchema.parse({
+            ...plain,
+            controls: [
+              { role: 'shuffled', result: 'not_approved' },
+              { role: 'r_100', result: 'not_approved' },
+            ],
+          }),
+          requestId: request,
+        }),
+      ),
+    ).toBe('not_a_finalist');
   });
 });
 
