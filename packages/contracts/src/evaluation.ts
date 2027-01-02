@@ -500,11 +500,18 @@ const freezeNeighborSchema = z.strictObject({
  * de su `BacktestSpec`; el resultado neto en validación de cada vecina, por su huella, en su orden;
  * la PBO, los controles de su búsqueda y los últimos de la versión del motor; su mecanismo; y si es
  * de demostración. Las vecinas, la PBO, los controles y el mecanismo los afirma el VPS (§4).
+ *
+ * Desde el PR 3c1 de ADR-0033 §9, la de una finalista de una búsqueda del oro en velas cita su
+ * confirmación en ticks (`confirmation_id`), y su definición es la versión en ticks de la finalista
+ * (ADR-0033 §2 y §6). Sin el campo, la congelación y su identidad no cambian.
  */
 export const researchCandidateFreezeStructuralSchema = z
   .strictObject({
     schema_version: z.literal(EVALUATION_SCHEMA_VERSION),
+    /** La búsqueda de la candidata; en una confirmada, la búsqueda en velas. */
     search_id: prefixedSha256Schema,
+    /** La confirmación en ticks de esa búsqueda en velas (ADR-0033 §6), solo en una confirmada. */
+    confirmation_id: prefixedSha256Schema.exactOptional(),
     candidate_number: nonNegativeIntegerSchema,
     definition: strategyDefinitionSchema,
     /** `deriveStrategyVersionId` de la definición. */
@@ -530,9 +537,11 @@ const LIVE_SYMBOLS: ReadonlySet<string> = new Set(EVALUATION_LIVE_SYMBOLS);
 
 /**
  * Las reglas de la congelación: la definición es la de su candidata, `disabled` y sin promoción, de
- * `ticks` de un mercado en vivo, con sus huellas; las repeticiones, distintas salvo la variante de la
- * latencia de la búsqueda, que es la de validación (precisión del PR 5a de ADR-0024 §12); las
- * vecinas, sin repetir; los controles, en orden, con R_100 solo en una del oro; y lo que afirma el VPS no
+ * `ticks` de un mercado en vivo, con sus huellas, y del oro si cita una confirmación; las
+ * repeticiones, distintas salvo la variante de la latencia de la búsqueda, que es la de validación
+ * (precisión del PR 5a de ADR-0024 §12); las vecinas, sin repetir; los controles, en orden, con
+ * R_100 solo en una del oro que no cita una confirmación, porque una búsqueda en velas no tiene ese
+ * control (ADR-0033 §5); y lo que afirma el VPS no
  * impide congelarla: la PBO sin pasar de 0,5, menos de 4 controles aprobados de los últimos 20 y,
  * salvo en una de demostración, alguna vecina, con al menos 2 de cada 3 con resultado positivo.
  */
@@ -594,10 +603,16 @@ export const researchCandidateFreezeSchema = researchCandidateFreezeStructuralSc
     ) {
       issue('Cada vecina es otra definición, sin repetirla.', ['neighbors']);
     }
-    const roles = value.controls.map((item) => item.role);
     const gold = definition.market.symbol === 'frxXAUUSD';
-    if (roles[0] !== 'shuffled' || roles.length !== (gold ? 2 : 1)) {
-      issue('controls lleva la barajada y, en una del oro, R_100.', ['controls']);
+    const confirmed = value.confirmation_id !== undefined;
+    if (confirmed && !gold) {
+      issue('Solo se confirman en ticks las búsquedas del oro en velas (ADR-0033 §1).', [
+        'confirmation_id',
+      ]);
+    }
+    const roles = value.controls.map((item) => item.role);
+    if (roles[0] !== 'shuffled' || roles.length !== (gold && !confirmed ? 2 : 1)) {
+      issue('controls lleva la barajada y, en una del oro sin confirmación, R_100.', ['controls']);
     }
     if (value.recent_controls.approved > value.recent_controls.considered) {
       issue('No aprueban más controles de los considerados.', ['recent_controls']);
@@ -624,8 +639,8 @@ export function deriveResearchFreezeId(freeze: ResearchCandidateFreeze): `sha256
 }
 
 /**
- * Por qué la API rechaza una congelación (ADR-0025 §4, §5 y §7; ADR-0023 §6). Con los cuatro
- * primeros de ADR-0025 §12 deja una entrada `research_freeze_rejected`:
+ * Por qué la API rechaza una congelación (ADR-0025 §4, §5 y §7; ADR-0023 §6; ADR-0033 §6). Con los
+ * cuatro primeros de ADR-0025 §12 deja una entrada `research_freeze_rejected`:
  * - `already_frozen`: la huella de sus reglas ya se congeló, salvo tras una evaluación «no validada»
  *   sin ningún resultado fuera de muestra, por un código de error;
  * - `demonstration_pending`: ya hay otra de demostración esperando su prueba, en `reviewed` o en
@@ -634,9 +649,15 @@ export function deriveResearchFreezeId(freeze: ResearchCandidateFreeze): `sha256
  * - `too_many_open`: el símbolo ya tiene 10 versiones con la ventana fuera de muestra abierta;
  * - `backtest_invalid`: una repetición que cita no está registrada para su candidata, en su ventana
  *   o su variante, `completed`, con la paridad en `match` en entrenamiento y validación y
- *   `not_compared` en las variantes;
- * - `family_blocked`: una búsqueda de la familia es inconsistente o su cálculo falló (§3);
- * - `not_a_finalist`: la candidata no es una finalista del resumen, con esa huella;
+ *   `not_compared` en las variantes; en una confirmada, también si no es de su confirmación;
+ * - `confirmation_interrupted`: la confirmación que cita llegó a su tope de 12 horas, y no se
+ *   congela nada de ella (ADR-0033 §4; desde el PR 3c1 de su §9);
+ * - `confirmation_not_summarized`: la confirmación que cita no tiene su resumen (ADR-0033 §6);
+ * - `family_blocked`: una búsqueda de la familia es inconsistente o su cálculo falló (§3); en una
+ *   confirmada, de cualquiera de sus dos familias, también una confirmación;
+ * - `not_a_finalist`: la candidata no es una finalista del resumen, con esa huella; en una
+ *   confirmada, su definición no es la versión en ticks de la finalista de ese número, porque su
+ *   inversa (`deriveCandleVersion`), con el perfil de la búsqueda en velas, no da su huella;
  * - `search_not_summarized`: la búsqueda no tiene su resumen;
  * - `summary_mismatch`: la PBO o los controles no son los del resumen de su búsqueda;
  * - `window_overlap`: la ventana fuera de muestra se solaparía con una ventana de la búsqueda.
@@ -644,6 +665,8 @@ export function deriveResearchFreezeId(freeze: ResearchCandidateFreeze): `sha256
 export const RESEARCH_FREEZE_REJECTIONS = [
   'already_frozen',
   'backtest_invalid',
+  'confirmation_interrupted',
+  'confirmation_not_summarized',
   'demonstration_pending',
   'family_blocked',
   'family_pending',
@@ -769,13 +792,29 @@ export const strategyPreRegistrationStructuralSchema = z
     }),
     /** «No operar» y el costo de operar sin ventaja (ADR-0025 §11). */
     baseline: z.literal('no_trading_and_no_edge'),
-    /** Los estadísticos de la familia de la serie del mercado, fijados al congelar (§3). */
+    /**
+     * Los estadísticos de la familia de la serie del mercado, fijados al congelar (§3); en una
+     * confirmada, los de la unión de sus dos familias (ADR-0033 §5).
+     */
     family: z.strictObject({
       validation: familyCountSchema,
       train: familyCountSchema,
       /** `asserted` si alguna búsqueda usa los del resumen, afirmados por el VPS. */
       source: z.enum(['recomputed', 'asserted']),
     }),
+    /**
+     * Solo en una confirmada (ADR-0033 §5 y §6; PR 3c1 de su §9): su confirmación y cada una de sus
+     * dos familias, la de la serie del mercado de la búsqueda en velas (`candles`) y la de ticks del
+     * oro de la confirmación (`ticks`), que `family` suma. `V_val` y `V_train` son la mayor de las
+     * varianzas de la unión y de cada familia sola.
+     */
+    confirmation: z
+      .strictObject({
+        confirmation_id: prefixedSha256Schema,
+        candles: z.strictObject({ validation: familyCountSchema, train: familyCountSchema }),
+        ticks: z.strictObject({ validation: familyCountSchema, train: familyCountSchema }),
+      })
+      .exactOptional(),
     /** El criterio de promoción (§7); `null` en una de demostración, que no tiene. */
     promotion: z
       .strictObject({
@@ -830,6 +869,35 @@ function checkPreRegistration(value: StrategyPreRegistration, issue: Issue): voi
     checkStatistics(count.statistics, ['family', window, 'statistics'], issue);
     if (count.statistics.count > count.n) {
       issue('La familia no mide más de lo que cuenta.', ['family', window]);
+    }
+  }
+  const confirmation = value.confirmation;
+  if (confirmation !== undefined) {
+    if (value.universe.symbol !== 'frxXAUUSD') {
+      issue('Solo se confirman en ticks las búsquedas del oro en velas.', ['confirmation']);
+    }
+    for (const window of ['train', 'validation'] as const) {
+      const union = value.family[window];
+      const parts = [confirmation.candles[window], confirmation.ticks[window]] as const;
+      for (const [index, part] of parts.entries()) {
+        const name = index === 0 ? 'candles' : 'ticks';
+        checkStatistics(part.statistics, ['confirmation', name, window, 'statistics'], issue);
+        if (part.statistics.count > part.n) {
+          issue('La familia no mide más de lo que cuenta.', ['confirmation', name, window]);
+        }
+      }
+      const [candles, ticks] = parts;
+      if (
+        union.n !== candles.n + ticks.n ||
+        union.statistics.count !== candles.statistics.count + ticks.statistics.count ||
+        BigInt(union.statistics.sum_micros) !==
+          BigInt(candles.statistics.sum_micros) + BigInt(ticks.statistics.sum_micros) ||
+        BigInt(union.statistics.sum_squares_micros) !==
+          BigInt(candles.statistics.sum_squares_micros) +
+            BigInt(ticks.statistics.sum_squares_micros)
+      ) {
+        issue('La familia es la unión de las dos.', ['family', window]);
+      }
     }
   }
   if (value.demonstration !== (value.promotion === null)) {

@@ -210,6 +210,8 @@
                   "enum": [
                     "already_frozen",
                     "backtest_invalid",
+                    "confirmation_interrupted",
+                    "confirmation_not_summarized",
                     "demonstration_pending",
                     "family_blocked",
                     "family_pending",
