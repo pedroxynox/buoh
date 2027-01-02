@@ -23,8 +23,10 @@ import {
   assumptionsText,
   baselineText,
   bettingText,
+  candleValidationText,
   completedText,
   confirmationText,
+  confirmedOriginText,
   contextText,
   controlsText,
   dailySharpeText,
@@ -32,6 +34,7 @@ import {
   deflatedText,
   DEMONSTRATION_MARK,
   drawdownAgainstCap,
+  familyPartText,
   frozenOutcomeText,
   frozenSummaryText,
   headline,
@@ -363,6 +366,66 @@ function FrozenTable({ report }: { readonly report: EvidenceReport }) {
 }
 
 /** El informe entero, cada cifra con su contexto (concepto de interfaz §1 y §4). */
+/**
+ * De dónde sale una versión confirmada en ticks (ADR-0033 §6; PR 3d3 de su §9): su búsqueda en
+ * velas, su confirmación, las dos familias que suma su Sharpe deflactado y su validación en velas,
+ * que afirma el VPS, marcada «No es evidencia».
+ */
+function ConfirmedSection({ report }: { readonly report: EvidenceReport }) {
+  const { confirmation } = report;
+  const families = report.pre_registration.confirmation;
+  if (confirmation === undefined || families === undefined) {
+    return null;
+  }
+  return (
+    <>
+      <h3>Confirmada en ticks</h3>
+      <p className="w-small">{confirmedOriginText(report)}</p>
+      <DataMeta
+        items={[
+          [
+            'Búsqueda en velas',
+            <span key="search" className="b-num">
+              {confirmation.search_id}
+            </span>,
+          ],
+          [
+            'Confirmación',
+            <span key="confirmation" className="b-num">
+              {confirmation.confirmation_id}
+            </span>,
+          ],
+          ['Familia de la búsqueda en velas', familyPartText(families.candles)],
+          ['Familia de ticks del oro, con la confirmación', familyPartText(families.ticks)],
+        ]}
+      />
+      <p className="b-secondary w-small">
+        Su Sharpe deflactado cuenta las pruebas de las dos familias juntas y usa la mayor varianza
+        de la unión y de cada familia sola, así que su umbral no es más bajo que el de ninguna de
+        las dos.
+      </p>
+      <h4>Su validación en velas de Deriv</h4>
+      <p>
+        <Badge tone="naranja" icon="alertTriangle">
+          No es evidencia
+        </Badge>
+      </p>
+      <DataMeta
+        items={[
+          [
+            'Validación en velas, que afirma el VPS',
+            candleValidationText(confirmation.candle_validation),
+          ],
+        ]}
+      />
+      <p className="b-secondary w-small">
+        Es lo que midió la búsqueda en velas, donde se eligió la finalista: solo es contexto. La
+        evidencia es su prueba fuera de muestra en ticks.
+      </p>
+    </>
+  );
+}
+
 function Report({
   report,
   reportId,
@@ -407,6 +470,7 @@ function Report({
           ['Compuesto', completedText(completedAtUtc)],
         ]}
       />
+      <ConfirmedSection report={report} />
       <h3>Fuera de muestra</h3>
       {result === null ? (
         <p className="b-secondary">
@@ -458,9 +522,7 @@ function Report({
           ['Sharpe deflactado en entrenamiento', deflatedText(report.deflated_sharpe.train)],
           [
             'Familia',
-            pre.family.source === 'asserted'
-              ? 'Afirmada por el VPS en alguna búsqueda, sin recalcular'
-              : 'Recalculada por buoh desde las listas de sus búsquedas',
+            `${pre.family.source === 'asserted' ? 'Afirmada por el VPS en alguna búsqueda, sin recalcular' : 'Recalculada por buoh desde las listas de sus búsquedas'}${pre.confirmation === undefined ? '' : '; es la unión de la de su búsqueda en velas y la de ticks del oro'}`,
           ],
         ]}
       />

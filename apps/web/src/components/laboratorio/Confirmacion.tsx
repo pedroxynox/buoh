@@ -4,7 +4,7 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { BacktestsView, type BacktestsPageState } from './Backtests';
-import { fixed6Text } from './textos-backtests';
+import { microsText } from './textos-backtests';
 import { shortHex, shortId } from './textos-motor';
 
 type Confirmation = NonNullable<LaboratorySearchConfirmation['confirmation']>;
@@ -33,17 +33,6 @@ export type ConfirmationState =
       readonly data: LaboratorySearchConfirmation;
       readonly readAtUtc: string;
     };
-
-/**
- * Una cifra en millonésimas como su decimal, sin los ceros del final, con coma y el signo menos
- * tipográfico: `-1234567` es «−1,234567» y `500000` es «0,5».
- */
-export function microsText(micros: number): string {
-  const sign = micros < 0 ? '-' : '';
-  const absolute = Math.abs(micros);
-  const fraction = String(absolute % 1_000_000).padStart(6, '0');
-  return fixed6Text(`${sign}${String(Math.floor(absolute / 1_000_000))}.${fraction}`);
-}
 
 /** Una medición de una finalista en palabras: su métrica principal y sus operaciones, o que falta. */
 export function measurementText(measurement: Row['train'] | Row['validation']): string {

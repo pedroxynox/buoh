@@ -227,9 +227,61 @@ const PRE_REGISTRATION_KEYS = [
   'demonstration',
 ] as const satisfies readonly (keyof EvidenceReport['pre_registration'])[];
 
-/** `StrategyPreRegistration` 1.0.0, con su criterio de promoción solo fuera de demostración. */
+/**
+ * Un objeto con exactamente las claves `keys` y, si la lleva, `confirmation`: la de una versión
+ * confirmada en ticks (ADR-0033 §6; PR 3d3 de su §9), que las demás no llevan.
+ */
+function isStrictWithConfirmation(
+  value: unknown,
+  keys: readonly string[],
+): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    (Object.hasOwn(value, 'confirmation')
+      ? isStrict(value, [...keys, 'confirmation'])
+      : isStrict(value, keys))
+  );
+}
+
+/** Las dos familias de una versión confirmada en ticks, que suma la del registro previo. */
+function isConfirmationFamilies(value: unknown): boolean {
+  return (
+    isStrict(value, ['confirmation_id', 'candles', 'ticks']) &&
+    matches(SHA256_ID, value.confirmation_id) &&
+    isStrict(value.candles, ['validation', 'train']) &&
+    isFamilyCount(value.candles.validation) &&
+    isFamilyCount(value.candles.train) &&
+    isStrict(value.ticks, ['validation', 'train']) &&
+    isFamilyCount(value.ticks.validation) &&
+    isFamilyCount(value.ticks.train)
+  );
+}
+
+/** La confirmación del informe: la suya, su búsqueda en velas y la validación en velas. */
+function isReportConfirmation(value: unknown): boolean {
+  return (
+    isStrict(value, ['confirmation_id', 'search_id', 'candle_validation']) &&
+    matches(SHA256_ID, value.confirmation_id) &&
+    matches(SHA256_ID, value.search_id) &&
+    isStrict(value.candle_validation, ['metric_micros', 'trade_count']) &&
+    isInteger(
+      value.candle_validation.metric_micros,
+      -Number.MAX_SAFE_INTEGER,
+      Number.MAX_SAFE_INTEGER,
+    ) &&
+    isCount(value.candle_validation.trade_count)
+  );
+}
+
+/**
+ * `StrategyPreRegistration` 1.0.0, con su criterio de promoción solo fuera de demostración y, en una
+ * versión confirmada en ticks, sus dos familias.
+ */
 function isPreRegistration(value: unknown): boolean {
-  if (!isStrict(value, PRE_REGISTRATION_KEYS)) {
+  if (!isStrictWithConfirmation(value, PRE_REGISTRATION_KEYS)) {
+    return false;
+  }
+  if (value.confirmation !== undefined && !isConfirmationFamilies(value.confirmation)) {
     return false;
   }
   const { strategy, origin, universe, windows, execution, family, promotion } = value;
@@ -338,9 +390,33 @@ function codeFits(outcome: unknown, code: unknown): boolean {
   );
 }
 
-/** `EvidenceReport` 1.0.0, con las reglas de su §11 que necesita la vista. */
+/**
+ * La confirmación del informe es la de su registro previo, con su búsqueda en velas, que es el
+ * origen de la versión; sin una, tampoco la otra (ADR-0033 §6).
+ */
+function sameConfirmation(report: unknown, pre: Record<string, unknown>): boolean {
+  const families = pre.confirmation;
+  if (report === undefined || families === undefined) {
+    return report === families;
+  }
+  return (
+    isRecord(report) &&
+    isRecord(families) &&
+    isRecord(pre.origin) &&
+    report.confirmation_id === families.confirmation_id &&
+    report.search_id === pre.origin.search_id
+  );
+}
+
+/**
+ * `EvidenceReport` 1.0.0, con las reglas de su §11 que necesita la vista y, en una versión
+ * confirmada en ticks, su confirmación, que es la de su registro previo, con su búsqueda en velas.
+ */
 export function isEvidenceReport(value: unknown): value is EvidenceReport {
-  if (!isStrict(value, REPORT_KEYS)) {
+  if (!isStrictWithConfirmation(value, REPORT_KEYS)) {
+    return false;
+  }
+  if (value.confirmation !== undefined && !isReportConfirmation(value.confirmation)) {
     return false;
   }
   const result = value.out_of_sample;
@@ -450,6 +526,7 @@ export function isEvidenceReport(value: unknown): value is EvidenceReport {
     isRecord(pre.strategy) &&
     pre.strategy.version_id === value.version_id &&
     pre.evaluation_id === value.evaluation_id &&
+    sameConfirmation(value.confirmation, pre) &&
     isListOf(
       value.assumptions,
       0,

@@ -54,6 +54,13 @@ const OOS = JSON.parse(
     'utf8',
   ),
 ) as { cases: { name: string; expected: { report: EvidenceReport; report_id: string } }[] };
+/** Los informes de una versión confirmada en ticks (PR 3c2 de ADR-0033 §9). */
+const CONFIRMED_OOS = JSON.parse(
+  readFileSync(
+    new URL('../../../test-vectors/evaluation-oos/v1/confirmed.json', import.meta.url),
+    'utf8',
+  ),
+) as typeof OOS;
 const VALID = JSON.parse(
   readFileSync(
     new URL('../../../test-vectors/strategy-definition/v1/valid.json', import.meta.url),
@@ -101,6 +108,25 @@ function evidenceOf(name: string): StrategyEvidence {
   };
 }
 
+/** La respuesta con el informe de un caso de una versión confirmada, sin decisión. */
+function confirmedOf(name: string): StrategyEvidence {
+  const found = CONFIRMED_OOS.cases.find((item) => item.name === name)?.expected;
+  if (found === undefined) {
+    throw new TypeError(`Falta el vector ${name}.`);
+  }
+  return {
+    version_id: found.report.version_id,
+    evidence: {
+      report_id: found.report_id,
+      completed_at_utc: found.report.composed_at_utc,
+      report: found.report,
+    },
+    decision: null,
+  };
+}
+
+const CONFIRMED = confirmedOf('confirmada-sin-datos');
+const CONFIRMED_DEMONSTRATION = confirmedOf('confirmada-demostracion-sin-datos');
 const PASSED = evidenceOf('riqueza-en-200');
 const FAILED = evidenceOf('gana-en-entrenamiento-y-pierde-fuera');
 const NOT_VALIDATED = evidenceOf('menos-de-30-operaciones');
@@ -152,11 +178,12 @@ const render = (state: EvidenceState, version: StrategyVersion | null = versionI
 
 describe('las respuestas del informe y de la decisión, como el contrato', () => {
   it('acepta el informe de cada caso de los vectores, con y sin decisión, como el esquema', () => {
-    for (const item of OOS.cases) {
-      const evidence = evidenceOf(item.name);
+    for (const item of [...OOS.cases, ...CONFIRMED_OOS.cases]) {
+      const evidence = OOS.cases.includes(item) ? evidenceOf(item.name) : confirmedOf(item.name);
       expect(strategyEvidenceSchema.safeParse(evidence).success, item.name).toBe(true);
       expect(readStrategyEvidence(evidence, evidence.version_id), item.name).toEqual(evidence);
-      const later = '2027-03-01T00:00:00.000Z';
+      // Después de cada informe: el de la confirmada de demostración se compuso el 2027-03-10.
+      const later = '2027-04-01T00:00:00.000Z';
       for (const decision of [
         { ...APPROVED, version_id: evidence.version_id, decided_at_utc: later },
         { ...REJECTED, version_id: evidence.version_id, decided_at_utc: later },
@@ -224,6 +251,83 @@ describe('las respuestas del informe y de la decisión, como el contrato', () =>
       expect(readStrategyEvidence(value, FROZEN.version_id), name).toBeNull();
     }
     expect(readStrategyEvidence(PASSED, SHADOW.version_id)).toBeNull();
+  });
+
+  it('una versión confirmada en ticks: su confirmación es la de su registro previo, con su búsqueda en velas (PR 3d3 de ADR-0033 §9)', () => {
+    const report = reportIn(CONFIRMED);
+    const withReport = (change: (copy: Json) => void): StrategyEvidence => {
+      const copy = structuredClone(report) as unknown as Json;
+      change(copy);
+      const changed = copy as unknown as EvidenceReport;
+      return {
+        ...CONFIRMED,
+        evidence: {
+          report_id: deriveEvidenceReportId(changed),
+          completed_at_utc: report.composed_at_utc,
+          report: changed,
+        },
+      };
+    };
+    const confirmationOf = (copy: Json) => copy.confirmation as Json;
+    const familiesOf = (copy: Json) => (copy.pre_registration as Json).confirmation as Json;
+    const wrong: readonly (readonly [string, StrategyEvidence])[] = [
+      [
+        'sin la confirmación del informe',
+        withReport((copy) => {
+          Reflect.deleteProperty(copy, 'confirmation');
+        }),
+      ],
+      [
+        'sin la del registro previo',
+        withReport((copy) => {
+          Reflect.deleteProperty(copy.pre_registration as Json, 'confirmation');
+        }),
+      ],
+      [
+        'otra confirmación',
+        withReport((copy) => {
+          confirmationOf(copy).confirmation_id = `sha256:${'e'.repeat(64)}`;
+        }),
+      ],
+      [
+        'otra búsqueda en velas que su origen',
+        withReport((copy) => {
+          confirmationOf(copy).search_id = `sha256:${'e'.repeat(64)}`;
+        }),
+      ],
+      [
+        'una validación en velas que no es entera',
+        withReport((copy) => {
+          (confirmationOf(copy).candle_validation as Json).metric_micros = 1.5;
+        }),
+      ],
+      [
+        'una familia sin su entrenamiento',
+        withReport((copy) => {
+          Reflect.deleteProperty(familiesOf(copy).ticks as Json, 'train');
+        }),
+      ],
+      [
+        'la confirmación en uno que no la tiene',
+        (() => {
+          const plain = structuredClone(reportIn(PASSED)) as unknown as Json;
+          plain.confirmation = structuredClone(report.confirmation);
+          const changed = plain as unknown as EvidenceReport;
+          return {
+            ...PASSED,
+            evidence: {
+              report_id: deriveEvidenceReportId(changed),
+              completed_at_utc: changed.composed_at_utc,
+              report: changed,
+            },
+          };
+        })(),
+      ],
+    ];
+    for (const [name, value] of wrong) {
+      expect(strategyEvidenceSchema.safeParse(value).success, name).toBe(false);
+      expect(readStrategyEvidence(value, value.version_id), name).toBeNull();
+    }
   });
 
   it('la respuesta de una decisión es la pedida, de la versión pedida', () => {
@@ -338,7 +442,15 @@ describe('las respuestas del informe y de la decisión, como el contrato', () =>
 
   it('da lo mismo que el esquema en miles de respuestas cambiadas al azar, salvo las reglas entre campos del informe que no mira', () => {
     const random = seeded(2026_12_23);
-    const bases = [PASSED, FAILED, NOT_VALIDATED, NO_DATA, DEMONSTRATION].flatMap((item) => [
+    const bases = [
+      PASSED,
+      FAILED,
+      NOT_VALIDATED,
+      NO_DATA,
+      DEMONSTRATION,
+      CONFIRMED,
+      CONFIRMED_DEMONSTRATION,
+    ].flatMap((item) => [
       item,
       { ...item, decision: { ...APPROVED, version_id: item.version_id, decided_at_utc: READ_AT } },
     ]);
@@ -510,6 +622,37 @@ describe('la tarjeta del informe', () => {
     ).toBeGreaterThanOrEqual(3);
     expect(demo).toContain('Aprobar para shadow, como demostración…');
     expect(demo).toContain('Ninguno: una candidata de demostración no tiene criterio de ventaja.');
+  });
+
+  it('una versión confirmada en ticks: de dónde sale, sus dos familias y su validación en velas, marcada «No es evidencia»', () => {
+    const report = reportIn(CONFIRMED);
+    const html = render(ready(CONFIRMED));
+    expect(html).toContain('Confirmada en ticks');
+    expect(html).toContain(
+      `esta es la versión en ticks de la finalista ${String(report.pre_registration.origin.candidate_number)}`,
+    );
+    expect(html).toContain(report.confirmation?.search_id);
+    expect(html).toContain(report.confirmation?.confirmation_id);
+    const families = report.pre_registration.confirmation;
+    expect(html).toContain(
+      `${String(families?.candles.validation.n)} pruebas en validación y ${String(families?.candles.train.n)} pruebas en entrenamiento`,
+    );
+    expect(html).toContain(
+      `${String(families?.ticks.validation.n)} pruebas en validación y ${String(families?.ticks.train.n)} pruebas en entrenamiento`,
+    );
+    expect(html).toContain('Su validación en velas de Deriv');
+    expect(html).toContain('No es evidencia');
+    // 184 250 millonésimas y 212 operaciones, las del vector.
+    expect(html).toContain('Sharpe diario 0,18425; 212 operaciones');
+    expect(html).toContain('es la unión de la de su búsqueda en velas y la de ticks del oro');
+    expect(html).toContain('Sale de una búsqueda en velas de Deriv confirmada en ticks');
+    expect(html).toContain('Su búsqueda en velas solo tiene el control de la serie barajada');
+    const plain = render(ready(PASSED));
+    expect(plain).not.toContain('Confirmada en ticks');
+    expect(plain).not.toContain('No es evidencia');
+    const demo = render(ready(CONFIRMED_DEMONSTRATION));
+    expect(demo).toContain('Confirmada en ticks');
+    expect(demo).toContain('Candidata de demostración, sin ventaja demostrada');
   });
 
   it('una versión de shadow muestra el informe de la congelada, con su marca de demostración y su aprobación', () => {
