@@ -14,6 +14,7 @@ import {
   deriveStrategyRulesId,
   deriveStrategyVersionId,
   deriveTickVersion,
+  researchCandidateFreezeSchema,
   researchConfirmationSummarySchema,
   researchSearchSpecSchema,
   researchSearchSummarySchema,
@@ -1092,14 +1093,21 @@ describe('la congelación de una finalista confirmada en ticks (ADR-0033 §6; PR
         service().freeze({ principal: nora, freeze: interrupted.freeze, requestId: request }),
       ),
     ).toBe('confirmation_interrupted');
-    // La misma versión en ticks sin citar su confirmación: no es una finalista de la búsqueda.
+    // La misma versión en ticks sin citar su confirmación, con el control de R_100 que pide el
+    // contrato a una del oro: no es una finalista de la búsqueda en velas.
     const plain = { ...first.freeze } as Partial<ResearchCandidateFreeze>;
     delete plain.confirmation_id;
     expect(
       await reason(
         service().freeze({
           principal: nora,
-          freeze: plain as ResearchCandidateFreeze,
+          freeze: researchCandidateFreezeSchema.parse({
+            ...plain,
+            controls: [
+              { role: 'shuffled', result: 'not_approved' },
+              { role: 'r_100', result: 'not_approved' },
+            ],
+          }),
           requestId: request,
         }),
       ),
