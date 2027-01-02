@@ -219,8 +219,9 @@ describe('variante servida por la API (out-api)', () => {
       '/api/v1/laboratorio/motor',
       '/api/v1/laboratorio/busquedas',
       '/api/v1/laboratorio/informes',
-      // Las repeticiones de una búsqueda: `/busquedas/{id}/repeticiones` (ADR-0032 §5).
-      '/repeticiones?page=',
+      // Las repeticiones de una búsqueda: `/busquedas/{id}/repeticiones` (ADR-0032 §5), que no son
+      // las de su confirmación, `/confirmacion/repeticiones`.
+      '}/repeticiones?page=',
       // Las finalistas de una búsqueda: `/busquedas/{id}/finalistas` (ADR-0027 §6).
       '/finalistas',
       // La confirmación en ticks de una búsqueda y sus repeticiones (PR 3d2 de ADR-0033 §9).
