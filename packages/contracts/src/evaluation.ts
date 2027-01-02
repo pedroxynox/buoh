@@ -488,6 +488,16 @@ const freezeBacktestsSchema = z.strictObject({
   latency_2000: prefixedSha256Schema,
 });
 
+/**
+ * La métrica principal en millonésimas y las operaciones de una finalista en la validación de su
+ * búsqueda en velas, como en `ResearchCandidateRow` (ADR-0033 §6): la afirma el VPS, y el informe la
+ * muestra como contexto, que no es evidencia.
+ */
+const candleValidationSchema = z.strictObject({
+  metric_micros: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+  trade_count: countSchema,
+});
+
 const freezeNeighborSchema = z.strictObject({
   strategy_version_id: prefixedSha256Schema,
   validation_net_result_cents: centsSchema,
@@ -528,6 +538,11 @@ export const researchCandidateFreezeStructuralSchema = z
     recent_controls: recentControlsSchema,
     mechanism: z.enum(EVALUATION_MECHANISMS),
     demonstration: z.boolean(),
+    /**
+     * Solo en una confirmada, desde el PR 3c2 de ADR-0033 §9: su medición en la validación de su
+     * búsqueda en velas, que afirma el VPS y el informe muestra como contexto (§6).
+     */
+    candle_validation: candleValidationSchema.exactOptional(),
   })
   .meta({ id: 'ResearchCandidateFreeze', title: 'ResearchCandidateFreeze' });
 
@@ -608,6 +623,11 @@ export const researchCandidateFreezeSchema = researchCandidateFreezeStructuralSc
     if (confirmed && !gold) {
       issue('Solo se confirman en ticks las búsquedas del oro en velas (ADR-0033 §1).', [
         'confirmation_id',
+      ]);
+    }
+    if (confirmed !== (value.candle_validation !== undefined)) {
+      issue('Solo una confirmada lleva su validación en velas, y la lleva siempre.', [
+        'candle_validation',
       ]);
     }
     const roles = value.controls.map((item) => item.role);
@@ -991,12 +1011,18 @@ export const EVALUATION_OUTCOMES = ['demonstration', 'failed', 'not_validated', 
 /**
  * Las limitaciones que el informe dice (ADR-0025 §4 y §11), cada una con su condición: la línea
  * base, que es una aproximación; una de demostración, sin ventaja demostrada; sin vecinas; los
- * estadísticos de la familia afirmados por el VPS; y, siempre, lo que afirma el VPS.
+ * estadísticos de la familia afirmados por el VPS; y, siempre, lo que afirma el VPS. Desde el PR
+ * 3c2 de ADR-0033 §9, en una versión que sale de una búsqueda en velas confirmada en ticks (§5 y
+ * §6): que sale de ahí, con las dos familias y su validación en velas, que no es evidencia
+ * (`confirmed_in_ticks`), y que su búsqueda solo tiene el control de la serie barajada
+ * (`shuffled_control_only`).
  */
 export const EVIDENCE_LIMITATIONS = [
   'baseline_approximate',
+  'confirmed_in_ticks',
   'demonstration_no_edge',
   'no_neighbors',
+  'shuffled_control_only',
   'statistics_asserted',
   'vps_asserted',
 ] as const;
@@ -1111,6 +1137,18 @@ export const evidenceReportStructuralSchema = z
     /** De la más vieja a la más nueva, con esta; cada una con su resultado o su espera. */
     frozen_versions: z.array(frozenVersionSchema).min(1).max(EVIDENCE_FROZEN_VERSIONS_MAX),
     pre_registration: strategyPreRegistrationSchema,
+    /**
+     * Solo en una versión que sale de una búsqueda en velas confirmada en ticks (ADR-0033 §6; PR 3c2
+     * de su §9): la confirmación, la búsqueda en velas y la validación en velas de la finalista, que
+     * afirma el VPS. Es contexto, no evidencia: la evidencia es la de ticks.
+     */
+    confirmation: z
+      .strictObject({
+        confirmation_id: prefixedSha256Schema,
+        search_id: prefixedSha256Schema,
+        candle_validation: candleValidationSchema,
+      })
+      .exactOptional(),
     assumptions: z
       .array(
         z.strictObject({
@@ -1261,10 +1299,21 @@ export const evidenceReportSchema = evidenceReportStructuralSchema.superRefine((
   if (!isSortedUnique(value.assumptions.map((item) => item.assumption))) {
     issue('assumptions va en orden, sin repetir.', ['assumptions']);
   }
+  const confirmed = pre.confirmation !== undefined;
+  if (
+    confirmed
+      ? value.confirmation?.confirmation_id !== pre.confirmation?.confirmation_id ||
+        value.confirmation?.search_id !== pre.origin.search_id
+      : value.confirmation !== undefined
+  ) {
+    issue('La confirmación es la del registro previo, con su búsqueda en velas.', ['confirmation']);
+  }
   const limitations = [
     ...(value.baseline === null ? [] : ['baseline_approximate']),
+    ...(confirmed ? ['confirmed_in_ticks'] : []),
     ...(pre.demonstration ? ['demonstration_no_edge'] : []),
     ...(value.vps_asserted.neighbors.length === 0 ? ['no_neighbors'] : []),
+    ...(confirmed ? ['shuffled_control_only'] : []),
     ...(pre.family.source === 'asserted' ? ['statistics_asserted'] : []),
     'vps_asserted',
   ];
