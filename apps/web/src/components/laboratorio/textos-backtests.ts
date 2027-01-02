@@ -150,6 +150,22 @@ export function fixed6Text(value: string): string {
   return `${integer.replace('-', '−')}${trimmed === '' ? '' : `,${trimmed}`}`;
 }
 
+/**
+ * Una cifra en millonésimas como su decimal, sin los ceros del final, con coma y el signo menos
+ * tipográfico: `-1234567` es «−1,234567» y `500000` es «0,5».
+ */
+export function microsText(micros: number): string {
+  const sign = micros < 0 ? '-' : '';
+  const absolute = Math.abs(micros);
+  const fraction = String(absolute % 1_000_000).padStart(6, '0');
+  return fixed6Text(`${sign}${String(Math.floor(absolute / 1_000_000))}.${fraction}`);
+}
+
+/** Un Sharpe diario en millonésimas con sus operaciones: «Sharpe diario 0,45; 1 operación». */
+export function sharpeAndTradesText(metricMicros: number, trades: number): string {
+  return `Sharpe diario ${microsText(metricMicros)}; ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
+}
+
 /** Un porcentaje de 6 decimales: «0,45 %». */
 export function fixed6PercentText(value: string): string {
   return `${fixed6Text(value)} %`;

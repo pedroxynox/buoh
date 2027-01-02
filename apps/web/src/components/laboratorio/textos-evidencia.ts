@@ -15,6 +15,7 @@ import {
   fixed6PercentText,
   fixed6Text,
   outcomeText,
+  sharpeAndTradesText,
 } from './textos-backtests';
 import { intervalText, PATTERN_NAMES, percentText, shortId } from './textos-motor';
 
@@ -300,4 +301,31 @@ export function confirmationText(
 /** Desde cuándo y hasta cuándo se midió fuera de muestra, para la línea de la decisión. */
 export function completedText(completedAtUtc: string): string {
   return `Informe compuesto el ${formatUtc(completedAtUtc)}, al terminar su prueba fuera de muestra.`;
+}
+
+type Families = NonNullable<Report['pre_registration']['confirmation']>;
+
+/**
+ * De dónde sale una versión confirmada en ticks (ADR-0033 §1, §2 y §6): de una búsqueda del oro en
+ * velas de Deriv, cuyas finalistas se midieron otra vez en ticks del oro, y es la versión en ticks
+ * de la finalista de su número, con las mismas reglas.
+ */
+export function confirmedOriginText(report: Report): string {
+  return `Sale de una búsqueda del oro en velas de Deriv confirmada en ticks: la confirmación midió otra vez sus finalistas en ticks del oro, y esta es la versión en ticks de la finalista ${String(report.pre_registration.origin.candidate_number)}, con las mismas reglas. Su prueba fuera de muestra y shadow van en ticks.`;
+}
+
+/**
+ * Una de las dos familias de una versión confirmada: cuántas mediciones cuenta en cada ventana, la
+ * `N` de su Sharpe deflactado, como «mediciones en su familia» (`deflatedText`).
+ */
+export function familyPartText(part: Families['candles']): string {
+  const count = (n: number) => `${String(n)} ${n === 1 ? 'medición' : 'mediciones'}`;
+  return `${count(part.validation.n)} en validación y ${count(part.train.n)} en entrenamiento`;
+}
+
+/** La validación en velas de una versión confirmada, que afirma el VPS: su Sharpe diario y sus operaciones. */
+export function candleValidationText(
+  validation: NonNullable<Report['confirmation']>['candle_validation'],
+): string {
+  return sharpeAndTradesText(validation.metric_micros, validation.trade_count);
 }

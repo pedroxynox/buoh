@@ -170,6 +170,8 @@ Cada PR en su sesión de Kiro, desde `main`, uno detrás de otro, en el paso 7 d
    - **Las rutas**: `GET /api/v1/laboratorio/busquedas/{id}/confirmacion`, la confirmación de una búsqueda de la cuenta de la sesión, o `null`, con su especificación y su resumen, como los registró la API, y `GET /api/v1/laboratorio/busquedas/{id}/confirmacion/repeticiones?page=<n>`, sus repeticiones de 10 en 10, aparte de las de la búsqueda; las dos solo leen PostgreSQL. Cada repetición del Laboratorio lleva `confirmation_id`, y el detalle de una repetición da también la de una confirmación ([contratos de dominio](../contratos-de-dominio.md), «Mensajes de la API»).
    - **La sección Laboratorio** la pide y la muestra solo en la fila abierta de una búsqueda del oro en velas de Deriv, marcada «No es evidencia», con una fila por finalista ([concepto de interfaz](../../diseno/concepto-de-interfaz.md) §17). Las 5 finalistas de la búsqueda siguen sin sus repeticiones en ticks.
 
+   El 3d3 precisa, sin cambiar ninguna decisión: la comprobación del informe en la web acepta la confirmación del informe y la de su registro previo, cada una con su forma, y exige que vayan juntas, con la misma confirmación y con la búsqueda en velas del origen de la versión, y que la versión sea del oro, como el contrato; las demás reglas de las dos familias, como que la del registro previo es su unión, las comprueba la API. La tarjeta las muestra como dice el [concepto de interfaz](../../diseno/concepto-de-interfaz.md) §18, «Una versión confirmada en ticks». Con él, el PR 3d está entregado.
+
 ### Relación con ADR anteriores
 
 - ADR-0022 §2 sigue: una estrategia sobre `deriv_candles` no va a `shadow`. Lo que puede ir es su versión en ticks (§2), que es una estrategia sobre ticks.

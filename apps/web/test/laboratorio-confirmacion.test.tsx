@@ -26,12 +26,12 @@ import { BacktestView } from '../src/components/laboratorio/Backtests';
 import {
   ConfirmacionView,
   measurementText,
-  microsText,
   type ConfirmationState,
 } from '../src/components/laboratorio/Confirmacion';
 import { confirmable, RepeticionesView } from '../src/components/laboratorio/Repeticiones';
 import { readLaboratoryConfirmationBacktests } from '../src/components/laboratorio/respuesta-backtests';
 import { readLaboratorySearchConfirmation } from '../src/components/laboratorio/respuesta-motor';
+import { microsText } from '../src/components/laboratorio/textos-backtests';
 
 type Json = Record<string, unknown>;
 const FIXTURE = JSON.parse(
