@@ -17,6 +17,8 @@ import {
   laboratorySearchBacktestsParamsSchema,
   laboratorySearchBacktestsQuerySchema,
   laboratorySearchBacktestsSchema,
+  laboratoryConfirmationBacktestsSchema,
+  laboratorySearchConfirmationSchema,
   laboratoryEngineSchema,
   laboratoryReportParamsSchema,
   laboratoryReportSchema,
@@ -659,6 +661,40 @@ const LABORATORIO_REPETICIONES = {
   },
 } as const satisfies ApiRouteSpec;
 
+const LABORATORIO_CONFIRMACION = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/busquedas/:id/confirmacion',
+  operationId: 'getLaboratorioBusquedaConfirmacion',
+  summary:
+    'La confirmación en ticks de una búsqueda del oro en velas de la cuenta de la sesión, o null si no tiene, con su especificación y su resumen con sus filas, como los registró la API, sin leer permanente/ (ADR-0033 §3 y §4).',
+  querystring: NO_QUERY,
+  params: laboratorySearchParamsSchema,
+  responses: { 200: laboratorySearchConfirmationSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa búsqueda (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
+const LABORATORIO_CONFIRMACION_REPETICIONES = {
+  method: 'GET',
+  url: '/api/v1/laboratorio/busquedas/:id/confirmacion/repeticiones',
+  operationId: 'getLaboratorioConfirmacionRepeticiones',
+  summary:
+    'Una página de 10 repeticiones de la confirmación en ticks de una búsqueda de la cuenta de la sesión, de la más nueva a la más vieja, con su número, cuántas páginas hay y cuántas tiene, sin leer permanente/; vacía, con confirmation_id null, si la búsqueda no tiene confirmación (ADR-0033 §4; ADR-0032 §5).',
+  querystring: laboratorySearchBacktestsQuerySchema,
+  params: laboratorySearchBacktestsParamsSchema,
+  responses: { 200: laboratoryConfirmationBacktestsSchema },
+  errors: {
+    400: 'La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales, o la página no es un número de 1 a 99999 (invalid_request).',
+    401: UNAUTHENTICATED,
+    404: 'La cuenta de la sesión no tiene esa búsqueda (not_found).',
+    503: NOT_READY,
+  },
+} as const satisfies ApiRouteSpec;
+
 const LABORATORIO_BACKTEST = {
   method: 'GET',
   url: '/api/v1/laboratorio/backtests/:id',
@@ -1021,6 +1057,8 @@ export const API_ROUTE_SPECS: readonly ApiRouteSpec[] = [
   LABORATORIO_INFORMES,
   LABORATORIO_INFORME,
   LABORATORIO_REPETICIONES,
+  LABORATORIO_CONFIRMACION,
+  LABORATORIO_CONFIRMACION_REPETICIONES,
   LABORATORIO_BACKTEST,
   INVESTIGACION_DATASETS,
   INVESTIGACION_DATASETS_V2,
@@ -1699,6 +1737,35 @@ export function apiRoutes(deps: ApiRouteDeps): readonly ApiRoute[] {
         const { id } = request.params as LaboratorySearchBacktestsParams;
         const { page } = request.query as LaboratorySearchBacktestsQuery;
         const backtests = await laboratory().searchBacktests(session, id, Number(page));
+        if (backtests === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: backtests };
+      },
+    },
+    {
+      ...LABORATORIO_CONFIRMACION,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratorySearchParams;
+        const confirmation = await laboratory().searchConfirmation(session, id);
+        if (confirmation === null) {
+          throw new ApiRequestError({ status: 404, code: 'not_found' });
+        }
+        return { status: 200, body: confirmation };
+      },
+    },
+    {
+      ...LABORATORIO_CONFIRMACION_REPETICIONES,
+      handler: async (request) => {
+        requireReady(deps.readiness);
+        const session = await requireSession(request, deps);
+        await renewIfOwnerRequest(request, session, deps);
+        const { id } = request.params as LaboratorySearchBacktestsParams;
+        const { page } = request.query as LaboratorySearchBacktestsQuery;
+        const backtests = await laboratory().confirmationBacktests(session, id, Number(page));
         if (backtests === null) {
           throw new ApiRequestError({ status: 404, code: 'not_found' });
         }

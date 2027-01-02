@@ -70,6 +70,7 @@ const READ_AT = '2026-11-24T13:00:00.000Z';
 const ENTRY = {
   backtest_id: BACKTEST_ID,
   search_id: SEARCH_ID,
+  confirmation_id: null,
   strategy_version_id: FIXTURE.spec.strategy_version_id,
   window: 'validation',
   variant: null,

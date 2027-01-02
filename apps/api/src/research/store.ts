@@ -409,11 +409,12 @@ export interface ResearchSearchBacktestsPage {
 
 /**
  * Una página de las repeticiones de una búsqueda de la cuenta para la sección Laboratorio (ADR-0032
- * §5), sin las de su confirmación, que la sección todavía no muestra (ADR-0033 §9, PR 3d): `limit`
- * como mucho, después de saltar `offset`, de la más nueva a la más vieja por su hora de registro y,
- * con la misma hora, por su identidad. En la misma consulta, para que cuadren, si la
- * búsqueda es de la cuenta y cuántas repeticiones tiene. Sin un índice por búsqueda (ADR-0028 §12 no
- * admite migraciones antes del día 8): recorre las repeticiones de la cuenta, unas 300 por búsqueda.
+ * §5): las de sus finalistas o, con `confirmation`, las de su confirmación en ticks (ADR-0033 §4; PR
+ * 3d2 de su §9), que tiene una como mucho. `limit` como mucho, después de saltar `offset`, de la más
+ * nueva a la más vieja por su hora de registro y, con la misma hora, por su identidad. En la misma
+ * consulta, para que cuadren, si la búsqueda es de la cuenta y cuántas repeticiones tiene. Sin un
+ * índice por búsqueda (ADR-0028 §12 no admitía migraciones antes del día 8): recorre las
+ * repeticiones de la cuenta, unas 300 por búsqueda.
  */
 export async function pageResearchSearchBacktests(
   client: Queryable,
@@ -421,6 +422,7 @@ export async function pageResearchSearchBacktests(
   searchId: string,
   limit: number,
   offset: number,
+  confirmation = false,
 ): Promise<ResearchSearchBacktestsPage> {
   const { rows } = await client.query<
     { found: boolean; count: number } & {
@@ -432,15 +434,15 @@ export async function pageResearchSearchBacktests(
                              WHERE account_id = $1 AND search_id = $2) AS found,
                     (SELECT count(*)::int FROM buoh_api.research_backtests
                       WHERE account_id = $1 AND search_id = $2
-                        AND confirmation_id IS NULL) AS count) c
+                        AND (confirmation_id IS NOT NULL) = $5) AS count) c
        LEFT JOIN LATERAL (
          SELECT ${RESEARCH_BACKTEST_COLUMNS}
            FROM buoh_api.research_backtests
-          WHERE account_id = $1 AND search_id = $2 AND confirmation_id IS NULL
+          WHERE account_id = $1 AND search_id = $2 AND (confirmation_id IS NOT NULL) = $5
           ORDER BY registered_at_utc DESC, backtest_id DESC
           LIMIT $3 OFFSET $4) p ON true
       ORDER BY p.registered_at_utc DESC, p.backtest_id DESC`,
-    [accountId, searchId, limit, offset],
+    [accountId, searchId, limit, offset, confirmation],
   );
   const first = rows[0];
   return {

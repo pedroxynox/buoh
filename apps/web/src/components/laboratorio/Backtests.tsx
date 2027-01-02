@@ -120,11 +120,14 @@ function ParityBadge({ parity }: { readonly parity: Entry['parity'] }) {
  */
 export function BacktestsView({
   state,
+  confirmation = false,
   selectedId = null,
   onSelect,
   onPage,
 }: {
   readonly state: BacktestsPageState;
+  /** Las de la confirmación en ticks de la búsqueda (PR 3d2 de ADR-0033 §9), con sus textos. */
+  readonly confirmation?: boolean;
   readonly selectedId?: string | null;
   readonly onSelect?: (backtestId: string) => void;
   readonly onPage?: (page: number) => void;
@@ -133,7 +136,7 @@ export function BacktestsView({
     state.kind === 'ready' ? state.data : state.kind === 'none' ? undefined : state.previous;
   return (
     <div className="w-stack">
-      <h4>Sus repeticiones</h4>
+      <h4>{confirmation ? 'Sus repeticiones en ticks' : 'Sus repeticiones'}</h4>
       {state.kind === 'none' ? null : state.kind === 'loading' && shown === undefined ? (
         <p className="b-secondary" aria-live="polite">
           {`Cargando la página ${String(state.page)} de las repeticiones…`}
@@ -151,9 +154,9 @@ export function BacktestsView({
       ) : null}
       {shown === undefined ? null : shown.backtest_count === 0 ? (
         <p className="b-secondary">
-          Todavía no tiene repeticiones: el motor repite cada finalista con el evaluador de buoh, en
-          el entrenamiento, en la validación y en sus variantes, y registra aquí cada repetición.
-          Vuelve a abrir la página más tarde.
+          {confirmation
+            ? 'Todavía no tiene repeticiones en ticks: después de su resumen, el motor repite con el evaluador de buoh las versiones en ticks de las finalistas que pasan la muestra mínima y las 3 que pueden ser la de demostración, y registra aquí cada repetición. Vuelve a abrir la página más tarde.'
+            : 'Todavía no tiene repeticiones: el motor repite cada finalista con el evaluador de buoh, en el entrenamiento, en la validación y en sus variantes, y registra aquí cada repetición. Vuelve a abrir la página más tarde.'}
         </p>
       ) : (
         <>
@@ -204,7 +207,9 @@ export function BacktestsView({
             </table>
           </div>
           <Paginas
-            label="Páginas de las repeticiones"
+            label={
+              confirmation ? 'Páginas de las repeticiones en ticks' : 'Páginas de las repeticiones'
+            }
             current={shown.page}
             count={shown.page_count}
             {...(onPage === undefined ? {} : { onPage })}
@@ -212,7 +217,7 @@ export function BacktestsView({
         </>
       )}
       <p className="b-secondary w-small">
-        {`Las repeticiones que registró la credencial del motor de tu cuenta para esta búsqueda, de la más nueva a la más vieja, de 10 en 10. Cada una es un backtest de una finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
+        {`Las repeticiones que registró la credencial del motor de tu cuenta para ${confirmation ? 'la confirmación en ticks de esta' : 'esta'} búsqueda, de la más nueva a la más vieja, de 10 en 10. Cada una es un backtest de ${confirmation ? 'la versión en ticks de una' : 'una'} finalista, con el evaluador de buoh, que corrió en el VPS: es investigación, no evidencia. La paridad dice si sus decisiones son las que calculó el motor en Python; las variantes y las fallidas no se comparan. Las horas son UTC.${state.kind === 'ready' ? ` Leído el ${formatUtc(state.readAtUtc)}; esta lista no se actualiza sola.` : ''}`}
       </p>
     </div>
   );
@@ -337,6 +342,16 @@ function BacktestDetail({
               {entry.search_id}
             </span>,
           ],
+          ...(entry.confirmation_id === null
+            ? []
+            : ([
+                [
+                  'Confirmación en ticks',
+                  <span key="confirmation" className="b-num">
+                    {entry.confirmation_id}
+                  </span>,
+                ],
+              ] as const)),
           [
             'Versión de estrategia',
             <span key="version" className="b-num">

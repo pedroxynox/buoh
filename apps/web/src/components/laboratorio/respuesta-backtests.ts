@@ -32,6 +32,7 @@
 import type {
   LaboratoryBacktest,
   LaboratoryBacktestEntry,
+  LaboratoryConfirmationBacktests,
   LaboratorySearchBacktests,
   LaboratorySearchFinalists,
 } from '@buoh/contracts';
@@ -239,6 +240,7 @@ function isNullOr(value: unknown, check: (entry: unknown) => boolean): boolean {
 const ENTRY_KEYS = [
   'backtest_id',
   'search_id',
+  'confirmation_id',
   'strategy_version_id',
   'window',
   'variant',
@@ -255,6 +257,7 @@ function isEntry(value: unknown): value is Entry {
     !isStrict(value, ENTRY_KEYS) ||
     !matches(SHA256_ID, value.backtest_id) ||
     !matches(SHA256_ID, value.search_id) ||
+    !isNullOr(value.confirmation_id, (id) => matches(SHA256_ID, id)) ||
     !matches(SHA256_ID, value.strategy_version_id) ||
     !isKeyOf(WINDOWS, value.window) ||
     !isNullOr(value.variant, (variant) => isKeyOf(VARIANTS, variant)) ||
@@ -482,8 +485,53 @@ export function readLaboratorySearchBacktests(
   searchId: string,
   page: number,
 ): LaboratorySearchBacktests | null {
+  return isStrict(value, ['search_id', 'page', 'page_count', 'backtest_count', 'backtests']) &&
+    isPage(value, searchId, page, null)
+    ? (value as unknown as LaboratorySearchBacktests)
+    : null;
+}
+
+/**
+ * Una página de las repeticiones de la confirmación en ticks de la búsqueda `searchId` como
+ * `LaboratoryConfirmationBacktests` si cumple el contrato, es la pedida y cada una es de su
+ * confirmación, o `null`; sin confirmación, vacía (ADR-0033 §4; PR 3d2 de su §9).
+ */
+export function readLaboratoryConfirmationBacktests(
+  value: unknown,
+  searchId: string,
+  page: number,
+): LaboratoryConfirmationBacktests | null {
   if (
-    !isStrict(value, ['search_id', 'page', 'page_count', 'backtest_count', 'backtests']) ||
+    !isStrict(value, [
+      'search_id',
+      'confirmation_id',
+      'page',
+      'page_count',
+      'backtest_count',
+      'backtests',
+    ]) ||
+    !isNullOr(value.confirmation_id, (id) => matches(SHA256_ID, id))
+  ) {
+    return null;
+  }
+  const confirmationId = value.confirmation_id as string | null;
+  return isPage(value, searchId, page, confirmationId) &&
+    (confirmationId !== null || value.backtest_count === 0)
+    ? (value as unknown as LaboratoryConfirmationBacktests)
+    : null;
+}
+
+/**
+ * Las reglas de una página de repeticiones: la pedida, sus totales, las que le tocan, cada una una
+ * vez, de la búsqueda y de `confirmationId`, y de la más nueva a la más vieja.
+ */
+function isPage(
+  value: Record<string, unknown>,
+  searchId: string,
+  page: number,
+  confirmationId: string | null,
+): boolean {
+  if (
     value.search_id !== searchId ||
     value.page !== page ||
     !isInteger(value.page, 1, LABORATORY_BACKTESTS_PAGE_MAX) ||
@@ -492,7 +540,7 @@ export function readLaboratorySearchBacktests(
     value.page_count !== laboratoryBacktestsPageCount(value.backtest_count) ||
     !isListOf(value.backtests, 0, LABORATORY_BACKTESTS_PAGE_SIZE, isEntry)
   ) {
-    return null;
+    return false;
   }
   const backtests = value.backtests as Entry[];
   const expected =
@@ -511,12 +559,14 @@ export function readLaboratorySearchBacktests(
       (newer.registered_at_utc === item.registered_at_utc && newer.backtest_id > item.backtest_id)
     );
   });
-  return backtests.length === expected &&
+  return (
+    backtests.length === expected &&
     new Set(ids).size === ids.length &&
     ordered &&
-    backtests.every((item) => item.search_id === searchId)
-    ? (value as unknown as LaboratorySearchBacktests)
-    : null;
+    backtests.every(
+      (item) => item.search_id === searchId && item.confirmation_id === confirmationId,
+    )
+  );
 }
 
 /**
@@ -611,6 +661,7 @@ function entersWithItsRow(item: Finalist, searchId: string): boolean {
   const { backtest, result, spec } = item;
   return (
     backtest.search_id === searchId &&
+    backtest.confirmation_id === null &&
     backtest.window === 'validation' &&
     backtest.variant === null &&
     backtest.status === 'completed' &&

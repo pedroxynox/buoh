@@ -101,6 +101,7 @@ function finalist(n: number, drawdown = '1.000000', net = 450, trades = 40) {
     backtest: {
       backtest_id: backtestId,
       search_id: SEARCH_ID,
+      confirmation_id: null,
       strategy_version_id: version,
       window: 'validation',
       variant: null,
@@ -201,6 +202,12 @@ describe('la respuesta de las finalistas, como el contrato', () => {
         'de otra búsqueda',
         edit(FINALISTS, (copy) => {
           (shownOf(copy)[0]?.backtest as Json).search_id = OTHER_ID;
+        }),
+      ],
+      [
+        'de su confirmación en ticks',
+        edit(FINALISTS, (copy) => {
+          (shownOf(copy)[0]?.backtest as Json).confirmation_id = OTHER_ID;
         }),
       ],
       [
