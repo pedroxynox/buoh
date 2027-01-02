@@ -2712,6 +2712,12 @@ export const laboratorySearchFinalistsSchema = z
       if (backtest.search_id !== value.search_id) {
         issue('La repetición es de la búsqueda.', at('backtest', 'search_id'));
       }
+      // Las de su confirmación en ticks no son de sus finalistas (PR 3d2 de ADR-0033 §9).
+      if (backtest.confirmation_id !== null) {
+        issue('La repetición es de una finalista, no de su confirmación.', [
+          ...at('backtest', 'confirmation_id'),
+        ]);
+      }
       if (
         backtest.window !== 'validation' ||
         backtest.variant !== null ||

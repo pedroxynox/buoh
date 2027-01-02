@@ -5,10 +5,18 @@ import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { BacktestsView, type BacktestsPageState } from './Backtests';
 import { fixed6Text } from './textos-backtests';
-import { OUTCOME_NAMES, shortHex, shortId } from './textos-motor';
+import { shortHex, shortId } from './textos-motor';
 
 type Confirmation = NonNullable<LaboratorySearchConfirmation['confirmation']>;
 type Row = NonNullable<Confirmation['summary']>['summary']['finalists'][number];
+
+/** El resultado de una confirmación, con su tope de 12 horas (ADR-0033 §4). */
+export const CONFIRMATION_OUTCOME_NAMES: Readonly<
+  Record<NonNullable<Confirmation['summary']>['summary']['outcome'], string>
+> = {
+  completed: 'Completa',
+  interrupted: 'Interrumpida en el tope de 12 h',
+};
 
 /** Lo que se sabe de la confirmación en ticks de la búsqueda abierta. */
 export type ConfirmationState =
@@ -43,7 +51,7 @@ export function measurementText(measurement: Row['train'] | Row['validation']): 
     return 'Sin medir';
   }
   const trades = measurement.trade_count;
-  return `Sharpe diario ${microsText(measurement.metric_micros)}, ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
+  return `Sharpe diario ${microsText(measurement.metric_micros)}; ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
 }
 
 function SessionLink({ show }: { readonly show: boolean }) {
@@ -69,7 +77,7 @@ function SummaryDetail({ summary }: { readonly summary: NonNullable<Confirmation
       ) : null}
       <DataMeta
         items={[
-          ['Resultado', OUTCOME_NAMES[document.outcome]],
+          ['Resultado', CONFIRMATION_OUTCOME_NAMES[document.outcome]],
           ['Empezó', formatUtc(document.started_at_utc)],
           ['Terminó', formatUtc(document.finished_at_utc)],
           ['Resumen registrado', formatUtc(summary.summarized_at_utc)],
@@ -194,9 +202,9 @@ export function ConfirmacionView({
         </Callout>
       ) : confirmation === null ? (
         <p className="b-secondary">
-          Esta búsqueda no tiene confirmación en ticks. Desde el PR 4 de ADR-0033, el motor mide
-          otra vez en ticks del oro las finalistas de cada búsqueda del oro en velas que podría
-          congelar, y solo se congela lo que pasa ahí.
+          Esta búsqueda no tiene confirmación en ticks. Sin ella, ninguna de sus finalistas se puede
+          congelar, tampoco como la de demostración: la confirmación mide otra vez en ticks del oro
+          las finalistas de una búsqueda del oro en velas que podría congelar.
         </p>
       ) : (
         <>

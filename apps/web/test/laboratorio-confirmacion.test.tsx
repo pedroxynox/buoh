@@ -391,7 +391,7 @@ describe('la confirmación en la fila de su búsqueda', () => {
     expect(microsText(0)).toBe('0');
     expect(measurementText(null)).toBe('Sin medir');
     expect(measurementText({ metric_micros: 450_000, trade_count: 1 })).toBe(
-      'Sharpe diario 0,45, 1 operación',
+      'Sharpe diario 0,45; 1 operación',
     );
   });
 
@@ -401,6 +401,7 @@ describe('la confirmación en la fila de su búsqueda', () => {
     expect(html).toContain('No es evidencia');
     expect(html).toContain(CONFIRMATION_ID);
     expect(html).toContain('Cuadran con sus filas');
+    expect(html).toContain('Completa');
     for (const row of SUMMARY.finalists) {
       expect(html).toContain(`>${String(row.candidate_number)}<`);
     }
@@ -437,7 +438,16 @@ describe('la confirmación en la fila de su búsqueda', () => {
           }) as LaboratorySearchConfirmation,
         ),
       ),
-    ).toContain('Llegó a su tope de 12 horas');
+    ).toMatch(/Interrumpida en el tope de 12 h[\s\S]*Llegó a su tope de 12 horas/u);
+    expect(
+      render(
+        ready(
+          edit(CONFIRMATION, (copy) => {
+            (summaryOf(copy).summary as Json).outcome = 'interrupted';
+          }) as LaboratorySearchConfirmation,
+        ),
+      ),
+    ).not.toContain('48 h');
     const none = render(ready({ search_id: SEARCH_ID, confirmation: null }));
     expect(none).toContain('Esta búsqueda no tiene confirmación en ticks');
     expect(none).not.toContain('Sus repeticiones en ticks');

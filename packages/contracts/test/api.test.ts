@@ -2866,6 +2866,15 @@ describe('las 5 finalistas de cada búsqueda (ADR-0027 §6; PR 5b de su §9)', (
         ]),
       ],
       [
+        'de su confirmación en ticks',
+        response([
+          {
+            ...first,
+            backtest: { ...first.backtest, confirmation_id: `sha256:${'6'.repeat(64)}` },
+          },
+        ]),
+      ],
+      [
         'con una variante',
         response([
           {

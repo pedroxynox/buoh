@@ -205,6 +205,12 @@ describe('la respuesta de las finalistas, como el contrato', () => {
         }),
       ],
       [
+        'de su confirmación en ticks',
+        edit(FINALISTS, (copy) => {
+          (shownOf(copy)[0]?.backtest as Json).confirmation_id = OTHER_ID;
+        }),
+      ],
+      [
         'con una variante',
         edit(FINALISTS, (copy) => {
           Object.assign(shownOf(copy)[0]?.backtest as Json, {

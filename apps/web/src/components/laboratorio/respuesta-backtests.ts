@@ -661,6 +661,7 @@ function entersWithItsRow(item: Finalist, searchId: string): boolean {
   const { backtest, result, spec } = item;
   return (
     backtest.search_id === searchId &&
+    backtest.confirmation_id === null &&
     backtest.window === 'validation' &&
     backtest.variant === null &&
     backtest.status === 'completed' &&
