@@ -31,6 +31,7 @@ import {
   nextSearchGeneration,
   receivedAgoText,
 } from '../src/components/laboratorio/store-motor';
+import { PHASE_NAMES } from '../src/components/laboratorio/textos-motor';
 
 type Latest = NonNullable<LaboratoryEngine['latest']>;
 type Note = NonNullable<Extract<Latest, { source: 'note' }>['note']>;
@@ -380,6 +381,15 @@ describe('el avance y el pronóstico (ADR-0027 §4)', () => {
       214_000,
     );
     expect(engineProgress(search((copy) => phase(copy, 'summary', null))).remaining).toBe(0);
+    // Tras un reinicio, la nota puede empezar en la confirmación en ticks (ADR-0033 §8).
+    expect(
+      engineProgress(
+        search((copy) => {
+          copy.phases = [];
+          phase(copy, 'confirmation', null);
+        }),
+      ).remaining,
+    ).toBe(0);
     expect(forecast((copy) => phase(copy, 'summary', null))).toEqual({ kind: 'done' });
     expect(forecastText({ kind: 'done' })).toBe(
       'Ya no le quedan candidatas por evaluar: el pronóstico no cubre lo que queda de la búsqueda.',
@@ -463,6 +473,36 @@ describe('el camino de las fases (ADR-0027 §1, punto 2)', () => {
     ]);
     expect(path[5]?.started_at_utc).toBe('2026-11-24T10:30:00.000Z');
     expect(path[6]?.started_at_utc).toBeNull();
+  });
+
+  it('la confirmación en ticks entra al empezar: en lugar de la repetición, o después de ella en una resumida antes del PR 4 (ADR-0033 §8)', () => {
+    const at = '2026-11-24T11:00:00.000Z';
+    const tail = (phases: NoteSearch['phases'][number]['phase'][]) => {
+      const search = structuredClone(FIXTURE_SEARCH);
+      for (const phase of phases) {
+        search.phases.push({ phase, role: null, started_at_utc: at });
+      }
+      return phasePath(search)
+        .slice(11)
+        .map((step) => `${step.phase}:${step.state}`);
+    };
+    expect(tail([])).toEqual(['summary:pending', 'replay:pending']);
+    expect(tail(['summary', 'replay'])).toEqual(['summary:done', 'replay:current']);
+    expect(tail(['summary', 'confirmation'])).toEqual(['summary:done', 'confirmation:current']);
+    expect(tail(['summary', 'replay', 'confirmation'])).toEqual([
+      'summary:done',
+      'replay:done',
+      'confirmation:current',
+    ]);
+    // Tras un reinicio, la nota puede empezar en la confirmación: la repetición no empezó en esa nota.
+    const restarted = structuredClone(FIXTURE_SEARCH);
+    restarted.phases = [{ phase: 'confirmation', role: null, started_at_utc: at }];
+    expect(
+      phasePath(restarted)
+        .slice(11)
+        .map((step) => `${step.phase}:${step.state}`),
+    ).toEqual(['summary:pending', 'confirmation:current']);
+    expect(PHASE_NAMES.confirmation).toBe('Confirmación en ticks');
   });
 
   it('con el control de R_100, sus fases van después de la serie barajada', () => {

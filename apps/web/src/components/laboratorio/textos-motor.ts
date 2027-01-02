@@ -162,7 +162,10 @@ export const STAGE_NAMES: Readonly<Record<NonNullable<Status['search']>['stage']
   summary: 'Resumen',
 };
 
-/** Las fases de la nota (ADR-0027 §1, punto 2): las etapas del estado, más tres. */
+/**
+ * Las fases de la nota (ADR-0027 §1, punto 2): las etapas del estado, más cuatro, con la
+ * confirmación en ticks de ADR-0033 §8.
+ */
 export const PHASE_NAMES: Readonly<
   Record<NonNullable<Note['search']>['phases'][number]['phase'], string>
 > = {
@@ -170,6 +173,7 @@ export const PHASE_NAMES: Readonly<
   data: 'Lectura de los datos',
   ...STAGE_NAMES,
   replay: 'Repetición de las finalistas',
+  confirmation: 'Confirmación en ticks',
 };
 
 export const ROLE_NAMES: Readonly<Record<SummarySeries['role'], string>> = {

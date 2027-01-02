@@ -301,6 +301,44 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     }
   });
 
+  it('acepta la confirmación en ticks y hasta 18 fases, como el esquema (ADR-0033 §8)', () => {
+    const phase = (name: string, role: string | null, at: string) => ({
+      phase: name,
+      role,
+      started_at_utc: at,
+    });
+    const longest = [
+      phase('registration', null, '2026-11-23T00:59:00.000Z'),
+      phase('data', null, '2026-11-23T01:00:00.000Z'),
+      phase('study', null, '2026-11-23T01:00:00.000Z'),
+      ...['market', 'shuffled', 'r_100'].flatMap((role) =>
+        ['random', 'evolutionary', 'optuna', 'validation'].map((name) =>
+          phase(name, role, '2026-11-23T02:00:00.000Z'),
+        ),
+      ),
+      ...['summary', 'replay', 'confirmation'].map((name) =>
+        phase(name, null, '2026-11-23T03:00:00.000Z'),
+      ),
+    ];
+    expect(longest).toHaveLength(18);
+    const confirming = edit(NOTE_ENGINE, (copy) => {
+      const search = ((copy.latest as Json).note as Json).search as Json;
+      search.phases = longest;
+      (search.series as Json[]).push({ role: 'r_100', budget: 1, candidates_evaluated: 0 });
+      // El nombre del objeto es el SHA-256 del JCS de la nota.
+      (copy.latest as Json).object_sha256 = researchDocumentSha256(
+        (copy.latest as Json).note as never,
+      );
+    });
+    expect(laboratoryEngineSchema.safeParse(confirming).success).toBe(true);
+    expect(readLaboratoryEngine(confirming)).toEqual(confirming);
+    const tooLong = edit(confirming, (copy) => {
+      const search = ((copy.latest as Json).note as Json).search as Json;
+      (search.phases as Json[]).push(phase('confirmation', null, '2026-11-23T03:00:00.000Z'));
+    });
+    expect(readLaboratoryEngine(tooLong)).toBeNull();
+  });
+
   it('rechaza lo que rechaza el esquema: claves de más, formatos, topes, repetidos, orden y too_many_objects', () => {
     const engines: unknown[] = [
       { ...ENGINE, too_many_objects: true },
@@ -575,6 +613,7 @@ describe('las respuestas del Laboratorio sobre el motor, como el contrato', () =
     'optuna',
     'registration',
     'replay',
+    'confirmation',
     'waiting',
     'queued',
     '2.0.0',

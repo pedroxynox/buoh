@@ -140,6 +140,7 @@ const PHASES = {
   validation: true,
   summary: true,
   replay: true,
+  confirmation: true,
 } as const satisfies Record<NoteSearch['phases'][number]['phase'], true>;
 
 const AGENDA_STATES = {
@@ -704,11 +705,11 @@ function isNoteSearch(value: unknown): boolean {
     matches(SHA256_ID, value.search_id) &&
     isUtc(value.started_at_utc) &&
     // Las tres fases de toda la búsqueda, las cuatro de cada una de sus tres series como mucho, y
-    // el resumen y la repetición.
+    // el resumen, la repetición y la confirmación en ticks (ADR-0033 §8).
     isListOf(
       value.phases,
       1,
-      17,
+      18,
       (item) =>
         isStrict(item, ['phase', 'role', 'started_at_utc']) &&
         isKeyOf(PHASES, item.phase) &&

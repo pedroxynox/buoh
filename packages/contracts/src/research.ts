@@ -1117,7 +1117,12 @@ export const RESEARCH_NOTE_SCHEMA_VERSION = '2.0.0';
 /**
  * Las fases de una búsqueda, en el orden del motor (ADR-0027 §1, punto 2): el registro, la lectura
  * de los datos y el estudio, de toda la búsqueda; las etapas y la validación, de cada serie, en el
- * orden de sus series; y el resumen y la repetición de las finalistas (ADR-0024).
+ * orden de sus series; el resumen y la repetición de las finalistas (ADR-0024); y la confirmación en
+ * ticks de una búsqueda del oro en velas (ADR-0033 §8), con su medición y su repetición en ticks, en
+ * lugar de la repetición en velas, o después de ella en una búsqueda resumida antes del PR 4 de
+ * ADR-0033 §9, que ya repitió en velas. La confirmación no cambia la versión de la nota: es un valor
+ * más de esta lista cerrada, que solo escribe el motor desde ese PR, y un lector anterior rechazaría
+ * la nota igual con otra versión (precisión del PR 3d1 de ADR-0033 §9).
  */
 export const RESEARCH_PHASES = [
   'registration',
@@ -1127,6 +1132,7 @@ export const RESEARCH_PHASES = [
   'validation',
   'summary',
   'replay',
+  'confirmation',
 ] as const;
 
 const SERIES_PHASES: readonly string[] = [...RESEARCH_STAGES, 'validation'];
@@ -1201,7 +1207,7 @@ export const researchEngineNoteStructuralSchema = z
             }),
           )
           .min(1)
-          .max(3 + SERIES_PHASES.length * RESEARCH_SERIES_ROLES.length + 2),
+          .max(3 + SERIES_PHASES.length * RESEARCH_SERIES_ROLES.length + 3),
         /** Cada serie en el orden de la especificación, con su presupuesto (ADR-0027 §4). */
         series: z
           .array(
