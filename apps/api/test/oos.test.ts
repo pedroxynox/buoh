@@ -305,12 +305,15 @@ describe('lo que comprueba el padre antes de la prueba (ADR-0025 §7)', () => {
     const confirmationId = must(
       (JSON.parse(input.freezeJcs) as { confirmation_id?: string }).confirmation_id,
     );
-    const { spec } = confirmationFixture();
+    // La búsqueda es en velas, y su serie del mercado, la de las velas de Deriv.
+    const { search, spec } = confirmationFixture();
     const ready = checkOutOfSampleInput({
       ...input,
+      searchSpecJcs: canonicalJson(search),
       confirmation: { confirmationId, specJcs: canonicalJson(spec) },
     });
     expect(ready.marketSequences).toEqual(spec.series.sequences);
+    expect(ready.marketSequences).not.toEqual(search.series[0]?.sequences);
     // Sin su confirmación, o con otra, no se prueba.
     expect(() => checkOutOfSampleInput(input)).toThrow(TypeError);
     expect(() =>
