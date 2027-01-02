@@ -1477,6 +1477,108 @@
       }
     },
     "/api/v1/investigacion/busquedas/{id}/resumen": {
+      "get": {
+        "operationId": "getInvestigacionResumen",
+        "summary": "El resumen registrado de una búsqueda de la cuenta de la credencial, como lo registró la API, para que el motor confirme en ticks una búsqueda resumida antes (ADR-0033 §1).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "motor": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta correcta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchSearchSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La petición no cumple su contrato: el identificador no es sha256: y 64 cifras hexadecimales (invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La petición no trae la credencial del motor en Authorization: Bearer, o no vale: no existe, está anulada o no llega desde las direcciones del VPS (unauthenticated).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "La petición trae Origin, que solo pone un navegador (csrf_rejected).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La cuenta de la credencial no tiene esa búsqueda, o la búsqueda no tiene su resumen (not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hay que esperar, con los segundos que faltan: más de 60 peticiones en un minuto de la credencial, o la dirección en su límite de fallos (rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Un fallo del servidor, también una respuesta que no cumple su contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Faltan las migraciones de la API (not_ready), o PostgreSQL no responde (postgres_unavailable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "postInvestigacionResumen",
         "summary": "Registra el resumen de una búsqueda de la cuenta de la credencial, después de comprobar sus listas en buoh-investigacion; el mismo resumen devuelve el ya registrado (ADR-0023 §6).",

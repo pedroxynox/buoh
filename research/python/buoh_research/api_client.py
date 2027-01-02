@@ -343,6 +343,84 @@ class ApiClient:
             raise ApiUnavailableError("response_invalid")
         return document, status == 201
 
+    def search_summary(self, search_id: str) -> Mapping[str, Any]:
+        """`GET /api/v1/investigacion/busquedas/{id}/resumen`: el resumen registrado de la búsqueda
+        (`ResearchSearchSummary`), con el que el motor confirma una búsqueda resumida antes, que ya
+        no guarda (ADR-0033 §1; precisión del PR 4a de su §9). Una búsqueda que la cuenta no tiene,
+        o sin su resumen, es `ApiRejectedError` con `not_found`."""
+        _, document = self._call(
+            "GET",
+            f"{API_PREFIX}busquedas/{_check_search_id(search_id)}/resumen",
+            None,
+            frozenset({200}),
+            "research-search-summary",
+        )
+        if document["search_id"] != search_id:
+            raise ApiUnavailableError("response_invalid")
+        return document  # type: ignore[no-any-return]
+
+    def register_confirmation(self, spec: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
+        """`POST /api/v1/investigacion/confirmaciones`: el registro de la confirmación en ticks de
+        `spec` (`ResearchConfirmationRegistration`; ADR-0033 §3), con el conjunto de datasets de su
+        serie de ticks, y si es nuevo (201) o ya estaba (200). Un rechazo es `ApiRejectedError` con
+        `confirmation_rejected` o `search_rejected` y su motivo."""
+        if _validator("research-confirmation-spec").errors(spec):
+            raise ValueError("La confirmación no cumple su contrato.")
+        status, document = self._call(
+            "POST",
+            f"{API_PREFIX}confirmaciones",
+            spec,
+            frozenset({200, 201}),
+            "research-confirmation-registration",
+        )
+        if (
+            document["confirmation_id"] != _sha256_id(spec)
+            or document["search_id"] != spec["search_id"]
+            or registration_errors(document)
+            or any(
+                item["sequence"] not in spec["series"]["sequences"]
+                for item in document["dataset_set"]["series"]
+            )
+        ):
+            raise ApiUnavailableError("response_invalid")
+        return document, status == 201
+
+    def register_confirmation_summary(
+        self, confirmation_id: str, summary: Mapping[str, Any]
+    ) -> tuple[Mapping[str, Any], bool]:
+        """`POST /api/v1/investigacion/confirmaciones/{id}/resumen`: el registro de lo que midió
+        la confirmación (`ResearchConfirmationSummaryRegistration`; ADR-0033 §4), con sus
+        estadísticos `consistent` o `inconsistent`, y si es nuevo (201) o ya estaba (200)."""
+        if _validator("research-confirmation-summary").errors(summary):
+            raise ValueError("El resumen de la confirmación no cumple su contrato.")
+        status, document = self._call(
+            "POST",
+            f"{API_PREFIX}confirmaciones/{_check_search_id(confirmation_id)}/resumen",
+            summary,
+            frozenset({200, 201}),
+            "research-confirmation-summary-registration",
+        )
+        if document["confirmation_id"] != confirmation_id or document["summary_id"] != _sha256_id(
+            summary
+        ):
+            raise ApiUnavailableError("response_invalid")
+        return document, status == 201
+
+    def confirmation_family(self, confirmation_id: str) -> Mapping[str, Any]:
+        """`GET /api/v1/investigacion/familias/{id}` con la identidad de una confirmación: la
+        familia unida de sus finalistas (`ResearchConfirmationFamily`; ADR-0033 §5). Solo comprueba
+        su JSON Schema y que es la de la confirmación."""
+        _, document = self._call(
+            "GET",
+            f"{API_PREFIX}familias/{_check_search_id(confirmation_id)}",
+            None,
+            frozenset({200}),
+            "research-confirmation-family",
+        )
+        if document["confirmation_id"] != confirmation_id:
+            raise ApiUnavailableError("response_invalid")
+        return document  # type: ignore[no-any-return]
+
     def register_backtest(self, body: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
         """`POST /api/v1/investigacion/backtests`: el registro de la repetición de una finalista
         (`ResearchBacktest`; PR 5d de ADR-0024 §12) y si es nuevo (201) o ya estaba (200)."""

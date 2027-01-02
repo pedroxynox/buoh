@@ -1099,6 +1099,8 @@ describe('los resúmenes contra PostgreSQL y el S3 local (ADR-0023 §6; PR 3c)',
     const { research } = services(clock);
     const before = (await researchAudit()).length;
     const summaryId = `sha256:${sha256(canonicalJson(summary))}`;
+    // Sin su resumen, el motor no lee ninguno (PR 4a de ADR-0033 §9).
+    expect(await research.summary({ principal, searchId })).toBeNull();
     expect(
       await research.summarize({
         principal,
@@ -1138,6 +1140,11 @@ describe('los resúmenes contra PostgreSQL y el S3 local (ADR-0023 §6; PR 3c)',
     expect(rows).toEqual([
       { summary_jcs: canonicalJson(summary), credential_id: principal.credentialId },
     ]);
+    // El registrado, con el mismo JCS, sin ninguna entrada de auditoría.
+    const read = await research.summary({ principal, searchId });
+    expect(read === null ? null : canonicalJson(read)).toBe(canonicalJson(summary));
+    expect(await research.summary({ principal, searchId: `sha256:${'0'.repeat(64)}` })).toBeNull();
+    expect(await researchAudit()).toHaveLength(before + 1);
 
     // El mismo resumen, más tarde y sin el token: el registrado, sin otra entrada ni leer R2.
     clock.advance(60_000);

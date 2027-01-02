@@ -494,3 +494,148 @@ def test_el_transporte_solo_va_al_origen_de_su_configuracion() -> None:
 def test_el_origen_es_https_con_su_host_y_su_puerto(origin: str) -> None:
     with pytest.raises(ValueError, match=r"origen|puerto"):
         ac.UrllibTransport(origin)
+
+
+# ---------------------------------------------------------------------------------------------
+# La confirmación en ticks (ADR-0033 §3 a §5; PR 4a de su §9)
+
+with (FIXTURES / "research-confirmation-contracts.json").open("rb") as _file:
+    CONFIRMATION: Final[dict[str, Any]] = json.load(_file)
+CONFIRMATION_ID: Final = CONFIRMATION["confirmation_id"]
+
+
+def test_lee_el_resumen_registrado_de_una_busqueda() -> None:
+    summary = RESEARCH["summary"]
+    api = FakeApi(
+        (200, summary),
+        (404, _error("not_found")),
+        (200, {**summary, "search_id": "sha256:" + "0" * 64}),
+        (200, {**summary, "outcome": "failed"}),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    assert client.search_summary(SEARCH_ID) == summary
+    assert api.requests[0][:2] == ("GET", f"/api/v1/investigacion/busquedas/{SEARCH_ID}/resumen")
+    assert api.requests[0][3] is None
+    with pytest.raises(ac.ApiRejectedError) as error:
+        client.search_summary(SEARCH_ID)
+    assert (error.value.status, error.value.error) == (404, "not_found")
+    for _broken in range(2):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.search_summary(SEARCH_ID)
+    with pytest.raises(ValueError, match="identidad"):
+        client.search_summary("sha256:abc")
+
+
+def _confirmation_registration() -> dict[str, Any]:
+    spec = CONFIRMATION["spec"]
+    datasets = [
+        {
+            "dataset_id": "sha256:" + digit * 64,
+            "sequence": sequence,
+            "log_number": 1,
+            "first_segment": 0,
+            "last_segment": 0,
+            "manifest_key": f"datasets/manifests/{digit * 8}.json",
+            "manifest_document_sha256": digit * 64,
+            "manifest_object_bytes_sha256": digit * 64,
+        }
+        for digit, sequence in zip("123456789", spec["series"]["sequences"], strict=False)
+    ]
+    dataset_set = {
+        "schema_version": "1.0.0",
+        "series": [
+            {"sequence": item["sequence"], "dataset_ids": [item["dataset_id"]]} for item in datasets
+        ],
+    }
+    return {
+        "confirmation_id": CONFIRMATION_ID,
+        "search_id": spec["search_id"],
+        "registered_at_utc": "2027-01-02T12:00:00.000Z",
+        "dataset_set_id": _set_id(dataset_set),
+        "dataset_set": dataset_set,
+        "datasets": datasets,
+    }
+
+
+def test_registra_la_confirmacion_antes_de_medir_y_comprueba_su_registro() -> None:
+    spec = CONFIRMATION["spec"]
+    answer = _confirmation_registration()
+    other_set = copy.deepcopy(answer)
+    other_set["dataset_set"]["series"][0]["sequence"] = "lotes_velas"
+    other_set["datasets"][0]["sequence"] = "lotes_velas"
+    other_set["dataset_set_id"] = _set_id(other_set["dataset_set"])
+    api = FakeApi(
+        (201, answer),
+        (200, answer),
+        (201, {**answer, "confirmation_id": "sha256:" + "0" * 64}),
+        (201, {**answer, "search_id": "sha256:" + "0" * 64}),
+        (201, {**answer, "dataset_set_id": "sha256:" + "0" * 64}),
+        (201, other_set),
+        (422, _error("confirmation_rejected", reason="already_confirmed")),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    assert client.register_confirmation(spec) == (answer, True)
+    assert client.register_confirmation(spec) == (answer, False)
+    assert api.requests[0][:2] == ("POST", "/api/v1/investigacion/confirmaciones")
+    assert api.requests[0][3] == canonical_json(spec)
+    for _broken in range(4):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.register_confirmation(spec)
+    with pytest.raises(ac.ApiRejectedError) as raised:
+        client.register_confirmation(spec)
+    assert (raised.value.error, raised.value.reason) == (
+        "confirmation_rejected",
+        "already_confirmed",
+    )
+    with pytest.raises(ValueError, match="contrato"):
+        client.register_confirmation({**spec, "validation_finalists": 0})
+    assert len(api.requests) == 7
+
+
+def test_registra_el_resumen_de_la_confirmacion_y_comprueba_su_identidad() -> None:
+    summary = CONFIRMATION["summary"]
+    answer = {
+        "confirmation_id": CONFIRMATION_ID,
+        "summary_id": "sha256:" + CONFIRMATION["summary_sha256"],
+        "summarized_at_utc": "2027-01-02T13:00:00.000Z",
+        "statistics": "inconsistent",
+    }
+    api = FakeApi(
+        (201, answer),
+        (200, answer),
+        (201, {**answer, "summary_id": "sha256:" + "0" * 64}),
+        (201, {**answer, "confirmation_id": "sha256:" + "0" * 64}),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    assert client.register_confirmation_summary(CONFIRMATION_ID, summary) == (answer, True)
+    assert client.register_confirmation_summary(CONFIRMATION_ID, summary) == (answer, False)
+    assert api.requests[0][:2] == (
+        "POST",
+        f"/api/v1/investigacion/confirmaciones/{CONFIRMATION_ID}/resumen",
+    )
+    assert api.requests[0][3] == canonical_json(summary)
+    for _broken in range(2):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.register_confirmation_summary(CONFIRMATION_ID, summary)
+    with pytest.raises(ValueError, match="contrato"):
+        client.register_confirmation_summary(CONFIRMATION_ID, {**summary, "outcome": "failed"})
+    assert len(api.requests) == 4
+
+
+CONFIRMED: Final = read_json("evaluation-freeze/v1", "confirmed.json")
+
+
+def test_pide_la_familia_unida_de_una_confirmacion() -> None:
+    family = CONFIRMED["cases"][0]["context"]["family"]
+    confirmation_id = family["confirmation_id"]
+    api = FakeApi(
+        (200, family),
+        (200, {**family, "confirmation_id": "sha256:" + "0" * 64}),
+        (200, {**family, "union": {}}),
+    )
+    client = ac.ApiClient(api, TOKEN)
+    assert client.confirmation_family(confirmation_id) == family
+    assert api.requests[0][:2] == ("GET", f"/api/v1/investigacion/familias/{confirmation_id}")
+    for _broken in range(2):
+        with pytest.raises(ac.ApiUnavailableError):
+            client.confirmation_family(confirmation_id)

@@ -2195,6 +2195,25 @@ def finalist_definitions(
     return tuple(definitions)
 
 
+def finalist_definition(
+    spec: Mapping[str, Any], candidate_number: int, genome: Sequence[int], *, responsible: str
+) -> dict[str, Any]:
+    """La `StrategyDefinition` de la candidata `candidate_number` de la serie del mercado de la
+    búsqueda `spec`, con su genoma, como la arma la búsqueda: la de una fila de su lista, con la que
+    la confirmación en ticks vuelve a armar las finalistas de una búsqueda ya resumida (ADR-0033 §1;
+    PR 4a de su §9)."""
+    grammar = gr.Grammar(spec)
+    return dict(
+        grammar.definition(
+            gr.from_genome(tuple(genome)),
+            _market_role(spec, grammar),
+            search_id="sha256:" + hashlib.sha256(canonical_json(spec)).hexdigest(),
+            candidate_number=candidate_number,
+            responsible=responsible,
+        )
+    )
+
+
 # ---------------------------------------------------------------------------------------------
 # Las entradas en entrenamiento, para la medición de ADR-0033 §7 (PR 1b de su §9)
 
@@ -2322,6 +2341,115 @@ def train_trades(
         if groups_dir is not None:
             shutil.rmtree(groups_dir, ignore_errors=True)
     return tuple(found[index] for index in range(len(definitions)))
+
+
+def measure_definitions(
+    spec: Mapping[str, Any],
+    data: SeriesData,
+    definitions: Sequence[Mapping[str, Any]],
+    window: WindowName,
+    *,
+    work_dir: Path | None = None,
+    work_bytes: int = WORK_BYTES,
+    stop: Callable[[], bool] | None = None,
+) -> tuple[Measurement | None, ...]:
+    """Lo que mide cada definición de `definitions`, en su orden, en la ventana `window` de `spec`,
+    como la mide la búsqueda (`_measure`): su métrica principal, sus operaciones, su caída, los
+    días con horario de la ventana y, en entrenamiento, la huella de sus decisiones. Con el bucle
+    compilado, si cubre la definición, y si no, la referencia, con el período, la latencia y
+    `cost_scale` 1 de `spec`. Es lo que mide la confirmación en ticks de ADR-0033 §4 con la versión
+    en ticks de cada finalista (`tick_version`), sobre la serie de ticks del oro: `data` es esa
+    serie, con el perfil que declaran las definiciones, que no tienen que salir de la gramática de
+    `spec`.
+
+    Las definiciones de un mismo grupo comparten sus arrays, que se arman una vez, en este proceso,
+    y cada grupo se borra al terminar sus definiciones, así que guarda como mucho uno. `stop`, si se
+    da, se pregunta antes y después de medir cada definición: en cuanto da `True`, esa y las que
+    faltan quedan en `None`, como las de una confirmación que llega a su tope. `work_dir` es el de
+    `run_search`, y se vacía entero al empezar (`_fresh_dir`); la carpeta de los grupos se borra al
+    terminar. No corre a la vez que una búsqueda."""
+    if window not in _FINALIST_WINDOWS:
+        raise ValueError("La ventana es train o validation.")
+    errors = load_validator("research-search-spec").errors(spec)
+    if errors or gr.spec_rule_errors(spec):
+        raise ValueError("La especificación no es válida.")
+    if _STATE.context is not None:
+        raise RuntimeError("Hay una búsqueda en curso.")
+    if not isinstance(work_bytes, int) or work_bytes < 0:
+        raise ValueError("work_bytes es un entero no negativo.")
+    for definition in definitions:
+        market = definition["market"]
+        if (
+            market["symbol"] != data.symbol
+            or market["quality_profile_id"] != data.quality_profile_id
+            or market["quality_profile_sha256"] != data.quality_profile_sha256
+        ):
+            raise ValueError("Las definiciones son del símbolo y del perfil de su serie.")
+    grammar = gr.Grammar(spec)
+    digest = hashlib.sha256(canonical_json(spec)).hexdigest()
+    series = {
+        "market": _Series(
+            role=_market_role(spec, grammar),
+            history_profile=data.history_profile,
+            source=data.items if not isinstance(data.items, tuple) else ItemsSource(data.items),
+        )
+    }
+    groups_dir = None if work_dir is None else _fresh_dir(work_dir, digest)
+    context = _new_context(
+        spec,
+        grammar,
+        responsible="",
+        series=series,
+        groups_dir=groups_dir,
+        work_bytes=work_bytes,
+    )
+    _STATE.context = context
+    _GROUPS.clear()
+    _RECENT.clear()
+    to_ms = context.windows[window][1]
+    order = sorted(range(len(definitions)), key=lambda index: _group_key(definitions[index]))
+    found: dict[int, Measurement] = {}
+    previous: tuple[str, str, str] | None = None
+    try:
+        for index in order:
+            definition = definitions[index]
+            _pulse()
+            if stop is not None and stop():
+                break
+            key = ("market", window, _group_key(definition))
+            if previous is not None and key != previous:
+                # Ninguna definición que falta es de ese grupo: se borra, como en `train_trades`.
+                _GROUPS.pop(previous, None)
+                if groups_dir is not None:
+                    shutil.rmtree(groups_dir / _store_name(previous), ignore_errors=True)
+            previous = key
+            group = _group("market", window, definition)
+            settlements, fingerprint = _decided(
+                "market",
+                window,
+                group,
+                definition,
+                context.execution,
+                fingerprint=window == "train",
+            )
+            if stop is not None and stop():
+                # Terminó después del tope: no cuenta.
+                break
+            days = st.daily_cents(settlements, group.days, to_ms)
+            found[index] = Measurement(
+                metric_micros=st.micros(st.daily_sharpe(days)),
+                trade_count=len(settlements),
+                drawdown_cents=st.max_drawdown_cents(settlements),
+                market_days=len(group.days),
+                fingerprint=fingerprint,
+            )
+    finally:
+        _STATE.context = None
+        _GROUPS.clear()
+        _RECENT.clear()
+        if groups_dir is not None:
+            shutil.rmtree(groups_dir, ignore_errors=True)
+    return tuple(found.get(index) for index in range(len(definitions)))
 
 
 # ---------------------------------------------------------------------------------------------
