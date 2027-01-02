@@ -89,7 +89,15 @@ MAX_ERROR_TIMES: Final = 1000
 SERIES_ROLES: Final = ("market", "shuffled", "r_100")
 SERIES_ORDERS: Final = (("market", "shuffled"), ("market", "shuffled", "r_100"))
 SERIES_PHASES: Final = ("random", "evolutionary", "optuna", "validation")
-PHASES: Final = ("registration", "data", "study", *SERIES_PHASES, "summary", "replay")
+PHASES: Final = (
+    "registration",
+    "data",
+    "study",
+    *SERIES_PHASES,
+    "summary",
+    "replay",
+    "confirmation",
+)
 
 #: Los códigos del actualizador de cada resultado: ninguno, o uno de su clase (ADR-0023 §9).
 UPDATE_CODES: Final[Mapping[str, frozenset[str] | None]] = {
@@ -259,7 +267,7 @@ def agenda_reasons() -> frozenset[str]:
 def phase_rank(phase: str, role: str | None, roles: Sequence[str]) -> int | None:
     """El lugar de una fase en el orden del motor, con las series `roles`, o `None` si no es de
     ellas: el registro, los datos y el estudio; las etapas y la validación de cada serie, en su
-    orden; y el resumen y la repetición."""
+    orden; y el resumen, la repetición y la confirmación en ticks (ADR-0033 §8; PR 4b de su §9)."""
     if phase in SERIES_PHASES:
         if role is None or role not in roles:
             return None

@@ -32,6 +32,7 @@ No decide cuándo confirmar ni sigue tras un reinicio: eso es del ciclo (PR 4b),
 `measure` lo ya medido (`previous`). La repetición en ticks y la congelación son del PR 4c.
 """
 
+import dataclasses
 import functools
 import gzip
 import hashlib
@@ -40,7 +41,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from buoh_research import search as se
 from buoh_research.agenda import EVALUATOR_VERSION
@@ -135,6 +136,9 @@ class ConfirmationContext:
     responsible: str
     engine_commit: str | None = None
     work_dir: Path | None = None
+    #: Recibe los datasets de la serie de ticks comprobados y los que quedaron fuera, para el
+    #: estado y la nota.
+    on_checked: Callable[[Sequence[VerifiedDataset], Sequence[Any]], None] | None = None
 
 
 def _version(text: str) -> tuple[int, ...] | None:
@@ -439,6 +443,8 @@ def load_ticks(
     verified, excluded = retry(
         lambda: fetch_datasets(context.capture, context.objects, refs), context.retrying
     )
+    if context.on_checked is not None:
+        context.on_checked(verified, excluded)
     if excluded:
         raise ConfirmationError("dataset_excluded")
     return context.view_loader(tick_spec(prepared.spec), registration, verified, context.on_wait)[
@@ -456,13 +462,15 @@ def measure(
     *,
     started_ms: int,
     previous: Mapping[int, Measured] | None = None,
+    on_progress: Callable[[Mapping[int, Measured]], None] | None = None,
 ) -> tuple[dict[int, Measured], bool]:
     """Lo que mide cada versión en ticks, por su número, en entrenamiento y en validación, con el
     tope de 12 horas desde `started_ms` (ADR-0033 §4), y si llegó a él. Primero todas en
     entrenamiento, y después, las medidas ahí, en validación. `previous` es lo ya medido, que no se
     vuelve a medir: al seguir una confirmación, `started_ms` es la hora en que empezó a medir, no la
     de ahora, para que el tope cuente todo lo medido. Una medición que termina después del tope no
-    cuenta."""
+    cuenta. `on_progress`, si se da, recibe lo medido hasta ahora cada vez que cuenta una medición,
+    para seguir desde ahí tras un corte."""
     deadline = started_ms + CONFIRMATION_MAX_MS
     found: dict[int, Measured] = {
         item.candidate_number: (previous or {}).get(item.candidate_number, (None, None))
@@ -485,21 +493,28 @@ def measure(
         ]
         if not todo or stop():
             continue
-        measured = se.measure_definitions(
+
+        def counted(
+            position: int,
+            value: se.Measurement,
+            todo: list[Finalist] = todo,
+            window: str = window,
+        ) -> None:
+            number = todo[position].candidate_number
+            train, validation = found[number]
+            found[number] = (value, validation) if window == "train" else (train, value)
+            if on_progress is not None:
+                on_progress(dict(found))
+
+        se.measure_definitions(
             prepared.spec,
             data,
             [item.version for item in todo],
             window,
             work_dir=context.work_dir,
             stop=stop,
+            on_measured=counted,
         )
-        for item, value in zip(todo, measured, strict=True):
-            if value is None:
-                continue
-            train, validation = found[item.candidate_number]
-            found[item.candidate_number] = (
-                (value, validation) if window == "train" else (train, value)
-            )
     complete = all(train is not None and val is not None for train, val in found.values())
     return found, stopped and not complete
 
@@ -605,24 +620,240 @@ class ConfirmationOutcome:
 
 
 def run_confirmation(
-    search: Mapping[str, Any], summary: Mapping[str, Any], context: ConfirmationContext
+    search: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    context: ConfirmationContext,
+    *,
+    saved: Saved | None = None,
+    on_save: Callable[[Saved], None] | None = None,
 ) -> ConfirmationOutcome:
-    """Confirma en ticks una búsqueda que ya pasó `confirmable`, de principio a fin y sin seguir
-    tras un reinicio: prepara sus listas y sus finalistas, registra la confirmación, lee la serie de
-    ticks, mide con el tope de 12 horas desde que empieza a leerla, guarda las versiones en ticks y
-    registra el resumen."""
+    """Confirma en ticks una búsqueda que ya pasó `confirmable`: prepara sus listas y sus
+    finalistas, registra la confirmación, lee la serie de ticks, mide con el tope de 12 horas desde
+    que empieza a leerla, guarda las versiones en ticks y registra el resumen. Con `saved`, lo que
+    guardó un intento anterior con el mismo commit, sigue desde ahí: la misma hora de inicio, lo ya
+    medido y, si ya terminó de medir, la misma hora de fin, así que el resumen es el mismo y la API
+    devuelve el registrado. `on_save` recibe lo que hay que guardar después de registrarla, con cada
+    medición que cuenta, al terminar de medir y con su resumen registrado."""
     prepared = prepare(search, summary, context)
     registration = register(prepared, context)
-    started_ms = context.clock.now_ms()
-    data = load_ticks(prepared, registration, context)
-    measured, _stopped = measure(prepared, data, context, started_ms=started_ms)
+    confirmation_id = registration["confirmation_id"]
+    resumed = saved if saved is not None and saved.confirmation_id == confirmation_id else None
+    started_ms = resumed.started_ms if resumed is not None else None
+    finished_ms = resumed.finished_ms if resumed is not None else None
+
+    def keep(
+        state: ConfirmationState, measured: Mapping[int, Measured], finished: int | None = None
+    ) -> None:
+        if on_save is not None:
+            on_save(
+                Saved(
+                    search_id=search["search_id"],
+                    state=state,
+                    confirmation_id=confirmation_id,
+                    engine_commit=context.engine_commit,
+                    started_ms=started_ms,
+                    finished_ms=finished,
+                    measured=dict(measured),
+                )
+            )
+
+    if started_ms is None:
+        started_ms = context.clock.now_ms()
+    measured: Mapping[int, Measured] = resumed.measured if resumed is not None else {}
+    if finished_ms is None and context.clock.now_ms() >= started_ms + CONFIRMATION_MAX_MS:
+        # Pasado su tope, como tras cortes que duraron más: registra lo que midió, sin leer la
+        # serie otra vez.
+        finished_ms = started_ms + CONFIRMATION_MAX_MS
+        keep("registered", measured, finished_ms)
+    if finished_ms is None:
+        keep("registered", measured)
+        data = load_ticks(prepared, registration, context)
+        measured, _stopped = measure(
+            prepared,
+            data,
+            context,
+            started_ms=started_ms,
+            previous=measured,
+            on_progress=lambda found: keep("registered", found),
+        )
+        finished_ms = min(context.clock.now_ms(), started_ms + CONFIRMATION_MAX_MS)
+        keep("registered", measured, finished_ms)
     document = summary_document(
         prepared,
-        registration["confirmation_id"],
+        confirmation_id,
         measured,
         started_ms=started_ms,
-        finished_ms=context.clock.now_ms(),
+        finished_ms=finished_ms,
         environment=context.environment,
     )
     summary_registration = finish(prepared, document, context)
+    keep("summarized", measured, finished_ms)
     return ConfirmationOutcome(prepared, registration, document, summary_registration)
+
+
+# ---------------------------------------------------------------------------------------------
+# Lo que guarda el ciclo de cada confirmación, para seguirla tras un reinicio (PR 4b de su §9)
+
+#: Los estados de una confirmación en el ciclo: registrada y midiendo, con su resumen registrado,
+#: o sin confirmar por un motivo que no cambia, como unas listas vencidas o una búsqueda que no
+#: cumple §1.
+type ConfirmationState = Literal["registered", "summarized", "skipped"]
+_STATES: Final = ("registered", "summarized", "skipped")
+_STATE_FORMAT: Final = "buoh-research-confirmation"
+_STATE_VERSION: Final = 1
+_HEX: Final = frozenset("0123456789abcdef")
+
+
+@dataclass(frozen=True, slots=True)
+class Saved:
+    """Lo que guarda el ciclo de la confirmación de una búsqueda: su estado, con su motivo si no se
+    confirma; su identidad y el commit del motor que la registró; la hora en que empezó a medir; y
+    lo medido, por el número de cada finalista."""
+
+    search_id: str
+    state: ConfirmationState
+    code: str | None = None
+    confirmation_id: str | None = None
+    engine_commit: str | None = None
+    started_ms: int | None = None
+    #: La hora en que terminó de medir: con ella, el resumen se rehace igual tras un corte.
+    finished_ms: int | None = None
+    measured: Mapping[int, Measured] = dataclasses.field(default_factory=dict)
+
+
+def _measurement_document(value: se.Measurement | None) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return {
+        "drawdown_cents": value.drawdown_cents,
+        "fingerprint": value.fingerprint,
+        "market_days": value.market_days,
+        "metric_micros": value.metric_micros,
+        "trade_count": value.trade_count,
+    }
+
+
+def _measurement_of(value: Any) -> se.Measurement | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {
+        "drawdown_cents",
+        "fingerprint",
+        "market_days",
+        "metric_micros",
+        "trade_count",
+    }:
+        raise ValueError("Una medición guardada no es válida.")
+    fingerprint = value["fingerprint"]
+    if fingerprint is not None and not isinstance(fingerprint, str):
+        raise ValueError("Una medición guardada no es válida.")
+    numbers = [value[name] for name in ("drawdown_cents", "market_days", "metric_micros")]
+    if not all(type(item) is int for item in [*numbers, value["trade_count"]]):
+        raise ValueError("Una medición guardada no es válida.")
+    return se.Measurement(
+        metric_micros=value["metric_micros"],
+        trade_count=value["trade_count"],
+        drawdown_cents=value["drawdown_cents"],
+        market_days=value["market_days"],
+        fingerprint=fingerprint,
+    )
+
+
+def saved_document(saved: Saved) -> bytes:
+    """El JCS de lo guardado."""
+    return canonical_json(
+        {
+            "code": saved.code,
+            "confirmation_id": saved.confirmation_id,
+            "engine_commit": saved.engine_commit,
+            "finished_ms": saved.finished_ms,
+            "format": _STATE_FORMAT,
+            "format_version": _STATE_VERSION,
+            "measured": [
+                [number, _measurement_document(train), _measurement_document(validation)]
+                for number, (train, validation) in sorted(saved.measured.items())
+            ],
+            "search_id": saved.search_id,
+            "started_ms": saved.started_ms,
+            "state": saved.state,
+        }
+    )
+
+
+def parse_saved(data: bytes) -> Saved:
+    """Lo guardado, de su JCS; `ValueError` si no es de este formato."""
+    document = json.loads(data)
+    keys = {
+        "code",
+        "confirmation_id",
+        "engine_commit",
+        "finished_ms",
+        "format",
+        "format_version",
+        "measured",
+        "search_id",
+        "started_ms",
+        "state",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != keys
+        or document["format"] != _STATE_FORMAT
+        or document["format_version"] != _STATE_VERSION
+        or document["state"] not in _STATES
+        or not isinstance(document["measured"], list)
+        or canonical_json(document) != data
+    ):
+        raise ValueError("Lo guardado de una confirmación no es de este formato.")
+    measured: dict[int, Measured] = {}
+    for item in document["measured"]:
+        if not isinstance(item, list) or len(item) != 3 or type(item[0]) is not int:
+            raise ValueError("Una medición guardada no es válida.")
+        measured[item[0]] = (_measurement_of(item[1]), _measurement_of(item[2]))
+    started, finished = document["started_ms"], document["finished_ms"]
+    if any(value is not None and type(value) is not int for value in (started, finished)):
+        raise ValueError("La hora guardada no es válida.")
+    return Saved(
+        search_id=str(document["search_id"]),
+        state=document["state"],
+        code=document["code"],
+        confirmation_id=document["confirmation_id"],
+        engine_commit=document["engine_commit"],
+        started_ms=started,
+        finished_ms=finished,
+        measured=measured,
+    )
+
+
+class ConfirmationStore:
+    """Lo guardado de cada confirmación, en `<state_dir>/confirmaciones/<SHA-256 de la búsqueda>`,
+    escrito entero de una vez. No va a R2: en un VPS reconstruido, registrar otra vez la misma
+    especificación devuelve la registrada, y con otro commit, la API la rechaza con
+    `already_confirmed`."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self._directory: Final = state_dir / "confirmaciones"
+
+    def _path(self, search_id: str) -> Path:
+        digest = search_id.removeprefix("sha256:")
+        if len(digest) != 64 or not set(digest) <= _HEX:
+            raise ValueError("La identidad de una búsqueda es sha256: y 64 cifras hexadecimales.")
+        return self._directory / digest
+
+    def load(self, search_id: str) -> Saved | None:
+        """Lo guardado de la confirmación de la búsqueda, o `None` si no hay nada o no se puede
+        leer."""
+        try:
+            saved = parse_saved(self._path(search_id).read_bytes())
+        except FileNotFoundError:
+            return None
+        except OSError, ValueError:
+            return None
+        return saved if saved.search_id == search_id else None
+
+    def save(self, saved: Saved) -> None:
+        path = self._path(saved.search_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(saved_document(saved))
+        temporary.replace(path)

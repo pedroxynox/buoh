@@ -222,6 +222,8 @@ El motor se actualiza solo desde `main`, en lugar de que el propietario instale 
 
 El motor cambia de versión entre búsquedas, nunca en medio de una: cada búsqueda corre entera con una sola versión, también tras un reinicio, en el que sigue con la de su punto de control, y como dura como mucho 48 horas (§6), ninguna versión espera más. Se guardan la versión en uso, la de cada búsqueda con punto de control y las dos anteriores.
 
+(Precisión del PR 4b de [ADR-0033](0033-busquedas-en-velas-hasta-shadow.md) §9.) La confirmación en ticks de una búsqueda del oro en velas también corre entera con una sola versión: la que la registró, que la sigue tras un reinicio desde lo que guardó en el disco del VPS. Mientras tiene una registrada sin su resumen, y hasta su tope de 12 horas de medición, la versión no cambia; con otra versión lista, no registra ninguna nueva. La de otro commit no se sigue, porque su especificación lleva el commit y la API no registra otra de la misma búsqueda (ADR-0033 §9, precisión del PR 4b).
+
 Quien puede fusionar en `main` decide el código del VPS, como ya decide el de Render, y la verificación en dos pasos de GitHub es la raíz de esa confianza (ADR-0019 §3). La API de GitHub identifica la cuenta, no a la persona: quien controle la cuenta del propietario, con su contraseña y su segundo factor o con un token suyo, fusiona como él. El agente usa otra identidad (`kiro-agent[bot]`), así que una fusión suya no llega al VPS. Una regla de rama que exija un PR en `main`, gratuita en un repositorio público, cerraría lo mismo también para Render; la decide el propietario aparte.
 
 ### 10. Estado, informes y la sección Laboratorio

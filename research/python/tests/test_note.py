@@ -595,3 +595,25 @@ def test_sin_las_credenciales_de_systemd_no_arranca(
     monkeypatch.setattr(cf, "load_config", lambda _path: object())
     assert nt.main(["--config", str(tmp_path / "motor.json")]) == 1
     assert "CREDENTIALS_DIRECTORY" in capsys.readouterr().err
+
+
+def test_la_confirmacion_va_despues_del_resumen_y_de_la_repeticion() -> None:
+    """`confirmation` es la última fase de la nota (ADR-0033 §8; PR 4b de su §9), como en
+    `RESEARCH_PHASES` de `packages/contracts`, y cada fase va una vez."""
+    roles = ["market", "shuffled"]
+    found = [nt.phase_rank(phase, None, roles) for phase in ("summary", "replay", "confirmation")]
+    ranks = [rank for rank in found if rank is not None]
+    assert len(ranks) == 3
+    assert ranks == sorted(ranks)
+    assert nt.phase_rank("confirmation", "market", roles) is None
+
+
+def test_las_fases_son_las_del_json_schema_de_la_nota() -> None:
+    schema = json.loads(
+        (
+            REPO_ROOT / "packages/contracts/generated/json-schema/research-engine-note.schema.json"
+        ).read_text()
+    )
+    search = schema["$defs"]["ResearchEngineNote"]["properties"]["search"]["anyOf"][0]
+    enum = search["properties"]["phases"]["items"]["properties"]["phase"]["enum"]
+    assert tuple(enum) == nt.PHASES
