@@ -437,9 +437,12 @@ class Clock:
 
 
 class Api:
-    def __init__(self, summary: dict[str, Any]) -> None:
+    def __init__(self, summary: dict[str, Any], bucket: Bucket | None = None) -> None:
         self.summary = summary
         self.calls: list[tuple[str, Any]] = []
+        self.bucket = bucket
+        #: Las versiones en ticks que había en `permanente/estrategias/` al registrar el resumen.
+        self.stored: list[str] = []
 
     def search(self, search_id: str) -> Mapping[str, Any]:
         return {"search_id": search_id, "spec": SPEC}
@@ -471,6 +474,8 @@ class Api:
         self, confirmation_id: str, summary: Mapping[str, Any]
     ) -> tuple[Mapping[str, Any], bool]:
         self.calls.append(("summary", copy.deepcopy(summary)))
+        if self.bucket is not None:
+            self.stored = [key for key in self.bucket.objects if key.startswith(STRATEGIES)]
         return {"confirmation_id": confirmation_id, "statistics": "consistent"}, True
 
 
@@ -564,8 +569,8 @@ def test_confirma_de_principio_a_fin_registrando_antes_de_medir(
     data: tuple[se.SeriesData, se.SeriesData], tmp_path: Path
 ) -> None:
     summary = _summary()
-    api = Api(summary)
     bucket = _stored()
+    api = Api(summary, bucket)
     clock = Clock(ds.START + 30 * ds.DAY)
     outcome = cf.run_confirmation(
         {"search_id": SEARCH_ID, "spec": SPEC},
@@ -613,7 +618,9 @@ def test_confirma_de_principio_a_fin_registrando_antes_de_medir(
     # `permanente/`.
     for version in versions:
         data_of = canonical_json(version)
-        assert bucket.objects[STRATEGIES + hashlib.sha256(data_of).hexdigest()] == data_of
+        key = STRATEGIES + hashlib.sha256(data_of).hexdigest()
+        assert bucket.objects[key] == data_of
+        assert key in api.stored
     assert all(
         f"permanente/{item['list']['manifest_sha256']}" in bucket.objects
         for item in summary["series"]
@@ -650,9 +657,8 @@ def test_al_llegar_al_tope_de_12_horas_queda_interrumpida_con_lo_medido(
     assert instant_ms(document["finished_at_utc"]) == started + cf.CONFIRMATION_MAX_MS
     assert not load_validator("research-confirmation-summary").errors(document)
     # Lo ya medido no se vuelve a medir, y con tiempo termina.
-    again, stopped = cf.measure(
-        prepared, ticks, context, started_ms=context.clock.now_ms(), previous=measured
-    )
+    # Al seguir, con la hora en que empezó: el reloj de `context` va unos segundos después.
+    again, stopped = cf.measure(prepared, ticks, context, started_ms=started, previous=measured)
     assert not stopped
     assert all(train is not None and val is not None for train, val in again.values())
     assert all(again[number][0] == value[0] for number, value in measured.items() if value[0])
@@ -677,3 +683,31 @@ def test_sin_el_commit_del_motor_no_se_confirma(tmp_path: Path) -> None:
     )
     with pytest.raises(cf.ConfirmationError, match="commit_missing"):
         cf.prepare({"search_id": SEARCH_ID, "spec": SPEC}, summary, context)
+
+
+def test_con_la_copia_hecha_lee_de_permanente_aunque_temporal_haya_vencido() -> None:
+    """El resumen sigue diciendo `temporal`: con la copia en `permanente/`, un reintento después de
+    que venzan las partes de `temporal/` sigue confirmando."""
+    bucket = _stored()
+    summary = _summary()
+    rows = cf.copy_lists(bucket, SEARCH_ID, summary, RETRYING)
+    for key in [key for key in bucket.objects if key.startswith("temporal/")]:
+        del bucket.objects[key]
+    bucket.writes.clear()
+    assert cf.copy_lists(bucket, SEARCH_ID, summary, RETRYING) == rows
+    assert bucket.writes == []
+
+
+def test_un_dataset_de_la_serie_de_ticks_que_no_se_comprueba_no_se_mide(
+    data: tuple[se.SeriesData, se.SeriesData], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fetch(_source: Any, _cache: Any, refs: Any) -> Any:
+        return (), tuple(refs)
+
+    monkeypatch.setattr(cf, "fetch_datasets", fetch)
+    summary = _summary()
+    api = Api(summary)
+    context = _context(api, _stored(), data, tmp_path, Clock(ds.START))
+    with pytest.raises(cf.ConfirmationError, match="dataset_excluded"):
+        cf.run_confirmation({"search_id": SEARCH_ID, "spec": SPEC}, summary, context)
+    assert [name for name, _ in api.calls] == ["confirmation"]

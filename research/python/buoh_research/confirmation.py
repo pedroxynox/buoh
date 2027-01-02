@@ -74,8 +74,9 @@ ROLES: Final = ("market", "shuffled")
 class ConfirmationError(Exception):
     """La búsqueda no se puede confirmar, por su motivo: su resumen no es el del registro
     (`summary_mismatch`), sus listas vencieron o no son las de su resumen (`lists_expired` o
-    `list_invalid`), una finalista no es la de su resumen (`finalists_mismatch`) o el motor no sabe
-    su commit (`commit_missing`)."""
+    `list_invalid`), una finalista no es la de su resumen (`finalists_mismatch`), el motor no sabe
+    su commit (`commit_missing`) o un dataset de la serie de ticks no se pudo comprobar
+    (`dataset_excluded`)."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -232,10 +233,12 @@ def copy_lists(
     summary: Mapping[str, Any],
     retrying: Retrying,
 ) -> dict[int, Mapping[str, Any]]:
-    """Las listas de la búsqueda en `permanente/` (ADR-0033 §1): de la ubicación de su resumen,
-    cada manifiesto con el SHA-256 de su resumen y cada parte con su manifiesto, escritas en
-    `permanente/` si estaban en `temporal/`, las partes antes de su manifiesto. Da las filas de la
-    serie del mercado de las finalistas del resumen, por su número."""
+    """Las listas de la búsqueda en `permanente/` (ADR-0033 §1): cada manifiesto con el SHA-256
+    de su resumen, de `permanente/` si ya está allí y si no, de la ubicación de su resumen, y cada
+    parte con su tamaño y su SHA-256, escritas en `permanente/` si estaban en `temporal/`, las
+    partes antes de su manifiesto. De una lista que ya está en `permanente/` solo lee las partes con
+    finalistas: la API comprueba las demás al registrar la confirmación. Da las filas de la serie
+    del mercado de las finalistas del resumen, por su número."""
     if [item["role"] for item in summary["series"]] != list(ROLES):
         raise ConfirmationError("list_invalid")
     numbers = {item["candidate_number"] for item in summary["finalists"]}
@@ -243,9 +246,17 @@ def copy_lists(
     manifest_validator = load_validator("research-candidate-list")
     for series in summary["series"]:
         listed = series["list"]
-        location = listed["location"]
         sha256 = listed["manifest_sha256"]
-        manifest_data = _read(bucket, f"{location}/{sha256}", MANIFEST_MAX_BYTES, retrying)
+        # El resumen es append-only y sigue diciendo `temporal`: si la copia ya está, se lee de
+        # `permanente/`, que no vence. Un manifiesto allí va después de todas sus partes.
+        location = "permanente"
+        try:
+            manifest_data = retry(
+                functools.partial(bucket.get, f"permanente/{sha256}", MANIFEST_MAX_BYTES), retrying
+            )
+        except ObjectReadError:
+            location = listed["location"]
+            manifest_data = _read(bucket, f"{location}/{sha256}", MANIFEST_MAX_BYTES, retrying)
         if hashlib.sha256(manifest_data).hexdigest() != sha256:
             raise ConfirmationError("list_invalid")
         manifest = json.loads(manifest_data)
@@ -449,7 +460,9 @@ def measure(
     """Lo que mide cada versión en ticks, por su número, en entrenamiento y en validación, con el
     tope de 12 horas desde `started_ms` (ADR-0033 §4), y si llegó a él. Primero todas en
     entrenamiento, y después, las medidas ahí, en validación. `previous` es lo ya medido, que no se
-    vuelve a medir. Una medición que termina después del tope no cuenta."""
+    vuelve a medir: al seguir una confirmación, `started_ms` es la hora en que empezó a medir, no la
+    de ahora, para que el tope cuente todo lo medido. Una medición que termina después del tope no
+    cuenta."""
     deadline = started_ms + CONFIRMATION_MAX_MS
     found: dict[int, Measured] = {
         item.candidate_number: (previous or {}).get(item.candidate_number, (None, None))
