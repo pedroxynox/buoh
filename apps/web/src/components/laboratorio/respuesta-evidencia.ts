@@ -96,8 +96,10 @@ const MECHANISMS = {
 } as const satisfies Record<EvidenceReport['vps_asserted']['mechanism'], true>;
 const LIMITATIONS = {
   baseline_approximate: true,
+  confirmed_in_ticks: true,
   demonstration_no_edge: true,
   no_neighbors: true,
+  shuffled_control_only: true,
   statistics_asserted: true,
   vps_asserted: true,
 } as const satisfies Record<EvidenceReport['limitations'][number], true>;

@@ -56,8 +56,12 @@ export const MECHANISM_NAMES: Readonly<Record<Report['vps_asserted']['mechanism'
 export const LIMITATION_NAMES: Readonly<Record<Report['limitations'][number], string>> = {
   baseline_approximate:
     'La línea base es una aproximación: el resultado esperado de las mismas operaciones con un precio sin tendencia.',
+  confirmed_in_ticks:
+    'Sale de una búsqueda en velas de Deriv confirmada en ticks, con las dos familias: su validación en velas es contexto, no evidencia.',
   demonstration_no_edge: `${DEMONSTRATION_MARK}: sirve solo para demostrar el motor shadow.`,
   no_neighbors: 'No tiene vecinas: su sensibilidad a los parámetros no se midió.',
+  shuffled_control_only:
+    'Su búsqueda en velas solo tiene el control de la serie barajada, sin el de R_100.',
   statistics_asserted:
     'Los estadísticos de su familia los afirma el VPS: alguna búsqueda ya no tenía sus listas para recalcularlos.',
   vps_asserted:

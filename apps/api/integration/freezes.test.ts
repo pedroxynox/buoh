@@ -614,6 +614,7 @@ async function prepareConfirmed(
   }
   const freeze = freezeOf(version, {
     confirmation_id: confirmationId,
+    candle_validation: { metric_micros: 184_250, trade_count: 212 },
     backtests,
     pbo: searchSummary.pbo,
     controls: [{ role: 'shuffled', result: 'not_approved' }],
@@ -1097,6 +1098,7 @@ describe('la congelación de una finalista confirmada en ticks (ADR-0033 §6; PR
     // contrato a una del oro: no es una finalista de la búsqueda en velas.
     const plain = { ...first.freeze } as Partial<ResearchCandidateFreeze>;
     delete plain.confirmation_id;
+    delete plain.candle_validation;
     expect(
       await reason(
         service().freeze({

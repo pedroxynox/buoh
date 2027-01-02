@@ -83,8 +83,9 @@ export async function insertOutOfSampleAttempt(
 
 /**
  * Lo registrado de una versión revisada para su prueba: su congelación, su definición, su registro
- * previo, la especificación de su búsqueda, su réplica y los `BacktestResult` de su réplica. `null`
- * si no tiene una revisión `passed`.
+ * previo, la especificación de su búsqueda, la confirmación de su búsqueda si la tiene (ADR-0033 §3,
+ * como mucho una), su réplica y los `BacktestResult` de su réplica. `null` si no tiene una revisión
+ * `passed`.
  */
 export async function readOutOfSampleInput(
   client: Queryable,
@@ -98,15 +99,20 @@ export async function readOutOfSampleInput(
     pre_registration_id: string;
     pre_registration_jcs: string;
     spec_jcs: string;
+    confirmation_id: string | null;
+    confirmation_spec_jcs: string | null;
     replica_jcs: string | null;
   }>(
     `SELECT f.freeze_id, f.freeze_jcs, v.definition_jcs, f.pre_registration_id,
-            f.pre_registration_jcs, s.spec_jcs, r.replica_jcs
+            f.pre_registration_jcs, s.spec_jcs, c.confirmation_id,
+            c.spec_jcs AS confirmation_spec_jcs, r.replica_jcs
        FROM buoh_api.research_freezes f
        JOIN buoh_api.strategy_versions v
          ON v.account_id = f.account_id AND v.version_id = f.version_id
        JOIN buoh_api.research_searches s
          ON s.account_id = f.account_id AND s.search_id = f.search_id
+       LEFT JOIN buoh_api.research_confirmations c
+         ON c.account_id = f.account_id AND c.search_id = f.search_id
        JOIN buoh_api.strategy_reviews r
          ON r.account_id = f.account_id AND r.version_id = f.version_id AND r.outcome = 'passed'
       WHERE f.account_id = $1 AND f.version_id = $2`,
@@ -130,6 +136,10 @@ export async function readOutOfSampleInput(
     preRegistrationId: row.pre_registration_id,
     preRegistrationJcs: row.pre_registration_jcs,
     searchSpecJcs: row.spec_jcs,
+    confirmation:
+      row.confirmation_id === null || row.confirmation_spec_jcs === null
+        ? null
+        : { confirmationId: row.confirmation_id, specJcs: row.confirmation_spec_jcs },
     replicaJcs: row.replica_jcs,
     replicaResults: results.map((item) => item.result_jcs),
   };

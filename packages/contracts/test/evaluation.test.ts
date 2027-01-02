@@ -479,16 +479,27 @@ describe('ResearchCandidateFreeze (ADR-0025 §5)', () => {
     expect('confirmation_id' in plain).toBe(false);
     const gold = freeze(GOLD) as { controls: Json[] };
     gold.controls.pop();
-    const confirmed = { ...gold, confirmation_id: hash('c') };
+    const candle = { metric_micros: -120_500, trade_count: 212 };
+    const confirmed = { ...gold, confirmation_id: hash('c'), candle_validation: candle };
     expect(paths(researchCandidateFreezeSchema, confirmed)).toEqual([]);
     expect(researchCandidateFreezeSchema.parse(confirmed).confirmation_id).toBe(hash('c'));
+    // La validación en velas va con la confirmación, y solo con ella (PR 3c2).
+    expect(paths(researchCandidateFreezeSchema, { ...gold, confirmation_id: hash('c') })).toEqual([
+      'candle_validation',
+    ]);
+    // Sin confirmación, una del oro lleva también el control de R_100.
+    expect(paths(researchCandidateFreezeSchema, { ...gold, candle_validation: candle })).toEqual([
+      'candle_validation',
+      'controls',
+    ]);
     // Con el control de R_100, que una búsqueda en velas no tiene, no.
-    expect(
-      paths(researchCandidateFreezeSchema, { ...freeze(GOLD), confirmation_id: hash('c') }),
-    ).toEqual(['controls']);
-    expect(
-      paths(researchCandidateFreezeSchema, { ...freeze(), confirmation_id: hash('c') }),
-    ).toEqual(['confirmation_id']);
+    const withCandle = { confirmation_id: hash('c'), candle_validation: candle };
+    expect(paths(researchCandidateFreezeSchema, { ...freeze(GOLD), ...withCandle })).toEqual([
+      'controls',
+    ]);
+    expect(paths(researchCandidateFreezeSchema, { ...freeze(), ...withCandle })).toEqual([
+      'confirmation_id',
+    ]);
     expect(paths(researchCandidateFreezeSchema, { ...confirmed, confirmation_id: 'c' })).toEqual([
       'confirmation_id',
     ]);
@@ -771,6 +782,42 @@ function report(): Json {
 describe('EvidenceReport (ADR-0025 §7 y §11)', () => {
   it('acepta el informe de una versión que pasa su criterio de promoción', () => {
     expect(paths(evidenceReportSchema, report())).toEqual([]);
+  });
+
+  it('el de una confirmada lleva su confirmación y sus dos limitaciones (ADR-0033 §6)', () => {
+    const vectors = JSON.parse(
+      readFileSync(
+        new URL('../../../test-vectors/evaluation-oos/v1/confirmed.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { cases: { expected: { report: Json } }[] };
+    const confirmed = () =>
+      clone(at(vectors.cases, 0).expected.report) as Json & {
+        confirmation?: Json;
+        limitations: string[];
+      };
+    expect(paths(evidenceReportSchema, confirmed())).toEqual([]);
+    const without = confirmed();
+    delete without.confirmation;
+    expect(paths(evidenceReportSchema, without)).toEqual(['confirmation']);
+    const other = confirmed();
+    other.confirmation = { ...other.confirmation, search_id: hash('e') };
+    expect(paths(evidenceReportSchema, other)).toEqual(['confirmation']);
+    const otherId = confirmed();
+    otherId.confirmation = { ...otherId.confirmation, confirmation_id: hash('e') };
+    expect(paths(evidenceReportSchema, otherId)).toEqual(['confirmation']);
+    for (const name of ['shuffled_control_only', 'confirmed_in_ticks']) {
+      const limitations = confirmed();
+      limitations.limitations = limitations.limitations.filter((item) => item !== name);
+      expect(paths(evidenceReportSchema, limitations)).toEqual(['limitations']);
+    }
+    const order = confirmed();
+    order.limitations = [...order.limitations].reverse();
+    expect(paths(evidenceReportSchema, order)).toEqual(['limitations']);
+    // Sin confirmación en el registro previo, el informe no lleva una.
+    expect(
+      paths(evidenceReportSchema, { ...report(), confirmation: confirmed().confirmation }),
+    ).toEqual(['confirmation']);
   });
 
   it('el resultado es el del criterio: la riqueza, el resultado neto y la caída', () => {

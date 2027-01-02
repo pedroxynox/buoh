@@ -72,6 +72,8 @@ const manifest = JSON.parse(read('manifest.json').toString('utf8')) as {
   files: { path: string; bytes: number; sha256: string }[];
 };
 const vectors = JSON.parse(read('oos.json').toString('utf8')) as { cases: VectorCase[] };
+/** Desde el PR 3c2 de ADR-0033 §9: el informe de una versión confirmada en ticks (§5 y §6). */
+const confirmed = JSON.parse(read('confirmed.json').toString('utf8')) as { cases: VectorCase[] };
 
 const windowOf = (window: VectorWindow) => ({
   backtestId: window.backtest_id,
@@ -110,41 +112,98 @@ describe('vectores evaluation-oos/v1 (ADR-0025 §14)', () => {
   });
 
   it.each(vectors.cases.map((item) => [item.name, item] as const))('%s', (_name, vector) => {
-    const freeze = researchCandidateFreezeSchema.parse(vector.input.freeze);
-    const preRegistration = strategyPreRegistrationSchema.parse(vector.input.pre_registration);
-    const oos = vector.input.out_of_sample;
-    let outOfSample: EvidenceInput['outOfSample'];
-    if ('code' in oos) {
-      outOfSample = { code: oos.code };
-      expect(vector.expected.statistics).toBeUndefined();
-    } else {
-      const statistics = outOfSampleStatistics({
-        versionId: preRegistration.strategy.version_id,
-        trades: oos.trades,
-        dailyCents: oos.window.daily_cents,
-        validationTradeCents: vector.input.validation_trade_cents,
-      });
-      expect(statistics).toEqual(vector.expected.statistics);
-      outOfSample = {
-        window: { ...windowOf(oos.window), dailySharpe: statistics.daily_sharpe },
-        statistics,
-      };
+    checkCase(vector);
+  });
+});
+
+describe('vectores del informe de una versión confirmada en ticks (ADR-0033 §6; PR 3c2 de su §9)', () => {
+  it('llevan su confirmación, las dos limitaciones y el Sharpe deflactado de la mayor varianza', () => {
+    for (const vector of confirmed.cases) {
+      const { report } = vector.expected;
+      const pre = report.pre_registration;
+      expect(report.confirmation?.confirmation_id).toBe(pre.confirmation?.confirmation_id);
+      expect(report.limitations).toContain('confirmed_in_ticks');
+      expect(report.limitations).toContain('shuffled_control_only');
+      // V_val de la familia en velas y V_train de la de ticks, no de la unión.
+      expect(report.deflated_sharpe.validation.n).toBe(pre.family.validation.n);
+      expect(report.deflated_sharpe.validation.variance).toBe('0.013570');
+      expect(report.deflated_sharpe.train.variance).toBe('0.021103');
     }
-    const { report, jcs, reportId } = composeEvidenceReport({
+  });
+
+  it.each(confirmed.cases.map((item) => [item.name, item] as const))('%s', (_name, vector) => {
+    checkCase(vector);
+  });
+
+  it('una congelación y un registro previo que no citan la misma confirmación no componen informe', () => {
+    const vector = confirmed.cases[0];
+    const plain = vectors.cases.find((item) => item.name === 'sin-datos');
+    if (vector === undefined || plain === undefined) {
+      throw new TypeError('Faltan los vectores.');
+    }
+    const input = (freeze: unknown, pre: unknown): EvidenceInput => ({
       composedAtUtc: vector.input.composed_at_utc,
-      preRegistration,
-      freeze,
+      preRegistration: strategyPreRegistrationSchema.parse(pre),
+      freeze: researchCandidateFreezeSchema.parse(freeze),
       train: windowOf(vector.input.train),
       validation: windowOf(vector.input.validation),
       variants: vector.input.variants,
       subwindows: vector.input.subwindows,
-      outOfSample,
-      others: vector.input.others,
+      outOfSample: { code: 'data_unavailable' },
+      others: [],
     });
-    expect(report.outcome).toBe(vector.expected.outcome);
-    expect(report.code).toBe(vector.expected.code);
-    expect(report).toEqual(vector.expected.report);
-    expect(jcs).toBe(canonicalJson(vector.expected.report));
-    expect(reportId).toBe(vector.expected.report_id);
+    expect(() =>
+      composeEvidenceReport(input(plain.input.freeze, vector.input.pre_registration)),
+    ).toThrow(TypeError);
+    expect(() =>
+      composeEvidenceReport(input(vector.input.freeze, plain.input.pre_registration)),
+    ).toThrow(TypeError);
+    // Las dos citan una, pero no la misma.
+    const other = {
+      ...(vector.input.freeze as Record<string, unknown>),
+      confirmation_id: `sha256:${'e'.repeat(64)}`,
+    };
+    expect(() => composeEvidenceReport(input(other, vector.input.pre_registration))).toThrow(
+      TypeError,
+    );
   });
 });
+
+function checkCase(vector: VectorCase): void {
+  const freeze = researchCandidateFreezeSchema.parse(vector.input.freeze);
+  const preRegistration = strategyPreRegistrationSchema.parse(vector.input.pre_registration);
+  const oos = vector.input.out_of_sample;
+  let outOfSample: EvidenceInput['outOfSample'];
+  if ('code' in oos) {
+    outOfSample = { code: oos.code };
+    expect(vector.expected.statistics).toBeUndefined();
+  } else {
+    const statistics = outOfSampleStatistics({
+      versionId: preRegistration.strategy.version_id,
+      trades: oos.trades,
+      dailyCents: oos.window.daily_cents,
+      validationTradeCents: vector.input.validation_trade_cents,
+    });
+    expect(statistics).toEqual(vector.expected.statistics);
+    outOfSample = {
+      window: { ...windowOf(oos.window), dailySharpe: statistics.daily_sharpe },
+      statistics,
+    };
+  }
+  const { report, jcs, reportId } = composeEvidenceReport({
+    composedAtUtc: vector.input.composed_at_utc,
+    preRegistration,
+    freeze,
+    train: windowOf(vector.input.train),
+    validation: windowOf(vector.input.validation),
+    variants: vector.input.variants,
+    subwindows: vector.input.subwindows,
+    outOfSample,
+    others: vector.input.others,
+  });
+  expect(report.outcome).toBe(vector.expected.outcome);
+  expect(report.code).toBe(vector.expected.code);
+  expect(report).toEqual(vector.expected.report);
+  expect(jcs).toBe(canonicalJson(vector.expected.report));
+  expect(reportId).toBe(vector.expected.report_id);
+}

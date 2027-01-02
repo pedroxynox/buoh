@@ -26,6 +26,7 @@ import {
   type FamilyStatistics,
 } from '@buoh/backtest/estadistica';
 
+import { deflationFamily } from './freezes.js';
 import type { OutOfSampleTrade } from './result-parts.js';
 
 /**
@@ -256,9 +257,9 @@ export interface EvidenceInput {
 
 /**
  * El Sharpe deflactado del informe (ADR-0025 §4 y §11), con `N` y los estadísticos de la familia
- * fijados al congelar. Con menos de 2 mediciones `V` no está definida: el informe la muestra en 0, y
- * `SR₀` con ella, pero el deflactado solo se calcula con `N` de 1, como en los filtros, donde no hay
- * selección.
+ * fijados al congelar; en una confirmada, los de `deflationFamily` (ADR-0033 §5; PR 3c2 de su §9).
+ * Con menos de 2 mediciones `V` no está definida: el informe la muestra en 0, y `SR₀` con ella,
+ * pero el deflactado solo se calcula con `N` de 1, como en los filtros, donde no hay selección.
  */
 function deflatedOf(
   dailyCents: readonly number[],
@@ -357,7 +358,9 @@ export const EVIDENCE_REPORT_MAX_BYTES = 1024 * 1024;
  * ventanas, el Sharpe deflactado de entrenamiento y de validación con la familia del registro previo,
  * la prueba por apuestas, el contexto y la línea base, las variantes, los tramos, lo que afirma el
  * VPS, todas las versiones congeladas del símbolo con esta, el registro previo, los supuestos de sus
- * ventanas sumados y sus limitaciones. Da también su JCS y su identidad.
+ * ventanas sumados y sus limitaciones. Desde el PR 3c2 de ADR-0033 §9, en una versión confirmada en
+ * ticks, también su confirmación, con la validación en velas de la finalista que afirma el VPS,
+ * como contexto. Da también su JCS y su identidad.
  */
 export function composeEvidenceReport(input: EvidenceInput): {
   readonly report: EvidenceReport;
@@ -384,10 +387,20 @@ export function composeEvidenceReport(input: EvidenceInput): {
         : 0,
   );
   const neighbors = freeze.neighbors.map((item) => ({ ...item }));
+  // Una versión que sale de una búsqueda en velas confirmada en ticks (ADR-0033 §6).
+  const confirmed = pre.confirmation !== undefined;
+  if (
+    (pre.confirmation?.confirmation_id ?? null) !== (freeze.confirmation_id ?? null) ||
+    (confirmed && freeze.candle_validation === undefined)
+  ) {
+    throw new TypeError('La congelación y el registro previo citan la misma confirmación.');
+  }
   const limitations: EvidenceReport['limitations'] = [
     ...(result === null ? [] : (['baseline_approximate'] as const)),
+    ...(confirmed ? (['confirmed_in_ticks'] as const) : []),
     ...(pre.demonstration ? (['demonstration_no_edge'] as const) : []),
     ...(neighbors.length === 0 ? (['no_neighbors'] as const) : []),
+    ...(confirmed ? (['shuffled_control_only'] as const) : []),
     ...(pre.family.source === 'asserted' ? (['statistics_asserted'] as const) : []),
     'vps_asserted',
   ];
@@ -402,8 +415,8 @@ export function composeEvidenceReport(input: EvidenceInput): {
     validation: windowOf(input.validation),
     out_of_sample: result === null ? null : windowOf(result.window),
     deflated_sharpe: {
-      train: deflatedOf(input.train.dailyCents, pre.family.train),
-      validation: deflatedOf(input.validation.dailyCents, pre.family.validation),
+      train: deflatedOf(input.train.dailyCents, deflationFamily(pre, 'train')),
+      validation: deflatedOf(input.validation.dailyCents, deflationFamily(pre, 'validation')),
     },
     betting:
       result === null
@@ -428,6 +441,15 @@ export function composeEvidenceReport(input: EvidenceInput): {
     },
     frozen_versions: versions.slice(-2000),
     pre_registration: pre,
+    ...(freeze.confirmation_id === undefined || freeze.candle_validation === undefined
+      ? {}
+      : {
+          confirmation: {
+            confirmation_id: freeze.confirmation_id,
+            search_id: freeze.search_id,
+            candle_validation: { ...freeze.candle_validation },
+          },
+        }),
     assumptions: assumptionsOf([
       input.train,
       input.validation,
