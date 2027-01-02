@@ -302,6 +302,12 @@ describe('las respuestas del informe y de la decisión, como el contrato', () =>
         }),
       ],
       [
+        'una confirmada que no es del oro',
+        withReport((copy) => {
+          ((copy.pre_registration as Json).universe as Json).symbol = 'R_100';
+        }),
+      ],
+      [
         'una familia sin su entrenamiento',
         withReport((copy) => {
           Reflect.deleteProperty(familiesOf(copy).ticks as Json, 'train');
@@ -635,16 +641,18 @@ describe('la tarjeta del informe', () => {
     expect(html).toContain(report.confirmation?.confirmation_id);
     const families = report.pre_registration.confirmation;
     expect(html).toContain(
-      `${String(families?.candles.validation.n)} pruebas en validación y ${String(families?.candles.train.n)} pruebas en entrenamiento`,
+      `${String(families?.candles.validation.n)} mediciones en validación y ${String(families?.candles.train.n)} mediciones en entrenamiento`,
     );
     expect(html).toContain(
-      `${String(families?.ticks.validation.n)} pruebas en validación y ${String(families?.ticks.train.n)} pruebas en entrenamiento`,
+      `${String(families?.ticks.validation.n)} mediciones en validación y ${String(families?.ticks.train.n)} mediciones en entrenamiento`,
     );
     expect(html).toContain('Su validación en velas de Deriv');
     expect(html).toContain('No es evidencia');
     // 184 250 millonésimas y 212 operaciones, las del vector.
     expect(html).toContain('Sharpe diario 0,18425; 212 operaciones');
-    expect(html).toContain('es la unión de la de su búsqueda en velas y la de ticks del oro');
+    expect(html).toContain(
+      'Recalculada por buoh desde las listas de sus búsquedas y las filas del resumen de su confirmación; es la unión de la de su búsqueda en velas y la de ticks del oro',
+    );
     expect(html).toContain('Sale de una búsqueda en velas de Deriv confirmada en ticks');
     expect(html).toContain('Su búsqueda en velas solo tiene el control de la serie barajada');
     const plain = render(ready(PASSED));
@@ -653,6 +661,10 @@ describe('la tarjeta del informe', () => {
     const demo = render(ready(CONFIRMED_DEMONSTRATION));
     expect(demo).toContain('Confirmada en ticks');
     expect(demo).toContain('Candidata de demostración, sin ventaja demostrada');
+    // La de demostración tiene una búsqueda en velas afirmada por el VPS.
+    expect(demo).toContain(
+      'Afirmada por el VPS en alguna búsqueda, sin recalcular; es la unión de la de su búsqueda en velas y la de ticks del oro',
+    );
   });
 
   it('una versión de shadow muestra el informe de la congelada, con su marca de demostración y su aprobación', () => {

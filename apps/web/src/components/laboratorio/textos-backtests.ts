@@ -161,6 +161,11 @@ export function microsText(micros: number): string {
   return fixed6Text(`${sign}${String(Math.floor(absolute / 1_000_000))}.${fraction}`);
 }
 
+/** Un Sharpe diario en millonésimas con sus operaciones: «Sharpe diario 0,45; 1 operación». */
+export function sharpeAndTradesText(metricMicros: number, trades: number): string {
+  return `Sharpe diario ${microsText(metricMicros)}; ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
+}
+
 /** Un porcentaje de 6 decimales: «0,45 %». */
 export function fixed6PercentText(value: string): string {
   return `${fixed6Text(value)} %`;

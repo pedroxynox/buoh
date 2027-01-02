@@ -281,7 +281,13 @@ function isPreRegistration(value: unknown): boolean {
   if (!isStrictWithConfirmation(value, PRE_REGISTRATION_KEYS)) {
     return false;
   }
-  if (value.confirmation !== undefined && !isConfirmationFamilies(value.confirmation)) {
+  // Solo se confirman en ticks las búsquedas del oro en velas (ADR-0033 §1).
+  if (
+    value.confirmation !== undefined &&
+    (!isConfirmationFamilies(value.confirmation) ||
+      !isRecord(value.universe) ||
+      value.universe.symbol !== 'frxXAUUSD')
+  ) {
     return false;
   }
   const { strategy, origin, universe, windows, execution, family, promotion } = value;

@@ -14,8 +14,8 @@ import {
   drawdownText,
   fixed6PercentText,
   fixed6Text,
-  microsText,
   outcomeText,
+  sharpeAndTradesText,
 } from './textos-backtests';
 import { intervalText, PATTERN_NAMES, percentText, shortId } from './textos-motor';
 
@@ -314,9 +314,12 @@ export function confirmedOriginText(report: Report): string {
   return `Sale de una búsqueda del oro en velas de Deriv confirmada en ticks: la confirmación midió otra vez sus finalistas en ticks del oro, y esta es la versión en ticks de la finalista ${String(report.pre_registration.origin.candidate_number)}, con las mismas reglas. Su prueba fuera de muestra y shadow van en ticks.`;
 }
 
-/** Una de las dos familias de una versión confirmada: cuántas pruebas cuenta en cada ventana. */
+/**
+ * Una de las dos familias de una versión confirmada: cuántas mediciones cuenta en cada ventana, la
+ * `N` de su Sharpe deflactado, como «mediciones en su familia» (`deflatedText`).
+ */
 export function familyPartText(part: Families['candles']): string {
-  const count = (n: number) => `${String(n)} ${n === 1 ? 'prueba' : 'pruebas'}`;
+  const count = (n: number) => `${String(n)} ${n === 1 ? 'medición' : 'mediciones'}`;
   return `${count(part.validation.n)} en validación y ${count(part.train.n)} en entrenamiento`;
 }
 
@@ -324,6 +327,5 @@ export function familyPartText(part: Families['candles']): string {
 export function candleValidationText(
   validation: NonNullable<Report['confirmation']>['candle_validation'],
 ): string {
-  const trades = validation.trade_count;
-  return `Sharpe diario ${microsText(validation.metric_micros)}; ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
+  return sharpeAndTradesText(validation.metric_micros, validation.trade_count);
 }

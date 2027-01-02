@@ -4,7 +4,7 @@ import { formatUtc } from '@buoh/prototype-data';
 import Link from 'next/link';
 import { DataMeta } from '../Pieces';
 import { BacktestsView, type BacktestsPageState } from './Backtests';
-import { microsText } from './textos-backtests';
+import { sharpeAndTradesText } from './textos-backtests';
 import { shortHex, shortId } from './textos-motor';
 
 type Confirmation = NonNullable<LaboratorySearchConfirmation['confirmation']>;
@@ -39,8 +39,7 @@ export function measurementText(measurement: Row['train'] | Row['validation']): 
   if (measurement === null) {
     return 'Sin medir';
   }
-  const trades = measurement.trade_count;
-  return `Sharpe diario ${microsText(measurement.metric_micros)}; ${String(trades)} ${trades === 1 ? 'operación' : 'operaciones'}`;
+  return sharpeAndTradesText(measurement.metric_micros, measurement.trade_count);
 }
 
 function SessionLink({ show }: { readonly show: boolean }) {

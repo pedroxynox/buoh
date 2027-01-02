@@ -365,7 +365,6 @@ function FrozenTable({ report }: { readonly report: EvidenceReport }) {
   );
 }
 
-/** El informe entero, cada cifra con su contexto (concepto de interfaz §1 y §4). */
 /**
  * De dónde sale una versión confirmada en ticks (ADR-0033 §6; PR 3d3 de su §9): su búsqueda en
  * velas, su confirmación, las dos familias que suma su Sharpe deflactado y su validación en velas,
@@ -426,6 +425,7 @@ function ConfirmedSection({ report }: { readonly report: EvidenceReport }) {
   );
 }
 
+/** El informe entero, cada cifra con su contexto (concepto de interfaz §1 y §4). */
 function Report({
   report,
   reportId,
@@ -522,7 +522,11 @@ function Report({
           ['Sharpe deflactado en entrenamiento', deflatedText(report.deflated_sharpe.train)],
           [
             'Familia',
-            `${pre.family.source === 'asserted' ? 'Afirmada por el VPS en alguna búsqueda, sin recalcular' : 'Recalculada por buoh desde las listas de sus búsquedas'}${pre.confirmation === undefined ? '' : '; es la unión de la de su búsqueda en velas y la de ticks del oro'}`,
+            pre.confirmation === undefined
+              ? pre.family.source === 'asserted'
+                ? 'Afirmada por el VPS en alguna búsqueda, sin recalcular'
+                : 'Recalculada por buoh desde las listas de sus búsquedas'
+              : `${pre.family.source === 'asserted' ? 'Afirmada por el VPS en alguna búsqueda, sin recalcular' : 'Recalculada por buoh desde las listas de sus búsquedas y las filas del resumen de su confirmación'}; es la unión de la de su búsqueda en velas y la de ticks del oro`,
           ],
         ]}
       />
